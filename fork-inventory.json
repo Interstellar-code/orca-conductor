@@ -100,7 +100,7 @@
           "change": "appended lines: .codegraph/ and .inbox/"
         }
       ],
-      "notes": "Only upstream file the fork edits so far. On conflict keep upstream's lines and re-append .codegraph/ and .inbox/."
+      "notes": "On conflict keep upstream's lines and re-append .codegraph/ and .inbox/."
     },
     {
       "id": "F005",
@@ -233,6 +233,102 @@
         }
       ],
       "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice."
+    },
+    {
+      "id": "F009",
+      "title": "Fixes for upstream issues #13-#16 (DueGin/orca-ensemble)",
+      "kind": "fix",
+      "added": "2026-12-07",
+      "commits": [
+        "0549403",
+        "b234603",
+        "cef65da"
+      ],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/shared/agents.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "#13: SHARED_TOOL_PROCESS_AGENTS; surfaceOf forces terminal for antigravity/hermes; sharedToolCaller, callerFromStatus, sharedCallerProblem."
+        },
+        {
+          "path": "src/cli/agent-team.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "#13: a shared-tool-process shell resolves its caller with `orca status --json`; help/check-team handled when unresolved."
+        },
+        {
+          "path": "src/worker/adapter.ts",
+          "status": "modified",
+          "risk": "high",
+          "change": "#15: effort refusal retried without --effort (LaunchNote \"effort\"); #14: mail to a bot chat resent with --type question, unhandled send failures logged."
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "#15: notice text for an \"effort\" launch note."
+        },
+        {
+          "path": "src/worker/collab.ts",
+          "status": "modified",
+          "risk": "high",
+          "change": "#16: userConfirmed reads a chat lead via orca agent read after a brief-time snapshot, strips owner notes, drops Orca mail; #15: launchNoteText \"effort\" case."
+        },
+        {
+          "path": "src/worker/transcripts.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "#16: orcaConversation, ownerWords, isOrcaMail, userMessagesAfter."
+        },
+        {
+          "path": "src/worker/store.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "#16: LeadSession.brief gains chat?: string[] (the snapshot)."
+        },
+        {
+          "path": "tests/adapter-refusals.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "tests/confirm-chat.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "tests/shared-tool-caller.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "dist/worker.mjs",
+          "status": "modified",
+          "risk": "low",
+          "change": "rebuilt"
+        },
+        {
+          "path": "dist/agent-team.cjs",
+          "status": "modified",
+          "risk": "low",
+          "change": "rebuilt"
+        },
+        {
+          "path": "dist/panel.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "rebuilt"
+        },
+        {
+          "path": "dist/team-editor.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "rebuilt"
+        }
+      ],
+      "notes": "Tracked in fork issues #5-#8 (copies of upstream #13-#16). Drop these changes on rebase once upstream ships its own fixes."
     }
   ]
 }
