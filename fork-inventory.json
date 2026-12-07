@@ -67,7 +67,8 @@
       "commits": [
         "7cbd8d8",
         "0c39cee",
-        "4258044"
+        "4258044",
+        "69d2a67"
       ],
       "upstreamable": false,
       "files": [
@@ -132,7 +133,8 @@
       "kind": "docs",
       "added": "2026-12-07",
       "commits": [
-        "848a9be"
+        "848a9be",
+        "69d2a67"
       ],
       "upstreamable": false,
       "files": [
@@ -185,7 +187,21 @@
       "kind": "removal",
       "added": "2026-12-07",
       "commits": [
-        "0c39cee"
+        "0c39cee",
+        "6966f35",
+        "578e6d1",
+        "69d2a67",
+        "21a61bf",
+        "54608b1",
+        "a94a1db",
+        "78db853",
+        "865c47a",
+        "8aac108",
+        "16f26bb",
+        "d8fa97e",
+        "08e1793",
+        "4a40e2d",
+        "99d0e65"
       ],
       "upstreamable": false,
       "files": [
@@ -484,7 +500,8 @@
       "kind": "config",
       "added": "2026-12-07",
       "commits": [
-        "f3867ad"
+        "f3867ad",
+        "7eaf9b4"
       ],
       "upstreamable": false,
       "files": [
