@@ -13,7 +13,6 @@ const lead = (over: Partial<LeadView> = {}): LeadView => ({
   teamTitle: "web",
   source: ".agents/teams/web.team.json",
   team: team as never,
-  language: "en",
   configured: "auto",
   override: null,
   locked: null,
@@ -44,7 +43,7 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
       { id: "p-9", team: { ...team, name: "Fast pair", candidates: [{ name: "", agent: "codex", model: "gpt-5.5", notes: "" }] }, updatedAt: "" },
       { id: "p-7", team: { ...team, name: "Fast review", mode: "delegation" }, updatedAt: "" },
       { id: "p-5", team: { ...team, name: "web" }, updatedAt: "" },
-    ], settings: { language: "auto", directive: true, defaultTeam: "" } }),
+    ], settings: { directive: true, defaultTeam: "" } }),
     start: async (input: StartInput) => {
       started.push(input);
       return { terminalId: "term_new", workspaceId: "w1", path: input.workspacePath ?? "/wt/new" };
@@ -103,6 +102,16 @@ describe("starting a team session", () => {
     expect((await run("start", "/code/app", "--team", "nope", "Do it")).text).toContain('No team or preset "nope"');
     expect((await run("start", "/code/app", "--team", "web", "--mode", "solo", "Do it")).isError).toBe(true);
     expect((await run("start", "/code/app", "--team", "web")).text).toContain("Usage");
+    expect(started).toEqual([]);
+  });
+});
+
+describe("the removed --language flag", () => {
+  it("fails with a clear error and starts nothing", async () => {
+    const { run, started } = harness();
+    const answer = await run("start", "/code/app", "--language", "zh", "fix", "X");
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toBe("--language was removed: agents always work in English.");
     expect(started).toEqual([]);
   });
 });

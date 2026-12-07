@@ -139,7 +139,7 @@ let fake: FakeOrca;
 let store: Store;
 let root: string;
 
-const lead = (mode: Team["mode"], language: "en" | "zh" = "en"): LeadSession => ({
+const lead = (mode: Team["mode"]): LeadSession => ({
   terminalId: "lead1",
   workspaceId: "w",
   path: root,
@@ -147,7 +147,6 @@ const lead = (mode: Team["mode"], language: "en" | "zh" = "en"): LeadSession => 
   projectName: "proj",
   source: { kind: "inline" },
   team: team(mode),
-  language,
   mode: null,
   locked: null,
   roles: [],
@@ -262,12 +261,6 @@ describe("delegation through agent-team", () => {
     expect(reply.text).toContain("tasks");
     expect((await shim("lead1", "help", { command: "delegate" })).text).toContain("tasks: object[]");
     expect((await shim("lead1", "nope")).text).toContain("Unknown command");
-  });
-
-  it("answers in Chinese for a Chinese team", async () => {
-    await store.setLead(lead("delegation", "zh"));
-    const reply = await shim("lead1", "delegate", { tasks: [{ role: "nobody", task: "x" }] });
-    expect(reply.text).toContain("未知角色");
   });
 });
 
@@ -402,7 +395,7 @@ describe("members that ride Orca's orchestration", () => {
     await store.setLead(lead("team"));
     const at = new Date(Date.now() - 60_000).toISOString();
     runs += 1;
-    const run = await store.create({ ...createRun({ id: `run_probe${runs}`, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "t", rounds: 1, language: "en", now: at }), members: [] });
+    const run = await store.create({ ...createRun({ id: `run_probe${runs}`, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "t", rounds: 1, now: at }), members: [] });
     await store.setMember({ terminalId, leadTerminalId: "lead1", role: "writer", agent: "claude", surface, title: "writer#1", createdAt: at, ...(dispatchId ? { dispatchId } : {}) });
     return store.mutate(run.id, (current) => upsertMember(current, { role: "writer", agentId: terminalId, title: "writer#1", task: "" }, at));
   };
@@ -662,7 +655,7 @@ describe("members that ride Orca's orchestration", () => {
 });
 
 describe("the launch hook", () => {
-  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "/plugins/agent-team", socket: "/tmp/s.sock", nodeBin: "/bin/node", settings: async () => ({ directive: true, defaultTeam: "", language: "auto" }), locale: () => "en" });
+  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "/plugins/agent-team", socket: "/tmp/s.sock", nodeBin: "/bin/node", settings: async () => ({ directive: true, defaultTeam: "" }) });
 
   it("quotes and splits commands as a shell does", () => {
     const words = ["claude", "--model", "haiku", "it's \"fine\"\nline two"];
@@ -777,7 +770,7 @@ describe("team members whose turn ends before their work does", () => {
   const teamRun = async (rounds: number, tasks: { title: string; role: string }[] = []): Promise<{ runId: string; writer: string; checker: string }> => {
     await store.setLead(lead("team"));
     const at = minuteAgo();
-    let run = createRun({ id: "run_turns", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "t", rounds, language: "en", now: at });
+    let run = createRun({ id: "run_turns", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "t", rounds, now: at });
     for (const [role, terminalId] of [["writer", "term_w"], ["checker", "term_c"]] as const) {
       await store.setMember({ terminalId, leadTerminalId: "lead1", role, agent: "codex", surface: "terminal", title: role, createdAt: at });
       fake.agents.set(terminalId, { terminalId, title: null, agent: "codex", state: "working", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });

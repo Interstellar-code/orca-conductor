@@ -8,13 +8,12 @@ import { readPresets, writePresets } from "../src/worker/teams";
 
 const orcaJson = z.json();
 
-/** A team as the editor holds it: a new candidate with its model and effort unset, the language following Orca. */
+/** A team as the editor holds it: a new candidate with its model and effort unset. */
 const draft = {
   version: 1,
   name: "web",
   goal: "",
   mode: "auto",
-  language: undefined,
   lead: { agent: "claude", model: "opus", effort: undefined },
   roles: [],
   candidates: [{ name: "", agent: "codex", model: undefined, effort: undefined, notes: "" }],
@@ -22,7 +21,7 @@ const draft = {
 
 describe("values that cross to Orca", () => {
   it("are plain JSON once unset fields are dropped, as Orca requires", () => {
-    const input = { preset: { team: draft }, locale: "zh-CN" };
+    const input = { preset: { team: draft } };
     expect(orcaJson.safeParse(input).success).toBe(false);
     const sent = toJson(input);
     expect(orcaJson.safeParse(sent).success).toBe(true);
@@ -77,7 +76,7 @@ describe("renaming a preset", () => {
       settings: { get: async () => null },
       log() {},
     } as unknown as OrcaWorker;
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ language: "auto", directive: true, defaultTeam: "" }), locale: () => "zh-CN", problems: () => [] } as never);
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] } as never);
     const team = (name: string) => ({ ...draft, name });
     expect((await api.savePreset({ preset: { team: team("common") as never } })).ok).toBe(true);
     expect((await api.savePreset({ preset: { team: team("GPT领导") as never } })).ok).toBe(true);
@@ -116,7 +115,7 @@ describe("editing a preset", () => {
       settings: { get: async () => null },
       log() {},
     } as unknown as OrcaWorker;
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ language: "auto", directive: true, defaultTeam: "" }), locale: () => "zh-CN", problems: () => [] } as never);
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] } as never);
     const team = (name: string, role?: string) => ({ ...draft, name, ...(role ? { roles: [{ name: role, agent: "claude", folders: [], instructions: "" }] } : {}) });
     await api.savePreset({ preset: { team: team("common") as never } });
     await api.savePreset({ preset: { team: team("GPT领导") as never } });
