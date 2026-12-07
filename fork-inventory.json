@@ -14,7 +14,7 @@
       "commit": "be9e38ddf24249a8abb96fdf458f83f24143b124",
       "date": "2026-12-06"
     },
-    "strategy": "Rebase fork changes on upstream/main; never push to upstream."
+    "strategy": "The fork diverges from upstream on purpose; take upstream changes selectively by cherry-pick. The upstream-fork branch mirrors upstream/main (fast-forward only). Work for DueGin goes on upstream/<topic> branches. Never push to upstream."
   },
   "fields": {
     "changes[].files[].status": "added = file exists only in the fork; modified = upstream file the fork edits (conflict surface on rebase); deleted = upstream file the fork removes",
