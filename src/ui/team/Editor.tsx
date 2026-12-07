@@ -40,7 +40,7 @@ function sectionOf(field: string): SectionId {
 /** The mode hint without its "Team (MA-08):" lead-in, which the card already shows. */
 const modeHint = (mode: TeamMode) => {
   // The hint without its "Team (MA-08):" lead-in, which the card already shows; sentence case again.
-  const trimmed = t(`mode.${mode}Hint`).replace(/^[^:：]{1,32}[:：]\s*/, "");
+  const trimmed = t(`mode.${mode}Hint`).replace(/^[^:]{1,32}:\s*/, "");
   const hint = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   return hint.charAt(0).toUpperCase() + hint.slice(1);
 };
