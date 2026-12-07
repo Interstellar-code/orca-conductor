@@ -624,7 +624,11 @@
       "title": "Release 0.5.16",
       "kind": "config",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "4455621",
+        "315c59f",
+        "a2c7d7f"
+      ],
       "upstreamable": false,
       "files": [
         {
