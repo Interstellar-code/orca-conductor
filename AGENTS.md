@@ -40,6 +40,7 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - Pass host and storage dependencies through `activate`, `createApi`, and hook dependency objects. Keep shared domain transitions independent of Orca calls and validate team files with the Zod schema in `src/shared/team.ts`.
 - Update runs through `Store.mutate`: changes serialize per run and generate trace events. Return the original run for a no-op; don't mutate it in place. Keep long-lived work event-driven: the lead yields its turn after dispatch and the worker notifies it when action is needed. A member going idle is not by itself task completion.
 - Preserve distinct transport, worker, and host failures. Use explicit error handling at async hook/listener boundaries; don't turn rejected commands into success. Keep agent-facing prompts in `src/shared/prompt.ts` and `src/shared/prompt-zh.ts` aligned, and UI copy in `src/ui/strings.ts`.
+- UI work (panel, team editor, run report) follows the design system on the design canvas (https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93; source in `docs/designs/project/`, design system in `DesignSystem.dc.html`): reuse its tokens, type scale and components from `src/ui/styles.css` and `kit.tsx`, and update the canvas when the UI changes.
 
 ## Important Files
 

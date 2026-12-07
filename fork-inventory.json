@@ -129,7 +129,9 @@
       "title": "Design canvas of the current UI and its design system",
       "kind": "docs",
       "added": "2026-12-07",
-      "commits": [],
+      "commits": [
+        "848a9be"
+      ],
       "upstreamable": false,
       "files": [
         {
