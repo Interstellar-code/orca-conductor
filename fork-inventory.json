@@ -618,6 +618,35 @@
         }
       ],
       "notes": "Tracked in fork issues #5-#8 (copies of upstream #13-#16). Drop these changes on rebase once upstream ships its own fixes. tests/confirm-chat.test.ts was made English by F007."
+    },
+    {
+      "id": "F010",
+      "title": "Release 0.5.16",
+      "kind": "config",
+      "added": "2026-12-08",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.5.15 -> 0.5.16"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "the two top-level version fields 0.5.15 -> 0.5.16"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.5.15 -> 0.5.16; also changed by F007"
+        }
+      ],
+      "notes": "First release of the fork, on top of upstream v0.5.15. Rebase: take upstream's code and re-apply the fork's version."
     }
   ]
 }
