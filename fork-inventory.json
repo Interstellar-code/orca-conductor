@@ -123,6 +123,57 @@
         }
       ],
       "notes": "This file and its check."
+    },
+    {
+      "id": "F006",
+      "title": "Design canvas of the current UI and its design system",
+      "kind": "docs",
+      "added": "2026-12-07",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/designs/project/DesignSystem.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/Main.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/PanelStart.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/PanelTeams.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/RunReport.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/TaskBoard.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/TeamEditor.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/canvas.json",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes."
     }
   ]
 }
