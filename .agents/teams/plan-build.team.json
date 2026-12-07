@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "name": "Plan build team",
+  "goal": "Implement an accepted plan from docs/plans/ in this repo (the request names the plan file). Lead: read the plan in full; its Decisions and Design sections are settled, do not reopen them. Turn its Steps and Files tables into the brief and board tasks: one task per step or file group, each with the role that owns its folders, the plan rows it covers (for example M8, U1-U12), its dependencies and its files. Show the brief to the user and wait for confirmation before kickoff. Setup, once, by the lead: `npm ci` (Node 22.12+ or 24); members never install. Members run only their own focused tests; the code may not typecheck until all builders finish, which the plan allows. After the review round, the lead alone runs the plan's checkpoint gates once (npm run typecheck, npm test, npm run build, the dev harness builds, the plan's searches) and the fork inventory step (node scripts/fork-inventory-check.mjs); the lead alone edits fork-inventory.json. Report per task: result, commit, gate output. Stop and report before any push, PR, GitHub write, `orca plugin dev load`, or other live action; the plan's live Orca check is not the team's. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none.",
+  "mode": "team",
+  "lead": {
+    "agent": "claude",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "surface": "terminal"
+  },
+  "roles": [
+    {
+      "name": "builder-core",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "src/shared",
+        "src/worker",
+        "src/cli",
+        "build.mjs"
+      ],
+      "instructions": "Build the plan's shared, worker and CLI rows. Work only in your folders. Check each changed call site by hand where the plan warns a signature change still typechecks. Run focused tests for your files only. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
+    },
+    {
+      "name": "builder-ui",
+      "agent": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "src/ui",
+        "dev"
+      ],
+      "instructions": "Build the plan's UI and dev harness rows. Work only in your folders; reuse tokens and components from src/ui/styles.css and kit.tsx. Do not run the full gates. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
+    },
+    {
+      "name": "builder-tests-docs",
+      "agent": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "tests",
+        "README.md",
+        "AGENTS.md",
+        "orca-plugin.json",
+        "docs/designs",
+        "docs/images"
+      ],
+      "instructions": "Build the plan's test, manifest, README, AGENTS.md, design canvas and image rows, including new test files. Never edit fork-inventory.json (the lead does). Run only the test files you changed. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
+    },
+    {
+      "name": "reviewer",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "high",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Read-only reviewer: never edit files or commit. Review each done task against the plan's rows, Design and Verification, with file:line evidence; send back what misses the plan with exact feedback. Use codegraph explore/impact and rg. Do not run installs or the full gates."
+    }
+  ],
+  "candidates": []
+}
