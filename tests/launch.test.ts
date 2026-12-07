@@ -110,7 +110,7 @@ describe("the agents a host has", () => {
   });
 
   it("gives the planner the host's agents when it has them", () => {
-    expect(plannerPrompt("goal", "team.json", "en", ["claude", "antigravity", "dsh"])).toContain("for a in claude antigravity dsh;");
-    expect(plannerPrompt("goal", "team.json", "en")).toContain("for a in claude claude-agent-teams codex");
+    expect(plannerPrompt("goal", "team.json", ["claude", "antigravity", "dsh"])).toContain("for a in claude antigravity dsh;");
+    expect(plannerPrompt("goal", "team.json")).toContain("for a in claude claude-agent-teams codex");
   });
 });

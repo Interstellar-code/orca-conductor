@@ -4,7 +4,7 @@
 // do the work, so a session started here is the same as one started in the panel.
 import { realpathSync } from "node:fs";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
-import { isPromptLanguage, isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
+import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, StartInput } from "../shared/views";
 import type { Api } from "./api";
@@ -69,7 +69,6 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team
                                   too when no team file has it. Default: the project's only team, else the
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)
-      --language zh|en            the agents' language (default: the team's, else Orca's)
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
@@ -294,6 +293,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     }
 
     case "start": {
+      if (flags.language !== undefined) return fail("--language was removed: agents always work in English.");
       const [where, ...rest] = words;
       const requestText = rest.join(" ").trim();
       if (!where || !requestText) return fail(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
@@ -303,8 +303,6 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail(`--mode takes ${TEAM_MODES.join(", ")}.`);
-      const language = text(flags.language);
-      if (language && !isPromptLanguage(language)) return fail("--language takes zh or en.");
       // The team: a preset (--preset), a team file of the project (by name or path), a preset by name, the project's
       // only team, or the "Default team" setting.
       const presetWanted = text(flags.preset);
@@ -334,7 +332,6 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset!.id },
         request: requestText,
         ...(mode ? { mode: mode as TeamMode } : {}),
-        ...(language ? { language: language as "zh" | "en" } : {}),
       };
       const started = await api.start(input);
       const head = [`Started ${file ? `the team ${file.title}` : `the preset ${teamTitle(preset!.team)}`} in ${started.path}.`, `Lead: ${started.terminalId}`];

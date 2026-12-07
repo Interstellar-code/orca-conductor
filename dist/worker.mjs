@@ -70,13 +70,6 @@ var MEMBER_TOOLS = {
 };
 var PLUGIN_MESSAGE_PREFIX = "[ensemble]";
 var LEGACY_MESSAGE_PREFIX = "[agent-team]";
-var PROMPT_LANGUAGES = ["zh", "en"];
-function languageFromLocale(locale2) {
-  return (locale2 ?? "").toLowerCase().startsWith("zh") ? "zh" : "en";
-}
-function isPromptLanguage(value) {
-  return typeof value === "string" && PROMPT_LANGUAGES.includes(value);
-}
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
@@ -671,8 +664,7 @@ var OrcaAdapter = class _OrcaAdapter {
     if (known && await this.terminalAlive(known)) return known;
     const note = [
       "Ensemble: this terminal carries team messages to the lead and members that run as chats.",
-      "Keep it open while a team works; closing it is safe, it comes back when needed.",
-      "Ensemble：这个终端用来给以图形界面（聊天）运行的协调器和成员转发团队消息。团队工作时请保留它；关掉也没关系，需要时会重新打开。"
+      "Keep it open while a team works; closing it is safe, it comes back when needed."
     ].join("\n");
     const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Ensemble", "--command", `printf '%b
 ' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
@@ -807,8 +799,8 @@ function excerpt(text2, max) {
 function newRunId(random = Math.random) {
   return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
 }
-function memberName(member, zh = false) {
-  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : zh ? `${member.title}（${member.role}）` : `${member.title} (${member.role})`;
+function memberName(member) {
+  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
 }
 function memberTitle(role, taken = []) {
   const name2 = role.trim();
@@ -823,7 +815,6 @@ function createRun(input) {
   return {
     version: 1,
     id: input.id,
-    language: input.language ?? "en",
     leadAgentId: input.leadAgentId,
     workspaceId: input.workspaceId,
     mode: input.mode,
@@ -852,7 +843,6 @@ function createRun(input) {
 function normalizeRun(run) {
   return {
     ...run,
-    language: run.language ?? "en",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
@@ -1018,14 +1008,13 @@ function markCollected(run, now2, readSeq) {
 function finishMember(run, agentId, outcome, lastMessage2, now2) {
   const member = memberOf(run, agentId);
   if (!member) return run;
-  const zh = run.language === "zh";
   const result = excerpt(lastMessage2, 4e3) || null;
   if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
     return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
   }
   let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
   if (run.mode === "team" && member.doneRound !== run.round) {
-    const text2 = outcome === "failed" ? `${zh ? "（出错停止）" : "(stopped with an error)"} ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || (zh ? "（结束时没有最终回复）" : "(finished without a final reply)");
+    const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
     const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
     next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text2, to: [], files: [] }, now2).run;
   }
@@ -1038,12 +1027,11 @@ function finishMember(run, agentId, outcome, lastMessage2, now2) {
   if (held.length) {
     next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now2 } : task) };
     const ids = held.map((task) => task.id).join(", ");
-    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: zh ? `${member.title} 本轮结束时没有完成 ${ids}，已放回任务板。` : `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
+    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
   }
   const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
   return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
 }
-var say = (run, en, zh) => run.language === "zh" ? zh : en;
 var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 function taskOf(run, id) {
   return run.tasks.find((task) => task.id.toLowerCase() === id.trim().toLowerCase());
@@ -1072,7 +1060,7 @@ function addTasks(run, tasks, createdBy, now2) {
       const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : void 0;
       const known = { ...run, tasks: [...run.tasks, ...added] };
       const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
-      if (!target) errors.push(say(run, `task ${index + 1} ("${input.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`, `任务 ${index + 1}（「${input.title}」）：「${trimmed}」不是排在它前面的任务（请写任务编号，例如 T2，或本列表中排在它前面的任务的序号，从 1 开始）`));
+      if (!target) errors.push(`task ${index + 1} ("${input.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
       else if (!deps.includes(target.id)) deps.push(target.id);
     }
     number3 += 1;
@@ -1099,20 +1087,20 @@ function addTasks(run, tasks, createdBy, now2) {
 }
 function claimTask(run, agentId, id, now2) {
   const member = memberOf(run, agentId);
-  if (!member) return { run, error: say(run, "You are not a member of this run.", "你不是这次运行的成员。") };
-  if (member.retired) return { run, error: say(run, "You were replaced in this run; take no more tasks.", "你在这次运行中已被替换，不要再领取任务。") };
+  if (!member) return { run, error: "You are not a member of this run." };
+  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
   const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2));
   const task = id ? taskOf(run, id) : ready.find((entry) => entry.role !== null) ?? ready[0];
-  if (!task) return { run, error: id ? say(run, `There is no task ${id}.`, `没有任务 ${id}。`) : say(run, "No open task is ready for you.", "现在没有可以领取的任务。") };
-  if (task.state === "doing") return { run, error: say(run, `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.`, `${task.id} 已被 ${task.ownerTitle ?? "其他成员"} 领取。`) };
-  if (task.state !== "todo") return { run, error: say(run, `${task.id} is ${task.state}.`, `${task.id} 的状态是 ${task.state}。`) };
-  if (!mayTake(member, task)) return { run, error: say(run, `${task.id} is for the ${task.role} role.`, `${task.id} 指定给角色 ${task.role}。`) };
+  if (!task) return { run, error: id ? `There is no task ${id}.` : "No open task is ready for you." };
+  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
+  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
+  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
   const waiting = waitingOn(run, task);
-  if (waiting.length) return { run, error: say(run, `${task.id} waits for ${waiting.join(", ")}.`, `${task.id} 需要等待 ${waiting.join(", ")} 完成。`) };
+  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
   if (task.files.length) {
     const result = claimPaths(next, agentId, task.files, now2);
-    if (result.conflicts.length) return { run, error: say(run, `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.`, `${task.id} 的文件已被占用：${result.conflicts.map((conflict) => `${conflict.path}（${conflict.heldBy}）`).join("；")}。请领取其他任务，或在黑板上问对方。`) };
+    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result.run;
   }
   const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, updatedAt: now2 };
@@ -1120,17 +1108,17 @@ function claimTask(run, agentId, id, now2) {
 }
 function completeTask(run, agentId, id, result, now2) {
   const task = taskOf(run, id);
-  if (!task) return { run, error: say(run, `There is no task ${id}.`, `没有任务 ${id}。`) };
-  if (task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.`, `${task.id} 不是你正在做的任务（${task.state}${task.ownerTitle ? `，${task.ownerTitle}` : ""}），请先领取。`) };
-  if (run.planApproval && task.plan?.status !== "approved") return { run, error: say(run, `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.`, `${task.id} 需要先通过计划审批：提交计划（action "plan"）后结束本轮，由协调器批准或打回。`) };
-  if (!result.trim()) return { run, error: say(run, "Say what you changed and how you checked it in the result.", "请在 result 里写清改了什么、怎么验证的。") };
+  if (!task) return { run, error: `There is no task ${id}.` };
+  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
+  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
   const done = { ...task, state: "done", result: result.trim(), updatedAt: now2 };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
 }
 function releaseTask(run, agentId, id, now2) {
   const task = taskOf(run, id);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${id} is not a task you are working on.`, `${id} 不是你正在做的任务。`) };
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now2 } : entry) } };
 }
@@ -1140,7 +1128,7 @@ function updateTasks(run, changes, now2) {
   for (const change of changes) {
     const task = taskOf(next, change.id);
     if (!task) {
-      errors.push(say(run, `There is no task ${change.id}.`, `没有任务 ${change.id}。`));
+      errors.push(`There is no task ${change.id}.`);
       continue;
     }
     let deps = task.deps;
@@ -1153,7 +1141,7 @@ function updateTasks(run, changes, now2) {
       });
       const bad = refs.filter((dep) => !earlier.has(dep.toLowerCase()));
       if (bad.length) {
-        errors.push(say(run, `${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`, `${task.id} 只能等待排在它前面的任务，不能等待 ${bad.join(", ")}。`));
+        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
         continue;
       }
       deps = refs.map((dep) => taskOf(next, dep).id);
@@ -1214,17 +1202,17 @@ function assignTasks(run, assignments, now2) {
 }
 function rejectTask(run, id, feedback, now2) {
   const task = taskOf(run, id);
-  if (!task) return { run, error: say(run, `There is no task ${id}.`, `没有任务 ${id}。`) };
-  if (task.state !== "done") return { run, error: say(run, `${task.id} is ${task.state}; only a done task can be sent back.`, `${task.id} 的状态是 ${task.state}，只能打回已完成的任务。`) };
-  if (!feedback.trim()) return { run, error: say(run, "Say what is wrong, so the next owner can fix it.", "请写明问题所在，方便下一个负责人修正。") };
+  if (!task) return { run, error: `There is no task ${id}.` };
+  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
+  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
   const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened : entry) }, task: reopened };
 }
 function submitPlan(run, agentId, id, text2, now2) {
-  if (!run.planApproval) return { run, error: say(run, "This run doesn't need plan approval; go ahead with the task.", "这次运行不需要计划审批，直接做任务即可。") };
+  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
   const task = taskOf(run, id);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${id} is not a task you are working on. Claim it first.`, `${id} 不是你正在做的任务，请先领取。`) };
-  if (!text2.trim()) return { run, error: say(run, "The plan is empty.", "计划是空的。") };
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on. Claim it first.` };
+  if (!text2.trim()) return { run, error: "The plan is empty." };
   const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
 }
@@ -1234,8 +1222,8 @@ function markPlansNotified(run, taskIds, notified, now2) {
 }
 function reviewPlan(run, id, approve, feedback, now2) {
   const task = taskOf(run, id);
-  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: say(run, `${id} has no plan waiting for approval.`, `${id} 没有待审批的计划。`) };
-  if (!approve && !feedback.trim()) return { run, error: say(run, "Say what to change when you send a plan back.", "打回计划时请写明要改什么。") };
+  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id} has no plan waiting for approval.` };
+  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
   const reviewed = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reviewed : entry) }, task: reviewed };
 }
@@ -1253,9 +1241,9 @@ function inboxOf(run, agentId) {
 function leadInbox(run) {
   return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
 }
-function inboxText(posts, lang = "en") {
+function inboxText(posts) {
   if (!posts.length) return "";
-  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(post, lang))].join("\n");
+  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
 }
 function markInbox(run, agentId, seq, now2) {
   if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
@@ -1330,43 +1318,6 @@ var WORDS = {
     paren: (text2) => ` (${text2})`,
     shortened: (readOne) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
     detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" }
-  },
-  zh: {
-    taskState: { todo: "待办", doing: "进行中", done: "已完成", dropped: "已取消" },
-    waitsFor: "等待",
-    anyone: "任何人",
-    result: "结果",
-    plan: "计划",
-    planStatus: { pending: "待审批", approved: "已批准", rejected: "已打回" },
-    lead: "协调器",
-    sentBack: "被打回",
-    files: "文件",
-    noTasks: "任务板上还没有任务。",
-    tasks: "任务",
-    round: "第",
-    empty: "黑板上还没有帖子。",
-    noNew: (seq) => `#${seq} 之后没有新帖子。`,
-    more: (seq) => `…… #${seq} 之后还有帖子；用 since ${seq} 继续读取。`,
-    inbox: (count) => `📬 你有 ${count} 条新消息：`,
-    requirements: "需求",
-    acceptance: "验收标准",
-    constraints: "约束",
-    outOfScope: "不在范围内",
-    memberState: { working: "进行中", done: "已完成", attention: "需处理", failed: "失败" },
-    runState: { closed: "已结束", finished: "已完成", progress: "进行中" },
-    run: (id, mode, pattern, title) => `运行 ${id}（${mode}模式，${pattern}）「${title}」`,
-    roundOf: (round, rounds) => `第 ${round}/${rounds} 轮`,
-    batch: (round) => `第 ${round} 批`,
-    task: "任务",
-    claims: "已认领",
-    noMembers: "还没有成员",
-    board: (count, unread) => `黑板：${count} 条帖子，${unread} 条未读。`,
-    mode: { team: "团队", delegation: "委派" },
-    colon: "：",
-    comma: "，",
-    paren: (text2) => `（${text2}）`,
-    shortened: (readOne) => `（以上结果和计划有删节。读取单个任务全文：${readOne}。）`,
-    detail: { role: "角色", owner: "负责人", after: "依赖", addedBy: "创建者", updated: "更新于", detail: "说明", result: "结果", plan: "计划", leadSaid: "协调器", sentBack: "被打回", waiting: "等待中" }
   }
 };
 var LINE_CUT = 200;
@@ -1375,8 +1326,8 @@ function lineShortens(task) {
   const long = (text2, max) => (text2 ?? "").trim().length > max;
   return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
 }
-function taskLine(run, task, lang = run.language ?? "en") {
-  const w = WORDS[lang];
+function taskLine(run, task) {
+  const w = WORDS.en;
   const waiting = task.state === "todo" ? waitingOn(run, task) : [];
   const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
   const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
@@ -1388,15 +1339,15 @@ function taskLine(run, task, lang = run.language ?? "en") {
     ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
   return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
 }
-function taskBoardText(run, lang = run.language ?? "en", readOne) {
-  const w = WORDS[lang];
+function taskBoardText(run, readOne) {
+  const w = WORDS.en;
   if (!run.tasks.length) return w.noTasks;
   const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
   const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
-  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task, lang)), ...note].join("\n");
+  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
 }
-function taskDetail(run, task, lang = run.language ?? "en") {
-  const w = WORDS[lang];
+function taskDetail(run, task) {
+  const w = WORDS.en;
   const d = w.detail;
   const waiting = task.state === "todo" ? waitingOn(run, task) : [];
   const facts = [
@@ -1411,24 +1362,23 @@ function taskDetail(run, task, lang = run.language ?? "en") {
   const plan = task.plan ? [...block(`${d.plan}${w.paren(w.planStatus[task.plan.status])}`, task.plan.text), ...block(`  ${d.leadSaid}`, task.plan.feedback)] : [];
   return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block(d.detail, task.detail), ...block(d.result, task.result), ...plan, ...block(d.sentBack, task.feedback)].join("\n");
 }
-function postLine(post, lang = "en") {
-  const w = WORDS[lang];
+function postLine(post) {
+  const w = WORDS.en;
   const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
   const files = post.files.length ? `
   ${w.files}${w.colon}${post.files.join(", ")}` : "";
-  const round = lang === "zh" ? `[第 ${post.round} 轮]` : `[round ${post.round}]`;
-  return `#${post.seq} ${round} ${post.author} · ${post.kind}${to}
+  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}
 ${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
 }
 function boardPage(run, since, budget) {
-  const w = WORDS[run.language ?? "en"];
+  const w = WORDS.en;
   const posts = run.posts.filter((post) => post.seq > since);
   if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
   const lines = [];
   let used = 0;
   let lastSeq = since;
   for (const post of posts) {
-    const line = postLine(post, run.language ?? "en");
+    const line = postLine(post);
     if (lines.length && used + line.length + 2 > budget) break;
     lines.push(line);
     used += line.length + 2;
@@ -1439,9 +1389,9 @@ function boardPage(run, since, budget) {
 
 ${w.more(lastSeq)}` : ""), lastSeq, more };
 }
-function briefText(brief, lang = "en") {
-  const w = WORDS[lang];
-  const list = (title, items) => items.length ? [`${title}${lang === "zh" ? "：" : ":"}`, ...items.map((item) => `- ${item}`)] : [];
+function briefText(brief) {
+  const w = WORDS.en;
+  const list = (title, items) => items.length ? [`${title}:`, ...items.map((item) => `- ${item}`)] : [];
   return [
     `# ${brief.title}`,
     brief.goal,
@@ -1452,13 +1402,12 @@ function briefText(brief, lang = "en") {
   ].join("\n");
 }
 function runSummary(run, readOne) {
-  const lang = run.language ?? "en";
-  const w = WORDS[lang];
+  const w = WORDS.en;
   const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
   const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
-  const members2 = run.members.map((member) => `- ${memberName(member, lang === "zh")}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
+  const members2 = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
   const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim2) => `- ${claim2.role}: ${claim2.path || "."}`)] : [];
-  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, lang, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
+  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
 }
 var squash = (text2) => text2.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();
 function confirmsBrief(conversation, after, quote) {
@@ -1472,32 +1421,6 @@ function confirmsBrief(conversation, after, quote) {
     return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
   });
 }
-
-// src/shared/prompt.ts
-var prompt_exports = {};
-__export(prompt_exports, {
-  assignmentPrompt: () => assignmentPrompt,
-  broadcastPrompt: () => broadcastPrompt,
-  chatNote: () => chatNote,
-  delegationTaskPrompt: () => delegationTaskPrompt,
-  leadAttentionPrompt: () => leadAttentionPrompt,
-  leadNoticePrompt: () => leadNoticePrompt,
-  leadStartPrompt: () => leadStartPrompt,
-  memberStartPrompt: () => memberStartPrompt,
-  memberSystemPrompt: () => memberSystemPrompt,
-  mentionPrompt: () => mentionPrompt,
-  modeChangedPrompt: () => modeChangedPrompt,
-  orchestratorPrompt: () => orchestratorPrompt,
-  planReviewedPrompt: () => planReviewedPrompt,
-  planWaitingPrompt: () => planWaitingPrompt,
-  roleHeader: () => roleHeader,
-  stalledLine: () => stalledLine,
-  taskReminderPrompt: () => taskReminderPrompt,
-  teamChangedMessage: () => teamChangedMessage,
-  teamKickoffPrompt: () => teamKickoffPrompt,
-  teamRoundPrompt: () => teamRoundPrompt,
-  verdictLine: () => verdictLine
-});
 
 // node_modules/zod/v4/core/util.js
 var util_exports = {};
@@ -7834,8 +7757,6 @@ var TeamSchema = object({
   roles: array(RoleSchema).default([]),
   /** The pool of models the lead gives work to by their descriptions. */
   candidates: CandidatesSchema.default([]),
-  /** The language of the agents' instructions and replies; the app's when unset. */
-  language: _enum(PROMPT_LANGUAGES).optional(),
   /** The preset the team was made from; a copy, so later edits of the preset don't change it. */
   preset: object({ id: string2(), name: string2() }).optional()
 }).superRefine((team, ctx) => {
@@ -8014,12 +7935,6 @@ ${request.trim()}` : `${head}
 
 Then reply with a short summary of the team (roles and candidates with agent/model) and the mode, and say you are ready for a request. Do not start members yet.`;
 }
-function teamChangedMessage(team, source) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} The team (${source}) changed. Run \`${T.status}\` to read it again and use it from now on.`,
-    `Configured collaboration mode: ${MODE_LINE[team.mode]}`
-  ].join("\n");
-}
 function memberSystemPrompt(team, role) {
   return [
     `You are the "${role.name}" member of an agent team in Orca. Your work comes from the team's lead, not from the user directly.`,
@@ -8139,14 +8054,6 @@ function mentionPrompt(run, posts) {
     `Act on what concerns your part. Answer questions with \`${M.post}\` (kind "answer", to the author). Take a ready task if one is yours (\`${M.task}\`), otherwise post "done" with what changed and end your turn.`
   ].join("\n");
 }
-function broadcastPrompt(run, message, author = "lead") {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Message from the ${author} on the board of team run ${run.id} (round ${run.round} of ${run.rounds}):`,
-    message.trim(),
-    "",
-    `Read the board (\`${M.read}\`), act on it, post "done" with what changed, and end your turn.`
-  ].join("\n");
-}
 function leadNoticePrompt(run) {
   if (run.mode === "team") {
     const open2 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
@@ -8157,7 +8064,7 @@ function leadNoticePrompt(run) {
 }
 function leadAttentionPrompt(run, mail, attention) {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
-  if (mail.length) lines.push("", inboxText(mail, "en"), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
+  if (mail.length) lines.push("", inboxText(mail), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
   if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
   lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
   return lines.join("\n");
@@ -8185,334 +8092,6 @@ function memberStartPrompt(team, role, work) {
 ${work}`;
 }
 
-// src/shared/prompt-zh.ts
-var prompt_zh_exports = {};
-__export(prompt_zh_exports, {
-  assignmentPrompt: () => assignmentPrompt2,
-  broadcastPrompt: () => broadcastPrompt2,
-  chatNote: () => chatNote2,
-  delegationTaskPrompt: () => delegationTaskPrompt2,
-  leadAttentionPrompt: () => leadAttentionPrompt2,
-  leadNoticePrompt: () => leadNoticePrompt2,
-  leadStartPrompt: () => leadStartPrompt2,
-  memberStartPrompt: () => memberStartPrompt2,
-  memberSystemPrompt: () => memberSystemPrompt2,
-  mentionPrompt: () => mentionPrompt2,
-  modeChangedPrompt: () => modeChangedPrompt2,
-  orchestratorPrompt: () => orchestratorPrompt2,
-  planReviewedPrompt: () => planReviewedPrompt2,
-  planWaitingPrompt: () => planWaitingPrompt2,
-  roleHeader: () => roleHeader2,
-  stalledLine: () => stalledLine2,
-  taskReminderPrompt: () => taskReminderPrompt2,
-  teamChangedMessage: () => teamChangedMessage2,
-  teamKickoffPrompt: () => teamKickoffPrompt2,
-  teamRoundPrompt: () => teamRoundPrompt2,
-  verdictLine: () => verdictLine2
-});
-var T2 = LEAD_TOOLS;
-var M2 = MEMBER_TOOLS;
-var LANGUAGE_RULE = "语言：始终用简体中文回复；需求简报、任务标题和说明、计划、任务结果和黑板帖子也都用简体中文写。代码、文件名、命令及其参数（包括 JSON 字段名和取值）保持原样。";
-var sentence = (text2) => !text2.trim() || /[。！？.!?]$/.test(text2.trim()) ? text2.trim() : `${text2.trim()}。`;
-function teamTable2(team) {
-  if (!team.roles.length) return ["没有固定角色：按下面候选成员的描述给他们分配工作。"];
-  return [
-    "| 角色 | 智能体/模型 | 文件夹 |",
-    "| --- | --- | --- |",
-    ...team.roles.map((role) => `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : "（不限）"} |`)
-  ];
-}
-function candidateList2(team) {
-  return team.candidates.flatMap((candidate) => [
-    `- ${candidate.name} (${runtimeLabel(candidate)})`,
-    ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`).filter((line) => line.trim()) : ["  （无描述：通用成员，按它所用模型的能力分配工作）"]
-  ]);
-}
-var MODE_LINE2 = {
-  auto: "auto（自动）：为每个请求选择团队模式或委派模式。",
-  team: "team（团队模式）：每个请求都先做需求对接，再进行一次团队运行。",
-  delegation: "delegation（委派模式）：拆分每个请求，把各部分委派出去。",
-  none: "none（无）：不协作。你自己完成工作，不启动任何成员。"
-};
-var TEAM_FIT = "各部分相互依赖、需要作为一个整体商定（多个角色都要对接的接口、跨模块的改动、需要多个角色评审的设计），需求还不明确，或者需要验证多个假设、由成员互相纠正";
-var DELEGATION_FIT = "请求可以拆成归属明确、彼此无需沟通就能完成的部分（相互独立的功能、按领域分别调研、只读的探索）";
-function commandUsage2() {
-  return [
-    `## ${TEAM_BIN} 命令`,
-    `你只能通过 \`${TEAM_BIN}\` 命令联系团队，插件已把它放进你的 PATH。用你的 shell 工具运行它：\`${TEAM_BIN} <command> '<json>'\`；文本较长时，也可以通过 stdin 传入 JSON：`,
-    "```sh",
-    `${TEAM_BIN} delegate <<'JSON'`,
-    `{"tasks":[{"role":"api","task":"..."}]}`,
-    "JSON",
-    "```",
-    `\`${TEAM_BIN} help\` 列出所有命令，\`${TEAM_BIN} help <command>\` 显示某个命令的字段。发给你的消息（以及等你审批的计划）会附在你运行的任何 ${TEAM_BIN} 命令的输出里，所以要读完整个输出。`
-  ];
-}
-function modeRules2() {
-  return [
-    "## 选择模式",
-    `处理请求之前，先运行 \`${T2.status}\`。它会报告本会话当前的模式（用户可以切换）、团队、你组建的角色以及正在进行的运行。按它报告的模式执行：`,
-    "- team（团队模式）或 delegation（委派模式）：使用该模式。",
-    `- none（无）：像单个智能体一样自己完成工作；绝不启动成员（\`${T2.delegate}\` 和 \`${T2.kickoff}\` 会被拒绝）。`,
-    `- auto（自动）：为这个请求选择团队模式或委派模式。团队模式适用于：${TEAM_FIT}。委派模式适用于：${DELEGATION_FIT}。用一句话说明你选了哪种模式以及原因。用户指定了模式时，就用该模式。你启动的第一次运行会把本会话永久固定为该模式，所以要慎重选择；在此之前你可以自己回答。`,
-    "如果请求是关于团队或其结果的问题，或者小到不值得拆分，就自己回答，不启动成员。"
-  ];
-}
-function formingRules2() {
-  return [
-    "## 给候选成员分配工作",
-    "- 候选成员是一个模型，不是一个岗位：除了描述里写的内容，它没有任何固定设定。把每项工作交给描述中表明擅长或适合这类工作的候选成员；描述里给出成本和速度时，也要一并权衡。没有描述的候选成员是通用成员：把适合它所用模型的工作交给它。",
-    "- 描述中说某个候选成员不能做的事是硬性规则：绝不把这类工作交给它，作为更大任务的一部分也不行。没有任何候选成员适合某项工作时，你自己做，或者告诉用户。",
-    `- 交给候选成员的工作要起一个岗位名：在 \`${T2.delegate}\` 或团队任务中，role 填这份工作的简短小写岗位名（例如 api、tester 或 docs），candidate 填由哪个候选成员来做。插件会在该候选成员上为本会话建好这个角色，以它的描述作为说明，成员也以角色名命名。之后同一岗位的工作继续用这个角色名。候选成员自己的名字不能当作角色。`,
-    `- 要给角色设置自己的指令或文件夹，或把它换到另一个候选成员上，用 \`${T2.role}\`：一个简短的小写名称、候选成员、指令和文件夹。角色只能运行在某个候选成员的智能体和模型上。`,
-    "- 固定角色与候选成员同时可用。拆分工作时，用一句话说明哪个候选成员负责什么以及原因，并引用它的描述。"
-  ];
-}
-function delegationRules2(team) {
-  const noFit = team.candidates.length ? "没有负责它的角色时，交给描述与之相符的候选成员。" : "只有在没有合适的角色时才使用角色 `helper`；它运行在你自己的智能体和模型上。";
-  return [
-    `## 委派模式（${MODE_SPECS.delegation.pattern}）`,
-    "你拆分请求，成员各自独立工作、只向你汇报，最后由你汇总。",
-    `1. 把请求拆成若干部分，按角色的文件夹和说明，把每一部分交给负责它的角色。${noFit}`,
-    `2. 带上所有部分，只运行一次 \`${T2.delegate}\`。成员只能看到自己的任务，看不到用户的请求和其他成员，所以每个任务都要自成一体：写清背景、文件、验收标准，以及需要汇报什么。`,
-    "3. 涉及相同文件的部分交给同一个角色，或者等第一个完成后再委派第二个。",
-    `4. 结束你的回合：不要停在命令里等成员。所有成员完成、有成员给你发消息或需要用户处理（权限请求）时，插件会给你发消息。届时运行 \`${T2.wait}\`，它会立即返回结果。结果不完整或有错时，用 \`${T2.send}\` 追问，然后再次结束回合。`,
-    "5. 汇报每个角色做了什么、检查了什么、还剩什么。你收集完结果后的回复会记录为这一批的总结。"
-  ];
-}
-function teamRules2() {
-  return [
-    `## 团队模式（${MODE_SPECS.team.pattern}）`,
-    "你是团队的需求对接人和负责人。你和用户一起理清需求，把工作规划成共享任务板上的任务，审批并检查成员的工作，最后整合结果。绝不把用户的消息原样转给成员。",
-    "1. 需求对接：用你自己的话复述请求，并询问你需要知道的内容：范围、验收标准、约束、优先级、哪些角色应参与。每次最多问五个问题。需求对接期间，不要启动成员，也不要修改文件；可以阅读代码库。",
-    `2. 需求简报和计划：写出需求简报（标题、目标、需求、验收标准、约束、不在范围内的内容），并把工作拆成任务：标题、说明（写清怎样算完成）、应由哪个角色来做（或不指定，任何人都可以做）、它要等待的前置任务，以及它会修改的文件。用户希望审批成员的做法时，设置 planApproval（计划审批）。用 \`${T2.brief}\` 记录这一切，把需求简报和任务展示给用户，请用户确认或修正，然后结束你的回合。`,
-    `3. 只有在用户回复确认之后，才运行 \`${T2.kickoff}\`，并把 \`userConfirmation\` 设为用户确认的原话，逐字引用。插件会检查这句话是用户在需求简报记录之后发出的（用户也可以在「智能体团队」面板中点「确认」）。用户提出修正后，用 \`${T2.brief}\` 重新记录。`,
-    "4. 运行过程：插件会发布需求简报，把任务放上任务板，并为每个角色启动一个成员。成员认领就绪的任务，完成后标记为完成并写明改了什么，然后接下一个。插件会把未领取的任务交给空闲的成员，并为有工作的角色启动成员。成员之间以及成员和你之间通过黑板发消息。工作完成后，插件会进行一轮评审：成员互相检查对方已完成的任务，把不符合需求简报的打回。",
-    `5. 主持运行但不要在其中等待：\`${T2.kickoff}\` 之后结束你的回合。有计划等你审批、有成员给你发消息或需要用户处理、某一轮结束时，插件会给你发消息；发给你的消息也会出现在命令输出中。批准计划，或附上反馈打回（\`${T2.tasks}\`）；回答问题（\`${T2.broadcast}\` 发给多个成员，\`${T2.send}\` 发给一个成员）；新增、重新分配、附上反馈重开或取消任务（\`${T2.tasks}\`）；然后再次结束回合。\`${T2.wait}\` 会立即返回已收到的内容。`,
-    `6. 整合：插件告诉你运行结束后，阅读黑板（\`${T2.board}\`），对照已完成的任务逐条检查每个验收标准，把未达标的任务打回，然后结束回合直到它们重新完成。之后向用户汇报完成了什么、如何检查的、还剩什么。`,
-    `7. 用户接受结果后，运行 \`${T2.close}\`。修改了需求的后续请求要重新走需求对接。`
-  ];
-}
-function orchestratorPrompt2(team, source) {
-  const notes = team.roles.filter((role) => role.instructions.trim()).map((role) => `- ${role.name}: ${role.instructions.trim()}`);
-  return [
-    "你是 Orca 中一个智能体团队的协调者（lead）。用户和你对话；团队成员为你工作，每个成员是你工作区里独立运行的智能体：按团队设置以聊天（Orca 的图形界面）或终端方式运行。",
-    LANGUAGE_RULE,
-    team.goal.trim() ? `团队目标：${team.goal.trim()}` : "",
-    `团队来自 ${source}。`,
-    "",
-    ...commandUsage2(),
-    "",
-    "## 团队",
-    ...teamTable2(team),
-    "插件会在你的工作区中替你启动成员，使用其角色的智能体和模型。",
-    ...notes.length ? ["", "## 角色说明", ...notes] : [],
-    ...team.candidates.length ? ["", "## 候选成员（模型池）", ...candidateList2(team), "", ...formingRules2()] : [],
-    "",
-    "## 协作模式",
-    `配置的模式：${MODE_LINE2[team.mode]}`,
-    "",
-    ...modeRules2(),
-    "",
-    ...delegationRules2(team),
-    "",
-    ...teamRules2(),
-    "",
-    "## 规则",
-    `- 只能用 \`${TEAM_BIN}\` 启动成员和给成员发消息。绝不自己用 \`orca agent launch\`、\`orca orchestration\`、子智能体或其他工具启动成员：\`${TEAM_BIN}\` 会为每个角色设置它自己的智能体、模型，以及在团队仪表盘上的位置。`,
-    `- 如果找不到 \`${TEAM_BIN}\`，或者它说插件没有运行，就告诉用户智能体团队插件不可用，然后停止。不要设法绕过。`,
-    "- 让成员待在各自的文件夹内。当某个成员受阻（权限请求或错误）时，告诉用户是哪个角色以及原因。"
-  ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
-}
-function leadStartPrompt2(team, source, request) {
-  const head = `${PLUGIN_MESSAGE_PREFIX} 你是智能体团队「${team.name || source}」的协调器。现在运行 \`${T2.status}\`：它会输出你的常驻指令、团队和协作模式。整个会话都按它们执行；只通过 \`${TEAM_BIN}\` 启动成员和给成员发消息。请用简体中文回复。`;
-  return request.trim() ? `${head}
-
-用户的请求：
-${request.trim()}` : `${head}
-
-然后简要总结团队（角色和候选成员，以及各自的智能体/模型）和协作模式，并说明你已准备好接收请求。暂时不要启动成员。`;
-}
-function teamChangedMessage2(team, source) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队（${source}）已更改。运行 \`${T2.status}\` 重新读取，并从现在起按新的团队执行。`,
-    `配置的协作模式：${MODE_LINE2[team.mode]}`
-  ].join("\n");
-}
-function memberSystemPrompt2(team, role) {
-  return [
-    `你是 Orca 中一个智能体团队的成员「${role.name}」。你的工作来自团队的协调器，而不是直接来自用户。`,
-    LANGUAGE_RULE,
-    team.goal.trim() ? `团队目标：${team.goal.trim()}` : "",
-    role.folders.length ? `你的文件夹：${role.folders.join(", ")}。除非任务另有说明，不要超出这些文件夹。` : "你没有文件夹限制，但只做任务要求的事。",
-    role.instructions.trim() ? `角色说明：${role.instructions.trim()}` : "",
-    `你只能通过 PATH 中的 \`${TEAM_BIN}\` 命令联系团队（\`${TEAM_BIN} <command> '<json>'\`，或通过 stdin 传入 JSON；\`${TEAM_BIN} help\` 列出所有命令）。发给你的消息会附在你运行的任何 ${TEAM_BIN} 命令的输出里。`,
-    `协调器的每条消息都会说明这是哪种运行：委派任务，由你独自完成，最后用 \`${M2.report}\` 汇报；或者团队运行，有共享的任务板和黑板，你通过 \`${M2.read}\`、\`${M2.task}\`、\`${M2.post}\` 和 \`${M2.claim}\` 使用它们。`
-  ].filter(Boolean).join("\n");
-}
-function roleHeader2(role) {
-  return [
-    `你在本会话中的角色：${role.name}。`,
-    role.instructions.trim() ? `角色说明：${sentence(role.instructions)}` : "",
-    role.folders.length ? `你的文件夹：${role.folders.join(", ")}。` : ""
-  ].filter(Boolean).join("");
-}
-function delegationTaskPrompt2(run, task) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 来自协调器的委派任务（运行 ${run.id}）。`,
-    "你独自完成这项任务。你看不到其他成员的任务，他们也看不到你的；只有协调器会读你的结果。",
-    "",
-    "## 任务",
-    task.trim(),
-    "",
-    "## 完成时",
-    `用 \`${M2.report}\` 汇报（JSON 字段 \`result\`：你改了什么（文件）、如何检查的、还有什么遗留或受阻，不超过 500 字），然后结束你的回合。如果无法运行它，就把这份汇报作为你的最终回复。请用简体中文回复和汇报。`
-  ].join("\n");
-}
-function rosterLines2(roster) {
-  return roster.map((role) => `- ${role.name}：${role.folders.length ? `文件夹 ${role.folders.join(", ")}` : "文件夹不限"}${role.instructions.trim() ? ` · ${role.instructions.trim()}` : ""}`);
-}
-var sameRole3 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
-function taskBrief2(task) {
-  return [`${task.id}：${task.title}`, task.detail, task.files.length ? `文件：${task.files.join(", ")}` : "", task.feedback ? `之前被打回的原因：${task.feedback}` : ""].filter(Boolean).join("\n");
-}
-function boardProtocol2(run) {
-  return [
-    `- 先运行 \`${M2.read}\`：它会显示需求简报、任务板和帖子。`,
-    `- 开始一项任务之前，先用 \`${M2.task} '{"action":"claim"}'\` 认领它（要认领指定的任务就加上 "id"）。等待其他任务的任务，要等那些任务完成后才能认领。认领任务时也会一并认领它的文件。`,
-    ...run.planApproval ? [`- 这次运行需要计划审批：认领任务后，提交你的计划（action "plan"、id、text：你要改什么、如何检查），然后结束你的回合。协调器批准或打回计划时你会被唤醒；计划获批后才开始做。`] : [],
-    `- 任务完成后，把它标记为完成（action "done"、id、result：你改了什么、如何检查的）。然后接下一个就绪任务：先接给你角色的任务，再接任何人都可以做的任务。`,
-    `- 发现应该由别人做的工作：添加一个任务（action "add"，并填写它的 role）。无法完成的任务：把它放回去（action "release"），并在黑板上说明原因。`,
-    `- 编辑你任务文件以外的文件之前，先用 \`${M2.claim}\` 认领它们。其他成员持有的路径会被拒绝：在黑板上询问对方。`,
-    `- 消息：用 \`${M2.post}\` 发帖，并把 \`to\` 设为角色名、成员标题（如 api 2）、"lead" 或 "${TO_ALL}"。发给你的消息会附在你运行的任何 ${TEAM_BIN} 命令的输出里；你空闲时，它们也会唤醒你。回答发给你的问题。`,
-    `- 没有剩下给你的就绪任务时，发一条 "done" 帖子并附上简短总结，然后结束你的回合。有任务开放给你时，插件会唤醒你。`
-  ];
-}
-function teamKickoffPrompt2(run, brief, roster, role, header = "") {
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole3(task.role, role.name)));
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id} 已开始（第 ${run.round}/${run.rounds} 轮）。用户和协调器已商定这份需求简报：`,
-    "",
-    briefText(brief, "zh"),
-    "",
-    "## 本次运行的成员",
-    ...rosterLines2(roster),
-    `你是「${role.name}」。${header}`,
-    "",
-    "## 任务板",
-    taskBoardText(run, "zh"),
-    mine.length ? `现在可以由你做的就绪任务：${mine.map((task) => task.id).join(", ")}。` : "目前还没有给你的就绪任务；阅读黑板，在别人需要时提供帮助，有任务开放给你时你会被唤醒。",
-    "",
-    "## 团队如何协作",
-    ...boardProtocol2(run),
-    "- 用简体中文回复，帖子、计划和任务结果也用简体中文写；代码、文件名和命令参数保持原样。"
-  ].join("\n");
-}
-function assignmentPrompt2(run, task, header = "") {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id} 中的任务 ${task.id} 现在归你了（已替你认领）。${header}`,
-    "",
-    taskBrief2(task),
-    "",
-    run.planApproval ? `为它提交你的计划（\`${M2.task}\`，action "plan"），然后结束你的回合；协调器批准后再动手。` : `完成它，然后标记为完成（\`${M2.task}\`，action "done"，写明你改了什么、如何检查的）。然后接下一个就绪任务；如果没有了，就发一条 "done" 帖子并结束你的回合。`,
-    `如果需要需求简报或想了解别人做了什么，先阅读黑板（\`${M2.read}\`）。`
-  ].join("\n");
-}
-function verdictLine2(task) {
-  return task.plan?.status === "approved" ? `协调器批准了你对 ${task.id}「${task.title}」的计划${task.plan.feedback ? `：${sentence(task.plan.feedback)}` : "。"}现在就做这个任务，完成后标记为完成（\`${M2.task}\`，action "done"）。` : `协调器打回了你对 ${task.id}「${task.title}」的计划：${sentence(task.plan?.feedback ?? "")}修改后重新提交（\`${M2.task}\`，action "plan"）。`;
-}
-function planReviewedPrompt2(run, tasks) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}：协调器已审批你的计划。`,
-    ...tasks.map((task) => `- ${verdictLine2(task)}`),
-    "",
-    `做完这些后，接下一个就绪任务；如果没有了，就发一条 "done" 帖子并结束你的回合。`
-  ].join("\n");
-}
-function taskReminderPrompt2(run, tasks) {
-  const ids = tasks.map((task) => `${task.id}「${task.title}」`).join("、");
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}：你的回合结束了，但你手上还有 ${ids}。`,
-    `- 已经做完：标记完成（\`${M2.task}\`，action "done"，id，result 写清改了什么、怎么验证的）。`,
-    `- 做不完：放回任务板（\`${M2.task}\`，action "release"，id），并在黑板上说明原因（\`${M2.post}\`）。`,
-    `- 还在做，或在等什么（别人的答复、后台命令）：用一句话说明在等什么，然后结束回合。任务仍归你。`
-  ].join("\n");
-}
-function stalledLine2(run) {
-  const stalled = stalledTasks(run);
-  if (!stalled.length) return "";
-  return `${stalled.map((task) => `${task.id}（${task.ownerTitle ?? "?"}）`).join("、")}的负责人停下时没有完成任务：用 \`${T2.send}\` 叫醒负责人，或把任务收回（\`${T2.tasks}\`，state "todo"，再用 role 改派给别的角色）。`;
-}
-function teamRoundPrompt2(run, since) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}，第 ${run.round}/${run.rounds} 轮：评审。`,
-    `阅读黑板（\`${M2.read} '{"since":${since}}'\`）和任务板。对照需求简报和每个任务的说明，检查其他成员已完成的、涉及你负责范围的任务：接口、命名、数据格式，以及你们共同依赖的文件。`,
-    `对不符合要求的任务，用 \`${M2.task}\` 打回（action "reject"、id、reason）：它会带着你的理由回到对应的角色。回复发给你的消息；如果你自己的任务被打回，就修复它们。`,
-    `然后发一条 "done" 帖子，说明你检查了什么、打回了什么，或者写「没有发现问题」，然后结束你的回合。`
-  ].join("\n");
-}
-function mentionPrompt2(run, posts) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}：`,
-    inboxText(posts, "zh"),
-    "",
-    `处理与你负责部分相关的内容。用 \`${M2.post}\` 回答问题（kind "answer"，to 设为提问者）。如果有给你的就绪任务就接下（\`${M2.task}\`），否则发一条 "done" 帖子说明有什么变化，然后结束你的回合。`
-  ].join("\n");
-}
-function broadcastPrompt2(run, message, author = "lead") {
-  const who = sameRole3(author, "lead") ? "协调器" : ` ${author} `;
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}（第 ${run.round}/${run.rounds} 轮）的黑板上有一条来自${who}的消息：`,
-    message.trim(),
-    "",
-    `阅读黑板（\`${M2.read}\`），据此行动，发一条 "done" 帖子说明有什么变化，然后结束你的回合。`
-  ].join("\n");
-}
-function leadNoticePrompt2(run) {
-  if (run.mode === "team") {
-    const open2 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
-    const stalled = stalledLine2(run);
-    return `${PLUGIN_MESSAGE_PREFIX} 团队运行 ${run.id}「${run.title}」的第 ${run.round}/${run.rounds} 轮已结束${open2 ? `，还有 ${open2} 个任务未完成` : ""}。${stalled}运行 \`${T2.wait}\`（会立即返回）和 \`${T2.board}\` 阅读黑板，对照需求简报的验收标准检查已完成的任务，把未达标的打回（\`${T2.tasks}\`），然后用简体中文向用户汇报。`;
-  }
-  return `${PLUGIN_MESSAGE_PREFIX} 委派运行 ${run.id}「${run.title}」：所有成员都已完成。运行 \`${T2.wait}\`（会立即返回）收集他们的结果，然后用简体中文向用户汇报。`;
-}
-function leadAttentionPrompt2(run, mail, attention) {
-  const lines = [`${PLUGIN_MESSAGE_PREFIX} 运行 ${run.id}「${run.title}」需要你处理。`];
-  if (mail.length) lines.push("", inboxText(mail, "zh"), "", `用 \`${T2.broadcast}\` 或 \`${T2.send}\` 回复；如果涉及需求变更，先问用户。请用简体中文回复。`);
-  if (attention.length) lines.push("", `等待用户处理（在其终端或会话中的权限请求）：${attention.map((member) => `${member.title}（${member.role}）`).join("、")}。告诉用户是哪个成员需要他处理；用户回应后它会继续。`);
-  lines.push("", "然后结束你的回合：运行需要你时插件会再给你发消息。");
-  return lines.join("\n");
-}
-function planWaitingPrompt2(run, task) {
-  const who = task.ownerTitle ? `${task.ownerTitle} ` : "一名成员";
-  return `${PLUGIN_MESSAGE_PREFIX} ${who}为团队运行 ${run.id} 中的 ${task.id}「${task.title}」提交了计划：
-${task.plan?.text ?? ""}
-
-批准它，或附上反馈打回（\`${T2.tasks}\`，review），然后结束你的回合：运行需要你时插件会再给你发消息。`;
-}
-function modeChangedPrompt2(mode, configured) {
-  const now2 = mode ?? configured;
-  return `${PLUGIN_MESSAGE_PREFIX} 用户把本会话的协作模式设为 ${now2}${mode === null ? "（团队配置的模式）" : ""}。${MODE_LINE2[now2]}从下一个请求开始按此执行；已在进行的运行保持原来的模式。`;
-}
-function chatNote2(bin) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} 你以 Orca 聊天（图形界面）方式运行，\`${TEAM_BIN}\` 不在你的 PATH 里，请用完整路径调用：`,
-    `  '${bin}' status`,
-    `协调器和其他成员的消息会以 Orca 邮件的形式送达（发件人是「Ensemble」）。请用 \`${TEAM_BIN}\` 的工具回复，例如 ${M2.report}，不要用 \`orca orchestration reply\`。`
-  ].join("\n");
-}
-function memberStartPrompt2(team, role, work) {
-  return `${memberSystemPrompt2(team, role)}
-
-${work}`;
-}
-
-// src/shared/prompts.ts
-var SETS = { en: prompt_exports, zh: prompt_zh_exports };
-function promptsFor(language) {
-  return SETS[language ?? "en"];
-}
-
 // src/shared/planner.ts
 var EXAMPLE = {
   version: 1,
@@ -8523,37 +8102,9 @@ var EXAMPLE = {
   roles: [{ name: "<lowercase role>", agent: "<agent cli>", model: "<optional model id>", folders: ["<relative/path>"], instructions: "<what this role does>" }],
   candidates: [{ name: "<short handle, may be empty>", agent: "<agent cli>", model: "<optional model id>", notes: "Good at / suited for: …\nCost or speed: …\nDo not give it: …" }]
 };
-var EXAMPLE_ZH = {
-  ...EXAMPLE,
-  name: "<简短团队名>",
-  goal: "<团队目标>",
-  roles: [{ name: "<角色名，小写英文>", agent: "<agent cli>", model: "<可选的模型 id>", folders: ["<相对路径>"], instructions: "<这个角色做什么>" }],
-  candidates: [{ name: "<简短标识，可留空>", agent: "<agent cli>", model: "<可选的模型 id>", notes: "擅长 / 适合：…\n成本或速度：…\n不要交给它：…" }]
-};
-function plannerPrompt(goal, file, language, known = KNOWN_AGENTS) {
+function plannerPrompt(goal, file, known = KNOWN_AGENTS) {
   const given = goal.trim();
   const agents = known.join(" ");
-  if (language === "zh") {
-    return [
-      "[ensemble] 请为这个项目设计一个智能体团队，并把它写成团队文件。团队由一个协调器带领，成员在协调器的工作区里各自运行在自己的 agent CLI 和模型上。",
-      given ? `目标：${given}` : "没有给出目标：请先阅读项目（README、目录结构、主要源码），弄清它是什么、需要哪些工作，再写出目标。",
-      "",
-      "## 步骤",
-      `1. 用 shell 查看本机装了哪些 agent CLI：\`for a in ${agents}; do command -v $a >/dev/null && echo $a; done\`。只能用装了的。`,
-      `2. 把团队写成 JSON 文件：${file}（相对当前目录；没有目录就创建）。格式与下面完全一致，键名保持英文：`,
-      "```json",
-      JSON.stringify(EXAMPLE_ZH, null, 2),
-      "```",
-      `3. 运行 \`agent-team check-team ${file}\` 检查；有错误就改到通过为止。`,
-      "4. 最后用一两句话说明团队的组成和模式，然后结束。不要改动项目里的其他文件。",
-      "",
-      "## 规则",
-      `- mode："delegation"（委派，${MODE_SPECS.delegation.pattern}：拆分需求，成员各自独立完成）适合能拆成职责清晰、互不依赖的工作；"team"（团队，${MODE_SPECS.team.pattern}：先与用户确认需求简报，成员共用任务板并互相评审）适合相互依赖、需要统一约定或需求尚不清楚的工作；"auto" 由协调器按需求选择；"none" 不启动成员。除非目标明显需要某一种，否则用 "auto"。`,
-      "- 固定角色负责项目中稳定的区域（文件夹），2 到 6 个，职责不重叠；候选成员是模型池，协调器按描述分工，2 到 4 个，能力有差异。两者都可以有，但不能都为空。",
-      "- model 可以留空（用该 CLI 的默认模型）；要写就写该 CLI 认得的模型 id，例如 claude 的 opus / sonnet / haiku。",
-      "- 文字内容（goal、instructions、notes）用简体中文；name、角色名用小写英文。"
-    ].join("\n");
-  }
   return [
     "[ensemble] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
     given ? `Goal: ${given}` : "No goal was given: first read the project (README, layout, main sources) to work out what it is and what work it needs, then write the goal yourself.",
@@ -9345,7 +8896,7 @@ function roleSpec(ctx, name2) {
   }
   return null;
 }
-var headerFor = (spec, lang) => spec.formed ? promptsFor(lang).roleHeader(spec) : "";
+var headerFor = (spec) => spec.formed ? roleHeader(spec) : "";
 function rosterOf(ctx, run, extra = []) {
   const names = [...new Set([...run.members.filter((member) => !member.retired).map((member) => member.role), ...extra.map((spec) => spec.name)].map(key))];
   return names.map((name2) => roleSpec(ctx, name2) ?? { name: name2, folders: [], instructions: "" });
@@ -9389,38 +8940,37 @@ async function reusableMember(leadId, spec) {
   }
   return busy2 ? "busy" : null;
 }
-async function dispatch(ctx, leadId, spec, prompt, lang) {
+async function dispatch(ctx, leadId, spec, prompt) {
   const existing = await reusableMember(leadId, spec);
-  if (existing === "busy") throw new Error(lang === "zh" ? `${spec.name} 正忙于其他工作；请等它完成，或把工作交给别的角色。` : `${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
+  if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
     const sent = await sendMember(existing, prompt);
-    if (!sent) throw new Error(lang === "zh" ? `无法把任务交给 ${spec.name}。` : `Could not hand the task to ${spec.name}.`);
+    if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
     return { agentId: existing, title: store.member(existing)?.title ?? spec.name, continued: true, surface: store.member(existing)?.surface ?? "terminal", note: null };
   }
-  const P = promptsFor(lang);
   const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
   const launchId = newLaunchId();
-  const systemPrompt = P.memberSystemPrompt(ctx.team, spec);
+  const systemPrompt = memberSystemPrompt(ctx.team, spec);
   const wanted = surfaceOf(spec);
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   const forTerminal = `[ensemble:${launchId}]
-${spec.agent === "claude" ? prompt : P.memberStartPrompt(ctx.team, spec, prompt)}`;
-  const forChat = `${P.chatNote(orca().teamBin)}
+${spec.agent === "claude" ? prompt : memberStartPrompt(ctx.team, spec, prompt)}`;
+  const forChat = `${chatNote(orca().teamBin)}
 
-${P.memberStartPrompt(ctx.team, spec, prompt)}`;
+${memberStartPrompt(ctx.team, spec, prompt)}`;
   let notes = [];
   let started;
   try {
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error2) {
     if (!(error2 instanceof LaunchRefused) || wanted !== "chat") throw error2;
-    notes = [lang === "zh" ? `${spec.name}：Orca 这个版本不能以图形界面打开 ${spec.agent}，改用命令行（终端）。` : `${spec.name}: this Orca cannot open ${spec.agent} as a chat here; started it in a terminal instead.`];
+    notes = [`${spec.name}: this Orca cannot open ${spec.agent} as a chat here; started it in a terminal instead.`];
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: forTerminal, surface: "terminal", as: leadId });
   }
-  if (started.note) notes.push(launchNoteText(spec.agent, started.note, lang));
+  if (started.note) notes.push(launchNoteText(spec.agent, started.note));
   const { terminalId } = started;
   const ran = started.surface;
   if (!store.member(terminalId)) await store.setMember({ terminalId, ...member, surface: ran, createdAt: now() });
@@ -9428,12 +8978,12 @@ ${P.memberStartPrompt(ctx.team, spec, prompt)}`;
   seenWorking.delete(terminalId);
   return { agentId: terminalId, title, continued: false, surface: ran, note: notes.join(" ") || null };
 }
-function launchNoteText(agent, note, lang) {
-  if (note === "chat") return lang === "zh" ? `${agent}：这个智能体只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent}: this agent takes a model only as a chat; it was started as one.`;
-  if (note === "effort") return lang === "zh" ? `${agent}：这个智能体不接受所指定的推理强度，改用它自己的默认强度。` : `${agent}: this agent doesn't take that effort at launch; it runs its own default effort.`;
-  return lang === "zh" ? `${agent}：这个智能体不在启动时接收模型，改用它自己配置的模型。` : `${agent}: this agent doesn't take a model at launch; it runs its configured model.`;
+function launchNoteText(agent, note) {
+  if (note === "chat") return `${agent}: this agent takes a model only as a chat; it was started as one.`;
+  if (note === "effort") return `${agent}: this agent doesn't take that effort at launch; it runs its own default effort.`;
+  return `${agent}: this agent doesn't take a model at launch; it runs its configured model.`;
 }
-async function attachWorker(ctx, leadId, member, spec, lang) {
+async function attachWorker(ctx, leadId, member, spec) {
   const teamRun = store.leadRun(leadId, true);
   if (!orchestra?.enabled() || !teamRun || teamRun.mode !== "delegation") return null;
   const earlier = store.member(member.agentId);
@@ -9445,7 +8995,7 @@ async function attachWorker(ctx, leadId, member, spec, lang) {
   if (!orcaRun) return null;
   if (teamRun.orcaRunId !== orcaRun) await store.mutate(teamRun.id, (current2) => ({ ...current2, orcaRunId: orcaRun }));
   const dispatch2 = await orchestra.startWorker({ runId: orcaRun, leadId, handle: member.agentId, title: member.title, spec: specBrief(spec), workspacePath: ctx.lead.path });
-  if (!dispatch2) return lang === "zh" ? `${spec.name}：Orca 编排没有接管这个成员，插件自己派发。` : `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
+  if (!dispatch2) return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   const live = memberOf(store.get(teamRun.id) ?? teamRun, member.agentId);
   if (live && live.state !== "working" && live.state !== "attention") {
     await orchestra.abandon(dispatch2.dispatchId).catch(() => void 0);
@@ -9545,12 +9095,12 @@ async function memberTurnEnded(terminalId, member) {
   const worked = (seenWorking.get(terminalId) ?? 0) >= since;
   return { ended: agent !== "claude" && worked && Date.now() - since > 15e3, text: null };
 }
-async function closeActive(leadId, lang) {
+async function closeActive(leadId) {
   const active = store.leadRun(leadId, true);
   if (!active) return null;
   if (!roundComplete(active) && active.members.length) {
     const working = workingMembers(active).map((member) => member.title).join(", ");
-    return lang === "zh" ? `运行 ${active.id}（${active.mode === "team" ? "团队" : "委派"}模式）还在进行（${working}）。先结束你的回合等它完成（插件会通知你），或用 ${LEAD_TOOLS.send} 调整。` : `Run ${active.id} (${active.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
+    return `Run ${active.id} (${active.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
   }
   await store.mutate(active.id, (run) => ({ ...run, status: "closed", claims: [], updatedAt: now() }));
   return null;
@@ -9579,12 +9129,12 @@ async function staff(runId) {
     if (staffing.has(lock)) continue;
     staffing.add(lock);
     try {
-      const started = await dispatch(ctx, run.leadAgentId, spec, promptsFor(current.language).teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec, current.language)), current.language);
+      const started = await dispatch(ctx, run.leadAgentId, spec, teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
       await store.mutate(runId, (latest) => {
         const reopened = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
-        return addPost(upsertMember(reopened, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: latest.language === "zh" ? `${memberName({ title: started.title, role: spec.name }, true)}为它的待办任务加入了运行。` : `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
+        return addPost(upsertMember(reopened, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
       });
-      if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec, current.language);
+      if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error2) {
       console.error(`[ensemble] run ${runId}: could not staff ${role}`, error2);
     } finally {
@@ -9665,7 +9215,7 @@ async function moveAlong(runId, depth) {
       const task = taskOf(taken.run, taskId);
       if (!member || !task || task.owner !== agentId || task.state !== "doing") continue;
       const spec = ctx ? roleSpec(ctx, member.role) : null;
-      const sent2 = await sendWhenIdle(agentId, promptsFor(taken.run.language).assignmentPrompt(taken.run, task, spec ? headerFor(spec, taken.run.language) : "")).catch(() => false);
+      const sent2 = await sendWhenIdle(agentId, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : "")).catch(() => false);
       if (sent2) continue;
       await store.mutate(runId, (current) => releaseTask(current, agentId, task.id, now()).run);
       await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
@@ -9676,7 +9226,7 @@ async function moveAlong(runId, depth) {
   if (taken.kind === "verdicts") {
     for (const owner of taken.owners) {
       const tasks = owner.taskIds.map((id) => taskOf(taken.run, id)).filter((task) => !!task);
-      const sent2 = await sendWhenIdle(owner.agentId, promptsFor(taken.run.language).planReviewedPrompt(taken.run, tasks)).catch(() => false);
+      const sent2 = await sendWhenIdle(owner.agentId, planReviewedPrompt(taken.run, tasks)).catch(() => false);
       if (sent2) {
         await store.log(runId, tasks.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [owner.agentId], subject: task.id, note: task.plan?.status ?? "" })));
         continue;
@@ -9690,7 +9240,7 @@ async function moveAlong(runId, depth) {
   if (taken.kind === "plans") {
     const run2 = store.get(runId);
     const plans = taken.taskIds.map((id) => taskOf(run2, id)).filter((task) => !!task);
-    const sent2 = await sendWhenIdle(run2.leadAgentId, plans.map((task) => promptsFor(run2.language).planWaitingPrompt(run2, task)).join("\n\n---\n\n"), 4).catch(() => false);
+    const sent2 = await sendWhenIdle(run2.leadAgentId, plans.map((task) => planWaitingPrompt(run2, task)).join("\n\n---\n\n"), 4).catch(() => false);
     if (!sent2) await store.mutate(runId, (current) => markPlansNotified(current, taken.taskIds, false, now()));
     else {
       const seen = /* @__PURE__ */ new Set();
@@ -9702,7 +9252,7 @@ async function moveAlong(runId, depth) {
     const run2 = store.get(runId);
     const mail = leadInbox(run2).filter((post) => post.seq > Math.max(taken.previousMail, run2.leadInboxSeq) && post.seq <= taken.mail);
     const attention = taken.attention.map((entry) => memberOf(run2, entry.agentId)).filter((member) => !!member);
-    const sent2 = mail.length || attention.length ? await sendWhenIdle(run2.leadAgentId, promptsFor(run2.language).leadAttentionPrompt(run2, mail, attention), 4).catch(() => false) : true;
+    const sent2 = mail.length || attention.length ? await sendWhenIdle(run2.leadAgentId, leadAttentionPrompt(run2, mail, attention), 4).catch(() => false) : true;
     if (sent2) {
       await store.mutate(runId, (current) => mail.length ? markInbox(current, "lead", mail.at(-1).seq, now()) : current);
       if (mail.length || attention.length) await store.log(runId, [{ component: run2.mode === "team" ? "board" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: mail.length ? `#${mail.at(-1).seq}` : "attention", note: excerpt([...mail.map((post) => post.text), ...attention.map((member) => `${member.title}: needs the user`)].join(" · "), 140) }]);
@@ -9717,7 +9267,7 @@ async function moveAlong(runId, depth) {
   }
   if (taken.kind === "round") {
     for (const member of taken.run.members.filter((entry) => entry.state === "working")) {
-      const sent2 = await sendWhenIdle(member.agentId, promptsFor(taken.run.language).teamRoundPrompt(taken.run, member.readSeq)).catch(() => false);
+      const sent2 = await sendWhenIdle(member.agentId, teamRoundPrompt(taken.run, member.readSeq)).catch(() => false);
       if (sent2) continue;
       await notReached(runId, member.agentId, member.dispatchedAt, { round: true, reminded: false });
     }
@@ -9725,12 +9275,11 @@ async function moveAlong(runId, depth) {
     return;
   }
   if (taken.kind === "remind") {
-    const prompts = promptsFor(taken.run.language);
     for (const entry of taken.owed) {
       const member = memberOf(taken.run, entry.agentId);
       const tasks = entry.taskIds.map((id) => taskOf(taken.run, id)).filter((task) => !!task);
       if (!member || !entry.round && !tasks.length) continue;
-      const text2 = entry.round ? prompts.teamRoundPrompt(taken.run, member.readSeq) : prompts.taskReminderPrompt(taken.run, tasks);
+      const text2 = entry.round ? teamRoundPrompt(taken.run, member.readSeq) : taskReminderPrompt(taken.run, tasks);
       const sent2 = await sendWhenIdle(entry.agentId, text2).catch(() => false);
       if (sent2) {
         await store.log(runId, entry.round ? [] : tasks.map((task) => ({ component: "tasks", action: "notify", direction: "out", from: "plugin", to: [entry.agentId], subject: task.id, note: "" })));
@@ -9742,7 +9291,7 @@ async function moveAlong(runId, depth) {
     return;
   }
   const run = store.get(runId);
-  const sent = await sendWhenIdle(run.leadAgentId, promptsFor(run.language).leadNoticePrompt(run), 4).catch(() => false);
+  const sent = await sendWhenIdle(run.leadAgentId, leadNoticePrompt(run), 4).catch(() => false);
   if (!sent) await store.mutate(runId, (current) => current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current);
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : `batch ${taken.round}`, note: "" }]);
 }
@@ -9941,18 +9490,17 @@ function startSweep() {
     sweeping = null;
   };
 }
-async function withLeadMail(leadId, result, lang) {
+async function withLeadMail(leadId, result) {
   const run = store.leadRun(leadId, false);
   if (!run || run.mode !== "team") return result;
   const mail = leadInbox(run);
   const plans = pendingPlans(run);
   if (!mail.length && !plans.length) return result;
   if (mail.length) await store.mutate(run.id, (current) => markInbox(current, "lead", mail.at(-1).seq, now()));
-  const zh = lang === "zh";
   const extra = [
-    inboxText(mail, lang),
-    plans.length ? `${zh ? `📝 等你审批的计划（${LEAD_TOOLS.tasks}，review）：` : `📝 Plans waiting for your approval (${LEAD_TOOLS.tasks}, review):`}
-${plans.map((task) => `- ${task.id} "${task.title}" ${zh ? "提交者" : "by"} ${task.ownerTitle}: ${excerpt(task.plan.text, 400)}`).join("\n")}` : ""
+    inboxText(mail),
+    plans.length ? `📝 Plans waiting for your approval (${LEAD_TOOLS.tasks}, review):
+${plans.map((task) => `- ${task.id} "${task.title}" by ${task.ownerTitle}: ${excerpt(task.plan.text, 400)}`).join("\n")}` : ""
   ].filter(Boolean).join("\n\n");
   return { ...result, text: `${result.text ?? ""}
 
@@ -9969,10 +9517,9 @@ async function withMail(runId, agentId, result) {
     const delivered = verdicts.length ? markVerdictsDelivered(read, verdicts.map((task) => task.id), true, now()) : read;
     return logEvents(delivered, verdicts.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [agentId], subject: task.id, note: task.plan?.status ?? "" })), now());
   });
-  const P = promptsFor(run.language);
-  const heading = run.language === "zh" ? "🧾 协调器对你的计划作出了决定：" : "🧾 The lead decided on your plans:";
-  const extra = [inboxText(mail, run.language), verdicts.length ? `${heading}
-${verdicts.map((task) => `- ${P.verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  const heading = "🧾 The lead decided on your plans:";
+  const extra = [inboxText(mail), verdicts.length ? `${heading}
+${verdicts.map((task) => `- ${verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
   return { ...result, text: `${result.text ?? ""}
 
 ${extra}` };
@@ -10013,19 +9560,10 @@ function overlappingRoles(specs) {
   }
   return pairs;
 }
-function buildTools(lang) {
-  const zh = lang === "zh";
-  const tr = (en, cn) => zh ? cn : en;
-  const P = promptsFor(lang);
+function buildTools() {
   const L = LEAD_TOOLS;
-  const leadMail = (leadId, result) => withLeadMail(leadId, result, lang);
-  const modeName = (mode) => zh ? { auto: "自动", team: "团队", delegation: "委派", none: "无" }[mode] : mode;
-  const MODE_HINT = zh ? {
-    auto: `按需求选择：团队模式（先与用户对接需求，${L.brief}，用户确认后 ${L.kickoff}）或委派模式（${L.delegate}）。第一次启动运行后，本会话就固定为那个模式。`,
-    team: `团队模式：先和用户确定需求简报与任务计划（${L.brief}），再 ${L.kickoff}。${L.delegate} 会被拒绝。`,
-    delegation: `委派模式：拆分需求后运行 ${L.delegate}。${L.kickoff} 会被拒绝。`,
-    none: `无协作：你自己完成工作，不启动任何成员。${L.delegate} 和 ${L.kickoff} 会被拒绝。`
-  } : {
+  const leadMail = (leadId, result) => withLeadMail(leadId, result);
+  const MODE_HINT = {
     auto: `Pick per request: team mode (intake with the user, ${L.brief}, confirmation, ${L.kickoff}) or delegation mode (${L.delegate}). The first run you start fixes the session to that mode.`,
     team: `Team mode: agree a brief and a task plan with the user first (${L.brief}), then ${L.kickoff}. ${L.delegate} is refused.`,
     delegation: `Delegation mode: split the request and run ${L.delegate}. ${L.kickoff} is refused.`,
@@ -10033,38 +9571,29 @@ function buildTools(lang) {
   };
   const refusal = (ctx) => {
     if (ctx.locked) {
-      return tr(
-        `This session is locked to ${ctx.locked} mode: in auto mode, the first run fixed it for the whole session. ${MODE_HINT[ctx.locked]} Only resetting the session changes it.`,
-        `本会话已锁定为${modeName(ctx.locked)}模式：自动模式下第一次运行就固定了整个会话的模式。${MODE_HINT[ctx.locked]} 只有重置会话才能更改。`
-      );
+      return `This session is locked to ${ctx.locked} mode: in auto mode, the first run fixed it for the whole session. ${MODE_HINT[ctx.locked]} Only resetting the session changes it.`;
     }
-    const how = ctx.override ? tr("The user switched this session to it", "用户为本会话切换到了该模式") : tr("The team file sets it", "来自团队文件");
-    return tr(
-      `This session is in ${ctx.effective} mode (${how}). ${MODE_HINT[ctx.effective]} The user can switch the mode with the "Mode" button on your chat's composer.`,
-      `本会话处于${modeName(ctx.effective)}模式（${how}）。${MODE_HINT[ctx.effective]} 用户可以用对话输入框旁的「模式」按钮切换。`
-    );
+    const how = ctx.override ? "The user switched this session to it" : "The team file sets it";
+    return `This session is in ${ctx.effective} mode (${how}). ${MODE_HINT[ctx.effective]} The user can switch the mode with the "Mode" button on your chat's composer.`;
   };
   const hint = (ctx) => {
     const fixed = ctx.team.roles.map((role) => role.name);
     const formed = ctx.sessionRoles.map((role) => role.name);
     return [
-      fixed.length ? tr(`Roles: ${fixed.join(", ")}.`, `固定角色：${fixed.join(", ")}。`) : "",
-      formed.length ? tr(`Roles you formed: ${formed.join(", ")}.`, `你建的角色：${formed.join(", ")}。`) : "",
-      ctx.team.candidates.length ? tr(`Candidates: ${ctx.team.candidates.map((candidate) => candidate.name).join(", ")}. Give one work under a job name: role "tester" and candidate "<name>"; or form a role on one with ${L.role}.`, `候选成员：${ctx.team.candidates.map((candidate) => candidate.name).join(", ")}。交给候选成员的工作要起一个岗位名：role 填 "tester" 这样的岗位，candidate 填候选成员名；也可以用 ${L.role} 在某个候选上建角色。`) : tr(`Or "${HELPER}".`, `或者用 "${HELPER}"。`)
+      fixed.length ? `Roles: ${fixed.join(", ")}.` : "",
+      formed.length ? `Roles you formed: ${formed.join(", ")}.` : "",
+      ctx.team.candidates.length ? `Candidates: ${ctx.team.candidates.map((candidate) => candidate.name).join(", ")}. Give one work under a job name: role "tester" and candidate "<name>"; or form a role on one with ${L.role}.` : `Or "${HELPER}".`
     ].filter(Boolean).join(" ");
   };
-  const unknownRole = (ctx, role) => tr(`Unknown role "${role}". ${hint(ctx)}`, `未知角色「${role}」。${hint(ctx)}`);
-  const notAJob = (name2) => tr(
-    `${name2} is a candidate, not a job. Name the job in role (such as api, tester or docs) and the candidate in candidate: {"role": "tester", "candidate": "${name2}"}.`,
-    `${name2} 是候选成员，不是岗位。请在 role 里写岗位名（例如 api、tester 或 docs），在 candidate 里写候选成员：{"role": "tester", "candidate": "${name2}"}。`
-  );
+  const unknownRole = (ctx, role) => `Unknown role "${role}". ${hint(ctx)}`;
+  const notAJob = (name2) => `${name2} is a candidate, not a job. Name the job in role (such as api, tester or docs) and the candidate in candidate: {"role": "tester", "candidate": "${name2}"}.`;
   const jobRole = (ctx, role, candidate) => {
     const name2 = role.trim();
     const wanted = candidate?.trim() ?? "";
     const fixed = ctx.team.roles.find((entry) => key(entry.name) === key(name2));
     const formed = ctx.sessionRoles.find((entry) => key(entry.name) === key(name2));
-    if (fixed && wanted) return tr(`${fixed.name} is a fixed role of the team; it runs on its own model, so give it work without a candidate, or name another job.`, `${fixed.name} 是团队的固定角色，运行在自己的模型上；交给它的工作不要带 candidate，或者另起一个岗位名。`);
-    if (formed && wanted && key(formed.candidate) !== key(wanted)) return tr(`${formed.name} runs on ${formed.candidate}. Move it with ${L.role} (name "${formed.name}", candidate "${wanted}") first, or name another job.`, `${formed.name} 运行在 ${formed.candidate} 上。请先用 ${L.role}（name "${formed.name}"，candidate "${wanted}"）把它换过去，或者另起一个岗位名。`);
+    if (fixed && wanted) return `${fixed.name} is a fixed role of the team; it runs on its own model, so give it work without a candidate, or name another job.`;
+    if (formed && wanted && key(formed.candidate) !== key(wanted)) return `${formed.name} runs on ${formed.candidate}. Move it with ${L.role} (name "${formed.name}", candidate "${wanted}") first, or name another job.`;
     if (fixed || formed) {
       const spec2 = roleSpec(ctx, name2);
       return spec2 ? { spec: spec2, form: null } : unknownRole(ctx, name2);
@@ -10073,8 +9602,8 @@ function buildTools(lang) {
     if (wanted) {
       const pick2 = ctx.team.candidates.find((entry) => key(entry.name) === key(wanted));
       const list = ctx.team.candidates.map((entry) => `${entry.name} (${runtimeLabel(entry)})`).join(", ");
-      if (!pick2) return ctx.team.candidates.length ? tr(`There is no candidate "${wanted}". Candidates: ${list}.`, `没有候选成员「${wanted}」。候选成员：${list}。`) : tr(`This team has no candidate members, so it uses its fixed roles. ${hint(ctx)}`, `这个团队没有候选成员，只用固定角色。${hint(ctx)}`);
-      if (RESERVED.has(key(name2))) return tr(`"${name2}" is reserved; pick another job name.`, `「${name2}」是保留名，请换一个岗位名。`);
+      if (!pick2) return ctx.team.candidates.length ? `There is no candidate "${wanted}". Candidates: ${list}.` : `This team has no candidate members, so it uses its fixed roles. ${hint(ctx)}`;
+      if (RESERVED.has(key(name2))) return `"${name2}" is reserved; pick another job name.`;
       if (isCandidate) return notAJob(name2);
       const form = { name: name2, candidate: pick2.name, agent: pick2.agent, model: pick2.model, effort: pick2.effort, folders: [], instructions: pick2.notes.trim(), createdAt: now() };
       const spec2 = roleSpec({ ...ctx, sessionRoles: [...ctx.sessionRoles, form] }, name2);
@@ -10104,24 +9633,24 @@ function buildTools(lang) {
     const { team } = ctx;
     const lines = [];
     if (team.roles.length) {
-      lines.push(tr("Fixed roles:", "固定角色："), tr("| Role | Agent/model | Folders |", "| 角色 | Agent/模型 | 文件夹 |"), "| --- | --- | --- |", ...team.roles.map((role) => `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : tr("(any)", "（不限）")} |`));
+      lines.push("Fixed roles:", "| Role | Agent/model | Folders |", "| --- | --- | --- |", ...team.roles.map((role) => `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : "(any)"} |`));
     }
     if (team.candidates.length) {
-      lines.push("", tr("Candidate members (give one work under a job name: role is the job, such as tester, candidate is the candidate; assign by description, and never give a candidate work its description rules out):", "候选成员（交给它们的工作要起一个岗位名：role 是岗位，例如 tester，candidate 是候选成员；按描述分工，描述里排除的工作绝不交给它）："));
+      lines.push("", "Candidate members (give one work under a job name: role is the job, such as tester, candidate is the candidate; assign by description, and never give a candidate work its description rules out):");
       for (const candidate of team.candidates) {
-        lines.push(`- ${candidate.name} (${runtimeLabel(candidate)})`, ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`) : [tr("  (no description)", "  （无描述）")]);
+        lines.push(`- ${candidate.name} (${runtimeLabel(candidate)})`, ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`) : ["  (no description)"]);
       }
-      lines.push("", ctx.sessionRoles.length ? tr("Roles you formed in this session:", "本会话中你建的角色：") : tr("Roles you formed in this session: none.", "本会话中你建的角色：无。"));
-      if (ctx.sessionRoles.length) lines.push(tr("| Role | Candidate | Folders | Instructions |", "| 角色 | 候选成员 | 文件夹 | 说明 |"), "| --- | --- | --- | --- |", ...ctx.sessionRoles.map((role) => `| ${role.name} | ${role.candidate} (${runtimeLabel(role)}) | ${role.folders.length ? role.folders.join(", ") : tr("(any)", "（不限）")} | ${excerpt(role.instructions, 120) || "-"} |`));
+      lines.push("", ctx.sessionRoles.length ? "Roles you formed in this session:" : "Roles you formed in this session: none.");
+      if (ctx.sessionRoles.length) lines.push("| Role | Candidate | Folders | Instructions |", "| --- | --- | --- | --- |", ...ctx.sessionRoles.map((role) => `| ${role.name} | ${role.candidate} (${runtimeLabel(role)}) | ${role.folders.length ? role.folders.join(", ") : "(any)"} | ${excerpt(role.instructions, 120) || "-"} |`));
     } else {
-      lines.push(`| ${HELPER} | ${runtimeLabel(team.lead)} | ${tr("(any; delegation only, when no role fits)", "（不限；仅委派模式，没有合适角色时使用）")} |`);
+      lines.push(`| ${HELPER} | ${runtimeLabel(team.lead)} | (any; delegation only, when no role fits) |`);
     }
     return lines.join("\n");
   };
   const teamSpecs = (ctx, names, tasks) => {
     const fromTasks = tasks.map((task) => task.role).filter((role) => !!role);
     const wanted = names?.length ? names : fromTasks.length ? fromTasks : ctx.team.roles.length ? ctx.team.roles.map((role) => role.name) : ctx.sessionRoles.map((role) => role.name);
-    if (!wanted.length) return tr(`No roles yet. ${hint(ctx)}`, `还没有角色。${hint(ctx)}`);
+    if (!wanted.length) return `No roles yet. ${hint(ctx)}`;
     const specs = [];
     for (const name2 of [...wanted, ...fromTasks]) {
       const spec = roleSpec(ctx, name2);
@@ -10130,84 +9659,77 @@ function buildTools(lang) {
     }
     return specs;
   };
-  const planText = (tasks) => tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? tr("anyone", "任何人")})${task.after?.length ? ` · ${tr("after", "等待")} ${task.after.join(", ")}` : ""}${task.files?.length ? ` · ${tr("files", "文件")}: ${task.files.join(", ")}` : ""}${task.detail ? `
+  const planText = (tasks) => tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
    ${task.detail}` : ""}`);
   const leadReadsOne = `${L.board} '{"task":"T1"}'`;
   const memberReadsOne = `${MEMBER_TOOLS.read} '{"task":"T1"}'`;
   const oneTask = (run, id) => {
     const task = taskOf(run, id);
-    return task ? ok(taskDetail(run, task, lang)) : fail(tr(`There is no task ${id}. Tasks: ${run.tasks.map((entry) => entry.id).join(", ") || "none"}.`, `没有任务 ${id}。现有任务：${run.tasks.map((entry) => entry.id).join(", ") || "无"}。`));
+    return task ? ok(taskDetail(run, task)) : fail(`There is no task ${id}. Tasks: ${run.tasks.map((entry) => entry.id).join(", ") || "none"}.`);
   };
   const resultsText = (run) => {
     if (run.mode === "team") {
       const unread = run.posts.filter((post) => post.seq > run.leadReadSeq).length;
       const page = boardPage(run, run.leadReadSeq, BOARD_LIMIT);
-      return { text: [runSummary(run, leadReadsOne), "", tr(`Board since your last read (${unread} posts):`, `你上次读取后的黑板（${unread} 条）：`), page.text, page.more ? tr(`Read the rest with ${L.board}.`, `其余内容用 ${L.board} 读取。`) : ""].filter(Boolean).join("\n"), readSeq: page.lastSeq };
+      return { text: [runSummary(run, leadReadsOne), "", `Board since your last read (${unread} posts):`, page.text, page.more ? `Read the rest with ${L.board}.` : ""].filter(Boolean).join("\n"), readSeq: page.lastSeq };
     }
-    const state = (member) => zh ? { working: "进行中", done: "已完成", attention: "需处理", failed: "失败" }[member.state] : member.state;
-    const members2 = run.members.map((member) => [`## ${memberName(member, zh)}: ${state(member)}`, member.state === "working" || member.state === "attention" ? tr("(no result yet)", "（还没有结果）") : member.result ?? tr("(finished without a final reply)", "（结束时没有最终回复）")].join("\n"));
+    const members2 = run.members.map((member) => [`## ${memberName(member)}: ${member.state}`, member.state === "working" || member.state === "attention" ? "(no result yet)" : member.result ?? "(finished without a final reply)"].join("\n"));
     return { text: [runSummary(run), "", ...members2].join("\n\n"), readSeq: run.leadReadSeq };
   };
-  const notInTeam = tr("You are not in a team run right now, so there is no board. Report in your final reply; the lead reads it.", "你现在不在团队运行中，没有黑板。请在最终回复里汇报，协调器会阅读。");
+  const notInTeam = "You are not in a team run right now, so there is no board. Report in your final reply; the lead reads it.";
   const statusTool = defineTool({
     name: L.status,
-    title: tr("Team status", "团队状态"),
-    description: tr(
-      "The team's roles and candidate members, this session's collaboration mode (team, delegation, auto or none), the roles you formed and the run in progress. Call it before acting on each request.",
-      "团队的角色和候选成员、本会话的协作模式（团队、委派、自动或无）、你建的角色以及进行中的运行。处理每个需求前先调用它。"
-    ),
+    title: "Team status",
+    description: "The team's roles and candidate members, this session's collaboration mode (team, delegation, auto or none), the roles you formed and the run in progress. Call it before acting on each request.",
     input: object({}),
     async execute(_input, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
-      const source = ctx.locked ? tr(" (auto settled on it; locked for this session)", "（自动模式已确定，本会话锁定）") : ctx.override ? tr(` (switched by the user for this session; the team file says ${ctx.team.mode})`, `（用户为本会话切换；团队文件设置为 ${modeName(ctx.team.mode)}）`) : tr(" (from the team file)", "（来自团队文件）");
+      const source = ctx.locked ? " (auto settled on it; locked for this session)" : ctx.override ? ` (switched by the user for this session; the team file says ${ctx.team.mode})` : " (from the team file)";
       return leadMail(agent.id, ok([
-        tr(`Team file: ${ctx.file}`, `团队文件：${ctx.file}`) + (ctx.team.goal.trim() ? tr(` · goal: ${ctx.team.goal.trim()}`, ` · 目标：${ctx.team.goal.trim()}`) : ""),
-        tr(`Mode: ${ctx.effective}${source}.`, `模式：${modeName(ctx.effective)}${source}。`),
+        `Team file: ${ctx.file}` + (ctx.team.goal.trim() ? ` · goal: ${ctx.team.goal.trim()}` : ""),
+        `Mode: ${ctx.effective}${source}.`,
         MODE_HINT[ctx.effective],
         "",
         rosterText(ctx),
         "",
-        run ? runSummary(run) : tr("No run yet.", "还没有运行。")
+        run ? runSummary(run) : "No run yet."
       ].join("\n"), { mode: ctx.effective, configured: ctx.team.mode, override: ctx.override, locked: ctx.locked, run: run ? { id: run.id, mode: run.mode, status: run.status, round: run.round, rounds: run.rounds } : null }));
     }
   });
   const roleTool = defineTool({
     name: L.role,
-    title: tr("Form a role", "建角色"),
-    description: tr(
-      "With candidate members: form a role for this session on one candidate with its own instructions and folders, change its candidate, or remove it. Giving work with a role name and a candidate forms the role by itself, so this is only needed for instructions, folders or a move. A role can only run on a candidate's agent and model.",
-      "有候选成员时：在某个候选上为本会话建一个有自己说明和文件夹的角色，更换它的候选，或删除它。派工时写了岗位名（role）和候选成员（candidate）就会自动建好角色，所以只有要设置说明、文件夹或更换候选时才需要它。角色只能运行在候选成员的 agent 和模型上。"
-    ),
+    title: "Form a role",
+    description: "With candidate members: form a role for this session on one candidate with its own instructions and folders, change its candidate, or remove it. Giving work with a role name and a candidate forms the role by itself, so this is only needed for instructions, folders or a move. A role can only run on a candidate's agent and model.",
     input: object({
-      name: string2().min(1).describe(tr("Short lowercase role name, such as api or tester", "简短的小写角色名，例如 api 或 tester")),
-      candidate: string2().optional().describe(tr("The candidate member to run it on; required for a new role", "运行它的候选成员；新角色必填")),
-      instructions: string2().optional().describe(tr("What the role does and how; repeated in each task it gets", "这个角色做什么、怎么做；会附在它的每个任务里")),
-      folders: array(string2()).optional().describe(tr("Folders the role owns; empty for no limit", "角色负责的文件夹；为空表示不限")),
-      remove: boolean2().optional().describe(tr("Remove the role instead", "改为删除这个角色"))
+      name: string2().min(1).describe("Short lowercase role name, such as api or tester"),
+      candidate: string2().optional().describe("The candidate member to run it on; required for a new role"),
+      instructions: string2().optional().describe("What the role does and how; repeated in each task it gets"),
+      folders: array(string2()).optional().describe("Folders the role owns; empty for no limit"),
+      remove: boolean2().optional().describe("Remove the role instead")
     }),
     async execute({ name: name2, candidate, instructions, folders, remove }, { agent }) {
       const ctx = await leadContext(agent);
-      if (!ctx.team.candidates.length) return fail(tr(`This team has no candidate members, so it uses its fixed roles: ${ctx.team.roles.map((role2) => role2.name).join(", ")}.`, `这个团队没有候选成员，只用固定角色：${ctx.team.roles.map((role2) => role2.name).join(", ")}。`));
+      if (!ctx.team.candidates.length) return fail(`This team has no candidate members, so it uses its fixed roles: ${ctx.team.roles.map((role2) => role2.name).join(", ")}.`);
       const roleName = name2.trim();
-      if (RESERVED.has(key(roleName))) return fail(tr(`"${roleName}" is reserved; pick another name.`, `「${roleName}」是保留名，请换一个。`));
-      if (ctx.team.roles.some((role2) => key(role2.name) === key(roleName))) return fail(tr(`"${roleName}" is a fixed role of the team; pick another name.`, `「${roleName}」是团队的固定角色，请换一个名字。`));
-      if (ctx.team.candidates.some((entry) => key(entry.name) === key(roleName))) return fail(tr(`"${roleName}" is a candidate's name, not a job; name the role after its job, such as api or tester.`, `「${roleName}」是候选成员的名字，不是岗位；请按岗位给角色起名，例如 api 或 tester。`));
+      if (RESERVED.has(key(roleName))) return fail(`"${roleName}" is reserved; pick another name.`);
+      if (ctx.team.roles.some((role2) => key(role2.name) === key(roleName))) return fail(`"${roleName}" is a fixed role of the team; pick another name.`);
+      if (ctx.team.candidates.some((entry) => key(entry.name) === key(roleName))) return fail(`"${roleName}" is a candidate's name, not a job; name the role after its job, such as api or tester.`);
       const existing = ctx.sessionRoles.find((role2) => key(role2.name) === key(roleName));
       const active = store.leadRun(agent.id, true);
       const busy2 = active?.members.some((member) => !member.retired && key(member.role) === key(roleName) && (member.state === "working" || member.state === "attention"));
       if (remove) {
-        if (!existing) return fail(tr(`There is no role "${roleName}" you formed.`, `你没有建过角色「${roleName}」。`));
-        if (busy2) return fail(tr(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`, `${roleName} 的成员还在工作：先结束你的回合，插件告诉你它已汇报后再修改这个角色。`));
+        if (!existing) return fail(`There is no role "${roleName}" you formed.`);
+        if (busy2) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
         await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role2) => role2 !== existing));
         if (active) await store.mutate(active.id, (current) => retireRole(current, roleName, now()));
-        return leadMail(agent.id, ok(tr(`Removed ${roleName}.`, `已删除 ${roleName}。`)));
+        return leadMail(agent.id, ok(`Removed ${roleName}.`));
       }
       const pick2 = candidate ? ctx.team.candidates.find((entry) => key(entry.name) === key(candidate)) : existing ? ctx.team.candidates.find((entry) => key(entry.name) === key(existing.candidate)) : void 0;
       const list = ctx.team.candidates.map((entry) => `${entry.name} (${runtimeLabel(entry)})`).join(", ");
-      if (!pick2) return fail(candidate ? tr(`There is no candidate "${candidate}". Candidates: ${list}.`, `没有候选成员「${candidate}」。候选成员：${list}。`) : tr(`Pick a candidate for the new role. Candidates: ${list}.`, `请为新角色选择一个候选成员。候选成员：${list}。`));
+      if (!pick2) return fail(candidate ? `There is no candidate "${candidate}". Candidates: ${list}.` : `Pick a candidate for the new role. Candidates: ${list}.`);
       const moved = existing !== void 0 && (existing.agent !== pick2.agent || existing.model !== pick2.model || existing.effort !== pick2.effort);
-      if (moved && busy2) return fail(tr(`A member of ${roleName} is still working on ${existing.candidate}: end your turn, and change it once the plugin tells you it reported.`, `${roleName} 的成员还在 ${existing.candidate} 上工作：先结束你的回合，插件告诉你它已汇报后再修改。`));
+      if (moved && busy2) return fail(`A member of ${roleName} is still working on ${existing.candidate}: end your turn, and change it once the plugin tells you it reported.`);
       const role = {
         name: existing?.name ?? roleName,
         candidate: pick2.name,
@@ -10224,27 +9746,21 @@ function buildTools(lang) {
         await advance(active.id);
       }
       const where = `${pick2.name} (${runtimeLabel(pick2)})`;
-      return leadMail(agent.id, ok(tr(
-        `${existing ? "Updated" : "Formed"} ${role.name} on ${where}${role.folders.length ? `, folders ${role.folders.join(", ")}` : ""}.${moved ? " Its earlier member is retired." : ""}`,
-        `已${existing ? "更新" : "建立"}角色 ${role.name}，运行在 ${where}${role.folders.length ? `，文件夹 ${role.folders.join(", ")}` : ""}。${moved ? "它之前的成员已退役。" : ""}`
-      )));
+      return leadMail(agent.id, ok(`${existing ? "Updated" : "Formed"} ${role.name} on ${where}${role.folders.length ? `, folders ${role.folders.join(", ")}` : ""}.${moved ? " Its earlier member is retired." : ""}`));
     }
   });
   const delegateTool = defineTool({
     name: L.delegate,
-    title: tr("Delegate tasks", "委派任务"),
-    description: tr(
-      `Delegation mode (${MODE_SPECS.delegation.pattern}): give self-contained tasks to roles. Each member sees only its own task and reports back only to you. Returns at once; then end your turn: the plugin messages you when the members have reported.`,
-      `委派模式（${MODE_SPECS.delegation.pattern}）：把独立完整的任务交给角色。每个成员只看到自己的任务，只向你汇报。立即返回，之后结束你的回合：成员汇报后插件会给你发消息。`
-    ),
+    title: "Delegate tasks",
+    description: `Delegation mode (${MODE_SPECS.delegation.pattern}): give self-contained tasks to roles. Each member sees only its own task and reports back only to you. Returns at once; then end your turn: the plugin messages you when the members have reported.`,
     input: object({
       tasks: array(object({
-        role: string2().min(1).describe(tr(`A fixed role, a role you formed, a new job name such as api or tester (with candidate), or "${HELPER}" (teams without candidates) when nothing fits. The member is named after it.`, `固定角色、你建的角色、新的岗位名（例如 api 或 tester，同时填 candidate），或在都不合适时用 "${HELPER}"（仅限没有候选成员的团队）。成员以它命名。`)),
-        candidate: string2().optional().describe(tr("For a new job name: the candidate that does it (assign by its description); the role is formed on it for this session. Reuse the role name for later work on the same job.", "新岗位名时填：由哪个候选成员来做（按其描述分工）；会在它上面为本会话建好这个角色。之后同一岗位的工作继续用这个角色名。")),
-        task: string2().min(1).describe(tr("A self-contained task: context, files, acceptance criteria and what to report back", "独立完整的任务：背景、文件、验收标准，以及要汇报什么"))
+        role: string2().min(1).describe(`A fixed role, a role you formed, a new job name such as api or tester (with candidate), or "${HELPER}" (teams without candidates) when nothing fits. The member is named after it.`),
+        candidate: string2().optional().describe("For a new job name: the candidate that does it (assign by its description); the role is formed on it for this session. Reuse the role name for later work on the same job."),
+        task: string2().min(1).describe("A self-contained task: context, files, acceptance criteria and what to report back")
       })).min(1).max(8),
-      title: string2().optional().describe(tr("A short title for the user's request", "用户需求的简短标题")),
-      reason: string2().optional().describe(tr("In auto mode: why delegation fits this request", "自动模式下：为什么这个需求适合委派"))
+      title: string2().optional().describe("A short title for the user's request"),
+      reason: string2().optional().describe("In auto mode: why delegation fits this request")
     }),
     async execute({ tasks, title, reason }, { agent }) {
       const ctx = await leadContext(agent);
@@ -10260,13 +9776,13 @@ function buildTools(lang) {
       });
       let run = store.leadRun(agent.id, true);
       if (run && run.mode !== "delegation") {
-        const blocked = await closeActive(agent.id, lang);
+        const blocked = await closeActive(agent.id);
         if (blocked) return fail(blocked);
         run = void 0;
       }
       if (run) {
         const busy2 = [...byRole.values()].filter((group) => run.members.some((member) => key(member.role) === key(group.spec.name) && (member.state === "working" || member.state === "attention")));
-        if (busy2.length) return fail(tr(`${busy2.map((group) => group.spec.name).join(", ")} still work on run ${run.id}: end your turn until they report (the plugin tells you), or use ${L.send} to change their task.`, `${busy2.map((group) => group.spec.name).join(", ")} 还在运行 ${run.id} 中工作：先结束你的回合等它们汇报（插件会通知你），或用 ${L.send} 修改它们的任务。`));
+        if (busy2.length) return fail(`${busy2.map((group) => group.spec.name).join(", ")} still work on run ${run.id}: end your turn until they report (the plugin tells you), or use ${L.send} to change their task.`);
       }
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await lockIfAuto(ctx, agent.id, "delegation");
@@ -10274,36 +9790,36 @@ function buildTools(lang) {
         run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason?.trim() || current.reason }));
       } else {
         const first = tasks[0].task;
-        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason, language: lang, now: now() }));
+        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason, now: now() }));
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
-      const warnings = overlaps.map(([a, b]) => tr(`${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`, `${a} 和 ${b} 可能同时改同一批文件，请确保它们的任务涉及不同文件。`));
+      const warnings = overlaps.map(([a, b]) => `${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`);
       run = await store.mutate(run.id, (current) => addBatch(current, { title: title?.trim() || excerpt(tasks[0].task, 60), reason: reason?.trim() ?? "", warnings: overlaps.map(([a, b]) => `${a} ↔ ${b}`), followUp: false }, now()));
       const lines = [];
       for (const { spec, tasks: parts } of byRole.values()) {
-        const task = parts.length === 1 ? parts[0] : parts.map((part, index) => `### ${tr("Part", "第")} ${index + 1}${zh ? " 部分" : ""}
+        const task = parts.length === 1 ? parts[0] : parts.map((part, index) => `### Part ${index + 1}
 ${part}`).join("\n\n");
-        const header = headerFor(spec, lang);
+        const header = headerFor(spec);
         try {
-          const started = await dispatch(ctx, agent.id, spec, P.delegationTaskPrompt(run, header ? `${header}
+          const started = await dispatch(ctx, agent.id, spec, delegationTaskPrompt(run, header ? `${header}
 
-${task}` : task), lang);
+${task}` : task));
           run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task }, now()), spec.name, started.agentId, started.title, task));
           run = await store.log(run.id, [contextEvent(started.agentId, spec, started.continued)]);
-          lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? tr("continued", "沿用已有成员") : tr("started", "已启动")}`);
+          lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
           if (started.note) lines.push(`  ${started.note}`);
-          const attached = await attachWorker(ctx, agent.id, started, spec, lang);
+          const attached = await attachWorker(ctx, agent.id, started, spec);
           if (attached) lines.push(`  ${attached}`);
         } catch (error2) {
-          lines.push(`- ${spec.name}: ${tr("not started", "未启动")}: ${error2 instanceof Error ? error2.message : String(error2)}`);
+          lines.push(`- ${spec.name}: not started: ${error2 instanceof Error ? error2.message : String(error2)}`);
         }
       }
       return ok([
-        tr(`Delegation run ${run.id} "${run.title}", batch ${run.round}:`, `委派运行 ${run.id}「${run.title}」，第 ${run.round} 批：`),
+        `Delegation run ${run.id} "${run.title}", batch ${run.round}:`,
         ...lines,
-        ...warnings.length ? ["", tr("Warnings:", "注意："), ...warnings.map((warning) => `- ${warning}`)] : [],
+        ...warnings.length ? ["", "Warnings:", ...warnings.map((warning) => `- ${warning}`)] : [],
         "",
-        tr("End your turn now: the plugin messages you when the members have reported, and when one writes to you or needs the user.", "现在结束你的回合：成员汇报、有成员给你发消息或需要用户处理时，插件会给你发消息。")
+        "End your turn now: the plugin messages you when the members have reported, and when one writes to you or needs the user."
       ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title: memberTitle2, state }) => ({ role, agentId, title: memberTitle2, state })) });
     }
   });
@@ -10311,32 +9827,29 @@ ${task}` : task), lang);
     title: string2().min(1),
     goal: string2().min(1),
     requirements: array(string2().min(1)).min(1),
-    acceptance: array(string2().min(1)).min(1).describe(tr("Acceptance criteria the result is checked against", "用来检查结果的验收标准")),
+    acceptance: array(string2().min(1)).min(1).describe("Acceptance criteria the result is checked against"),
     constraints: array(string2()).default([]),
     outOfScope: array(string2()).default([])
   });
   const PlanTaskInput = object({
     title: string2().min(1),
-    detail: string2().optional().describe(tr("What done means for this task", "这个任务怎样算完成")),
-    role: string2().optional().describe(tr("The role that should do it: a fixed or formed role, or a new job name such as tester (with candidate); omit for anyone", "应该由哪个角色做：固定角色、你建的角色，或新的岗位名（例如 tester，同时填 candidate）；不填表示任何人")),
-    candidate: string2().optional().describe(tr("For a new job name in role: the candidate that does it; the role is formed on it for this session", "role 是新岗位名时填：由哪个候选成员来做；会在它上面为本会话建好这个角色")),
-    after: array(union([number2().int().min(1), string2().min(1)])).optional().describe(tr("Earlier tasks in this list it waits for: by position (1 is the first task) or by id (the first task becomes T1)", "它要等待的、本列表中排在前面的任务：写序号（1 表示第一个任务）或任务编号（第一个任务会成为 T1）")),
-    files: array(string2()).optional().describe(tr("Paths it will change; claimed for its owner while it works", "它会改动的路径；负责人工作期间会被认领"))
+    detail: string2().optional().describe("What done means for this task"),
+    role: string2().optional().describe("The role that should do it: a fixed or formed role, or a new job name such as tester (with candidate); omit for anyone"),
+    candidate: string2().optional().describe("For a new job name in role: the candidate that does it; the role is formed on it for this session"),
+    after: array(union([number2().int().min(1), string2().min(1)])).optional().describe("Earlier tasks in this list it waits for: by position (1 is the first task) or by id (the first task becomes T1)"),
+    files: array(string2()).optional().describe("Paths it will change; claimed for its owner while it works")
   });
   const briefTool = defineTool({
     name: L.brief,
-    title: tr("Record the brief", "记录需求简报"),
-    description: tr(
-      `Team mode (${MODE_SPECS.team.pattern}), end of intake: record the brief and the task plan you are about to show the user. Show them in full and end your turn; once the user confirms in their reply, run ${L.kickoff}. Call it again to replace them after a correction.`,
-      `团队模式（${MODE_SPECS.team.pattern}），需求对接的最后一步：记录你要展示给用户的需求简报和任务计划。完整展示后结束本轮；用户回复确认后再运行 ${L.kickoff}。用户修改后再次调用以替换。`
-    ),
+    title: "Record the brief",
+    description: `Team mode (${MODE_SPECS.team.pattern}), end of intake: record the brief and the task plan you are about to show the user. Show them in full and end your turn; once the user confirms in their reply, run ${L.kickoff}. Call it again to replace them after a correction.`,
     input: object({
       brief: BriefInput,
-      tasks: array(PlanTaskInput).max(30).optional().describe(tr("The work broken into tasks for the shared task board; one task per role when omitted", "拆分到共享任务板上的任务；不填则每个角色一个任务")),
-      roles: array(string2().min(1)).optional().describe(tr("The roles taking part (fixed roles, formed roles, or job names the tasks form); the roles the tasks name when omitted", "参与的角色（固定角色、你建的角色，或任务中新建的岗位名）；不填则为任务中指定的角色")),
-      rounds: number2().int().min(1).max(MAX_ROUNDS).optional().describe(tr("1 = work only; 2 (default) adds a review round in which members check each other's done tasks", "1 = 只做工作；2（默认）增加一轮互评，成员检查彼此已完成的任务")),
-      planApproval: boolean2().optional().describe(tr("Members submit a plan per task and wait for your approval before doing it", "成员每个任务先提交计划，等你批准后再做")),
-      reason: string2().optional().describe(tr("In auto mode: why team mode fits this request", "自动模式下：为什么这个需求适合团队模式"))
+      tasks: array(PlanTaskInput).max(30).optional().describe("The work broken into tasks for the shared task board; one task per role when omitted"),
+      roles: array(string2().min(1)).optional().describe("The roles taking part (fixed roles, formed roles, or job names the tasks form); the roles the tasks name when omitted"),
+      rounds: number2().int().min(1).max(MAX_ROUNDS).optional().describe("1 = work only; 2 (default) adds a review round in which members check each other's done tasks"),
+      planApproval: boolean2().optional().describe("Members submit a plan per task and wait for your approval before doing it"),
+      reason: string2().optional().describe("In auto mode: why team mode fits this request")
     }),
     async execute({ brief, tasks, roles, rounds, planApproval, reason }, { agent }) {
       const ctx = await leadContext(agent);
@@ -10347,8 +9860,8 @@ ${task}` : task), lang);
       if (typeof resolved === "string") return fail(resolved);
       const specs = teamSpecs(resolved.ctx, roles, plan);
       if (typeof specs === "string") return fail(specs);
-      const check = addTasks(createRun({ id: "R0", leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: "check", language: lang, now: now() }), plan, "lead", now());
-      if (check.errors.length) return fail(`${tr("The task plan has problems:", "任务计划有问题：")}
+      const check = addTasks(createRun({ id: "R0", leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: "check", now: now() }), plan, "lead", now());
+      if (check.errors.length) return fail(`The task plan has problems:
 ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       const tail = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
@@ -10357,122 +9870,113 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await store.setPendingBrief(agent.id, pending);
       return ok([
-        tr("Brief recorded. Show it to the user as below, with the task plan and the roles taking part, ask them to confirm or correct it, and end your turn. Don't start members yet.", "需求简报已记录。请把下面的简报、任务计划和参与角色展示给用户，请对方确认或修改，然后结束本轮。先不要启动成员。"),
+        "Brief recorded. Show it to the user as below, with the task plan and the roles taking part, ask them to confirm or correct it, and end your turn. Don't start members yet.",
         "",
-        briefText({ ...recorded, userConfirmation: "" }, lang),
+        briefText({ ...recorded, userConfirmation: "" }),
         "",
-        tr("Task plan:", "任务计划："),
-        ...plan.length ? planText(plan) : pending.roles.map((role, index) => tr(`${index + 1}. ${role}: its part of the brief (${role})`, `${index + 1}. ${role}：简报中属于它的部分（${role}）`)),
+        "Task plan:",
+        ...plan.length ? planText(plan) : pending.roles.map((role, index) => `${index + 1}. ${role}: its part of the brief (${role})`),
         "",
-        tr(`Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`, `角色：${pending.roles.join(", ")} · 轮数：${pending.rounds}${pending.planApproval ? " · 计划需要你审批" : ""}`),
+        `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
         "",
-        tr(`When they confirm, run ${L.kickoff} with their confirming words. When they correct it, run ${L.brief} again.`, `用户确认后，用其确认原话运行 ${L.kickoff}；用户修改后，再次运行 ${L.brief}。`)
+        `When they confirm, run ${L.kickoff} with their confirming words. When they correct it, run ${L.brief} again.`
       ].join("\n"));
     }
   });
   const kickoffTool = defineTool({
     name: L.kickoff,
-    title: tr("Start a team run", "启动团队运行"),
-    description: tr(
-      `Team mode (${MODE_SPECS.team.pattern}): start the team on the brief and task plan recorded with ${L.brief}, once the user has confirmed them. Posts the brief, fills the task board and starts the roles together. Returns at once; then end your turn: the plugin messages you when the run needs you.`,
-      `团队模式（${MODE_SPECS.team.pattern}）：用户确认后，按 ${L.brief} 记录的简报和任务计划启动团队。会发布简报、填好任务板并同时启动各角色。立即返回，之后结束你的回合：运行需要你时插件会给你发消息。`
-    ),
+    title: "Start a team run",
+    description: `Team mode (${MODE_SPECS.team.pattern}): start the team on the brief and task plan recorded with ${L.brief}, once the user has confirmed them. Posts the brief, fills the task board and starts the roles together. Returns at once; then end your turn: the plugin messages you when the run needs you.`,
     input: object({
-      userConfirmation: string2().min(1).describe(tr("The user's words confirming the brief, quoted exactly from the message they sent after you showed it", "用户确认简报的原话，必须原样引用你展示简报之后用户发的消息"))
+      userConfirmation: string2().min(1).describe("The user's words confirming the brief, quoted exactly from the message they sent after you showed it")
     }),
     async execute({ userConfirmation }, { agent }) {
       const ctx = await leadContext(agent);
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const pending = store.pendingBrief(agent.id);
-      if (!pending) return fail(tr(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`, `还没有记录需求简报。请先完成需求对接：用 ${L.brief} 记录简报和任务计划，展示给用户并结束本轮；用户确认后再启动团队。`));
+      if (!pending) return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
       if (!await userConfirmed(agent.id, pending, userConfirmation)) {
-        return fail(tr(
-          `userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`,
-          `userConfirmation 必须引用用户对 ${L.brief} 所记录简报的回复，也就是你展示简报之后用户发的消息，现在对不上。请把简报展示给用户并结束本轮，等用户确认后再调用。需求本身或简报之前说的话都不能算确认。`
-        ));
+        return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
       }
       const tasks = pending.tasks ?? [];
       const specs = teamSpecs(ctx, pending.roles, tasks);
-      if (typeof specs === "string") return fail(`${specs} ${tr(`Record the brief again with ${L.brief}.`, `请用 ${L.brief} 重新记录简报。`)}`);
-      const blocked = await closeActive(agent.id, lang);
+      if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
+      const blocked = await closeActive(agent.id);
       if (blocked) return fail(blocked);
       await lockIfAuto(ctx, agent.id, "team");
       const full = { ...pending.brief, userConfirmation: userConfirmation.trim() };
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, language: lang, now: now() }));
+      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, now: now() }));
       await store.setPendingBrief(agent.id, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
-        title: tr(`${spec.name}: its part of the brief`, `${spec.name}：简报中属于它的部分`),
-        detail: tr(`Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`, `完成简报中属于 ${spec.name} 角色的部分。工作量大时拆成更多任务（${MEMBER_TOOLS.task}，action "add"）。`),
+        title: `${spec.name}: its part of the brief`,
+        detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
         role: spec.name
       }));
       const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
       for (const lock of locks) staffing.add(lock);
       const lines = [];
       try {
-        run = await store.mutate(run.id, (current) => addTasks(addPost(current, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full, lang), to: [], files: [] }, now()).run, plan, "lead", now()).run);
+        run = await store.mutate(run.id, (current) => addTasks(addPost(current, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, now()).run, plan, "lead", now()).run);
         const roster = rosterOf(ctx, run, specs);
         for (const spec of specs) {
           try {
-            const started = await dispatch(ctx, agent.id, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec, lang)), lang);
+            const started = await dispatch(ctx, agent.id, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
             run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
-            lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? tr("continued", "沿用已有成员") : tr("started", "已启动")}`);
+            lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
             if (started.note) lines.push(`  ${started.note}`);
-            const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec, lang);
+            const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
             if (attached) lines.push(`  ${attached}`);
           } catch (error2) {
-            lines.push(`- ${spec.name}: ${tr("not started", "未启动")}: ${error2 instanceof Error ? error2.message : String(error2)}`);
+            lines.push(`- ${spec.name}: not started: ${error2 instanceof Error ? error2.message : String(error2)}`);
           }
         }
       } finally {
         for (const lock of locks) staffing.delete(lock);
       }
       return ok([
-        tr(`Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`, `团队运行 ${run.id}「${run.title}」已启动，共 ${run.rounds} 轮${run.planApproval ? "，计划需要你审批" : ""}。简报是黑板上的第 1 条帖子。`),
+        `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
         ...lines,
         "",
-        taskBoardText(run, lang, leadReadsOne),
+        taskBoardText(run, leadReadsOne),
         "",
-        tr("End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished.", "现在结束你的回合。插件会把待办任务派给空闲成员、为有任务但没有成员的角色启动成员、自动进行互评轮；有计划等你审批、有成员给你发消息或需要用户处理、运行结束时，插件会给你发消息。")
+        "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
       ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title }) => ({ role, agentId, title })) });
     }
   });
   const tasksTool = defineTool({
     name: L.tasks,
-    title: tr("Manage the task board", "管理任务板"),
-    description: tr(
-      "Team mode: add tasks, edit or reassign them (role), reopen a task (state todo; with feedback a done task goes back to its role), drop tasks, and approve or send back plans that wait for your approval. Members take open tasks; idle ones get them handed by the plugin.",
-      "团队模式：新增任务、修改或改派任务（role）、重新打开任务（state todo；已完成的任务带 feedback 会退回给原角色）、取消任务，以及批准或打回等你审批的计划。成员会自己领取待办任务，空闲成员由插件派发。"
-    ),
+    title: "Manage the task board",
+    description: "Team mode: add tasks, edit or reassign them (role), reopen a task (state todo; with feedback a done task goes back to its role), drop tasks, and approve or send back plans that wait for your approval. Members take open tasks; idle ones get them handed by the plugin.",
     input: object({
       add: array(object({
         title: string2().min(1),
         detail: string2().optional(),
-        role: string2().optional().describe(tr("The role that should do it: a fixed or formed role, or a new job name such as tester (with candidate); omit for anyone", "应该由哪个角色做：固定角色、你建的角色，或新的岗位名（例如 tester，同时填 candidate）；不填表示任何人")),
-        candidate: string2().optional().describe(tr("For a new job name in role: the candidate that does it; the role is formed on it for this session", "role 是新岗位名时填：由哪个候选成员来做；会在它上面为本会话建好这个角色")),
-        after: array(union([number2().int().min(1), string2().min(1)])).optional().describe(tr("Tasks it waits for: ids such as T2 (a bare 2 is T2), or the position of an earlier task in this add list, counted from 1", "它要等待的任务：任务编号，例如 T2（只写 2 也表示 T2），或本次 add 列表中排在它前面的任务的序号（从 1 开始）")),
+        role: string2().optional().describe("The role that should do it: a fixed or formed role, or a new job name such as tester (with candidate); omit for anyone"),
+        candidate: string2().optional().describe("For a new job name in role: the candidate that does it; the role is formed on it for this session"),
+        after: array(union([number2().int().min(1), string2().min(1)])).optional().describe("Tasks it waits for: ids such as T2 (a bare 2 is T2), or the position of an earlier task in this add list, counted from 1"),
         files: array(string2()).optional()
       })).optional(),
       update: array(object({
         id: string2().min(1),
         title: string2().optional(),
         detail: string2().optional(),
-        role: string2().nullable().optional().describe(tr("Reassign to a role, or null for anyone", "改派给某个角色，null 表示任何人")),
-        candidate: string2().optional().describe(tr("For a new job name in role: the candidate that does it; the role is formed on it for this session", "role 是新岗位名时填：由哪个候选成员来做；会在它上面为本会话建好这个角色")),
-        state: _enum(["todo", "dropped"]).optional().describe(tr("todo reopens (a done task needs feedback); dropped cancels", "todo 重新打开（已完成的任务需要 feedback）；dropped 取消")),
-        after: array(union([number2().int().min(1), string2().min(1)])).optional().describe(tr("Ids of earlier tasks it waits for, such as T2 (2 means T2)", "它要等待的、排在它前面的任务编号，例如 T2（写 2 也表示 T2）")),
-        feedback: string2().optional().describe(tr("Why it is reopened or reassigned; the next owner reads it", "为什么重新打开或改派；下一个负责人会看到"))
+        role: string2().nullable().optional().describe("Reassign to a role, or null for anyone"),
+        candidate: string2().optional().describe("For a new job name in role: the candidate that does it; the role is formed on it for this session"),
+        state: _enum(["todo", "dropped"]).optional().describe("todo reopens (a done task needs feedback); dropped cancels"),
+        after: array(union([number2().int().min(1), string2().min(1)])).optional().describe("Ids of earlier tasks it waits for, such as T2 (2 means T2)"),
+        feedback: string2().optional().describe("Why it is reopened or reassigned; the next owner reads it")
       })).optional(),
       review: array(object({
         id: string2().min(1),
         approve: boolean2(),
-        feedback: string2().optional().describe(tr("Required when sending a plan back", "打回计划时必填"))
+        feedback: string2().optional().describe("Required when sending a plan back")
       })).optional()
     }),
     async execute({ add, update, review }, { agent }) {
       const ctx = await leadContext(agent);
       const run = leadTeamRun(agent.id);
-      if (!run || run.status !== "active") return fail(tr(`There is no team run in progress. Start one with ${L.kickoff} after intake.`, `没有进行中的团队运行。完成需求对接后用 ${L.kickoff} 启动。`));
-      const anyone = (role) => key(role) === "anyone" || role.trim() === "任何人";
+      if (!run || run.status !== "active") return fail(`There is no team run in progress. Start one with ${L.kickoff} after intake.`);
+      const anyone = (role) => key(role) === "anyone";
       const named = [...add ?? [], ...update ?? []].filter((entry) => typeof entry.role === "string" && entry.role.trim() !== "" && !anyone(entry.role));
       const resolved = jobRoles(ctx, named);
       if (typeof resolved === "string") return fail(resolved);
@@ -10502,7 +10006,7 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
           const after = taskOf(state, change.id);
           if (before?.state === "doing" && before.owner && before.ownerTitle && after?.owner !== before.owner) {
             const reason = change.feedback ? ` (${change.feedback.trim()})` : "";
-            const text2 = zh ? `${before.id}「${before.title}」：协调器${after?.state === "dropped" ? "已取消这个任务" : "已把它从你这里收回"}${reason}。请停止这个任务。` : `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason}. Stop working on it.`;
+            const text2 = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text2, to: [before.ownerTitle], files: [] }, now()).run;
           }
         }
@@ -10516,33 +10020,30 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       await advance(run.id);
       const latest = store.get(run.id);
       return leadMail(agent.id, ok([
-        errors.length ? `${tr("Some changes were not made:", "部分修改没有完成：")}
+        errors.length ? `Some changes were not made:
 ${errors.map((error2) => `- ${error2}`).join("\n")}
-` : tr("Done.", "已完成。"),
-        taskBoardText(latest, lang, leadReadsOne),
+` : "Done.",
+        taskBoardText(latest, leadReadsOne),
         "",
-        tr("End your turn; the plugin messages you when the members have reported.", "结束你的回合；成员汇报后插件会给你发消息。")
+        "End your turn; the plugin messages you when the members have reported."
       ].join("\n")));
     }
   });
   const broadcastTool = defineTool({
     name: L.broadcast,
-    title: tr("Post to the team", "发给团队"),
-    description: tr(
-      "Team mode: post a message from you on the board and send it to the members (all, or the given roles). Use it to settle a contradiction or answer a question; members that finished go back to work on it.",
-      "团队模式：以你的名义在黑板上发帖并发给成员（全部，或指定角色）。用于解决分歧或回答问题；已完成的成员会据此继续工作。"
-    ),
+    title: "Post to the team",
+    description: "Team mode: post a message from you on the board and send it to the members (all, or the given roles). Use it to settle a contradiction or answer a question; members that finished go back to work on it.",
     input: object({
       message: string2().min(1),
-      roles: array(string2().min(1)).optional().describe(tr("Only these roles; every member of the run when omitted", "只发给这些角色；不填则发给本次运行的所有成员"))
+      roles: array(string2().min(1)).optional().describe("Only these roles; every member of the run when omitted")
     }),
     async execute({ message, roles }, { agent }) {
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
-      if (!run) return fail(tr(`There is no team run. Start one with ${L.kickoff} after intake.`, `没有团队运行。完成需求对接后用 ${L.kickoff} 启动。`));
+      if (!run) return fail(`There is no team run. Start one with ${L.kickoff} after intake.`);
       const wanted = roles?.length ? new Set(roles.map(key)) : null;
       const targets = run.members.filter((member) => member.state !== "failed" && !member.retired && (!wanted || wanted.has(key(member.role))));
-      if (!targets.length) return fail(tr(`No member of run ${run.id} matches ${roles?.join(", ")}.`, `运行 ${run.id} 中没有成员匹配 ${roles?.join(", ")}。`));
+      if (!targets.length) return fail(`No member of run ${run.id} matches ${roles?.join(", ")}.`);
       let posted = 0;
       let next = await store.mutate(run.id, (current) => {
         const result = addPost({ ...current, status: "active" }, { author: "lead", agentId: agent.id, kind: "note", text: message, to: roles?.length ? roles : [TO_ALL], files: [] }, now());
@@ -10552,42 +10053,38 @@ ${errors.map((error2) => `- ${error2}`).join("\n")}
       const idle = [];
       for (const member of targets) {
         const unread = inboxOf(store.get(run.id), member.agentId);
-        const sent = await sendIfIdle(member.agentId, promptsFor(next.language).mentionPrompt(next, unread.length ? unread : next.posts.filter((post) => post.seq === posted))).catch(() => false);
+        const sent = await sendIfIdle(member.agentId, mentionPrompt(next, unread.length ? unread : next.posts.filter((post) => post.seq === posted))).catch(() => false);
         if (!sent) continue;
         idle.push(member);
         next = await store.mutate(run.id, (current) => markInbox(wakeMembers(current, [member.agentId], now()), member.agentId, Math.max(posted, unread.at(-1)?.seq ?? 0), now()));
       }
       const running = targets.filter((member) => !idle.includes(member));
       return leadMail(agent.id, ok([
-        tr(`Posted on the board of run ${run.id} (round ${next.round} of ${next.rounds}).`, `已发到运行 ${run.id} 的黑板（第 ${next.round}/${next.rounds} 轮）。`),
-        idle.length ? tr(`Sent to: ${idle.map((member) => member.title).join(", ")}.`, `已发给：${idle.map((member) => member.title).join(", ")}。`) : "",
-        running.length ? tr(`Still working, it reaches them with their next tool result: ${running.map((member) => member.title).join(", ")}.`, `仍在工作的成员会在下一次工具返回中收到：${running.map((member) => member.title).join(", ")}。`) : "",
-        tr("End your turn; the plugin messages you when they answer or report.", "结束你的回合；他们回复或汇报后插件会给你发消息。")
+        `Posted on the board of run ${run.id} (round ${next.round} of ${next.rounds}).`,
+        idle.length ? `Sent to: ${idle.map((member) => member.title).join(", ")}.` : "",
+        running.length ? `Still working, it reaches them with their next tool result: ${running.map((member) => member.title).join(", ")}.` : "",
+        "End your turn; the plugin messages you when they answer or report."
       ].filter(Boolean).join("\n")));
     }
   });
   const sendTool = defineTool({
     name: L.send,
-    title: tr("Message a member", "发消息给成员"),
-    description: tr(
-      "Send a follow-up to one member of the current run, for example to fix an incomplete result. The member must have finished its turn.",
-      "给当前运行的某个成员发后续消息，例如让它补全不完整的结果。该成员必须已结束本轮。"
-    ),
+    title: "Message a member",
+    description: "Send a follow-up to one member of the current run, for example to fix an incomplete result. The member must have finished its turn.",
     input: object({
-      role: string2().optional().describe(tr("The member's role", "成员的角色")),
-      agentId: string2().optional().describe(tr("The member's agent id, when several members share a role", "成员的 agent id（多个成员共用一个角色时）")),
+      role: string2().optional().describe("The member's role"),
+      agentId: string2().optional().describe("The member's agent id, when several members share a role"),
       message: string2().min(1)
     }),
     async execute({ role, agentId, message }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
-      if (!run) return fail(tr(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`, `还没有运行。请用 ${L.delegate} 或 ${L.kickoff}。`));
+      if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
       const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role !== void 0 && key(entry.role) === key(role) && !entry.retired);
-      if (!member) return fail(tr(`No member of run ${run.id} matches ${agentId ?? role ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`, `运行 ${run.id} 中没有成员匹配 ${agentId ?? role ?? "（未给出 role 或 agentId）"}。成员：${run.members.map((entry) => memberName(entry, true)).join(", ")}。`));
-      if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(tr(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`, `${member.title} 还在工作：先结束你的回合，等它汇报后再发（插件会通知你），以免打断它。团队模式下，黑板帖子会在它下一次命令输出中送达。`));
+      if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
+      if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       const spec = roleSpec(ctx, member.role);
-      const header = spec ? headerFor(spec, run.language) : "";
-      const MP = promptsFor(run.language);
+      const header = spec ? headerFor(spec) : "";
       if (run.mode === "team") {
         let posted = 0;
         const withPost = await store.mutate(run.id, (current) => {
@@ -10596,14 +10093,14 @@ ${errors.map((error2) => `- ${error2}`).join("\n")}
           return result.run;
         });
         const unread = inboxOf(withPost, member.agentId);
-        const sent = await sendIfIdle(member.agentId, MP.mentionPrompt(withPost, unread)).catch(() => false);
-        if (!sent) return leadMail(agent.id, fail(tr(`${member.title} just started working; it gets your message with its next tool result.`, `${member.title} 刚开始工作，会在下一次工具返回中收到你的消息。`)));
+        const sent = await sendIfIdle(member.agentId, mentionPrompt(withPost, unread)).catch(() => false);
+        if (!sent) return leadMail(agent.id, fail(`${member.title} just started working; it gets your message with its next tool result.`));
         await store.mutate(run.id, (current) => markInbox(wakeMembers(current, [member.agentId], now()), member.agentId, Math.max(posted, unread.at(-1)?.seq ?? 0), now()));
       } else {
-        const sent = await sendIfIdle(member.agentId, MP.delegationTaskPrompt(run, header ? `${header}
+        const sent = await sendIfIdle(member.agentId, delegationTaskPrompt(run, header ? `${header}
 
 ${message}` : message)).catch(() => false);
-        if (!sent) return leadMail(agent.id, fail(tr(`${member.title} just started working: end your turn and send it once it has reported.`, `${member.title} 刚开始工作：先结束你的回合，等它汇报后再发。`)));
+        if (!sent) return leadMail(agent.id, fail(`${member.title} just started working: end your turn and send it once it has reported.`));
         await store.mutate(run.id, (current) => {
           const batch = startBatch({ ...current, status: "active" }, now());
           const opened = addBatch(batch, { title: excerpt(message.split("\n").find((line) => line.trim()) ?? message, 60), reason: "", warnings: [], followUp: true }, now());
@@ -10611,32 +10108,29 @@ ${message}` : message)).catch(() => false);
         });
         if (spec) await store.log(run.id, [contextEvent(member.agentId, spec, true, member.title)]);
       }
-      return leadMail(agent.id, ok(tr(`Sent to ${member.title}. End your turn; the plugin messages you when it reports.`, `已发给 ${member.title}。结束你的回合；它汇报后插件会给你发消息。`)));
+      return leadMail(agent.id, ok(`Sent to ${member.title}. End your turn; the plugin messages you when it reports.`));
     }
   });
   const waitTool = defineTool({
     name: L.wait,
-    title: tr("Collect the team's results", "收取团队结果"),
-    description: tr(
-      "Returns at once with what has come in: members' results, messages to you, plans waiting for your approval, members that need the user. Never wait for members in a command: after you act, end your turn, and the plugin messages you when every member has finished, a plan waits, a member writes to you or needs the user.",
-      "立即返回已经收到的内容：成员的结果、发给你的消息、等你审批的计划、需要用户处理的成员。不要在命令里等成员：处理完后结束你的回合，所有成员完成、有计划待审批、有成员给你发消息或需要用户处理时，插件会给你发消息。"
-    ),
+    title: "Collect the team's results",
+    description: "Returns at once with what has come in: members' results, messages to you, plans waiting for your approval, members that need the user. Never wait for members in a command: after you act, end your turn, and the plugin messages you when every member has finished, a plan waits, a member writes to you or needs the user.",
     // Older leads may still pass a timeout; it is ignored.
-    input: object({ timeoutSeconds: number2().optional().describe(tr("Ignored: this command returns at once", "已忽略：本命令立即返回")) }),
+    input: object({ timeoutSeconds: number2().optional().describe("Ignored: this command returns at once") }),
     async execute(_input, { agent }) {
       const ctx = await leadContext(agent);
       const first = store.leadRun(agent.id, false);
-      if (!first) return fail(tr(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`, `还没有运行。请用 ${L.delegate} 或 ${L.kickoff}。`));
+      if (!first) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
       if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error2) => console.error(`[ensemble] reconcile ${first.id} failed`, error2));
       const finished = (run2) => runFinished(run2) && !isStaffing(run2.id) && (run2.mode !== "team" || !staffableRoles(ctx, run2).length);
       const run = store.get(first.id);
       const final = finished(run);
       const { text: text2, readSeq } = resultsText(run);
       await store.mutate(run.id, (current) => ({ ...markCollected(current, now(), readSeq), notifiedRound: final ? Math.max(current.notifiedRound, current.round) : current.notifiedRound }));
-      const endTurn = tr("End your turn now; the plugin messages you when the run needs you.", "现在结束你的回合；运行需要你时插件会给你发消息。");
-      const stalled = promptsFor(lang).stalledLine(run);
-      const head = final ? run.mode === "team" ? tr("The team run has finished. Check the done tasks against the brief's acceptance criteria, send back what misses them, and report to the user.", "团队运行已结束。请对照简报的验收标准检查已完成的任务，把不达标的打回，然后向用户汇报。") + (stalled ? `
-${stalled}` : "") : tr("Every member has finished.", "所有成员都已完成。") : pendingPlans(run).length ? tr(`Plans wait for your approval: review them with ${L.tasks}, then end your turn.`, `有计划等你审批：用 ${L.tasks} 审批，然后结束你的回合。`) : run.members.some((member) => member.state === "attention") ? tr(`A member needs the user (a permission prompt or an error): tell the user which one. ${endTurn}`, `有成员需要用户处理（权限请求或出错）：告诉用户是哪一个。${endTurn}`) : tr(`Members are still working. ${endTurn}`, `成员还在工作。${endTurn}`);
+      const endTurn = "End your turn now; the plugin messages you when the run needs you.";
+      const stalled = stalledLine(run);
+      const head = final ? run.mode === "team" ? "The team run has finished. Check the done tasks against the brief's acceptance criteria, send back what misses them, and report to the user." + (stalled ? `
+${stalled}` : "") : "Every member has finished." : pendingPlans(run).length ? `Plans wait for your approval: review them with ${L.tasks}, then end your turn.` : run.members.some((member) => member.state === "attention") ? `A member needs the user (a permission prompt or an error): tell the user which one. ${endTurn}` : `Members are still working. ${endTurn}`;
       return leadMail(agent.id, ok(`${head}
 
 ${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
@@ -10644,16 +10138,16 @@ ${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, stat
   });
   const boardTool = defineTool({
     name: L.board,
-    title: tr("Read the team board", "读取团队黑板"),
-    description: tr("Team mode: read the shared board of the current team run: the task board, the brief and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "团队模式：读取当前团队运行的共享黑板：任务板、需求简报和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。"),
+    title: "Read the team board",
+    description: "Team mode: read the shared board of the current team run: the task board, the brief and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.",
     input: object({
-      since: number2().int().min(0).optional().describe(tr("Only posts after this number", "只读取这个编号之后的帖子")),
-      task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板"))
+      since: number2().int().min(0).optional().describe("Only posts after this number"),
+      task: string2().min(1).optional().describe("A task id such as T1: show that task in full instead of the board")
     }),
     async execute({ since, task }, { agent }) {
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
-      if (!run) return fail(tr("There is no team run.", "没有团队运行。"));
+      if (!run) return fail("There is no team run.");
       if (task) return leadMail(agent.id, oneTask(run, task));
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
       await store.mutate(run.id, (current) => ({ ...current, leadReadSeq: Math.max(current.leadReadSeq, page.lastSeq) }));
@@ -10664,23 +10158,20 @@ ${page.text}`));
   });
   const closeTool = defineTool({
     name: L.close,
-    title: tr("Close the run", "结束运行"),
-    description: tr(
-      "End the current run once the user accepted its result: it is closed, file claims are released, and with closeMembers the members' terminals are closed. A new run also closes the previous one.",
-      "用户接受结果后结束当前运行：运行关闭、释放文件认领；设置 closeMembers 时会关闭成员的终端。启动新运行也会关闭上一次运行。"
-    ),
+    title: "Close the run",
+    description: "End the current run once the user accepted its result: it is closed, file claims are released, and with closeMembers the members' terminals are closed. A new run also closes the previous one.",
     input: object({
-      closeMembers: boolean2().optional().describe(tr("Close the members' terminals; they are started again when needed", "关闭成员的终端；需要时会重新启动")),
-      archiveMembers: boolean2().optional().describe(tr("Same as closeMembers", "同 closeMembers")),
-      note: string2().optional().describe(tr("A closing note for the board", "写在黑板上的结束说明"))
+      closeMembers: boolean2().optional().describe("Close the members' terminals; they are started again when needed"),
+      archiveMembers: boolean2().optional().describe("Same as closeMembers"),
+      note: string2().optional().describe("A closing note for the board")
     }),
     async execute({ closeMembers, archiveMembers: legacyArchive, note }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
       await leadContext(agent);
       const run = store.leadRun(agent.id, true);
-      if (!run) return ok(tr("No run is in progress.", "没有进行中的运行。"));
+      if (!run) return ok("No run is in progress.");
       const working = workingMembers(run);
-      if (working.length) return fail(tr(`${working.map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`, `${working.map((member) => member.title).join(", ")} 还在工作：先结束你的回合，等它们汇报（插件会通知你）。`));
+      if (working.length) return fail(`${working.map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
       await store.mutate(run.id, (current) => {
         const noted = note?.trim() && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: note.trim(), to: [], files: [] }, now()).run : current;
         return { ...noted, status: "closed", claims: [], updatedAt: now() };
@@ -10703,17 +10194,17 @@ ${page.text}`));
       }
       const open2 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
       const ids = open2.map((task) => task.id).join(", ");
-      const stoppedNote = zh ? `已停止 ${stopped} 个成员的 Orca 工作单元。` : ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
-      return ok(zh ? `已结束运行 ${run.id}「${run.title}」。${archiveMembers ? `已关闭 ${archived} 个成员的终端。${stopped ? stoppedNote : ""}` : ""}${open2.length ? `还有 ${open2.length} 个任务未完成：${ids}。` : ""}` : `Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open2.length ? ` ${open2.length} task${open2.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
+      return ok(`Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open2.length ? ` ${open2.length} task${open2.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
     name: MEMBER_TOOLS.read,
-    title: tr("Read the team board", "读取团队黑板"),
-    description: tr("Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.", "读取你所在团队运行的共享黑板：用户确认的需求简报、任务板、已认领的文件和每个成员的帖子。给出 task 时读取单个任务的全文：说明、完整结果、计划和打回意见。"),
+    title: "Read the team board",
+    description: "Read your team run's shared board: the brief the user agreed, the task board, claimed files and every member's posts. With task, one task in full: its detail, whole result, plan and feedback.",
     input: object({
-      since: number2().int().min(0).optional().describe(tr("Only posts after this number; all posts and the brief when omitted", "只读取这个编号之后的帖子；不填则读取全部帖子和简报")),
-      task: string2().min(1).optional().describe(tr("A task id such as T1: show that task in full instead of the board", "任务编号，例如 T1：只显示这个任务的全文，不显示黑板"))
+      since: number2().int().min(0).optional().describe("Only posts after this number; all posts and the brief when omitted"),
+      task: string2().min(1).optional().describe("A task id such as T1: show that task in full instead of the board")
     }),
     async execute({ since, task }, { agent }) {
       await store.load();
@@ -10723,15 +10214,15 @@ ${page.text}`));
       if (task) return withMail(run.id, agent.id, oneTask(run, task));
       const claims = run.claims.length ? `
 
-${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.role})`).join(", ")}` : "";
+Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.role})`).join(", ")}` : "";
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
       const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2)).map((task2) => task2.id);
       await store.mutate(run.id, (current) => markInbox(updateMember(current, agent.id, { readSeq: Math.max(memberOf(current, agent.id)?.readSeq ?? 0, page.lastSeq) }, now()), agent.id, page.lastSeq, now()));
       return withMail(run.id, agent.id, ok([
-        tr(`Team run ${run.id}, round ${run.round} of ${run.rounds}. You are ${key(member.title) === key(member.role) ? `the ${member.role} member` : memberName(member)}.`, `团队运行 ${run.id}，第 ${run.round}/${run.rounds} 轮。你是${key(member.title) === key(member.role) ? ` ${member.role} 角色的成员` : ` ${memberName(member, true)}`}。`) + (member.retired ? tr(" You were replaced in this run: take no more tasks.", "你在这次运行中已被替换：不要再领取任务。") : ""),
+        `Team run ${run.id}, round ${run.round} of ${run.rounds}. You are ${key(member.title) === key(member.role) ? `the ${member.role} member` : memberName(member)}.` + (member.retired ? " You were replaced in this run: take no more tasks." : ""),
         "",
-        taskBoardText(run, lang, memberReadsOne),
-        ready.length ? tr(`Ready for you: ${ready.join(", ")}.`, `你可以领取：${ready.join(", ")}。`) : tr("No task is ready for you.", "现在没有你可以领取的任务。"),
+        taskBoardText(run, memberReadsOne),
+        ready.length ? `Ready for you: ${ready.join(", ")}.` : "No task is ready for you.",
         "",
         page.text + claims
       ].join("\n")));
@@ -10739,16 +10230,13 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
   });
   const postTool = defineTool({
     name: MEMBER_TOOLS.post,
-    title: tr("Post to the team board", "在团队黑板发帖"),
-    description: tr(
-      `Post on your team run's shared board. Kinds: update (a decision others depend on), finding (a problem in someone's work), question (set "to"), answer, done (your part is finished: what changed and how you checked it). Address roles, "lead" or "${TO_ALL}" with "to"; addressed members get it in their next tool result, and are woken when idle.`,
-      `在团队运行的共享黑板上发帖。kind：update（别人依赖的决定）、finding（别人工作中的问题）、question（需设置 "to"）、answer、done（你的部分完成了：改了什么、怎么验证的）。用 "to" 指定角色、成员名、"lead" 或 "${TO_ALL}"；收件成员会在下一次工具返回中收到，空闲时会被唤醒。`
-    ),
+    title: "Post to the team board",
+    description: `Post on your team run's shared board. Kinds: update (a decision others depend on), finding (a problem in someone's work), question (set "to"), answer, done (your part is finished: what changed and how you checked it). Address roles, "lead" or "${TO_ALL}" with "to"; addressed members get it in their next tool result, and are woken when idle.`,
     input: object({
       kind: _enum(MEMBER_POST_KINDS),
       text: string2().min(1),
-      to: array(string2().min(1)).optional().describe(tr(`Role names, a member's title, "lead", or "${TO_ALL}"`, `角色名、成员名、"lead" 或 "${TO_ALL}"`)),
-      files: array(string2().min(1)).optional().describe(tr("Files the post is about", "帖子涉及的文件"))
+      to: array(string2().min(1)).optional().describe(`Role names, a member's title, "lead", or "${TO_ALL}"`),
+      files: array(string2().min(1)).optional().describe("Files the post is about")
     }),
     async execute({ kind, text: text2, to, files }, { agent }) {
       await store.load();
@@ -10767,37 +10255,34 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
       if (recipients.some((name2) => key(name2) === "lead")) {
         await advance(run.id).catch((error2) => console.error(`[ensemble] telling the lead of ${run.id}`, error2));
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
-        notes.push(told ? tr("The lead was told.", "已通知协调器。") : tr("The lead gets it as soon as it is free.", "协调器空闲时会收到。"));
+        notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
       const targets = run.members.filter((entry) => entry.agentId !== agent.id && !entry.retired && entry.state !== "failed" && (everyone || recipients.some((name2) => key(name2) === key(entry.role) || key(name2) === key(entry.title))));
       for (const name2 of recipients) {
-        if (key(name2) !== "lead" && key(name2) !== TO_ALL && !run.members.some((entry) => key(entry.role) === key(name2) || key(entry.title) === key(name2))) notes.push(tr(`No member of this run has the role or title "${name2}".`, `本次运行中没有角色或成员名为「${name2}」的成员。`));
+        if (key(name2) !== "lead" && key(name2) !== TO_ALL && !run.members.some((entry) => key(entry.role) === key(name2) || key(entry.title) === key(name2))) notes.push(`No member of this run has the role or title "${name2}".`);
       }
       for (const target of targets) {
         if (target.state === "working" || target.state === "attention") {
-          notes.push(tr(`${target.title} gets it with its next tool result.`, `${target.title} 会在下一次工具返回中收到。`));
+          notes.push(`${target.title} gets it with its next tool result.`);
         } else if (target.state === "done" && target.nudges < MAX_NUDGES && run.status === "active") {
           const unread = inboxOf(store.get(run.id), target.agentId);
-          const sent = await sendIfIdle(target.agentId, promptsFor(run.language).mentionPrompt(run, unread)).catch(() => false);
+          const sent = await sendIfIdle(target.agentId, mentionPrompt(run, unread)).catch(() => false);
           if (sent) await store.mutate(run.id, (current) => markInbox(updateMember(current, target.agentId, { state: "working", nudges: target.nudges + 1, collected: false, dispatchedAt: now() }, now()), target.agentId, unread.at(-1)?.seq ?? posted, now()));
-          notes.push(sent ? tr(`${target.title} was woken to answer.`, `已唤醒 ${target.title} 来回复。`) : tr(`${target.title} will see it on the board.`, `${target.title} 会在黑板上看到。`));
+          notes.push(sent ? `${target.title} was woken to answer.` : `${target.title} will see it on the board.`);
         } else {
-          notes.push(tr(`${target.title} will see it on the board.`, `${target.title} 会在黑板上看到。`));
+          notes.push(`${target.title} will see it on the board.`);
         }
       }
-      return withMail(run.id, agent.id, ok([tr(`Posted #${posted}.`, `已发帖 #${posted}。`), ...notes, kind === "done" ? tr("Your claims are released. End your turn now unless a task is ready for you.", "你的认领已释放。如果没有可领取的任务，请现在结束本轮。") : ""].filter(Boolean).join(" ")));
+      return withMail(run.id, agent.id, ok([`Posted #${posted}.`, ...notes, kind === "done" ? "Your claims are released. End your turn now unless a task is ready for you." : ""].filter(Boolean).join(" ")));
     }
   });
   const claimTool = defineTool({
     name: MEMBER_TOOLS.claim,
-    title: tr("Claim files", "认领文件"),
-    description: tr(
-      "Claim the files or folders you are about to edit, so no other member edits them at the same time; or release them. Nothing is claimed when another member holds an overlapping path. Claiming a task already claims its files.",
-      "认领你要修改的文件或文件夹，避免其他成员同时修改；也可以释放。别人持有重叠路径时不会认领任何路径。领取任务时已经一并认领了它的文件。"
-    ),
+    title: "Claim files",
+    description: "Claim the files or folders you are about to edit, so no other member edits them at the same time; or release them. Nothing is claimed when another member holds an overlapping path. Claiming a task already claims its files.",
     input: object({
-      paths: array(string2()).min(1).describe(tr('Repository-relative files or folders; "." is the whole repository', '仓库内的相对路径（文件或文件夹）；"." 表示整个仓库')),
-      release: boolean2().optional().describe(tr("Release these paths instead of claiming them", "改为释放这些路径"))
+      paths: array(string2()).min(1).describe('Repository-relative files or folders; "." is the whole repository'),
+      release: boolean2().optional().describe("Release these paths instead of claiming them")
     }),
     async execute({ paths, release }, { agent }) {
       await store.load();
@@ -10805,7 +10290,7 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
       if (!found) return fail(notInTeam);
       if (release) {
         await store.mutate(found.run.id, (current) => releaseClaims(current, agent.id, paths));
-        return withMail(found.run.id, agent.id, ok(tr(`Released ${paths.join(", ")}.`, `已释放 ${paths.join(", ")}。`)));
+        return withMail(found.run.id, agent.id, ok(`Released ${paths.join(", ")}.`));
       }
       let conflicts = [];
       await store.mutate(found.run.id, (current) => {
@@ -10815,29 +10300,26 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
       });
       if (conflicts.length) {
         await store.log(found.run.id, [{ component: "claims", action: "conflict", direction: "in", from: agent.id, to: [...new Set(conflicts.map((conflict) => conflict.heldBy))], subject: conflicts.map((conflict) => conflict.path).join(", "), note: conflicts.map((conflict) => `${conflict.held} (${conflict.heldBy})`).join(", ") }]);
-        return withMail(found.run.id, agent.id, fail(zh ? `没有认领任何路径：${conflicts.map((conflict) => `${conflict.path} 与 ${conflict.held} 重叠（被 ${conflict.heldBy} 持有）`).join("；")}。请在黑板上问对方（${MEMBER_TOOLS.post}，kind "question"，设置 "to"），不要直接修改。` : `Nothing claimed: ${conflicts.map((conflict) => `${conflict.path} overlaps ${conflict.held}, held by ${conflict.heldBy}`).join("; ")}. Ask them on the board (${MEMBER_TOOLS.post} kind "question" with "to") instead of editing it.`));
+        return withMail(found.run.id, agent.id, fail(`Nothing claimed: ${conflicts.map((conflict) => `${conflict.path} overlaps ${conflict.held}, held by ${conflict.heldBy}`).join("; ")}. Ask them on the board (${MEMBER_TOOLS.post} kind "question" with "to") instead of editing it.`));
       }
-      return withMail(found.run.id, agent.id, ok(tr(`Claimed ${paths.join(", ")}. Your claims are released when you post "done" or your turn ends.`, `已认领 ${paths.join(", ")}。发 "done" 帖子或本轮结束时会自动释放。`)));
+      return withMail(found.run.id, agent.id, ok(`Claimed ${paths.join(", ")}. Your claims are released when you post "done" or your turn ends.`));
     }
   });
   const taskTool = defineTool({
     name: MEMBER_TOOLS.task,
-    title: tr("Work with the task board", "操作任务板"),
-    description: tr(
-      `Your team run's task board. action "claim": take a ready task (the given id, or the next ready one for you); "done": finish your task with a result (what you changed and how you checked it); "release": put your task back; "add": add a task for work you found (title, detail, role, after, files); "plan": submit your plan for a task when the run needs plan approval; "reject": send another member's done task back to its role with a reason (review); "show": one task in full (id), with its whole result.`,
-      '你所在团队运行的任务板。action "claim"：领取一个可做的任务（指定 id，或领取下一个适合你的）；"done"：带 result 完成你的任务（改了什么、怎么验证的）；"release"：把任务放回任务板；"add"：为你发现的工作新增任务（title、detail、role、after、files）；"plan"：需要计划审批时提交任务计划；"reject"：带理由把别的成员已完成的任务打回给原角色（评审）；"show"：查看单个任务的全文（id），包括完整结果。'
-    ),
+    title: "Work with the task board",
+    description: `Your team run's task board. action "claim": take a ready task (the given id, or the next ready one for you); "done": finish your task with a result (what you changed and how you checked it); "release": put your task back; "add": add a task for work you found (title, detail, role, after, files); "plan": submit your plan for a task when the run needs plan approval; "reject": send another member's done task back to its role with a reason (review); "show": one task in full (id), with its whole result.`,
     input: object({
       action: _enum(["claim", "done", "release", "add", "plan", "reject", "show"]),
-      id: string2().optional().describe(tr("The task, such as T3", "任务编号，例如 T3")),
-      result: string2().optional().describe(tr('For "done": what you changed and how you checked it', '"done" 用：改了什么、怎么验证的')),
-      text: string2().optional().describe(tr('For "plan": what you will change and how you will check it', '"plan" 用：准备改什么、怎么验证')),
-      reason: string2().optional().describe(tr('For "reject": what is wrong', '"reject" 用：问题是什么')),
-      title: string2().optional().describe(tr('For "add"', '"add" 用')),
-      detail: string2().optional().describe(tr('For "add": what done means', '"add" 用：怎样算完成')),
-      role: string2().optional().describe(tr('For "add": the role that should do it; omit for anyone', '"add" 用：应由哪个角色做；不填表示任何人')),
-      after: array(union([number2().int().min(1), string2().min(1)])).optional().describe(tr('For "add": ids of tasks it waits for, such as T2', '"add" 用：它要等待的任务编号，例如 T2')),
-      files: array(string2()).optional().describe(tr('For "add": paths it will change', '"add" 用：它会改动的路径'))
+      id: string2().optional().describe("The task, such as T3"),
+      result: string2().optional().describe('For "done": what you changed and how you checked it'),
+      text: string2().optional().describe('For "plan": what you will change and how you will check it'),
+      reason: string2().optional().describe('For "reject": what is wrong'),
+      title: string2().optional().describe('For "add"'),
+      detail: string2().optional().describe('For "add": what done means'),
+      role: string2().optional().describe('For "add": the role that should do it; omit for anyone'),
+      after: array(union([number2().int().min(1), string2().min(1)])).optional().describe('For "add": ids of tasks it waits for, such as T2'),
+      files: array(string2()).optional().describe('For "add": paths it will change')
     }),
     async execute(input, { agent }) {
       await store.load();
@@ -10845,15 +10327,15 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
       if (!found) return fail(notInTeam);
       const { member } = found;
       const runId = found.run.id;
-      const need = (value, what) => value?.trim() ? null : tr(`Give ${what}.`, `请提供${what}。`);
+      const need = (value, what) => value?.trim() ? null : `Give ${what}.`;
       let error2;
       let reply = "";
       if (input.action === "show") {
-        const missing = need(input.id, tr("the task's id", "任务编号"));
+        const missing = need(input.id, "the task's id");
         return withMail(runId, agent.id, missing ? fail(missing) : oneTask(found.run, input.id));
       }
       if (input.action === "claim") {
-        if (member.retired) return withMail(runId, agent.id, fail(tr("You were replaced in this run; take no more tasks. End your turn.", "你在这次运行中已被替换，不要再领取任务。请结束本轮。")));
+        if (member.retired) return withMail(runId, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
         let task;
         await store.mutate(runId, (current) => {
           const result = claimTask(current, agent.id, input.id, now());
@@ -10863,15 +10345,15 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
         });
         if (task) {
           reply = [
-            tr(`${task.id} is yours: ${task.title}`, `${task.id} 归你了：${task.title}`),
+            `${task.id} is yours: ${task.title}`,
             task.detail,
-            task.files.length ? tr(`Files (claimed for you): ${task.files.join(", ")}`, `文件（已为你认领）：${task.files.join(", ")}`) : "",
-            task.feedback ? tr(`Sent back before: ${task.feedback}`, `之前被打回的原因：${task.feedback}`) : "",
-            found.run.planApproval ? tr(`Submit your plan (action "plan") and end your turn; work once it is approved.`, `先提交计划（action "plan"）并结束本轮，批准后再动手。`) : tr(`When it is finished, mark it done (action "done").`, `完成后标记为完成（action "done"）。`)
+            task.files.length ? `Files (claimed for you): ${task.files.join(", ")}` : "",
+            task.feedback ? `Sent back before: ${task.feedback}` : "",
+            found.run.planApproval ? `Submit your plan (action "plan") and end your turn; work once it is approved.` : `When it is finished, mark it done (action "done").`
           ].filter(Boolean).join("\n");
         }
       } else if (input.action === "done") {
-        error2 = need(input.id, tr("the task id", "任务编号")) ?? need(input.result, tr("a result: what you changed and how you checked it", "结果：改了什么、怎么验证的")) ?? void 0;
+        error2 = need(input.id, "the task id") ?? need(input.result, "a result: what you changed and how you checked it") ?? void 0;
         if (!error2) await store.mutate(runId, (current) => {
           const result = completeTask(current, agent.id, input.id, input.result, now());
           error2 = result.error;
@@ -10881,25 +10363,25 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
           const run = store.get(runId);
           const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task)).map((task) => task.id);
           const id = input.id.toUpperCase();
-          reply = ready.length ? tr(`${id} is done. Ready for you next: ${ready.join(", ")} (action "claim").`, `${id} 已完成。接下来你可以领取：${ready.join(", ")}（action "claim"）。`) : tr(`${id} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`, `${id} 已完成。现在没有你可以领取的任务：发一条 "done" 帖子总结后结束本轮，有新任务时会唤醒你。`);
+          reply = ready.length ? `${id} is done. Ready for you next: ${ready.join(", ")} (action "claim").` : `${id} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`;
         }
       } else if (input.action === "release") {
-        error2 = need(input.id, tr("the task id", "任务编号")) ?? void 0;
+        error2 = need(input.id, "the task id") ?? void 0;
         if (!error2) await store.mutate(runId, (current) => {
           const result = releaseTask(current, agent.id, input.id, now());
           error2 = result.error;
           return result.run;
         });
-        if (!error2) reply = tr(`${input.id.toUpperCase()} is back on the board. Say why on the board (${MEMBER_TOOLS.post}).`, `${input.id.toUpperCase()} 已放回任务板。请在黑板上说明原因（${MEMBER_TOOLS.post}）。`);
+        if (!error2) reply = `${input.id.toUpperCase()} is back on the board. Say why on the board (${MEMBER_TOOLS.post}).`;
       } else if (input.action === "add") {
-        error2 = need(input.title, tr("a title", "标题")) ?? void 0;
-        const role = input.role?.trim() && key(input.role) !== "anyone" && input.role.trim() !== "任何人" ? input.role.trim() : null;
+        error2 = need(input.title, "a title") ?? void 0;
+        const role = input.role?.trim() && key(input.role) !== "anyone" ? input.role.trim() : null;
         if (!error2 && role) {
           const run = store.get(runId);
           const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId }).catch(() => null);
           const spec = ctx ? roleSpec(ctx, role) : null;
           const roles = run.members.filter((entry) => !entry.retired).map((entry) => entry.role).join(", ");
-          if (!spec || spec.name === HELPER) error2 = tr(`Unknown role "${role}". Roles in this run: ${roles}; ask the lead for another.`, `未知角色「${role}」。本次运行中的角色：${roles}；需要其他角色请问协调器。`);
+          if (!spec || spec.name === HELPER) error2 = `Unknown role "${role}". Roles in this run: ${roles}; ask the lead for another.`;
         }
         if (!error2) {
           let added = [];
@@ -10909,20 +10391,20 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
             added = result.added;
             return result.run;
           });
-          if (!error2) reply = tr(`Added ${added.map((task) => task.id).join(", ")}. It goes to ${role ?? "anyone"} once it is ready.`, `已新增 ${added.map((task) => task.id).join(", ")}。可以开始时会交给 ${role ?? "任何人"}。`);
+          if (!error2) reply = `Added ${added.map((task) => task.id).join(", ")}. It goes to ${role ?? "anyone"} once it is ready.`;
         }
       } else if (input.action === "plan") {
-        error2 = need(input.id, tr("the task id", "任务编号")) ?? need(input.text, tr("the plan", "计划内容")) ?? void 0;
+        error2 = need(input.id, "the task id") ?? need(input.text, "the plan") ?? void 0;
         if (!error2) await store.mutate(runId, (current) => {
           const result = submitPlan(current, agent.id, input.id, input.text, now());
           error2 = result.error;
           return result.run;
         });
-        if (!error2) reply = tr(`Plan for ${input.id.toUpperCase()} submitted. End your turn now; you are woken when the lead approves it or sends it back.`, `${input.id.toUpperCase()} 的计划已提交。请现在结束本轮；协调器批准或打回时会唤醒你。`);
+        if (!error2) reply = `Plan for ${input.id.toUpperCase()} submitted. End your turn now; you are woken when the lead approves it or sends it back.`;
       } else {
-        error2 = need(input.id, tr("the task id", "任务编号")) ?? need(input.reason, tr("the reason", "理由")) ?? void 0;
+        error2 = need(input.id, "the task id") ?? need(input.reason, "the reason") ?? void 0;
         const task = input.id ? taskOf(store.get(runId), input.id) : void 0;
-        if (!error2 && task?.owner === agent.id) error2 = tr("That is your own task; fix it yourself.", "这是你自己的任务，请自己修正。");
+        if (!error2 && task?.owner === agent.id) error2 = "That is your own task; fix it yourself.";
         if (!error2) {
           let rejected;
           await store.mutate(runId, (current) => {
@@ -10930,10 +10412,10 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
             error2 = result.error;
             rejected = result.task;
             if (!result.task) return result.run;
-            const text2 = zh ? `已打回 ${result.task.id}「${result.task.title}」：${input.reason.trim()}` : `Sent ${result.task.id} "${result.task.title}" back: ${input.reason.trim()}`;
+            const text2 = `Sent ${result.task.id} "${result.task.title}" back: ${input.reason.trim()}`;
             return addPost(result.run, { author: member.role, agentId: agent.id, kind: "finding", text: text2, to: result.task.role ? [result.task.role] : [TO_ALL], files: result.task.files }, now()).run;
           });
-          if (rejected) reply = tr(`${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`, `${rejected.id} 已带着你的理由退回给 ${rejected.role ?? "任何人"}。`);
+          if (rejected) reply = `${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`;
         }
       }
       if (error2) return withMail(runId, agent.id, fail(error2));
@@ -10943,12 +10425,9 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
   });
   const reportTool = defineTool({
     name: MEMBER_TOOLS.report,
-    title: tr("Report your result", "汇报结果"),
-    description: tr(
-      'Hand your result to the lead: what you changed (files), how you checked it, and anything left or blocked. In a delegation run it finishes your task at once; in a team run it posts "done" with it. End your turn after it.',
-      '把结果交给协调器：改了哪些文件、怎么验证的、还有什么没完成或受阻。委派运行中会立即完成你的任务；团队运行中会以 "done" 帖子发出。之后结束本轮。'
-    ),
-    input: object({ result: string2().min(1).describe(tr("Your report, at most 300 words", "你的汇报，不超过 500 字")) }),
+    title: "Report your result",
+    description: 'Hand your result to the lead: what you changed (files), how you checked it, and anything left or blocked. In a delegation run it finishes your task at once; in a team run it posts "done" with it. End your turn after it.',
+    input: object({ result: string2().min(1).describe("Your report, at most 300 words") }),
     async execute({ result }, { agent }) {
       await store.load();
       const run = store.memberRun(agent.id);
@@ -10957,7 +10436,7 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
       if (run.mode === "team") {
         await store.mutate(run.id, (current) => addPost(touchMember(current, agent.id, now()), { author: member.role, agentId: agent.id, kind: "done", text: result, to: [], files: [] }, now()).run);
         await advance(run.id);
-        return withMail(run.id, agent.id, ok(tr("Posted as done. End your turn unless a task is ready for you.", "已作为 done 帖子发出。如果没有可领取的任务，请结束本轮。")));
+        return withMail(run.id, agent.id, ok("Posted as done. End your turn unless a task is ready for you."));
       }
       if (member.state === "working" || member.state === "attention") {
         await store.mutate(run.id, (current) => finishMember(current, agent.id, "completed", result, now()));
@@ -10970,7 +10449,7 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
         const done = await orchestra.workerDone(agent.id, session.dispatchId, session.orcaTaskId, "succeeded", member.title, excerpt(result, 4e3));
         if (done) await store.setMember({ ...session, dispatchId: void 0, orcaTaskId: void 0 });
       }
-      return ok(tr("The lead has your report. End your turn now.", "协调器已收到你的汇报。请现在结束本轮。"));
+      return ok("The lead has your report. End your turn now.");
     }
   });
   const as = (tool, actorOf) => ({
@@ -10982,7 +10461,7 @@ ${tr("Claimed paths", "已认领的路径")}: ${run.claims.map((claim2) => `${cl
     member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId) => agentId))
   };
 }
-var TOOLSETS = { en: buildTools("en"), zh: buildTools("zh") };
+var TOOLS = buildTools();
 function typeOf(spec) {
   if (!spec) return "any";
   if (Array.isArray(spec.anyOf)) return spec.anyOf.map(typeOf).join(" | ");
@@ -11022,27 +10501,25 @@ ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
   }
   const lead = store.lead(terminalId);
   const member = store.member(terminalId);
-  const memberLead = member ? store.lead(member.leadTerminalId) : void 0;
-  const lang = lead?.language ?? memberLead?.language ?? "en";
-  const tools = lead ? TOOLSETS[lang].lead : member ? TOOLSETS[lang].member : [];
+  const tools = lead ? TOOLS.lead : member ? TOOLS.member : [];
   if (!tools.length) {
-    return { isError: true, text: lang === "zh" ? "这个终端不属于任何智能体团队。请在「智能体团队」面板里启动团队会话，或在新 agent 的第一条消息开头写 @team。" : "This terminal is not part of an agent team. Start a team session from the Ensemble panel, or begin a new agent's first prompt with @team." };
+    return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Ensemble panel, or begin a new agent's first prompt with @team." };
   }
   noteAgentWorking(terminalId);
   const name2 = request.command.trim().toLowerCase();
   if (!name2 || name2 === "help" || name2 === "--help" || name2 === "-h") {
     const topic = typeof request.input?.command === "string" ? String(request.input.command) : "";
     const tool2 = topic ? tools.find((entry) => entry.name === `${TEAM_BIN} ${topic}` || entry.name === topic) : void 0;
-    if (tool2) return { isError: false, text: [`${tool2.name}: ${tool2.title}`, tool2.description, "", lang === "zh" ? "字段（JSON）：" : "Fields (JSON):", ...fieldsOf(tool2.input)].join("\n") };
-    return { isError: false, text: [lang === "zh" ? "命令（`agent-team <命令> '<json>'`，长文本用 stdin）：" : "Commands (`agent-team <command> '<json>'`, or the JSON on stdin):", ...tools.map((entry) => `  ${entry.name.replace(`${TEAM_BIN} `, "")}  ${entry.title}`), "", lang === "zh" ? "`agent-team help <命令>` 查看字段。" : "`agent-team help <command>` shows its fields."].join("\n") };
+    if (tool2) return { isError: false, text: [`${tool2.name}: ${tool2.title}`, tool2.description, "", "Fields (JSON):", ...fieldsOf(tool2.input)].join("\n") };
+    return { isError: false, text: ["Commands (`agent-team <command> '<json>'`, or the JSON on stdin):", ...tools.map((entry) => `  ${entry.name.replace(`${TEAM_BIN} `, "")}  ${entry.title}`), "", "`agent-team help <command>` shows its fields."].join("\n") };
   }
   const tool = tools.find((entry) => entry.name === `${TEAM_BIN} ${name2}`);
-  if (!tool) return { isError: true, text: `${lang === "zh" ? "未知命令" : "Unknown command"} "${name2}". ${lang === "zh" ? "可用命令" : "Commands"}: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
+  if (!tool) return { isError: true, text: `Unknown command "${name2}". Commands: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request.input ?? {});
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue2) => `${issue2.path.join(".") || "(input)"}: ${issue2.message}`).join("; ");
     return { isError: true, text: `${tool.name}: ${issues}
-${lang === "zh" ? "字段" : "Fields"}:
+Fields:
 ${fieldsOf(tool.input).join("\n")}` };
   }
   const controller = new AbortController();
@@ -11053,7 +10530,7 @@ ${fieldsOf(tool.input).join("\n")}` };
     if (lead && tool.name === LEAD_TOOLS.status && (!shown.has(terminalId) || request.input?.instructions === true)) {
       shown.add(terminalId);
       const ctx = await leadContext({ id: terminalId });
-      text2 = `${promptsFor(lang).orchestratorPrompt(ctx.team, ctx.file)}
+      text2 = `${orchestratorPrompt(ctx.team, ctx.file)}
 
 ---
 
@@ -11215,7 +10692,6 @@ function runView(run, memberOf2 = () => void 0) {
     round: run.round,
     rounds: run.rounds,
     planApproval: run.planApproval,
-    language: run.language,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
@@ -11242,7 +10718,6 @@ function detailView(run, deps) {
     round: run.round,
     rounds: run.rounds,
     planApproval: run.planApproval,
-    language: run.language,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     brief: run.brief,
@@ -11285,7 +10760,6 @@ async function leadView(deps, lead) {
     teamTitle: teamTitle(team, source),
     source: sourceText(lead),
     team,
-    language: lead.language,
     configured: team.mode,
     override: lead.mode,
     locked: lead.locked,
@@ -11308,7 +10782,6 @@ async function runReportFile(lead, runId) {
   await writeFile3(join7(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
   return relative;
 }
-var toLanguage = (value, fallback) => isPromptLanguage(value) ? value : fallback;
 function createApi(deps) {
   const { adapter, store: store2 } = deps;
   const orca2 = adapter.orca;
@@ -11384,7 +10857,6 @@ function createApi(deps) {
       projects: projectList,
       presets: await readPresets(orca2),
       settings,
-      locale: deps.locale(),
       pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() }
     };
   }
@@ -11405,8 +10877,7 @@ function createApi(deps) {
   }
   async function noteLaunchAdjustment(agent, note) {
     if (!note) return;
-    const zh = deps.locale().toLowerCase().startsWith("zh");
-    const text2 = note === "chat" ? zh ? `${agent} 只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent} takes a model only as a chat; it was started as one.` : note === "effort" ? zh ? `${agent} 不接受所指定的推理强度，改用它自己的默认强度。` : `${agent} doesn't take that effort at launch; it runs its own default effort.` : zh ? `${agent} 不在启动时接收模型，改用它自己配置的模型。` : `${agent} doesn't take a model at launch; it runs its configured model.`;
+    const text2 = note === "chat" ? `${agent} takes a model only as a chat; it was started as one.` : note === "effort" ? `${agent} doesn't take that effort at launch; it runs its own default effort.` : `${agent} doesn't take a model at launch; it runs its configured model.`;
     await adapter.notify("Ensemble", text2).catch(() => void 0);
   }
   function notInWsl(path) {
@@ -11414,22 +10885,18 @@ function createApi(deps) {
   }
   async function start(input) {
     notInWsl(input.newWorkspace && input.projectPath ? input.projectPath : input.workspacePath ?? input.projectPath);
-    const settings = await deps.settings();
     const picked = await resolveTeam(input.team);
-    let team = picked.team;
+    const team = picked.team;
     const source = picked.source;
     const override = input.mode && isTeamMode(input.mode) && input.mode !== team.mode ? input.mode : null;
-    const language = toLanguage(input.language ?? team.language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
-    team = { ...team, language };
-    const P = promptsFor(language);
     const launchId = newLaunchId();
     const sourceLabel = source.kind === "file" ? source.file : source.kind === "preset" ? `the preset "${teamTitle(team)}"` : "the team chosen at start";
-    const prompt = P.leadStartPrompt(team, sourceLabel, input.request);
-    const systemPrompt = P.orchestratorPrompt(team, sourceLabel);
-    const chatMarked = `${promptsFor(language).chatNote(adapter.teamBin)}
+    const prompt = leadStartPrompt(team, sourceLabel, input.request);
+    const systemPrompt = orchestratorPrompt(team, sourceLabel);
+    const chatMarked = `${chatNote(adapter.teamBin)}
 
 ${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, language, mode: override, locked: null, roles: [], brief: null };
+    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const marked = wanted === "chat" ? chatMarked : `[ensemble:${launchId}]
@@ -11460,16 +10927,13 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   }
   async function adopt(input) {
     notInWsl(input.path);
-    const settings = await deps.settings();
     const picked = await resolveTeam(input.team);
-    let team = picked.team;
+    const team = picked.team;
     const override = input.mode && input.mode !== team.mode ? input.mode : null;
-    const language = toLanguage(input.language ?? team.language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
-    team = { ...team, language };
-    await store2.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, language, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
+    await store2.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
-    const sent = await adapter.sendIfIdle(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));
-    if (!sent) await adapter.send(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));
+    const sent = await adapter.sendIfIdle(input.terminalId, leadStartPrompt(team, label, ""));
+    if (!sent) await adapter.send(input.terminalId, leadStartPrompt(team, label, ""));
     return { ok: true };
   }
   async function resolveTeam(choice) {
@@ -11490,18 +10954,18 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   async function setMode(input) {
     const lead = store2.lead(input.terminalId);
     if (!lead) return { ok: false, error: "That session is gone." };
-    if (lead.locked) return { ok: false, error: lead.language === "zh" ? `本会话已锁定为${lead.locked === "team" ? "团队" : "委派"}模式。` : `This session is locked to ${lead.locked} mode.` };
+    if (lead.locked) return { ok: false, error: `This session is locked to ${lead.locked} mode.` };
     const { team } = await teamOfLead(orca2, lead);
     const next = input.mode === team.mode ? null : input.mode;
     await store2.setSessionMode(input.terminalId, next);
-    const notified = await adapter.sendIfIdle(input.terminalId, promptsFor(lead.language).modeChangedPrompt(next, team.mode));
+    const notified = await adapter.sendIfIdle(input.terminalId, modeChangedPrompt(next, team.mode));
     return { ok: true, notified };
   }
   async function confirmBrief(input) {
     const lead = store2.lead(input.terminalId);
     if (!lead?.brief) return { ok: false, notified: false };
     await store2.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
-    const text2 = lead.language === "zh" ? `${PLUGIN_MESSAGE_PREFIX} 用户在「智能体团队」面板里确认了需求简报和任务计划。现在运行 agent-team kickoff，userConfirmation 填 "confirmed in panel"。` : `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
+    const text2 = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text2);
     return { ok: true, notified };
   }
@@ -11536,14 +11000,12 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     state,
     openTeamFile: async ({ root, file }) => openFileAt(root, file),
     /** Starts a planner agent that reads the project and writes a team file, opened in the team editor when done. */
-    planTeam: async ({ root, goal, name: name2, language, agent, model }) => {
+    planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
-      const settings = await deps.settings();
-      const lang = toLanguage(language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
       let file = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
       for (let index = 2; existsSync3(join7(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
-      const prompt = plannerPrompt(goal, file, lang, await adapter.installedAgents() ?? KNOWN_AGENTS);
+      const prompt = plannerPrompt(goal, file, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
       const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[ensemble:${launchId}]
 ${prompt}`, focus: false });
@@ -11552,7 +11014,7 @@ ${prompt}`, focus: false });
     },
     createTeam: async ({ root, name: name2, presetId }) => {
       const preset = presetId ? (await readPresets(orca2)).find((entry) => entry.id === presetId) : void 0;
-      const team = preset ? { ...structuredClone(preset.team), name: name2.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : { ...blankTeam(name2.trim()), language: void 0 };
+      const team = preset ? { ...structuredClone(preset.team), name: name2.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name2.trim());
       const file = await saveTeamFile(root, team);
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };
@@ -11678,7 +11140,6 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca,
                                   too when no team file has it. Default: the project's only team, else the
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)
-      --language zh|en            the agents' language (default: the team's, else Orca's)
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
@@ -11864,6 +11325,7 @@ async function handleClient(request, deps) {
       return ok2(shown2.length ? shown2.flatMap(sessionLines) : ["No team sessions. Start one with `orca-ensemble start <path> <request>`."], { sessions: shown2 });
     }
     case "start": {
+      if (flags.language !== void 0) return fail2("--language was removed: agents always work in English.");
       const [where, ...rest] = words;
       const requestText = rest.join(" ").trim();
       if (!where || !requestText) return fail2(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
@@ -11873,8 +11335,6 @@ async function handleClient(request, deps) {
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail2(`--mode takes ${TEAM_MODES.join(", ")}.`);
-      const language = text(flags.language);
-      if (language && !isPromptLanguage(language)) return fail2("--language takes zh or en.");
       const presetWanted = text(flags.preset);
       if (flags.preset !== void 0 && !presetWanted) return fail2("--preset takes a preset's name or id (`orca-ensemble presets` lists them).");
       if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
@@ -11901,8 +11361,7 @@ async function handleClient(request, deps) {
         ...worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path },
         team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset.id },
         request: requestText,
-        ...mode ? { mode } : {},
-        ...language ? { language } : {}
+        ...mode ? { mode } : {}
       };
       const started = await api.start(input);
       const head = [`Started ${file ? `the team ${file.title}` : `the preset ${teamTitle(preset.team)}`} in ${started.path}.`, `Lead: ${started.terminalId}`];
@@ -12079,7 +11538,6 @@ async function nativeLead(deps, input) {
     note = input.directive.name ? `No team or preset named "${input.directive.name}" was found; the lead works with one candidate, ${input.agent}.` : "No team was chosen (this project has no single team file and no default team); the lead works with one candidate.";
   }
   const override = input.directive.mode && input.directive.mode !== team.mode ? input.directive.mode : null;
-  const language = team.language ?? (settings.language === "zh" || settings.language === "en" ? settings.language : languageFromLocale(deps.locale()));
   const parts = workspaceParts(input.workspaceId);
   const session = {
     terminalId: input.terminalId,
@@ -12089,7 +11547,6 @@ async function nativeLead(deps, input) {
     projectName: baseName(input.path),
     source,
     team,
-    language,
     mode: override,
     locked: null,
     roles: [],
@@ -12148,11 +11605,10 @@ async function onAgentLaunch(deps, event) {
       const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: event.workspaceId, path: parts.path, agent: event.agent, directive });
       if (made) {
         await deps.store.setLead(made.session);
-        const P = promptsFor(made.session.language);
-        prompt = P.leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
+        prompt = leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
 
 ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
-        systemPrompt = P.orchestratorPrompt(made.session.team, sourceText2(made.session));
+        systemPrompt = orchestratorPrompt(made.session.team, sourceText2(made.session));
       }
     }
   }
@@ -12186,8 +11642,7 @@ async function onAgentPrompt(deps, event, lookup) {
   const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: place.workspaceId, path: place.path, agent: event.agent ?? "claude", directive });
   if (!made) return null;
   await deps.store.setLead(made.session);
-  const P = promptsFor(made.session.language);
-  return { ...event, prompt: P.leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
+  return { ...event, prompt: leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
 
 ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 }
@@ -12339,7 +11794,6 @@ var pluginRoot = (() => {
     return join10(here, "..");
   }
 })();
-var locale = "en";
 var debugStatus = false;
 async function activate(orca2) {
   const adapter = new OrcaAdapter(orca2);
@@ -12356,13 +11810,11 @@ async function activate(orca2) {
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
     const read = (await orca2.host.call("settings.get", {}).catch(() => ({ settings: {} }))).settings;
-    const language = read.language === "zh" || read.language === "en" ? read.language : "auto";
-    return { language, directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
+    return { directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
   };
-  const api = createApi({ adapter, store: store2, settings, locale: () => locale, problems: () => problems });
+  const api = createApi({ adapter, store: store2, settings, problems: () => problems });
   for (const [name2, handler] of Object.entries(api)) {
     orca2.panels.handle(`api.${name2}`, async (input) => {
-      if (input && typeof input.locale === "string") locale = input.locale;
       return toJson(await handler(input ?? {}));
     });
   }
@@ -12387,9 +11839,8 @@ async function activate(orca2) {
     const working = active.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
     const attention = active.some((run) => run.members.some((member) => member.state === "attention"));
     const briefs = store2.leads().filter((lead) => lead.brief && !lead.endedAt).length;
-    const zh = locale.toLowerCase().startsWith("zh");
-    const text2 = active.length ? zh ? `团队 ${active.length} · ${working} 工作中${briefs ? ` · ${briefs} 待确认` : ""}` : `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}` : briefs ? zh ? `团队 · ${briefs} 待确认` : `Teams · ${briefs} to confirm` : zh ? "团队" : "Teams";
-    await orca2.host.call("statusBar.update", { id: "teams", text: text2, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: zh ? "智能体团队：打开面板" : "Ensemble: open the panel", visible: true }).catch(() => void 0);
+    const text2 = active.length ? `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}` : briefs ? `Teams · ${briefs} to confirm` : "Teams";
+    await orca2.host.call("statusBar.update", { id: "teams", text: text2, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Ensemble: open the panel", visible: true }).catch(() => void 0);
   }
   void updateStatusBar();
   orca2.events.on("agent.status.changed", (payload) => {
@@ -12414,9 +11865,8 @@ async function activate(orca2) {
     nodeBin: process.execPath,
     settings: async () => {
       const value = await settings();
-      return { directive: value.directive, defaultTeam: value.defaultTeam, language: value.language };
-    },
-    locale: () => locale
+      return { directive: value.directive, defaultTeam: value.defaultTeam };
+    }
   };
   orca2.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error2) => {
     orca2.log(`launch hook: ${String(error2)}`);
@@ -12434,22 +11884,21 @@ async function activate(orca2) {
   });
   orca2.commands.register("ensemble.openLatestReport", async () => {
     const run = store2.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    if (!run) return locale.startsWith("zh") ? "还没有团队运行。" : "No team run yet.";
+    if (!run) return "No team run yet.";
     const result = await api.openReport({ runId: run.id });
     return result.ok ? void 0 : result.error;
   });
   orca2.commands.register("ensemble.installCommand", async () => {
-    const zh = locale.startsWith("zh");
     try {
       const path = installClientCommand(homedir5());
-      return zh ? `已安装 ${path}。其他 agent 或终端可以运行 \`${CLIENT_BIN} help\` 来驱动团队（需要 ~/.local/bin 在 PATH 上，否则用完整路径）。` : `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
+      return `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
     } catch (error2) {
-      return zh ? `安装失败：${String(error2)}` : `Could not install the command: ${String(error2)}`;
+      return `Could not install the command: ${String(error2)}`;
     }
   });
   orca2.commands.register("ensemble.startHere", async () => {
     await orca2.host.call("commands.run", { action: "sidebar.right.toggle" }).catch(() => void 0);
-    return locale.startsWith("zh") ? "在右侧「智能体团队」面板里选择团队并开始。也可以在新 agent 的第一条消息开头写 @team。" : "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
+    return "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
   });
   const serve = (request, caller) => {
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });

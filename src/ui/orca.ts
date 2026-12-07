@@ -32,7 +32,7 @@ type Output<K extends keyof Handlers> = Awaited<ReturnType<Handlers[K]>>;
 /** Calls the plugin's worker; starts it if needed. */
 export function call<K extends keyof Handlers>(name: K, input?: Input<K>, timeoutMs = 60_000): Promise<Output<K>> {
   // Orca accepts only plain JSON here; an unset optional field (`undefined`) would fail the request with "Invalid input".
-  return window.orca.plugin.request<Output<K>>(`api.${String(name)}`, toJson({ ...(input ?? {}), locale: window.orca.locale }), { timeoutMs });
+  return window.orca.plugin.request<Output<K>>(`api.${String(name)}`, toJson(input ?? {}), { timeoutMs });
 }
 
 /** Runs `handler` whenever the worker reports a change (runs, sessions, presets). */
@@ -40,5 +40,3 @@ export function onChanged(handler: (runs: string[]) => void): () => void {
   const subscription = window.orca.plugin.on("changed", (data: { runs?: string[] }) => handler(data?.runs ?? []));
   return () => subscription.dispose();
 }
-
-export const isZh = () => (window.orca?.locale ?? navigator.language).toLowerCase().startsWith("zh");

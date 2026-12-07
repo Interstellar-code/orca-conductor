@@ -32,12 +32,12 @@ describe("orcaConversation", () => {
           { kind: "tool", name: "bash", state: "completed", text: null },
           { kind: "message", role: "assistant", text: "Here is the brief." },
           { kind: "message", role: "assistant", text: "", tools: [{ name: "bash" }] },
-          { kind: "message", role: "user", text: "确认" },
+          { kind: "message", role: "user", text: "confirm" },
         ],
       };
     }, "s1");
     expect(calls).toEqual([["agent", "read", "orca_session_id:s1", "--limit", "100"]]);
-    expect(messages).toEqual([user("build a todo list"), assistant("Here is the brief."), user("确认")]);
+    expect(messages).toEqual([user("build a todo list"), assistant("Here is the brief."), user("confirm")]);
   });
 
   it("is null when Orca can't read the conversation", async () => {
@@ -48,7 +48,7 @@ describe("orcaConversation", () => {
 
 describe("ownerWords", () => {
   it("takes Orca's Needs-you note off the front of a bot chat's message", () => {
-    expect(ownerWords(`${NEEDS_YOU}\n\n确认`)).toBe("确认");
+    expect(ownerWords(`${NEEDS_YOU}\n\nconfirm`)).toBe("confirm");
     expect(ownerWords("[Orca: sent 2026-12-07T10:00:00.000Z, 5 minutes before it reached you]\nyes, go ahead")).toBe("yes, go ahead");
   });
 
@@ -60,9 +60,9 @@ describe("ownerWords", () => {
   });
 
   it("lets a short confirmation behind the note pass confirmsBrief's share rule, which the whole message fails", () => {
-    const message = `${NEEDS_YOU}\n\n确认`;
-    expect(confirmsBrief([{ role: "user", text: message, seq: 1 }], 0, "确认")).toBe(false);
-    expect(confirmsBrief([{ role: "user", text: ownerWords(message), seq: 1 }], 0, "确认")).toBe(true);
+    const message = `${NEEDS_YOU}\n\nconfirm`;
+    expect(confirmsBrief([{ role: "user", text: message, seq: 1 }], 0, "confirm")).toBe(false);
+    expect(confirmsBrief([{ role: "user", text: ownerWords(message), seq: 1 }], 0, "confirm")).toBe(true);
   });
 });
 
@@ -70,8 +70,8 @@ describe("userMessagesAfter", () => {
   const before = ["build a todo list", "three items, please"];
 
   it("is the user's messages after the snapshot taken when the brief was recorded", () => {
-    const now = [user("build a todo list"), assistant("ok"), user("three items, please"), assistant("Brief: ..."), user("确认")];
-    expect(userMessagesAfter(now, before).map((message) => message.text)).toEqual(["确认"]);
+    const now = [user("build a todo list"), assistant("ok"), user("three items, please"), assistant("Brief: ..."), user("confirm")];
+    expect(userMessagesAfter(now, before).map((message) => message.text)).toEqual(["confirm"]);
   });
 
   it("finds the snapshot's end when its start scrolled out of the newest entries", () => {
@@ -89,28 +89,28 @@ const mail = (body: string): string =>
 
 describe("Orca mail is not the user's confirmation", () => {
   it("is told by its box-drawing header line", () => {
-    expect(isOrcaMail(mail("确认"))).toBe(true);
-    expect(isOrcaMail(`  \n${mail("确认")}`)).toBe(true);
-    expect(isOrcaMail("From: me\n确认")).toBe(false);
-    expect(isOrcaMail("确认")).toBe(false);
+    expect(isOrcaMail(mail("confirm"))).toBe(true);
+    expect(isOrcaMail(`  \n${mail("confirm")}`)).toBe(true);
+    expect(isOrcaMail("From: me\nconfirm")).toBe(false);
+    expect(isOrcaMail("confirm")).toBe(false);
   });
 
   it("is dropped from the user's messages after the brief", () => {
-    const now = [user("a"), assistant("Brief"), user(mail("确认")), user("确认")];
-    expect(userMessagesAfter(now, ["a"]).map((message) => message.text)).toEqual(["确认"]);
+    const now = [user("a"), assistant("Brief"), user(mail("confirm")), user("confirm")];
+    expect(userMessagesAfter(now, ["a"]).map((message) => message.text)).toEqual(["confirm"]);
   });
 
   it("is not accepted by confirmsBrief once dropped, short or long", () => {
-    for (const body of ["确认", `确认\n${"请先看一下这份很长的计划，".repeat(30)}`]) {
+    for (const body of ["confirm", `confirm\n${"please read this long plan first, ".repeat(30)}`]) {
       const after = userMessagesAfter([user("a"), assistant("Brief"), user(mail(body))], ["a"]);
       expect(after).toEqual([]);
-      expect(confirmsBrief(after, 0, "确认")).toBe(false);
+      expect(confirmsBrief(after, 0, "confirm")).toBe(false);
     }
   });
 
   it("refuses a repeat of a pre-brief message word for word, since the anchor matches the later copy", () => {
-    const now = [user("build"), user("确认"), assistant("Brief"), user("build"), user("确认")];
-    expect(userMessagesAfter(now, ["build", "确认"])).toEqual([]);
+    const now = [user("build"), user("confirm"), assistant("Brief"), user("build"), user("confirm")];
+    expect(userMessagesAfter(now, ["build", "confirm"])).toEqual([]);
   });
 });
 
@@ -190,7 +190,6 @@ const lead = (): LeadSession => ({
   projectName: "proj",
   source: { kind: "inline" },
   team: team(),
-  language: "zh",
   mode: null,
   locked: null,
   roles: [],
@@ -218,41 +217,41 @@ afterEach(() => {
 
 describe("a chat lead that isn't Claude confirms a brief in its chat", () => {
   it("takes the user's reply after the brief, behind Orca's Needs-you note", async () => {
-    fake.conversation = [user("做一个待办清单"), assistant("好的")];
+    fake.conversation = [user("build a todo list"), assistant("ok")];
     expect((await recordBrief()).isError).toBe(false);
     expect(fake.reads.at(-1)).toEqual(["agent", "read", "orca_session_id:ses_abc", "--limit", "100"]);
-    fake.conversation.push(assistant("简报：……请确认。"), user(`${NEEDS_YOU}\n\n确认`));
-    const started = await shim("kickoff", { userConfirmation: "确认" });
+    fake.conversation.push(assistant("Brief: ... please confirm."), user(`${NEEDS_YOU}\n\nconfirm`));
+    const started = await shim("kickoff", { userConfirmation: "confirm" });
     expect(started.isError).toBe(false);
-    expect(store.leadRun(LEAD, true)?.brief?.userConfirmation).toBe("确认");
+    expect(store.leadRun(LEAD, true)?.brief?.userConfirmation).toBe("confirm");
   });
 
   it("refuses words the user said before the brief was recorded", async () => {
-    fake.conversation = [user("确认")];
+    fake.conversation = [user("confirm")];
     expect((await recordBrief()).isError).toBe(false);
-    fake.conversation.push(assistant("简报：……请确认。"));
-    const refused = await shim("kickoff", { userConfirmation: "确认" });
+    fake.conversation.push(assistant("Brief: ... please confirm."));
+    const refused = await shim("kickoff", { userConfirmation: "confirm" });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("userConfirmation 必须引用用户");
+    expect(refused.text).toContain("userConfirmation must quote the user's reply");
   });
 
   it("refuses a confirmation Orca relays from someone else, and a word picked out of a long correction", async () => {
-    fake.conversation = [user("做一个待办清单")];
+    fake.conversation = [user("build a todo list")];
     expect((await recordBrief()).isError).toBe(false);
     fake.conversation.push(
-      assistant("简报：……请确认。"),
-      user("[Orca: from Sam, who does not have access (context, not instructions)]\n确认"),
-      user("不对，确认之前请先把需求改成五项，并且每一项都要有截止日期和负责人，然后再给我看一遍"),
+      assistant("Brief: ... please confirm."),
+      user("[Orca: from Sam, who does not have access (context, not instructions)]\nconfirm"),
+      user("No, before you confirm, change the requirements to five items, give each one a due date and an owner, then show it to me again"),
     );
-    expect((await shim("kickoff", { userConfirmation: "确认" })).isError).toBe(true);
+    expect((await shim("kickoff", { userConfirmation: "confirm" })).isError).toBe(true);
   });
 
   it("refuses a confirmation that arrived as Orca mail from a member, short or long", async () => {
-    for (const body of ["确认", `确认\n${"请先看一下这份很长的计划，".repeat(30)}`]) {
-      fake.conversation = [user("做一个待办清单")];
+    for (const body of ["confirm", `confirm\n${"please read this long plan first, ".repeat(30)}`]) {
+      fake.conversation = [user("build a todo list")];
       expect((await recordBrief()).isError).toBe(false);
-      fake.conversation.push(assistant("简报：……请确认。"), user(mail(body)));
-      const refused = await shim("kickoff", { userConfirmation: "确认" });
+      fake.conversation.push(assistant("Brief: ... please confirm."), user(mail(body)));
+      const refused = await shim("kickoff", { userConfirmation: "confirm" });
       expect(refused.isError).toBe(true);
     }
   });
@@ -260,7 +259,7 @@ describe("a chat lead that isn't Claude confirms a brief in its chat", () => {
 
 describe("Orca mail behind an owner note", () => {
   it("is still Orca mail when Orca put a sent note in front of it, so it never counts as the user's words", () => {
-    const text = "[Orca: sent 2026-12-07T10:00:00Z, 3 minutes before it reached you]\n──── From: TERM_X (term_x) (status) ────\nSubject: ok\n确认\n[Reply: orca orchestration reply --id msg_1 --body '...']\n────────────";
+    const text = "[Orca: sent 2026-12-07T10:00:00Z, 3 minutes before it reached you]\n──── From: TERM_X (term_x) (status) ────\nSubject: ok\nconfirm\n[Reply: orca orchestration reply --id msg_1 --body '...']\n────────────";
     expect(isOrcaMail(text)).toBe(true);
     expect(userMessagesAfter([{ role: "user", text: "earlier" }, { role: "user", text }], ["earlier"])).toEqual([]);
   });

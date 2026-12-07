@@ -1,6 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { RunEvent } from "./flow";
-import type { CollabMode, PromptLanguage, TeamMode } from "./modes";
+import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 
 export interface RunView {
@@ -11,7 +11,6 @@ export interface RunView {
   round: number;
   rounds: number;
   planApproval: boolean;
-  language: PromptLanguage;
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; acceptance: string[] } | null;
@@ -35,7 +34,6 @@ export interface RunDetail {
   round: number;
   rounds: number;
   planApproval: boolean;
-  language: PromptLanguage;
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; requirements: string[]; acceptance: string[]; constraints: string[]; outOfScope: string[]; userConfirmation: string } | null;
@@ -67,7 +65,6 @@ export interface LeadView {
   teamTitle: string;
   source: string;
   team: Team;
-  language: PromptLanguage;
   configured: TeamMode;
   override: TeamMode | null;
   locked: CollabMode | null;
@@ -107,8 +104,7 @@ export interface AppState {
   planners: { terminalId: string; file: string; goal: string; status: "planning" | "done" | "failed"; errors: string[]; startedAt: string }[];
   projects: ProjectView[];
   presets: Preset[];
-  settings: { language: "auto" | PromptLanguage; directive: boolean; defaultTeam: string };
-  locale: string;
+  settings: { directive: boolean; defaultTeam: string };
   pluginReady: { cli: boolean; problems: string[] };
 }
 
@@ -120,5 +116,4 @@ export interface StartInput {
   team: { kind: "file"; file: string; root: string } | { kind: "preset"; presetId: string } | { kind: "inline"; team: Team };
   request: string;
   mode?: TeamMode;
-  language?: PromptLanguage;
 }

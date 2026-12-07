@@ -1,7 +1,7 @@
 // The state of one collaboration run: the request the lead hands to members, the members working on it and, in team
 // mode, the shared board. Pure functions only, so the daemon handlers and the tests share them.
 import type { RunEvent } from "./flow";
-import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode, type PromptLanguage } from "./modes";
+import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode } from "./modes";
 
 export const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
 export type PostKind = (typeof POST_KINDS)[number];
@@ -153,8 +153,6 @@ export interface NewTask {
 export interface Run {
   version: 1;
   id: string;
-  /** The language of everything the plugin writes for this run's agents. */
-  language: PromptLanguage;
   leadAgentId: string;
   workspaceId: string;
   mode: CollabMode;
@@ -217,8 +215,8 @@ export function newRunId(random: () => number = Math.random): string {
 }
 
 /** A member as text: its title, followed by its role when the title is not just the role (`ui 2 (ui)`, `old#A1B2 (ui)`). */
-export function memberName(member: { title: string; role: string }, zh = false): string {
-  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : zh ? `${member.title}（${member.role}）` : `${member.title} (${member.role})`;
+export function memberName(member: { title: string; role: string }): string {
+  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
 }
 
 /** A member's title: its role's name, numbered (`tester 2`) when another member of the lead already has that title. */
@@ -231,12 +229,11 @@ export function memberTitle(role: string, taken: readonly string[] = []): string
   return `${name} ${n}`;
 }
 
-export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; language?: PromptLanguage; now: string }): Run {
+export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; now: string }): Run {
   const rounds = input.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
   return {
     version: 1,
     id: input.id,
-    language: input.language ?? "en",
     leadAgentId: input.leadAgentId,
     workspaceId: input.workspaceId,
     mode: input.mode,
@@ -267,7 +264,6 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
 export function normalizeRun(run: Run): Run {
   return {
     ...run,
-    language: run.language ?? "en",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
@@ -524,14 +520,13 @@ export function markCollected(run: Run, now: string, readSeq?: number): Run {
 export function finishMember(run: Run, agentId: string, outcome: "completed" | "failed" | "canceled", lastMessage: string | null, now: string): Run {
   const member = memberOf(run, agentId);
   if (!member) return run;
-  const zh = run.language === "zh";
   const result = excerpt(lastMessage, 4000) || null;
   if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
     return updateMember(run, agentId, { state: "done", result, collected: false }, now);
   }
   let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now);
   if (run.mode === "team" && member.doneRound !== run.round) {
-    const text = outcome === "failed" ? `${zh ? "（出错停止）" : "(stopped with an error)"} ${excerpt(lastMessage, 600)}`.trim() : excerpt(lastMessage, 1500) || (zh ? "（结束时没有最终回复）" : "(finished without a final reply)");
+    const text = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage, 600)}`.trim() : excerpt(lastMessage, 1500) || "(finished without a final reply)";
     const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
     next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text, to: [], files: [] }, now).run;
   }
@@ -548,7 +543,7 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
   if (held.length) {
     next = { ...next, tasks: next.tasks.map((task) => (held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now } : task)) };
     const ids = held.map((task) => task.id).join(", ");
-    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: zh ? `${member.title} 本轮结束时没有完成 ${ids}，已放回任务板。` : `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now).run;
+    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now).run;
   }
   const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
   return { ...next, claims: next.claims.filter((claim) => claim.agentId !== agentId || kept.has(claim.path)) };
@@ -557,8 +552,6 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
 // ---------------------------------------------------------------------------------------------------------------------
 // Task board
 
-/** A message in the run's language. */
-const say = (run: Pick<Run, "language">, en: string, zh: string) => (run.language === "zh" ? zh : en);
 
 const sameRole = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 
@@ -598,7 +591,7 @@ export function addTasks(run: Run, tasks: readonly NewTask[], createdBy: string,
       const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : undefined;
       const known = { ...run, tasks: [...run.tasks, ...added] };
       const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
-      if (!target) errors.push(say(run, `task ${index + 1} ("${input.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`, `任务 ${index + 1}（「${input.title}」）：「${trimmed}」不是排在它前面的任务（请写任务编号，例如 T2，或本列表中排在它前面的任务的序号，从 1 开始）`));
+      if (!target) errors.push(`task ${index + 1} ("${input.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
       else if (!deps.includes(target.id)) deps.push(target.id);
     }
     number += 1;
@@ -627,22 +620,22 @@ export function addTasks(run: Run, tasks: readonly NewTask[], createdBy: string,
 /** The member takes a task: the given one, else the first ready one for its role, else the first ready one for anyone. */
 export function claimTask(run: Run, agentId: string, id: string | undefined, now: string): { run: Run; task?: BoardTask; error?: string } {
   const member = memberOf(run, agentId);
-  if (!member) return { run, error: say(run, "You are not a member of this run.", "你不是这次运行的成员。") };
-  if (member.retired) return { run, error: say(run, "You were replaced in this run; take no more tasks.", "你在这次运行中已被替换，不要再领取任务。") };
+  if (!member) return { run, error: "You are not a member of this run." };
+  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
   const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task));
   const task = id
     ? taskOf(run, id)
     : ready.find((entry) => entry.role !== null) ?? ready[0];
-  if (!task) return { run, error: id ? say(run, `There is no task ${id}.`, `没有任务 ${id}。`) : say(run, "No open task is ready for you.", "现在没有可以领取的任务。") };
-  if (task.state === "doing") return { run, error: say(run, `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.`, `${task.id} 已被 ${task.ownerTitle ?? "其他成员"} 领取。`) };
-  if (task.state !== "todo") return { run, error: say(run, `${task.id} is ${task.state}.`, `${task.id} 的状态是 ${task.state}。`) };
-  if (!mayTake(member, task)) return { run, error: say(run, `${task.id} is for the ${task.role} role.`, `${task.id} 指定给角色 ${task.role}。`) };
+  if (!task) return { run, error: id ? `There is no task ${id}.` : "No open task is ready for you." };
+  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
+  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
+  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
   const waiting = waitingOn(run, task);
-  if (waiting.length) return { run, error: say(run, `${task.id} waits for ${waiting.join(", ")}.`, `${task.id} 需要等待 ${waiting.join(", ")} 完成。`) };
+  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
   if (task.files.length) {
     const result = claimPaths(next, agentId, task.files, now);
-    if (result.conflicts.length) return { run, error: say(run, `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.`, `${task.id} 的文件已被占用：${result.conflicts.map((conflict) => `${conflict.path}（${conflict.heldBy}）`).join("；")}。请领取其他任务，或在黑板上问对方。`) };
+    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result.run;
   }
   const taken = { ...task, state: "doing" as const, owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, updatedAt: now };
@@ -652,10 +645,10 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
 /** The owner finishes a task; its files are released. */
 export function completeTask(run: Run, agentId: string, id: string, result: string, now: string): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
-  if (!task) return { run, error: say(run, `There is no task ${id}.`, `没有任务 ${id}。`) };
-  if (task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.`, `${task.id} 不是你正在做的任务（${task.state}${task.ownerTitle ? `，${task.ownerTitle}` : ""}），请先领取。`) };
-  if (run.planApproval && task.plan?.status !== "approved") return { run, error: say(run, `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.`, `${task.id} 需要先通过计划审批：提交计划（action "plan"）后结束本轮，由协调器批准或打回。`) };
-  if (!result.trim()) return { run, error: say(run, "Say what you changed and how you checked it in the result.", "请在 result 里写清改了什么、怎么验证的。") };
+  if (!task) return { run, error: `There is no task ${id}.` };
+  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
+  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
   const done = { ...task, state: "done" as const, result: result.trim(), updatedAt: now };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? done : entry)) }, task: done };
@@ -664,7 +657,7 @@ export function completeTask(run: Run, agentId: string, id: string, result: stri
 /** The owner puts a task back on the board. */
 export function releaseTask(run: Run, agentId: string, id: string, now: string): { run: Run; error?: string } {
   const task = taskOf(run, id);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${id} is not a task you are working on.`, `${id} 不是你正在做的任务。`) };
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now } : entry)) } };
 }
@@ -690,7 +683,7 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
   for (const change of changes) {
     const task = taskOf(next, change.id);
     if (!task) {
-      errors.push(say(run, `There is no task ${change.id}.`, `没有任务 ${change.id}。`));
+      errors.push(`There is no task ${change.id}.`);
       continue;
     }
     let deps = task.deps;
@@ -700,7 +693,7 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
       const refs = change.after.map((dep) => { const value = String(dep).trim(); return /^\d+$/.test(value) ? `T${Number(value)}` : value; });
       const bad = refs.filter((dep) => !earlier.has(dep.toLowerCase()));
       if (bad.length) {
-        errors.push(say(run, `${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`, `${task.id} 只能等待排在它前面的任务，不能等待 ${bad.join(", ")}。`));
+        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
         continue;
       }
       deps = refs.map((dep) => taskOf(next, dep)!.id);
@@ -779,19 +772,19 @@ export function assignTasks(run: Run, assignments: readonly Assignment[], now: s
 /** Sends a done task back to its role with the reviewer's reason; the next owner reads the feedback. */
 export function rejectTask(run: Run, id: string, feedback: string, now: string): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
-  if (!task) return { run, error: say(run, `There is no task ${id}.`, `没有任务 ${id}。`) };
-  if (task.state !== "done") return { run, error: say(run, `${task.id} is ${task.state}; only a done task can be sent back.`, `${task.id} 的状态是 ${task.state}，只能打回已完成的任务。`) };
-  if (!feedback.trim()) return { run, error: say(run, "Say what is wrong, so the next owner can fix it.", "请写明问题所在，方便下一个负责人修正。") };
+  if (!task) return { run, error: `There is no task ${id}.` };
+  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
+  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
   const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reopened : entry)) }, task: reopened };
 }
 
 /** The owner submits its plan for a task, in a run with plan approval. */
 export function submitPlan(run: Run, agentId: string, id: string, text: string, now: string): { run: Run; task?: BoardTask; error?: string } {
-  if (!run.planApproval) return { run, error: say(run, "This run doesn't need plan approval; go ahead with the task.", "这次运行不需要计划审批，直接做任务即可。") };
+  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
   const task = taskOf(run, id);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: say(run, `${id} is not a task you are working on. Claim it first.`, `${id} 不是你正在做的任务，请先领取。`) };
-  if (!text.trim()) return { run, error: say(run, "The plan is empty.", "计划是空的。") };
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on. Claim it first.` };
+  if (!text.trim()) return { run, error: "The plan is empty." };
   const planned: BoardTask = { ...task, plan: { text: text.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? planned : entry)) }, task: planned };
 }
@@ -805,8 +798,8 @@ export function markPlansNotified(run: Run, taskIds: readonly string[], notified
 /** The lead approves a pending plan, or sends it back with feedback. */
 export function reviewPlan(run: Run, id: string, approve: boolean, feedback: string, now: string): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
-  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: say(run, `${id} has no plan waiting for approval.`, `${id} 没有待审批的计划。`) };
-  if (!approve && !feedback.trim()) return { run, error: say(run, "Say what to change when you send a plan back.", "打回计划时请写明要改什么。") };
+  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id} has no plan waiting for approval.` };
+  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
   const reviewed: BoardTask = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reviewed : entry)) }, task: reviewed };
 }
@@ -833,9 +826,9 @@ export function leadInbox(run: Run): BoardPost[] {
 }
 
 /** Text for unread messages, appended to a tool result so mail reaches a member mid-turn without interrupting it. */
-export function inboxText(posts: readonly BoardPost[], lang: PromptLanguage = "en"): string {
+export function inboxText(posts: readonly BoardPost[]): string {
   if (!posts.length) return "";
-  return [WORDS[lang].inbox(posts.length), ...posts.map((post) => postLine(post, lang))].join("\n");
+  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
 }
 
 export function markInbox(run: Run, agentId: string | "lead", seq: number, now: string): Run {
@@ -920,24 +913,6 @@ const WORDS = {
     shortened: (readOne: string) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
     detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" },
   },
-  zh: {
-    taskState: { todo: "待办", doing: "进行中", done: "已完成", dropped: "已取消" } as Record<TaskState, string>,
-    waitsFor: "等待", anyone: "任何人", result: "结果", plan: "计划", planStatus: { pending: "待审批", approved: "已批准", rejected: "已打回" } as Record<TaskPlan["status"], string>,
-    lead: "协调器", sentBack: "被打回", files: "文件", noTasks: "任务板上还没有任务。", tasks: "任务",
-    round: "第", empty: "黑板上还没有帖子。", noNew: (seq: number) => `#${seq} 之后没有新帖子。`,
-    more: (seq: number) => `…… #${seq} 之后还有帖子；用 since ${seq} 继续读取。`,
-    inbox: (count: number) => `📬 你有 ${count} 条新消息：`,
-    requirements: "需求", acceptance: "验收标准", constraints: "约束", outOfScope: "不在范围内",
-    memberState: { working: "进行中", done: "已完成", attention: "需处理", failed: "失败" } as Record<MemberState, string>,
-    runState: { closed: "已结束", finished: "已完成", progress: "进行中" },
-    run: (id: string, mode: string, pattern: string, title: string) => `运行 ${id}（${mode}模式，${pattern}）「${title}」`,
-    roundOf: (round: number, rounds: number) => `第 ${round}/${rounds} 轮`, batch: (round: number) => `第 ${round} 批`,
-    task: "任务", claims: "已认领", noMembers: "还没有成员", board: (count: number, unread: number) => `黑板：${count} 条帖子，${unread} 条未读。`,
-    mode: { team: "团队", delegation: "委派" } as Record<CollabMode, string>,
-    colon: "：", comma: "，", paren: (text: string) => `（${text}）`,
-    shortened: (readOne: string) => `（以上结果和计划有删节。读取单个任务全文：${readOne}。）`,
-    detail: { role: "角色", owner: "负责人", after: "依赖", addedBy: "创建者", updated: "更新于", detail: "说明", result: "结果", plan: "计划", leadSaid: "协调器", sentBack: "被打回", waiting: "等待中" },
-  },
 };
 
 /** How much of a task's result, plan and feedback its board line shows; taskDetail shows all of it. */
@@ -950,8 +925,8 @@ function lineShortens(task: BoardTask): boolean {
   return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
 }
 
-export function taskLine(run: Run, task: BoardTask, lang: PromptLanguage = run.language ?? "en"): string {
-  const w = WORDS[lang];
+export function taskLine(run: Run, task: BoardTask): string {
+  const w = WORDS.en;
   const waiting = task.state === "todo" ? waitingOn(run, task) : [];
   const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
   const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
@@ -965,17 +940,17 @@ export function taskLine(run: Run, task: BoardTask, lang: PromptLanguage = run.l
  * The task board as text, in board order. `readOne` is how the reader gets one task in full (such as a command); when
  * given, the board says so whenever it shortened a task.
  */
-export function taskBoardText(run: Run, lang: PromptLanguage = run.language ?? "en", readOne?: string): string {
-  const w = WORDS[lang];
+export function taskBoardText(run: Run, readOne?: string): string {
+  const w = WORDS.en;
   if (!run.tasks.length) return w.noTasks;
   const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
   const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
-  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task, lang)), ...note].join("\n");
+  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
 }
 
 /** One task in full: everything its board line shortens or leaves out. */
-export function taskDetail(run: Run, task: BoardTask, lang: PromptLanguage = run.language ?? "en"): string {
-  const w = WORDS[lang];
+export function taskDetail(run: Run, task: BoardTask): string {
+  const w = WORDS.en;
   const d = w.detail;
   const waiting = task.state === "todo" ? waitingOn(run, task) : [];
   const facts = [
@@ -991,12 +966,11 @@ export function taskDetail(run: Run, task: BoardTask, lang: PromptLanguage = run
   return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block(d.detail, task.detail), ...block(d.result, task.result), ...plan, ...block(d.sentBack, task.feedback)].join("\n");
 }
 
-export function postLine(post: BoardPost, lang: PromptLanguage = "en"): string {
-  const w = WORDS[lang];
+export function postLine(post: BoardPost): string {
+  const w = WORDS.en;
   const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
   const files = post.files.length ? `\n  ${w.files}${w.colon}${post.files.join(", ")}` : "";
-  const round = lang === "zh" ? `[第 ${post.round} 轮]` : `[round ${post.round}]`;
-  return `#${post.seq} ${round} ${post.author} · ${post.kind}${to}\n${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
+  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}\n${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
 }
 
 /** The board after `since`, oldest first. */
@@ -1009,14 +983,14 @@ export function boardText(run: Run, since = 0): string {
  * marker never moves past posts it didn't get; at least one post is shown even when it alone exceeds the budget.
  */
 export function boardPage(run: Run, since: number, budget: number): { text: string; lastSeq: number; more: boolean } {
-  const w = WORDS[run.language ?? "en"];
+  const w = WORDS.en;
   const posts = run.posts.filter((post) => post.seq > since);
   if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
   const lines: string[] = [];
   let used = 0;
   let lastSeq = since;
   for (const post of posts) {
-    const line = postLine(post, run.language ?? "en");
+    const line = postLine(post);
     if (lines.length && used + line.length + 2 > budget) break;
     lines.push(line);
     used += line.length + 2;
@@ -1026,9 +1000,9 @@ export function boardPage(run: Run, since: number, budget: number): { text: stri
   return { text: lines.join("\n\n") + (more ? `\n\n${w.more(lastSeq)}` : ""), lastSeq, more };
 }
 
-export function briefText(brief: Brief, lang: PromptLanguage = "en"): string {
-  const w = WORDS[lang];
-  const list = (title: string, items: readonly string[]) => (items.length ? [`${title}${lang === "zh" ? "：" : ":"}`, ...items.map((item) => `- ${item}`)] : []);
+export function briefText(brief: Brief): string {
+  const w = WORDS.en;
+  const list = (title: string, items: readonly string[]) => (items.length ? [`${title}:`, ...items.map((item) => `- ${item}`)] : []);
   return [
     `# ${brief.title}`,
     brief.goal,
@@ -1041,13 +1015,12 @@ export function briefText(brief: Brief, lang: PromptLanguage = "en"): string {
 
 /** What the lead reads about a run; `readOne` as in taskBoardText. */
 export function runSummary(run: Run, readOne?: string): string {
-  const lang = run.language ?? "en";
-  const w = WORDS[lang];
+  const w = WORDS.en;
   const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
   const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
-  const members = run.members.map((member) => `- ${memberName(member, lang === "zh")}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
+  const members = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
   const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim) => `- ${claim.role}: ${claim.path || "."}`)] : [];
-  return [head, ...(members.length ? members : [`- ${w.noMembers}`]), ...claims, run.tasks.length ? taskBoardText(run, lang, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
+  return [head, ...(members.length ? members : [`- ${w.noMembers}`]), ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
 }
 
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();

@@ -278,7 +278,7 @@ describe("project names", () => {
 
 describe("starting a team from the panel on Windows", () => {
   it("refuses a WSL workspace, whose agents can't reach the plugin", async () => {
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(join(root, ".data")), settings: async () => ({ language: "auto", directive: true, defaultTeam: "" }), locale: () => "en", problems: () => [], platform: "win32" } as never);
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(join(root, ".data")), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [], platform: "win32" } as never);
     await expect(api.start({ workspacePath: "\\\\wsl.localhost\\Ubuntu\\repo", team: { preset: "any" }, request: "go" } as never)).rejects.toThrow(/WSL/);
     await expect(api.start({ projectPath: "//wsl$/Ubuntu/repo", newWorkspace: { name: "w" }, team: { preset: "any" }, request: "go" } as never)).rejects.toThrow(/WSL/);
     await expect(api.adopt({ terminalId: "t", workspaceId: null, path: "\\\\wsl$\\Ubuntu\\repo", team: { preset: "any" } } as never)).rejects.toThrow(/WSL/);
@@ -330,7 +330,7 @@ describe("the launch hook on Windows", () => {
     store = new Store(join(root, ".data"));
     await store.load();
   });
-  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "C:\\plugins\\ensemble", socket: "\\\\.\\pipe\\orca-ensemble-x", nodeBin: "C:\\Orca\\Orca.exe", platform: "win32", settings: async () => ({ directive: true, defaultTeam: "", language: "auto" }), locale: () => "en" });
+  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "C:\\plugins\\ensemble", socket: "\\\\.\\pipe\\orca-ensemble-x", nodeBin: "C:\\Orca\\Orca.exe", platform: "win32", settings: async () => ({ directive: true, defaultTeam: "" }) });
 
   it("puts agent-team first on PATH with Windows' separator", async () => {
     const event = await onAgentLaunch(deps(), { agent: "codex", workspaceId: "p::C:\\repo", terminalId: "t1", command: "codex", env: {} });

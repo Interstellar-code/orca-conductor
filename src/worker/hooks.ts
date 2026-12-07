@@ -3,9 +3,9 @@
 // prompt starts with `@team` becomes a team's lead, which is how a native "new session" turns into a team session.
 import { posix, win32 } from "node:path";
 import { cliModelArgs, FULL_ACCESS_ARGS, withFullAccess } from "../shared/agents";
-import { isTeamMode, languageFromLocale, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
+import { isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
+import * as P from "../shared/prompt";
 import { baseName, ENV, isWslPath } from "../shared/paths";
-import { promptsFor } from "../shared/prompts";
 import { blankTeam, teamTitle, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, Store, TeamSource } from "./store";
@@ -82,8 +82,7 @@ export interface HookDeps {
   pluginRoot: string;
   socket: string;
   nodeBin: string;
-  settings(): Promise<{ directive: boolean; defaultTeam: string; language: string }>;
-  locale(): string;
+  settings(): Promise<{ directive: boolean; defaultTeam: string }>;
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
 }
@@ -112,7 +111,6 @@ export async function nativeLead(deps: HookDeps, input: { terminalId: string; wo
     note = input.directive.name ? `No team or preset named "${input.directive.name}" was found; the lead works with one candidate, ${input.agent}.` : "No team was chosen (this project has no single team file and no default team); the lead works with one candidate.";
   }
   const override = input.directive.mode && input.directive.mode !== team.mode ? input.directive.mode : null;
-  const language = team.language ?? (settings.language === "zh" || settings.language === "en" ? settings.language : languageFromLocale(deps.locale()));
   const parts = workspaceParts(input.workspaceId);
   const session: LeadSession = {
     terminalId: input.terminalId,
@@ -122,7 +120,6 @@ export async function nativeLead(deps: HookDeps, input: { terminalId: string; wo
     projectName: baseName(input.path),
     source,
     team,
-    language,
     mode: override,
     locked: null,
     roles: [],
@@ -195,7 +192,6 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
       const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: event.workspaceId, path: parts.path, agent: event.agent, directive });
       if (made) {
         await deps.store.setLead(made.session);
-        const P = promptsFor(made.session.language);
         prompt = P.leadStartPrompt(made.session.team, sourceText(made.session), directive.request) + (made.note ? `\n\n${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
         systemPrompt = P.orchestratorPrompt(made.session.team, sourceText(made.session));
       }
@@ -241,7 +237,6 @@ export async function onAgentPrompt(deps: HookDeps, event: { agent: string | nul
   const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: place.workspaceId, path: place.path, agent: event.agent ?? "claude", directive });
   if (!made) return null;
   await deps.store.setLead(made.session);
-  const P = promptsFor(made.session.language);
   // No system prompt here: the lead reads its standing instructions from `agent-team status`.
   return { ...event, prompt: P.leadStartPrompt(made.session.team, sourceText(made.session), directive.request) + (made.note ? `\n\n${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 }

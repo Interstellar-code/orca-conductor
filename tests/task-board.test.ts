@@ -321,7 +321,6 @@ describe("member names", () => {
   it("read as the title alone when it is the role, else with the role", () => {
     expect(memberName({ title: "tester", role: "tester" })).toBe("tester");
     expect(memberName({ title: "tester 2", role: "tester" })).toBe("tester 2 (tester)");
-    expect(memberName({ title: "tester 2", role: "tester" }, true)).toBe("tester 2（tester）");
   });
 });
 
@@ -448,15 +447,14 @@ describe("reading a task in full", () => {
     const long = `Found ${"src/file.ts, ".repeat(40)}end.`;
     const run = completeTask(claimTask(team(), "a", "T1", T).run, "a", "T1", long, T).run;
     expect(taskOf(run, "T1")?.result).toBe(long.trim());
-    const board = taskBoardText(run, "en", `agent-team board '{"task":"T1"}'`);
+    const board = taskBoardText(run, `agent-team board '{"task":"T1"}'`);
     expect(board).toContain("…");
     expect(board).toContain(`Read one task in full: agent-team board '{"task":"T1"}'`);
-    expect(taskBoardText(run, "en")).not.toContain("Read one task in full");
-    expect(taskBoardText(team(), "en", "x")).not.toContain("Read one task in full");
-    const detail = taskDetail(run, taskOf(run, "T1")!, "en");
+    expect(taskBoardText(run)).not.toContain("Read one task in full");
+    expect(taskBoardText(team(), "x")).not.toContain("Read one task in full");
+    const detail = taskDetail(run, taskOf(run, "T1")!);
     expect(detail).toContain(long.trim());
     expect(detail.split("\n").slice(0, 2)).toEqual(["T1 [done] Schema", `Role: api · Owner: api#1 · files: src/api/schema.ts · Added by: lead · Updated: ${T}`]);
-    expect(taskDetail(run, taskOf(run, "T3")!, "zh")).toContain("依赖：T2（等待中 T2）");
   });
 });
 

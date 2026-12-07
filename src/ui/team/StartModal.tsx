@@ -1,12 +1,12 @@
-// Starts a session with the team as it is in the editor: the request, the mode and language for this session, and where
+// Starts a session with the team as it is in the editor: the request, the mode for this session, and where
 // the lead runs (the focused workspace, or a new worktree of a project).
 import { useEffect, useRef, useState } from "react";
-import { languageFromLocale, TEAM_MODES, type PromptLanguage, type TeamMode } from "../../shared/modes";
+import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import type { AppState } from "../../shared/views";
 import { t } from "../i18n";
 import { Button, Icon, Segmented, Spinner } from "../kit";
 import { call } from "../orca";
-import { GrowText, languageOptions, Select, type LanguageChoice } from "./controls";
+import { GrowText, Select } from "./controls";
 import type { TeamDraft } from "./draft";
 import { projectOfFocus } from "./project";
 import type { Check } from "./validate";
@@ -23,7 +23,6 @@ function suggestName(request: string, team: TeamDraft): string {
 export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraft; check: Check; onClose(): void; onStarted(path: string): void }) {
   const [request, setRequest] = useState("");
   const [mode, setMode] = useState<TeamMode>(team.mode);
-  const [language, setLanguage] = useState<LanguageChoice>(team.language ?? "auto");
   const [where, setWhere] = useState<Where>("here");
   const [state, setState] = useState<AppState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -66,14 +65,11 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
     if (!ready || !check.team || !state) return;
     setBusy(true);
     setError(null);
-    // "Orca's" language means the app's, even when the team names one.
-    const chosen: PromptLanguage | undefined = language === "auto" ? (team.language ? (state.settings.language === "auto" ? languageFromLocale(state.locale) : state.settings.language) : undefined) : language;
     try {
       const result = await call("start", {
         team: { kind: "inline", team: check.team },
         request: request.trim(),
         mode,
-        language: chosen,
         ...(where === "here" ? { workspacePath: focusedPath! } : { projectPath, newWorkspace: { name: worktreeName, baseBranch: baseBranch.trim() || undefined } }),
       });
       onStarted(result.path);
@@ -111,10 +107,6 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
             <div className="te-slot">
               <span className="te-label">{t("editor.startModal.mode")}</span>
               <Segmented<TeamMode> value={mode} stretch options={TEAM_MODES.map((value) => ({ value, label: t(`mode.${value}`), title: t(`mode.${value}Hint`) }))} onChange={setMode} />
-            </div>
-            <div className="te-slot">
-              <span className="te-label">{t("editor.startModal.language")}</span>
-              <Segmented<LanguageChoice> value={language} stretch options={languageOptions()} onChange={setLanguage} />
             </div>
           </div>
 

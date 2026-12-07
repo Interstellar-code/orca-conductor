@@ -137,7 +137,6 @@ export function overviewOf(run: RunDetail): RunView {
     round: run.round,
     rounds: run.rounds,
     planApproval: run.planApproval,
-    language: run.language,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,

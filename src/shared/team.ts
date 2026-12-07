@@ -1,9 +1,9 @@
-// A team: the lead (an agent CLI and model), fixed roles and a pool of candidate members, a collaboration mode and the
-// language the agents work in. Teams live in the project as `.agents/teams/<name>.team.json`, shared through git and
-// readable by the agents; the plugin's own editor opens them. Presets are teams kept by the plugin for every project.
+// A team: the lead (an agent CLI and model), fixed roles and a pool of candidate members, and a collaboration mode.
+// Teams live in the project as `.agents/teams/<name>.team.json`, shared through git and readable by the agents; the
+// plugin's own editor opens them. Presets are teams kept by the plugin for every project.
 import * as z from "zod";
 import { SURFACES } from "./agents";
-import { PROMPT_LANGUAGES, TEAM_MODES } from "./modes";
+import { TEAM_MODES } from "./modes";
 
 /** Where a project keeps its teams, and the suffix that opens a file in the team editor. */
 export const TEAMS_DIR = ".agents/teams";
@@ -94,8 +94,6 @@ export const TeamSchema = z
     roles: z.array(RoleSchema).default([]),
     /** The pool of models the lead gives work to by their descriptions. */
     candidates: CandidatesSchema.default([]),
-    /** The language of the agents' instructions and replies; the app's when unset. */
-    language: z.enum(PROMPT_LANGUAGES).optional(),
     /** The preset the team was made from; a copy, so later edits of the preset don't change it. */
     preset: z.object({ id: z.string(), name: z.string() }).optional(),
   })

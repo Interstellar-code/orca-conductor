@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import { memberOf, newRunId, normalizeRun, type PendingBrief, type Run } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
-import type { CollabMode, PromptLanguage, TeamMode } from "../shared/modes";
+import type { CollabMode, TeamMode } from "../shared/modes";
 import type { Team } from "../shared/team";
 
 /** Where a session's team comes from: a team file of the project (re-read on every status), a preset, or a copy. */
@@ -35,7 +35,6 @@ export interface LeadSession {
   projectName: string;
   source: TeamSource;
   team: Team;
-  language: PromptLanguage;
   mode: TeamMode | null;
   locked: CollabMode | null;
   roles: SessionRole[];

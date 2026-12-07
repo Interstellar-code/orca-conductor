@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { excerpt, taskOf, type Run } from "../shared/collab";
-import { effectiveMode, isPromptLanguage, isTeamMode, languageFromLocale, PLUGIN_MESSAGE_PREFIX, type PromptLanguage, type TeamMode } from "../shared/modes";
-import { promptsFor } from "../shared/prompts";
+import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
+import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
@@ -27,7 +27,6 @@ export interface ApiDeps {
   models?: OrcaModels;
   store: Store;
   settings(): Promise<AppState["settings"]>;
-  locale(): string;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
@@ -42,7 +41,6 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     round: run.round,
     rounds: run.rounds,
     planApproval: run.planApproval,
-    language: run.language,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
@@ -70,7 +68,6 @@ function detailView(run: Run, deps: ApiDeps): RunDetail {
     round: run.round,
     rounds: run.rounds,
     planApproval: run.planApproval,
-    language: run.language,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     brief: run.brief,
@@ -116,7 +113,6 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
     teamTitle: teamTitle(team, source),
     source: sourceText(lead),
     team,
-    language: lead.language,
     configured: team.mode,
     override: lead.mode,
     locked: lead.locked,
@@ -141,8 +137,6 @@ async function runReportFile(lead: LeadSession, runId: string): Promise<string> 
   await writeFile(join(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
   return relative;
 }
-
-const toLanguage = (value: unknown, fallback: PromptLanguage): PromptLanguage => (isPromptLanguage(value) ? value : fallback);
 
 export function createApi(deps: ApiDeps) {
   const { adapter, store } = deps;
@@ -226,7 +220,6 @@ export function createApi(deps: ApiDeps) {
       projects: projectList,
       presets: await readPresets(orca),
       settings,
-      locale: deps.locale(),
       pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() },
     };
   }
@@ -254,12 +247,11 @@ export function createApi(deps: ApiDeps) {
   /** Tells the user when a launch had to give up its model (or its terminal) so the lead's model was not ignored silently. */
   async function noteLaunchAdjustment(agent: string, note: LaunchNote): Promise<void> {
     if (!note) return;
-    const zh = deps.locale().toLowerCase().startsWith("zh");
     const text = note === "chat"
-      ? zh ? `${agent} 只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent} takes a model only as a chat; it was started as one.`
+      ? `${agent} takes a model only as a chat; it was started as one.`
       : note === "effort"
-      ? zh ? `${agent} 不接受所指定的推理强度，改用它自己的默认强度。` : `${agent} doesn't take that effort at launch; it runs its own default effort.`
-      : zh ? `${agent} 不在启动时接收模型，改用它自己配置的模型。` : `${agent} doesn't take a model at launch; it runs its configured model.`;
+      ? `${agent} doesn't take that effort at launch; it runs its own default effort.`
+      : `${agent} doesn't take a model at launch; it runs its configured model.`;
     await adapter.notify("Ensemble", text).catch(() => undefined);
   }
 
@@ -272,20 +264,16 @@ export function createApi(deps: ApiDeps) {
   async function start(input: StartInput): Promise<{ terminalId: string; workspaceId: string | null; path: string }> {
     // Where the lead will run: a new worktree of the project, else the workspace (or the project) named.
     notInWsl(input.newWorkspace && input.projectPath ? input.projectPath : (input.workspacePath ?? input.projectPath));
-    const settings = await deps.settings();
     const picked = await resolveTeam(input.team);
-    let team = picked.team;
+    const team = picked.team;
     const source = picked.source;
     const override = input.mode && isTeamMode(input.mode) && input.mode !== team.mode ? input.mode : null;
-    const language = toLanguage(input.language ?? team.language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
-    team = { ...team, language };
-    const P = promptsFor(language);
     const launchId = newLaunchId();
     const sourceLabel = source.kind === "file" ? source.file : source.kind === "preset" ? `the preset "${teamTitle(team)}"` : "the team chosen at start";
     const prompt = P.leadStartPrompt(team, sourceLabel, input.request);
     const systemPrompt = P.orchestratorPrompt(team, sourceLabel);
-    const chatMarked = `${promptsFor(language).chatNote(adapter.teamBin)}\n\n${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, language, mode: override, locked: null, roles: [], brief: null };
+    const chatMarked = `${P.chatNote(adapter.teamBin)}\n\n${prompt}`;
+    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const marked = wanted === "chat" ? chatMarked : `[ensemble:${launchId}]\n${prompt}`;
@@ -314,18 +302,15 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Makes an agent already running in the focused workspace a team's lead. */
-  async function adopt(input: { terminalId: string; workspaceId: string | null; path: string; team: StartInput["team"]; mode?: TeamMode; language?: PromptLanguage }): Promise<{ ok: true }> {
+  async function adopt(input: { terminalId: string; workspaceId: string | null; path: string; team: StartInput["team"]; mode?: TeamMode }): Promise<{ ok: true }> {
     notInWsl(input.path);
-    const settings = await deps.settings();
     const picked = await resolveTeam(input.team);
-    let team = picked.team;
+    const team = picked.team;
     const override = input.mode && input.mode !== team.mode ? input.mode : null;
-    const language = toLanguage(input.language ?? team.language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
-    team = { ...team, language };
-    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, language, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
+    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
-    const sent = await adapter.sendIfIdle(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));
-    if (!sent) await adapter.send(input.terminalId, promptsFor(language).leadStartPrompt(team, label, ""));
+    const sent = await adapter.sendIfIdle(input.terminalId, P.leadStartPrompt(team, label, ""));
+    if (!sent) await adapter.send(input.terminalId, P.leadStartPrompt(team, label, ""));
     return { ok: true };
   }
 
@@ -348,11 +333,11 @@ export function createApi(deps: ApiDeps) {
   async function setMode(input: { terminalId: string; mode: TeamMode }): Promise<{ ok: boolean; error?: string; notified?: boolean }> {
     const lead = store.lead(input.terminalId);
     if (!lead) return { ok: false, error: "That session is gone." };
-    if (lead.locked) return { ok: false, error: lead.language === "zh" ? `本会话已锁定为${lead.locked === "team" ? "团队" : "委派"}模式。` : `This session is locked to ${lead.locked} mode.` };
+    if (lead.locked) return { ok: false, error: `This session is locked to ${lead.locked} mode.` };
     const { team } = await teamOfLead(orca, lead);
     const next = input.mode === team.mode ? null : input.mode;
     await store.setSessionMode(input.terminalId, next);
-    const notified = await adapter.sendIfIdle(input.terminalId, promptsFor(lead.language).modeChangedPrompt(next, team.mode));
+    const notified = await adapter.sendIfIdle(input.terminalId, P.modeChangedPrompt(next, team.mode));
     return { ok: true, notified };
   }
 
@@ -360,9 +345,7 @@ export function createApi(deps: ApiDeps) {
     const lead = store.lead(input.terminalId);
     if (!lead?.brief) return { ok: false, notified: false };
     await store.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
-    const text = lead.language === "zh"
-      ? `${PLUGIN_MESSAGE_PREFIX} 用户在「智能体团队」面板里确认了需求简报和任务计划。现在运行 agent-team kickoff，userConfirmation 填 "confirmed in panel"。`
-      : `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
+    const text = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text);
     return { ok: true, notified };
   }
@@ -402,14 +385,12 @@ export function createApi(deps: ApiDeps) {
     state,
     openTeamFile: async ({ root, file }: { root: string; file: string }) => openFileAt(root, file),
     /** Starts a planner agent that reads the project and writes a team file, opened in the team editor when done. */
-    planTeam: async ({ root, goal, name, language, agent, model }: { root: string; goal: string; name: string; language?: PromptLanguage; agent?: string; model?: string }) => {
+    planTeam: async ({ root, goal, name, agent, model }: { root: string; goal: string; name: string; agent?: string; model?: string }) => {
       notInWsl(root);
-      const settings = await deps.settings();
-      const lang = toLanguage(language, settings.language === "auto" ? languageFromLocale(deps.locale()) : settings.language);
       let file = `${TEAMS_DIR}/${teamFileName(name || "team")}`;
       for (let index = 2; existsSync(join(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name || "team"}-${index}`)}`;
       const launchId = newLaunchId();
-      const prompt = plannerPrompt(goal, file, lang, (await adapter.installedAgents()) ?? KNOWN_AGENTS);
+      const prompt = plannerPrompt(goal, file, (await adapter.installedAgents()) ?? KNOWN_AGENTS);
       await store.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: new Date().toISOString() });
       const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[ensemble:${launchId}]\n${prompt}`, focus: false });
       if (!store.planner(terminalId)) await store.setPlanner({ terminalId, root, file, goal, status: "planning", errors: [], startedAt: new Date().toISOString(), endedAt: null });
@@ -417,7 +398,7 @@ export function createApi(deps: ApiDeps) {
     },
     createTeam: async ({ root, name, presetId }: { root: string; name: string; presetId?: string }) => {
       const preset = presetId ? (await readPresets(orca)).find((entry) => entry.id === presetId) : undefined;
-      const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : { ...blankTeam(name.trim()), language: undefined };
+      const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
       const file = await saveTeamFile(root, team);
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };

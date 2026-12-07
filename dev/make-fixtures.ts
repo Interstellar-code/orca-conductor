@@ -38,7 +38,7 @@ type Extra = { agent: string | null; model: string | null; live: string | null }
 function detailOf(run: Run, extra: (agentId: string) => Extra): RunDetail {
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
   return {
-    id: run.id, mode: run.mode, title: run.title, reason: run.reason, status: run.status, round: run.round, rounds: run.rounds, planApproval: run.planApproval, language: run.language, createdAt: run.createdAt, updatedAt: run.updatedAt,
+    id: run.id, mode: run.mode, title: run.title, reason: run.reason, status: run.status, round: run.round, rounds: run.rounds, planApproval: run.planApproval, createdAt: run.createdAt, updatedAt: run.updatedAt,
     brief: run.brief,
     leadReadSeq: run.leadReadSeq,
     // Runs captured before members were named after their roles carry a `#XXXX` suffix.
@@ -68,7 +68,7 @@ function teamRun(): { run: Run; extra: Record<string, Extra> } {
     outOfScope: ["Per-workspace themes", "A theme editor"],
     userConfirmation: "Looks good, go ahead. Keep light as the default for now.",
   };
-  let run = createRun({ id: "RTEAMDEMO1", leadAgentId: "term_lead", workspaceId: "w", mode: "team", title: brief.title, reason: "Several roles touch shared files (API, UI, styles); they need a shared board and review.", rounds: 2, brief, planApproval: true, language: "en", now: at() });
+  let run = createRun({ id: "RTEAMDEMO1", leadAgentId: "term_lead", workspaceId: "w", mode: "team", title: brief.title, reason: "Several roles touch shared files (API, UI, styles); they need a shared board and review.", rounds: 2, brief, planApproval: true, now: at() });
   run = logEvents(run, traceRun(null, run, "lead"), at());
   const members = [
     { role: "api", agentId: "term_api", title: "api" },
@@ -162,7 +162,7 @@ function teamRun(): { run: Run; extra: Record<string, Extra> } {
 
 function delegationRun(): { run: Run; extra: Record<string, Extra> } {
   clock = 0;
-  let run = createRun({ id: "RDELEGDEMO", leadAgentId: "term_lead2", workspaceId: "w", mode: "delegation", title: "Audit the three services for missing request timeouts and add them", reason: "Three independent services in separate folders: each sub-agent can audit and fix one alone.", language: "en", now: at() });
+  let run = createRun({ id: "RDELEGDEMO", leadAgentId: "term_lead2", workspaceId: "w", mode: "delegation", title: "Audit the three services for missing request timeouts and add them", reason: "Three independent services in separate folders: each sub-agent can audit and fix one alone.", now: at() });
   run = logEvents(run, traceRun(null, run, "lead"), at());
   const packets = [
     { role: "billing", agentId: "term_bill", title: "billing", task: "Audit services/billing for outgoing HTTP calls without a timeout. Add a 10 s timeout to each (use the shared httpClient options). Report the files you changed and any call you left alone, with why." },

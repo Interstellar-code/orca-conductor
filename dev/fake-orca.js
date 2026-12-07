@@ -1,9 +1,8 @@
-// A stand-in for Orca's frame API (window.orca) for the static harnesses: ?run=<id>&lang=en|zh&theme=dark|light.
+// A stand-in for Orca's frame API (window.orca) for the static harnesses: ?run=<id>&theme=dark|light.
 // Theme colors are Orca's own (out/renderer client CSS); run fixtures come from dev/fixtures.js, shifted in time so the
 // newest event happened a few seconds ago and the diagram shows live flows.
 (function () {
   const params = new URLSearchParams(location.search);
-  const lang = params.get("lang") || "en";
   const theme = params.get("theme") || "dark";
   const THEMES = {
     dark: { background: "#0a0a0a", foreground: "#fafafa", card: "#171717", "card-foreground": "#fafafa", popover: "#171717", primary: "#e5e5e5", "primary-foreground": "#171717", secondary: "#262626", "secondary-foreground": "#fafafa", muted: "#262626", "muted-foreground": "#a1a1a1", accent: "#404040", border: "#ffffff12", input: "#ffffff26", ring: "#737373", destructive: "#ff6467", radius: "10px" },
@@ -32,7 +31,7 @@
   window.__focused = [];
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
-    locale: lang === "zh" ? "zh-CN" : "en-US",
+    locale: "en-US",
     host: { call: async () => ({}), has: () => false },
     plugin: {
       request: async (name, input) => {
