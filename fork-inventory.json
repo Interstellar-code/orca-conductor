@@ -497,9 +497,14 @@
           "path": ".agents/teams/release.team.json",
           "status": "added",
           "risk": "none"
+        },
+        {
+          "path": ".agents/.gitignore",
+          "status": "added",
+          "risk": "none"
         }
       ],
-      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice."
+      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local."
     },
     {
       "id": "F009",
