@@ -4,7 +4,7 @@
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
-import { callerHandle } from "../shared/agents";
+import { callerFromStatus, callerHandle, sharedCallerProblem, sharedToolCaller } from "../shared/agents";
 import { jsonInputProblem } from "../shared/json";
 import { runningSocket, socketOwner, socketPath } from "../shared/paths";
 import { runOrca } from "./orca-cli";
@@ -60,11 +60,26 @@ async function main(): Promise<number> {
     process.stderr.write(`agent-team ${command}: ${problem}\n`);
     return 1;
   }
+  // A terminal's handle, or the chat whose shell runs this (ORCA_AGENT_SESSION_ID names it).
+  let terminalId = callerHandle(process.env);
+  const shared = sharedToolCaller(process.env);
+  if (shared) {
+    // A chat in a tool process several chats share (antigravity, Hermes) carries a token instead: `orca status` in this
+    // shell trades it with Orca and reports the chat it names. The token is left in place, so the Orca commands this
+    // runs for the plugin (runOrca) trade it again as the same chat.
+    const status = await runOrca(["status"], 30_000);
+    terminalId = status.ok ? callerFromStatus(status.result) : null;
+    // check-team only reads a file and needs no caller; the worker still wants some handle, so it gets a stand-in.
+    if (!terminalId && command === "check-team") terminalId = "shared-tool-process-unresolved";
+    if (!terminalId) {
+      process.stderr.write(`${sharedCallerProblem(shared.provider, status.ok ? null : status.error)}\n`);
+      return 1;
+    }
+  }
   const request = {
     command,
     input,
-    // A terminal's handle, or the chat whose shell runs this (ORCA_AGENT_SESSION_ID names it).
-    terminalId: callerHandle(process.env),
+    terminalId,
     workspaceId: process.env.ORCA_WORKSPACE_ID ?? process.env.ORCA_WORKTREE_ID ?? null,
     userDataPath: process.env.ORCA_USER_DATA_PATH ?? null,
     cwd: process.cwd(),
