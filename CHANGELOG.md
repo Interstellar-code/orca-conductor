@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.5.16] - 2026-12-08
+
+The fork's first release, on top of upstream v0.5.15 (`be9e38d`).
+
+### Added
+
+- Fork setup: `AGENTS.md` and `CLAUDE.md` agent guidelines, including the `upstream-fork` mirror branch rule.
+- `fork-inventory.json` and its check, `scripts/fork-inventory-check.mjs`.
+- Ensemble team files for plan builds and releases in `.agents/teams/`.
+- Documentation: design canvas sources of the current UI, a fork review and Orca Pod feature notes (proposals, not features).
+
+### Changed
+
+- English only: the plugin's UI, agent instructions and tool text are no longer selectable by language ([#11](https://github.com/Interstellar-code/orca-ensemble/pull/11)).
+- Antigravity and Hermes agents always start in a terminal, whatever a team file says ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
+- The README install command and the plugin's repository field (`orca-plugin.json`) now point at [Interstellar-code/orca-ensemble](https://github.com/Interstellar-code/orca-ensemble).
+
+### Removed
+
+- Chinese language support ([#11](https://github.com/Interstellar-code/orca-ensemble/pull/11)): the Chinese prompts and UI strings, the **Agent language** setting, the language controls in the panel, team editor and run report, the Chinese README section and screenshots.
+- The team file `language` key. Old team files that still have it load, and the key is ignored.
+- The `orca-ensemble start --language` option: it now fails with the error `--language was removed: agents always work in English.`
+
+### Fixed
+
+- `agent-team` resolves its caller in a chat whose tool process several chats share (Antigravity, Hermes), and explains what to do when Orca can't tell which chat ran it ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
+- Mail to a chat that belongs to an Orca bot is resent as `--type question` when Orca refuses the untyped send; send failures the plugin doesn't handle are logged ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#14](https://github.com/DueGin/orca-ensemble/issues/14)).
+- A launch Orca refuses because the agent doesn't support the effort is retried without `--effort`, keeping the model, and the run says so ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#15](https://github.com/DueGin/orca-ensemble/issues/15)).
+- A chat lead that isn't Claude can confirm a team-mode brief in its chat. Orca mail is never counted as the user's confirmation ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#16](https://github.com/DueGin/orca-ensemble/issues/16)).

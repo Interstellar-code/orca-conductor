@@ -14,7 +14,7 @@
       "commit": "be9e38ddf24249a8abb96fdf458f83f24143b124",
       "date": "2026-12-06"
     },
-    "strategy": "Rebase fork changes on upstream/main; never push to upstream."
+    "strategy": "The fork diverges from upstream on purpose; take upstream changes selectively by cherry-pick. The upstream-fork branch mirrors upstream/main (fast-forward only). Work for DueGin goes on upstream/<topic> branches. Never push to upstream."
   },
   "fields": {
     "changes[].files[].status": "added = file exists only in the fork; modified = upstream file the fork edits (conflict surface on rebase); deleted = upstream file the fork removes",
@@ -618,6 +618,59 @@
         }
       ],
       "notes": "Tracked in fork issues #5-#8 (copies of upstream #13-#16). Drop these changes on rebase once upstream ships its own fixes. tests/confirm-chat.test.ts was made English by F007."
+    },
+    {
+      "id": "F010",
+      "title": "Release 0.5.16",
+      "kind": "config",
+      "added": "2026-12-08",
+      "commits": [
+        "4455621",
+        "315c59f",
+        "a2c7d7f",
+        "7933f09",
+        "503b207",
+        "ff9272c",
+        "9ca02ae"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.5.15 -> 0.5.16"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "the two top-level version fields 0.5.15 -> 0.5.16"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.5.15 -> 0.5.16; repository points at the fork (author left as DueGin); also changed by F007"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "How it works: caller resolution for shared tool process chats and brief confirmation in a chat (F009 behaviour); Install command points at the fork; also changed by F007"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/releases/0.5.16.md",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "First release of the fork, on top of upstream v0.5.15. Rebase: take upstream's code and re-apply the fork's version."
     }
   ]
 }
