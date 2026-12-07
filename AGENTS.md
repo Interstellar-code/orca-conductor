@@ -70,3 +70,10 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - The repo is indexed by CodeGraph (`.codegraph/`, local to each machine and not tracked in git; run `codegraph init` once on a new host). Use `codegraph_explore` (MCP) or `codegraph explore "<symbols or question>"` before grep or file reads to find symbols, callers and call paths.
 - Run `codegraph impact <symbol>` before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`), and `codegraph cycles` before opening a PR.
 - CodeGraph can stop at the socket and IPC boundary or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there.
+
+## Fork Inventory
+
+- `fork-inventory.json` (repo root) lists every way this fork differs from upstream: each change has an id, files with status (`added`, `modified`, `deleted`) and rebase risk, commits and notes. `upstream.syncedTo` records the upstream commit the fork is based on.
+- Any change that adds, edits or deletes a file relative to upstream updates the inventory in the same commit: add a new `F###` entry or extend an existing one, and fill in `commits` once committed. Edits to upstream files (`modified`) need a `change` line saying what was changed, since those are the rebase conflict surface.
+- Run `node scripts/fork-inventory-check.mjs` before committing and after every upstream rebase; it fails when git and the inventory disagree. After a rebase, update `upstream.syncedTo`.
+- Before pulling a feature or rebasing from upstream, read the inventory to see which fork changes touch the same files.
