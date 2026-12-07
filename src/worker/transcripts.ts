@@ -1,5 +1,5 @@
-// What an agent last said, and what the user typed: from Claude's session transcript when there is one, else from the
-// agent's terminal screen.
+// What an agent last said, and what the user typed: from Claude's session transcript when there is one, from the
+// conversation Orca keeps for a chat, else from the agent's terminal screen.
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -134,4 +134,95 @@ export function typedAfter(lines: readonly string[], before: readonly string[]):
   }
   if (current?.join(" ").trim()) messages.push({ role: "user", text: current.join(" "), seq: messages.length + 1 });
   return messages;
+}
+
+// ----- Any agent's conversation, as Orca keeps it
+
+/** A message of an agent's conversation, as `orca agent read` gives it. */
+export interface ConversationMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+/** Runs `orca <args> --json` and resolves with its result: the adapter's `runCli`. */
+export type OrcaCli = (args: string[], timeoutMs?: number) => Promise<unknown>;
+
+/**
+ * The user and assistant messages of an agent's conversation as Orca keeps it (`orca agent read`): a chat's history,
+ * whatever its agent, or a terminal agent's own transcript. Oldest first, from the newest 100 entries; null when Orca
+ * can't read it.
+ */
+export async function orcaConversation(cli: OrcaCli, orcaSessionId: string): Promise<ConversationMessage[] | null> {
+  let result: unknown;
+  try {
+    result = await cli(["agent", "read", `orca_session_id:${orcaSessionId}`, "--limit", "100"], 15_000);
+  } catch {
+    return null;
+  }
+  const entries = (result as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) return null;
+  return entries.flatMap((entry): ConversationMessage[] => {
+    const { kind, role, text } = (entry && typeof entry === "object" ? entry : {}) as { kind?: unknown; role?: unknown; text?: unknown };
+    if (kind !== "message" || (role !== "user" && role !== "assistant") || typeof text !== "string" || !text.trim()) return [];
+    return [{ role, text }];
+  });
+}
+
+/**
+ * Whether a message is Orca mail, not the user's typing: mail delivered to a chat is read back as role "user", and its
+ * text starts with a box-drawing header line ("──── From: <sender> (...) ────"). A member can send mail, so mail is never
+ * the user's confirmation. Checked before and after the owner notes come off, since Orca may put one (when it was sent)
+ * in front of delivered mail.
+ */
+export function isOrcaMail(text: string): boolean {
+  const header = /^─{2,}\s*From:[^\n]*─{2,}\s*(?:\n|$)/;
+  return header.test(text.trim()) || header.test(ownerWords(text).trim());
+}
+
+/** Notes Orca puts in front of the owner's own words in the same message: a bot chat's Needs-you items, when it was sent. */
+const OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
+
+/**
+ * The owner's own words in a message: without the notes Orca put in front of them (`[Orca: …]`, which can span lines).
+ * Only notes that precede the owner's words are taken off; a message Orca relays from anyone else keeps its header. A
+ * note whose brackets don't close leaves the message as it is.
+ */
+export function ownerWords(text: string): string {
+  let rest = text.trimStart();
+  while (OWNER_NOTE.test(rest)) {
+    let depth = 0;
+    let end = -1;
+    for (let index = 0; index < rest.length && end < 0; index += 1) {
+      if (rest[index] === "[") depth += 1;
+      else if (rest[index] === "]" && --depth === 0) end = index;
+    }
+    if (end < 0) return text;
+    rest = rest.slice(end + 1).trimStart();
+  }
+  return rest;
+}
+
+/**
+ * The user's messages after `before` (their last messages when the brief was recorded), with Orca's notes taken off.
+ * None when the conversation no longer shows where `before` ends; all of them when the user had said nothing then.
+ */
+export function userMessagesAfter(conversation: readonly ConversationMessage[], before: readonly string[]): ChatMessage[] {
+  const said = conversation.filter((message) => message.role === "user").map((message) => message.text);
+  // The anchor is the last three messages of the snapshot. If the user repeats them word for word after the brief, the
+  // search from the end matches the later copy, so only what follows that copy counts: that can only refuse, never confirm.
+  const anchor = before.slice(-3);
+  let from = anchor.length ? -1 : 0;
+  for (let index = said.length - anchor.length; anchor.length && index >= 0; index -= 1) {
+    if (anchor.every((text, offset) => said[index + offset] === text)) {
+      from = index + anchor.length;
+      break;
+    }
+  }
+  // Orca reads the newest entries only: the start of the snapshot may have scrolled out, its end still at the top.
+  for (let shown = anchor.length - 1; from < 0 && shown > 0; shown -= 1) {
+    if (anchor.slice(-shown).every((text, offset) => said[offset] === text)) from = shown;
+  }
+  if (from < 0) return [];
+  // Mail is dropped after the anchor is found (the snapshot kept it, so the anchor has to match it).
+  return said.slice(from).filter((text) => !isOrcaMail(text)).map((text, index) => ({ role: "user", text: ownerWords(text), seq: index + 1 }));
 }
