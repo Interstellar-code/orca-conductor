@@ -1,0 +1,72 @@
+# Repository Guidelines
+
+## Project Overview
+
+Ensemble is an Orca plugin that lets a lead agent coordinate members running their own agents and models. Team mode uses a user-confirmed brief, shared task board, file claims, and optional plan approval; delegation mode sends work packets to members that report back to the lead. The plugin also provides a live run report and a visual team editor.
+
+## Architecture & Data Flow
+
+- **Orca → worker:** `src/worker/main.ts` composes `OrcaAdapter`, `Store`, and `createApi`, then registers launch/prompt hooks and status listeners. `src/worker/collab.ts` drives sessions, dispatch, and turn handling; `src/worker/orchestra.ts` integrates with Orca's native orchestration. Use the adapter for live host state and operations.
+- **CLI → worker:** the launch hook puts `agent-team` on agents' `PATH`; `orca-ensemble` is the external control CLI. Both speak newline-delimited JSON over a local Unix socket or Windows named pipe. Keep socket ownership checks and `src/shared/ipc.ts` compatible with both clients. The `agent-team` protocol can run Orca commands in the caller's shell so native handoffs retain caller identity.
+- **Frames → worker:** the panel, team editor, and run report are sandboxed React frames. `src/ui/orca.ts` calls typed `api.*` handlers via `window.orca`, strips non-JSON values, and subscribes to worker `changed` events. Frames keep drafts and view state; the worker owns persisted sessions and runs.
+- **State:** the store persists runs and a session index under `~/.orca-ensemble/`. Project team definitions are `.agents/teams/*.team.json`; `.agents/runs/` holds local report links, not the run state. Preserve the difference when changing migration or file handling.
+
+## Key Directories
+
+| Path | Start here for |
+| --- | --- |
+| `src/worker/` | Host integration, persistence, lifecycle hooks, dispatch, and command/API handlers |
+| `src/shared/` | Run transitions, team schema, IPC contracts, flow events, and localized prompts |
+| `src/cli/`, `bin/` | CLI protocol clients and shell launchers for the built bundles |
+| `src/ui/panel/`, `src/ui/team/`, `src/ui/run/` | Panel, team editing, and run-report views |
+| `tests/`, `dev/` | Vitest suites and separate browser harnesses with fake Orca APIs |
+| `dist/` | Tracked install artifacts; regenerate from source, never hand-edit |
+
+## Development Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm ci` | Install from the npm lockfile |
+| `npm run build` | Bundle the worker, CLI clients, and self-contained HTML frames |
+| `orca plugin dev load .` | Load this checkout in Orca after building; approve access when prompted |
+| `npm run watch` | Rebuild for a development-loaded plugin |
+| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`); no lint script is defined |
+| `npm test` | Run Vitest; scope with `npm test -- tests/task-board.test.ts` |
+| `./bin/orca-ensemble help` | Inspect the control CLI; live commands require Orca and the plugin running |
+
+## Code Conventions & Common Patterns
+
+- Match nearby TypeScript: two-space indentation, double quotes, semicolons, named exports, and type-only imports where appropriate. Tests use `*.test.ts`; React entry points use `.tsx`.
+- Pass host and storage dependencies through `activate`, `createApi`, and hook dependency objects. Keep shared domain transitions independent of Orca calls and validate team files with the Zod schema in `src/shared/team.ts`.
+- Update runs through `Store.mutate`: changes serialize per run and generate trace events. Return the original run for a no-op; don't mutate it in place. Keep long-lived work event-driven: the lead yields its turn after dispatch and the worker notifies it when action is needed. A member going idle is not by itself task completion.
+- Preserve distinct transport, worker, and host failures. Use explicit error handling at async hook/listener boundaries; don't turn rejected commands into success. Keep agent-facing prompts in `src/shared/prompt.ts` and `src/shared/prompt-zh.ts` aligned, and UI copy in `src/ui/strings.ts`.
+
+## Important Files
+
+- `orca-plugin.json` — worker entry point, contributions, capabilities, and minimum Orca version; keep the version aligned with `package.json` when releasing.
+- `build.mjs`, `tsconfig.json` — esbuild targets and TypeScript checks. The build inlines CSS and scripts for `panel.tsx`, `team-editor.tsx`, and `run-report.tsx`; Git installs use the tracked `dist/` bundles.
+- `src/shared/collab.ts`, `src/shared/flow.ts`, `src/shared/views.ts` — run model and task-board transitions, trace events, and worker-to-UI view contracts. `src/worker/api.ts` projects worker state for clients.
+- `README.md` documents the current workflow; `docs/fork-review.md` and `docs/orca-pod-feature-integration.md` contain research and proposals, not supported features. `scripts/brand-icons.py` generates `src/shared/brand-icons.ts`.
+
+## Runtime/Tooling Preferences
+
+- Use Node.js and npm, not Bun. Node 22.12+ on the 22.x line or Node 24 LTS works with the locked test tooling. esbuild targets Node 20 for the worker and Node 18 for the CLI bundles; those output targets are not the development tool requirements. The wrappers prefer Node on `PATH` and fall back to Orca's runtime via `AGENT_TEAM_NODE`.
+- Orca 1.4.259+ is required. Target local workspaces; don't assume SSH/remote or WSL support. Windows terminal launchers require Git Bash. Preserve distinct chat and terminal launch paths rather than assuming terminal hooks run in chats.
+
+## Testing & QA
+
+- Add or update behavior assertions beside the matching suite: `tests/task-board.test.ts` for domain transitions, `tests/worker.test.ts` for team/delegation flows with fake Orca, and `tests/socket.test.ts`, `tests/client.test.ts`, or `tests/windows.test.ts` for transport and platform behavior.
+- Use fixed inputs for shared logic, inject fake Orca dependencies for worker tests, and clean up temporary storage, sockets, and environment stubs. Run focused tests and `npm run typecheck` for source changes. No coverage threshold is configured.
+- For UI changes, build first, then run `node dev/build-harness.mjs` (report/sidebar), `node dev/build-teams-harness.mjs` (Teams tab), or `node dev/make-team-harness.mjs` (editor) and open the generated HTML. Harnesses do not prove live Orca integration; exercise the plugin in Orca for changes to host behavior. Run-report fixtures can include local run data; don't commit generated harness output.
+
+## Fork & Upstream
+
+- This repo is `Interstellar-code/orca-ensemble`, a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble). Remotes: `origin` is the fork; `upstream` is DueGin's repo, fetch only (its push URL is disabled). Never push to `upstream`.
+- Direction: keep following upstream and carry our changes as a small set of branches rebased on `upstream/main` (`git fetch upstream`), rather than a hard fork. Changes that fit upstream (for example remote-host support) may be offered back as PRs.
+- The fork exists to tailor Ensemble to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
+
+## Code Navigation (CodeGraph)
+
+- The repo is indexed by CodeGraph (`.codegraph/`, local to each machine and not tracked in git; run `codegraph init` once on a new host). Use `codegraph_explore` (MCP) or `codegraph explore "<symbols or question>"` before grep or file reads to find symbols, callers and call paths.
+- Run `codegraph impact <symbol>` before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`), and `codegraph cycles` before opening a PR.
+- CodeGraph can stop at the socket and IPC boundary or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there.
