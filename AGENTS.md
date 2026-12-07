@@ -79,6 +79,11 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - Run `node scripts/fork-inventory-check.mjs` before committing and after every upstream rebase; it fails when git and the inventory disagree. After a rebase, update `upstream.syncedTo`.
 - Before pulling a feature or rebasing from upstream, read the inventory to see which fork changes touch the same files.
 
+## Branches and pull requests
+
+- Work reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-ensemble`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
+- After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-ensemble --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
+
 ## Plans and EGM review artifacts
 
 - EGM artifact directory: docs/plans

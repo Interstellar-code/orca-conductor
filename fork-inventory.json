@@ -65,7 +65,8 @@
       "kind": "docs",
       "added": "2026-12-07",
       "commits": [
-        "7cbd8d8"
+        "7cbd8d8",
+        "0c39cee"
       ],
       "upstreamable": false,
       "files": [
@@ -182,7 +183,9 @@
       "title": "Strip Chinese language support",
       "kind": "removal",
       "added": "2026-12-07",
-      "commits": [],
+      "commits": [
+        "0c39cee"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -213,7 +216,9 @@
       "title": "Ensemble team files for plan builds and releases",
       "kind": "config",
       "added": "2026-12-07",
-      "commits": [],
+      "commits": [
+        "f3867ad"
+      ],
       "upstreamable": false,
       "files": [
         {
