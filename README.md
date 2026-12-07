@@ -107,7 +107,7 @@ Orca plugins can't give agents new tools, so the plugin puts a command, `agent-t
 ### Install
 
 ```sh
-orca plugin install https://github.com/DueGin/orca-ensemble
+orca plugin install https://github.com/Interstellar-code/orca-ensemble
 ```
 
 or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build.

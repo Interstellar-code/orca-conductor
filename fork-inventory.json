@@ -647,13 +647,13 @@
           "path": "orca-plugin.json",
           "status": "modified",
           "risk": "low",
-          "change": "version 0.5.15 -> 0.5.16; also changed by F007"
+          "change": "version 0.5.15 -> 0.5.16; repository points at the fork (author left as DueGin); also changed by F007"
         },
         {
           "path": "README.md",
           "status": "modified",
           "risk": "low",
-          "change": "How it works: caller resolution for shared tool process chats and brief confirmation in a chat (F009 behaviour); also changed by F007"
+          "change": "How it works: caller resolution for shared tool process chats and brief confirmation in a chat (F009 behaviour); Install command points at the fork; also changed by F007"
         },
         {
           "path": "CHANGELOG.md",

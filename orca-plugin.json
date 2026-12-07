@@ -11,7 +11,7 @@
   },
   "license": "MIT",
   "icon": "assets/icon.png",
-  "repository": "https://github.com/DueGin/orca-ensemble",
+  "repository": "https://github.com/Interstellar-code/orca-ensemble",
   "cover": {
     "path": "docs/images/run-report-team.png",
     "alt": "Run report of a team run: members and the live data flow to the brief, task board, plan approval, team board and file claims"
