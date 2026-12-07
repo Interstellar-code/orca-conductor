@@ -12,3 +12,5 @@ dev/teams.js
 build/frames/
 dist/*.js
 .codegraph/
+# Conductor evidence for Ensemble teams (orca-conductor skill)
+.inbox/

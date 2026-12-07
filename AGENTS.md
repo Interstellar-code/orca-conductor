@@ -78,3 +78,8 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - Any change that adds, edits or deletes a file relative to upstream updates the inventory in the same commit: add a new `F###` entry or extend an existing one, and fill in `commits` once committed. Edits to upstream files (`modified`) need a `change` line saying what was changed, since those are the rebase conflict surface.
 - Run `node scripts/fork-inventory-check.mjs` before committing and after every upstream rebase; it fails when git and the inventory disagree. After a rebase, update `upstream.syncedTo`.
 - Before pulling a feature or rebasing from upstream, read the inventory to see which fork changes touch the same files.
+
+## Plans and EGM review artifacts
+
+- EGM artifact directory: docs/plans
+- Plans live in `docs/plans/<name>.md`. Files that EGM skills (`egm-draft`, `egm-review`, `egm-review-loop`, `egm-resolve`) create for a document go in the same folder as that document, named after it, never in the repo root: `<name>.review.jsonl` (one finding per line, all rounds: round, reviewer, severity, lines, issue, verdict, edit, outcome) and `<name>.review-state.json` (loop setup, rounds, settled findings). Prefer JSON or JSONL over Markdown reports such as `goldfish_review_report.md`. A brief or draft for a document still being written takes the name the document will have.
