@@ -106,7 +106,9 @@
       "title": "Fork inventory and its check script",
       "kind": "tooling",
       "added": "2026-12-07",
-      "commits": [],
+      "commits": [
+        "9ceaa62"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -120,7 +122,7 @@
           "risk": "none"
         }
       ],
-      "notes": "This file. Commits are filled in after the change is committed."
+      "notes": "This file and its check."
     }
   ]
 }
