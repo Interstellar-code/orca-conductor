@@ -1,0 +1,128 @@
+{
+  "$comment": "Fork inventory: every way this fork differs from upstream. Update it in the same commit as any fork change. Check it with: node scripts/fork-inventory-check.mjs",
+  "schemaVersion": 1,
+  "fork": {
+    "repo": "Interstellar-code/orca-ensemble",
+    "defaultBranch": "main"
+  },
+  "upstream": {
+    "repo": "DueGin/orca-ensemble",
+    "remote": "upstream",
+    "branch": "main",
+    "syncedTo": {
+      "ref": "v0.5.15",
+      "commit": "be9e38ddf24249a8abb96fdf458f83f24143b124",
+      "date": "2026-12-06"
+    },
+    "strategy": "Rebase fork changes on upstream/main; never push to upstream."
+  },
+  "fields": {
+    "changes[].files[].status": "added = file exists only in the fork; modified = upstream file the fork edits (conflict surface on rebase); deleted = upstream file the fork removes",
+    "changes[].files[].risk": "none = fork-only file; low = append-only or isolated edit; medium = edits near code upstream changes often; high = edits inside core logic upstream changes often",
+    "changes[].kind": "docs | tooling | config | feature | fix | removal",
+    "changes[].upstreamable": "true when the change could be offered back to upstream as a PR"
+  },
+  "changes": [
+    {
+      "id": "F001",
+      "title": "Fork review document",
+      "kind": "docs",
+      "added": "2026-12-07",
+      "commits": [
+        "50eda97"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/fork-review.md",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Review of upstream v0.5.15 and the fork direction."
+    },
+    {
+      "id": "F002",
+      "title": "Orca Pod feature integration notes",
+      "kind": "docs",
+      "added": "2026-12-07",
+      "commits": [
+        "5b281ed"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/orca-pod-feature-integration.md",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Analysis of mrksoftware/orca-pod v0.5.0 and candidate features; proposals only."
+    },
+    {
+      "id": "F003",
+      "title": "Agent guidelines (AGENTS.md, CLAUDE.md)",
+      "kind": "docs",
+      "added": "2026-12-07",
+      "commits": [
+        "7cbd8d8"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "CLAUDE.md",
+          "status": "added",
+          "risk": "low"
+        }
+      ],
+      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand."
+    },
+    {
+      "id": "F004",
+      "title": "Ignore the local CodeGraph index",
+      "kind": "config",
+      "added": "2026-12-07",
+      "commits": [
+        "5d2f62a"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": ".gitignore",
+          "status": "modified",
+          "risk": "low",
+          "change": "appended line: .codegraph/"
+        }
+      ],
+      "notes": "Only upstream file the fork edits so far. On conflict keep upstream's lines and re-append .codegraph/."
+    },
+    {
+      "id": "F005",
+      "title": "Fork inventory and its check script",
+      "kind": "tooling",
+      "added": "2026-12-07",
+      "commits": [
+        "9ceaa62"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "fork-inventory.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "scripts/fork-inventory-check.mjs",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "This file and its check."
+    }
+  ]
+}
