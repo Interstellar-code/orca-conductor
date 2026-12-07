@@ -77,11 +77,22 @@
       "blockers": 0,
       "majors": 1,
       "nits": 8
+    },
+    {
+      "round": 6,
+      "kind": "refresh after PR #9 (2026-12-08)",
+      "reviewers": {
+        "codebase_details": "completed (egm claude-sonnet-5-5 medium): 3 Major, 3 nits, all applied"
+      },
+      "clean": false,
+      "blockers": 0,
+      "majors": 3,
+      "nits": 3
     }
   ],
   "settled": [
     "R3-02"
   ],
-  "status": "accepted by Rohit at cap after round 5 (2026-12-07)",
+  "status": "accepted by Rohit at cap after round 5 (2026-12-07); refreshed for main after PR #9 with one review pass (round 6, 2026-12-08)",
   "outcome": "accepted at cap"
 }
