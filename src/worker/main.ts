@@ -30,7 +30,6 @@ const pluginRoot = (() => {
   }
 })();
 
-let locale = "en";
 /** Logs every agent status change to `orca plugin logs`; on while the plugin is young. */
 const debugStatus = false;
 
@@ -51,15 +50,13 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
   const settings = async (): Promise<AppState["settings"]> => {
     const read: Record<string, unknown> = (await orca.host.call<{ settings: Record<string, unknown> }>("settings.get", {}).catch(() => ({ settings: {} as Record<string, unknown> }))).settings;
-    const language = read.language === "zh" || read.language === "en" ? read.language : "auto";
-    return { language, directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
+    return { directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, settings, locale: () => locale, problems: () => problems });
+  const api = createApi({ adapter, store, settings, problems: () => problems });
   for (const [name, handler] of Object.entries(api)) {
-    orca.panels.handle(`api.${name}`, async (input: { locale?: string } & Record<string, unknown>) => {
-      if (input && typeof input.locale === "string") locale = input.locale;
+    orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
       // The answer must be plain JSON too (see shared/json.ts).
       return toJson(await (handler as (input: unknown) => unknown)(input ?? {}));
     });
@@ -88,11 +85,10 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
     const working = active.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
     const attention = active.some((run) => run.members.some((member) => member.state === "attention"));
     const briefs = store.leads().filter((lead) => lead.brief && !lead.endedAt).length;
-    const zh = locale.toLowerCase().startsWith("zh");
     const text = active.length
-      ? zh ? `团队 ${active.length} · ${working} 工作中${briefs ? ` · ${briefs} 待确认` : ""}` : `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}`
-      : briefs ? (zh ? `团队 · ${briefs} 待确认` : `Teams · ${briefs} to confirm`) : zh ? "团队" : "Teams";
-    await orca.host.call("statusBar.update", { id: "teams", text, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: zh ? "智能体团队：打开面板" : "Ensemble: open the panel", visible: true }).catch(() => undefined);
+      ? `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}`
+      : briefs ? `Teams · ${briefs} to confirm` : "Teams";
+    await orca.host.call("statusBar.update", { id: "teams", text, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Ensemble: open the panel", visible: true }).catch(() => undefined);
   }
   void updateStatusBar();
 
@@ -122,9 +118,8 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
     nodeBin: process.execPath,
     settings: async () => {
       const value = await settings();
-      return { directive: value.directive, defaultTeam: value.defaultTeam, language: value.language };
+      return { directive: value.directive, defaultTeam: value.defaultTeam };
     },
-    locale: () => locale,
   };
   orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error) => {
     orca.log(`launch hook: ${String(error)}`);
@@ -144,24 +139,21 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   // ----- Commands
   orca.commands.register("ensemble.openLatestReport", async () => {
     const run = store.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    if (!run) return locale.startsWith("zh") ? "还没有团队运行。" : "No team run yet.";
+    if (!run) return "No team run yet.";
     const result = await api.openReport({ runId: run.id });
     return result.ok ? undefined : result.error;
   });
   orca.commands.register("ensemble.installCommand", async () => {
-    const zh = locale.startsWith("zh");
     try {
       const path = installClientCommand(homedir());
-      return zh
-        ? `已安装 ${path}。其他 agent 或终端可以运行 \`${CLIENT_BIN} help\` 来驱动团队（需要 ~/.local/bin 在 PATH 上，否则用完整路径）。`
-        : `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
+      return `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
     } catch (error) {
-      return zh ? `安装失败：${String(error)}` : `Could not install the command: ${String(error)}`;
+      return `Could not install the command: ${String(error)}`;
     }
   });
   orca.commands.register("ensemble.startHere", async () => {
     await orca.host.call("commands.run", { action: "sidebar.right.toggle" }).catch(() => undefined);
-    return locale.startsWith("zh") ? "在右侧「智能体团队」面板里选择团队并开始。也可以在新 agent 的第一条消息开头写 @team。" : "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
+    return "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
   });
 
   // ----- The agents' `agent-team` command

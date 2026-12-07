@@ -529,7 +529,6 @@ export class OrcaAdapter {
     const note = [
       "Ensemble: this terminal carries team messages to the lead and members that run as chats.",
       "Keep it open while a team works; closing it is safe, it comes back when needed.",
-      "Ensemble：这个终端用来给以图形界面（聊天）运行的协调器和成员转发团队消息。团队工作时请保留它；关掉也没关系，需要时会重新打开。",
     ].join("\n");
     const created = await this.runCli<{ terminal: { handle: string } }>(["terminal", "create", "--worktree", `path:${path}`, "--title", "Ensemble", "--command", `printf '%b\n' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 60_000);
     this.senders.set(path, created.terminal.handle);
