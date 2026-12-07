@@ -644,6 +644,12 @@
           "status": "modified",
           "risk": "low",
           "change": "version 0.5.15 -> 0.5.16; also changed by F007"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "How it works: caller resolution for shared tool process chats and brief confirmation in a chat (F009 behaviour); also changed by F007"
         }
       ],
       "notes": "First release of the fork, on top of upstream v0.5.15. Rebase: take upstream's code and re-apply the fork's version."
