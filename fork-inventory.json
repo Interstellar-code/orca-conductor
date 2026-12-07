@@ -81,7 +81,7 @@
           "risk": "low"
         }
       ],
-      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand. 2026-12-07: added the \"Plans and EGM review artifacts\" section (EGM artifact directory docs/plans; review files beside the plan as JSON/JSONL)."
+      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand. 2026-12-07: added the \"Plans and EGM review artifacts\" section (EGM artifact directory docs/plans; review files beside the plan as JSON/JSONL). 2026-12-08: Fork & Upstream section now says the fork diverges on purpose and adds the upstream-fork mirror branch and upstream/<topic> branches for PRs to DueGin; Fork Inventory section reworded to match."
     },
     {
       "id": "F004",

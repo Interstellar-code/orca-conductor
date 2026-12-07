@@ -63,7 +63,11 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 ## Fork & Upstream
 
 - This repo is `Interstellar-code/orca-ensemble`, a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble). Remotes: `origin` is the fork; `upstream` is DueGin's repo, fetch only (its push URL is disabled). Never push to `upstream`.
-- Direction: keep following upstream and carry our changes as a small set of branches rebased on `upstream/main` (`git fetch upstream`), rather than a hard fork. Changes that fit upstream (for example remote-host support) may be offered back as PRs.
+- Direction: this fork now diverges from upstream on purpose. We no longer rebase `main` on `upstream/main`; we take upstream changes selectively by cherry-picking them, and offer fixes that fit upstream back as PRs.
+- `upstream-fork` is a branch on `origin` that mirrors `upstream/main` exactly. Only fast-forward it (`git fetch upstream`, then `git push origin upstream/main:upstream-fork`); never merge or cherry-pick our `main` into it, and never commit to it directly.
+- Work for upstream (fixing an upstream issue, or anything we offer DueGin): cut a short branch from a freshly fast-forwarded `upstream-fork`, named `upstream/<topic>` (for example `upstream/fix-bot-chat-mail`), one topic per branch, and open its PR with `gh pr create --repo DueGin/orca-ensemble --base main --head Interstellar-code:upstream/<topic>`. Commit messages and PR bodies there use DueGin's issue numbers, never the fork's. Delete the branch once DueGin merges or closes the PR.
+- To have such a fix on our `main` as well, cherry-pick its commits onto a normal fork branch from `main` and merge it through a fork PR. Fork issue copies reference the fork commits; the upstream issue references the upstream PR.
+- Work that comes from upstream: fast-forward `upstream-fork` first, then cherry-pick what we want onto a fork branch from `main`; read `fork-inventory.json` first to see which fork changes touch the same files.
 - The fork exists to tailor Ensemble to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
 
 ## Code Navigation (CodeGraph)
@@ -76,8 +80,8 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 
 - `fork-inventory.json` (repo root) lists every way this fork differs from upstream: each change has an id, files with status (`added`, `modified`, `deleted`) and rebase risk, commits and notes. `upstream.syncedTo` records the upstream commit the fork is based on.
 - Any change that adds, edits or deletes a file relative to upstream updates the inventory in the same commit: add a new `F###` entry or extend an existing one, and fill in `commits` once committed. Edits to upstream files (`modified`) need a `change` line saying what was changed, since those are the rebase conflict surface.
-- Run `node scripts/fork-inventory-check.mjs` before committing and after every upstream rebase; it fails when git and the inventory disagree. After a rebase, update `upstream.syncedTo`.
-- Before pulling a feature or rebasing from upstream, read the inventory to see which fork changes touch the same files.
+- Run `node scripts/fork-inventory-check.mjs` before committing; it fails when git and the inventory disagree. The inventory now records how far the fork has drifted from `upstream.syncedTo` rather than a rebase set; update `upstream.syncedTo` only if `main` is ever rebased or merged onto a newer upstream commit.
+- Before cherry-picking anything from upstream, read the inventory to see which fork changes touch the same files.
 
 ## Branches and pull requests
 
