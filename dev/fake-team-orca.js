@@ -1,11 +1,10 @@
 // A stand-in for Orca's frame shell, for opening the team editor in a plain browser (dev/team-harness.html).
-// Query: ?locale=zh-CN|en-US  &theme=light|dark  &file=rich|notes|broken|invalid|empty  &ro=1  &session=0 (fallback API)
+// Query: ?theme=light|dark  &file=rich|notes|broken|invalid|empty  &ro=1  &session=0 (fallback API)
 //        &nofocus=1 (no focused workspace)  &fail=start (api.start rejects)
 // Inspect from the page: window.__edits (texts the editor sent), window.__calls (worker requests),
 // window.__outside(text) (an outside change), window.__lastTeam() (the last edit, parsed).
 (function () {
   const params = new URLSearchParams(location.search);
-  const locale = params.get("locale") || "en-US";
   document.documentElement.className = params.get("theme") || "dark";
 
   // Orca's design tokens (neutral theme), as the shell injects them.
@@ -35,7 +34,6 @@
         { name: "", agent: "gemini", model: "gemini-2.5-flash", notes: "Good at / suited for: quick research and reading large files\nCost or speed: cheap and fast\nDo not give it: changes to the API" },
         { name: "scout", agent: "claude", model: "haiku", notes: "" },
       ],
-      language: "en",
       x_note: "unknown fields are kept",
     }, null, 2) + "\n",
     broken: "{\n  \"version\": 1,\n  \"name\": \"half written\",\n  \"roles\": [\n",
@@ -119,8 +117,7 @@
         { id: "p2", name: "web-app", path: "/Users/me/code/web-app", kind: "git", hostId: "local", teams: [] },
       ],
       presets: [],
-      settings: { language: "auto", directive: true, defaultTeam: "" },
-      locale,
+      settings: { directive: true, defaultTeam: "" },
       pluginReady: { cli: true, problems: [] },
     }),
     "api.savePreset": () => ({ ok: true, id: "p-0a1b2c3d" }),
@@ -142,7 +139,7 @@
 
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
-    locale,
+    locale: "en-US",
     host: { call: () => Promise.resolve({}), has: () => false },
     plugin: {
       request(name, input) {

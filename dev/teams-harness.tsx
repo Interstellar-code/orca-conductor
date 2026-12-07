@@ -19,7 +19,7 @@ const listeners = new Set<() => void>();
 
 (window as unknown as { orca: unknown }).orca = {
   api: { major: 1, minor: 9 },
-  locale: new URLSearchParams(location.search).get("locale") ?? "zh-CN",
+  locale: "en-US",
   host: { call: async () => ({}), has: () => false },
   on: () => ({ dispose() {} }),
   plugin: {
