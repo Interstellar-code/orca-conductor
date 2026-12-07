@@ -2,7 +2,7 @@
 // user's request; or make an agent already running here the lead; or use @team in Orca's own new-agent box.
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useTeamFiles } from "./team-files";
-import { TEAM_MODES, type PromptLanguage, type TeamMode } from "../../shared/modes";
+import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { runtimeLabel, teamTitle, type Team } from "../../shared/team";
 import type { AppState, StartInput } from "../../shared/views";
 import { t } from "../i18n";
@@ -38,7 +38,6 @@ export function StartTab({ state, onStarted }: { state: AppState; onStarted(term
   const [where, setWhere] = useState<"here" | "new">("here");
   const [name, setName] = useState("");
   const [mode, setMode] = useState<TeamMode | "team-default">("team-default");
-  const [language, setLanguage] = useState<PromptLanguage | "auto">("auto");
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +60,6 @@ export function StartTab({ state, onStarted }: { state: AppState; onStarted(term
       team: choice.source,
       request,
       ...(mode === "team-default" ? {} : { mode }),
-      ...(language === "auto" ? {} : { language }),
       ...(where === "new" && canNew ? { projectPath: focused.projectPath!, newWorkspace: { name: name.trim() || suggestedName } } : { workspacePath: focused.path }),
     };
     void call("start", input, 200_000)
@@ -106,11 +104,6 @@ export function StartTab({ state, onStarted }: { state: AppState; onStarted(term
         <span className="tiny muted">{t(`mode.${mode === "team-default" ? choice?.team.mode ?? "auto" : mode}Hint`)}</span>
       </div>
 
-      <div className="stack" style={{ "--gap": "6px" } as CSSProperties}>
-        <span className="label">{t("app.start.language")}</span>
-        <Segmented<PromptLanguage | "auto"> stretch value={language} onChange={setLanguage} options={[{ value: "auto", label: t("app.start.languageAuto") }, { value: "zh", label: "中文" }, { value: "en", label: "English" }]} />
-      </div>
-
       {error ? <div className="callout small" style={{ "--tone": "var(--bad)" } as CSSProperties}>{error}</div> : null}
       <Button variant="primary" size="lg" icon="play" block disabled={!choice || busy !== null} onClick={start}>
         {busy === "start" ? t("app.start.starting") : t("app.start.go")}
@@ -129,7 +122,7 @@ export function StartTab({ state, onStarted }: { state: AppState; onStarted(term
             <Button size="sm" disabled={!choice || busy !== null || !focused.path} onClick={() => {
               if (!choice || !focused.path) return;
               setBusy(agent.terminalId);
-              void call("adopt", { terminalId: agent.terminalId, workspaceId: focused.workspaceId, path: focused.path, team: choice.source, ...(mode === "team-default" ? {} : { mode }), ...(language === "auto" ? {} : { language }) })
+              void call("adopt", { terminalId: agent.terminalId, workspaceId: focused.workspaceId, path: focused.path, team: choice.source, ...(mode === "team-default" ? {} : { mode }) })
                 .then(() => onStarted(agent.terminalId))
                 .catch((reason: unknown) => setError(String(reason)))
                 .finally(() => setBusy(null));

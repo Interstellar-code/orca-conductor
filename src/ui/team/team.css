@@ -94,8 +94,6 @@
 .te-mode-facets { display: flex; flex-wrap: wrap; gap: 4px; }
 .te-facet { font-size: 11px; line-height: 18px; padding: 0 7px; border-radius: 6px; background: var(--muted); color: var(--muted-fg); font-weight: 550; }
 .te-facet.pattern { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); font-weight: 650; }
-.te-lang { display: flex; align-items: center; gap: 12px 18px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); flex-wrap: wrap; }
-.te-lang .seg { flex: none; }
 .te-label-strong { display: flex; align-items: center; gap: 7px; font-weight: 650; }
 .te-label-strong svg { color: var(--muted-fg); }
 

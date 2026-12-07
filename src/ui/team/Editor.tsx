@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { MODE_SPECS, TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { blankTeam, candidateHandle, runtimeLabel } from "../../shared/team";
 import { t } from "../i18n";
-import { AgentAvatar, Button, Icon, Segmented } from "../kit";
+import { AgentAvatar, Button, Icon } from "../kit";
 import { call } from "../orca";
 import { BrokenView } from "./Broken";
-import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, languageOptions, RuntimeEditor, Slot, Tool, useIssues, type LanguageChoice } from "./controls";
+import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, RuntimeEditor, Slot, Tool, useIssues } from "./controls";
 import type { DocSession } from "./doc";
 import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, type CandidateDraft, type Draft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { useHistory } from "./history";
@@ -32,7 +32,7 @@ type SectionId = (typeof SECTIONS)[number]["id"];
 /** The section a field is shown in. */
 function sectionOf(field: string): SectionId {
   const head = field.split(".")[0];
-  if (head === "mode" || head === "language") return "collab";
+  if (head === "mode") return "collab";
   if (head === "lead" || head === "roles" || head === "candidates") return head;
   return "overview";
 }
@@ -484,7 +484,6 @@ export function Editor({ session, variant = "file", onBack }: { session: DocSess
 
   const sectionErrors = (id: SectionId) => check.issues.filter((issue) => issue.level === "error" && sectionOf(issue.field) === id).length;
   const title = team.name.trim() || t("editor.untitled");
-  const language: LanguageChoice = team.language ?? "auto";
 
   return (
     <IssuesContext.Provider value={issuesFor}>
@@ -554,7 +553,6 @@ export function Editor({ session, variant = "file", onBack }: { session: DocSess
                   <span className="te-fact"><Icon name="crown" size={13} /><span className="mono">{runtimeLabel({ agent: team.lead.agent || "?", model: team.lead.model, effort: team.lead.effort })}</span></span>
                   <span className="te-fact"><Icon name="users" size={13} />{t("editor.roleCount", { count: team.roles.length })}</span>
                   <span className="te-fact"><Icon name="boxes" size={13} />{t("editor.candidateCount", { count: team.candidates.length })}</span>
-                  {team.language ? <span className="te-fact"><Icon name="languages" size={13} />{team.language === "zh" ? "中文" : "English"}</span> : null}
                   {team.preset ? <span className="te-fact"><Icon name="star" size={13} />{t("editor.fromPreset", { name: team.preset.name })}</span> : null}
                 </div>
               </section>
@@ -562,13 +560,6 @@ export function Editor({ session, variant = "file", onBack }: { session: DocSess
               <Section id="collab" icon="layers" tone="var(--c-split)" title={t("editor.section.collab")} hint={t("editor.section.collabHint")}>
                 <ModeCards value={team.mode} onChange={(mode) => apply((draft) => ({ ...draft, mode }))} />
                 <FieldIssues field="mode" />
-                <div className="te-lang" data-field="language">
-                  <div className="grow">
-                    <div className="te-label-strong"><Icon name="languages" size={14} />{t("editor.section.language")}</div>
-                    <div className="te-hint">{t("editor.section.languageHint")}</div>
-                  </div>
-                  <Segmented<LanguageChoice> value={language} options={languageOptions()} onChange={(value) => apply((draft) => ({ ...draft, language: value === "auto" ? undefined : value }))} />
-                </div>
               </Section>
 
               <Section id="lead" icon="crown" tone="var(--c-plans)" title={t("editor.section.lead")} hint={t("editor.section.leadHint")}>

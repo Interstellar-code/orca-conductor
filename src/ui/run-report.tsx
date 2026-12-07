@@ -162,7 +162,6 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
       <dl className="r-head-facts">
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
-        <div><dt>{t("report.language")}</dt><dd>{t(`report.lang.${run.language}`)}</dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         <div><dt>{t("report.updated")}</dt><dd title={new Date(run.updatedAt).toLocaleString()}>{agoText(run.updatedAt, now)}</dd></div>
         <div><dt>{active ? t("report.runningFor") : t("report.lasted")}</dt><dd>{durationText(end - Date.parse(run.createdAt))}</dd></div>

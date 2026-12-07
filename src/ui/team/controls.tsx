@@ -2,7 +2,6 @@
 // chips, an auto-growing textarea, and the per-field problem messages.
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { CHAT_OFFERED, surfaceOf, type Surface } from "../../shared/agents";
-import type { PromptLanguage } from "../../shared/modes";
 import { EFFORTS, KNOWN_AGENTS, MODEL_SUGGESTIONS } from "../../shared/team";
 import { t } from "../i18n";
 import { Icon, Segmented } from "../kit";
@@ -366,15 +365,6 @@ export function FolderChips({ folders, onChange, invalid }: { folders: string[];
     </div>
   );
 }
-
-export type LanguageChoice = "auto" | PromptLanguage;
-
-/** The language choices: Orca's (unset), Chinese, English. */
-export const languageOptions = (): { value: LanguageChoice; label: string }[] => [
-  { value: "auto", label: t("editor.languageAuto") },
-  { value: "zh", label: "中文" },
-  { value: "en", label: "English" },
-];
 
 /** Small icon button for card tools. */
 export function Tool({ icon, label, onClick, tone }: { icon: string; label: string; onClick(): void; tone?: "danger" }) {
