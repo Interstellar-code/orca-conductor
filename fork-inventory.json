@@ -80,7 +80,7 @@
           "risk": "low"
         }
       ],
-      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand."
+      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand. 2026-12-07: added the \"Plans and EGM review artifacts\" section (EGM artifact directory docs/plans; review files beside the plan as JSON/JSONL)."
     },
     {
       "id": "F004",
@@ -176,6 +176,37 @@
         }
       ],
       "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes."
+    },
+    {
+      "id": "F007",
+      "title": "Strip Chinese language support",
+      "kind": "removal",
+      "added": "2026-12-07",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/plans/strip-chinese-language-support.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/strip-chinese-language-support.codegraph.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/strip-chinese-language-support.review.jsonl",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/strip-chinese-language-support.review-state.json",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Plan and review files; code change follows on chore/strip-chinese."
     }
   ]
 }

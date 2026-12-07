@@ -1,0 +1,87 @@
+{
+  "target": "docs/plans/strip-chinese-language-support.md",
+  "semanticTarget": "full file",
+  "reviewers": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "implementation-readiness-standard"
+  },
+  "goldfishContext": [
+    "AGENTS.md",
+    "fork-inventory.json",
+    "scripts/fork-inventory-check.mjs",
+    "src/",
+    "tests/",
+    "dev/",
+    "README.md",
+    "orca-plugin.json",
+    "package.json"
+  ],
+  "cap": 5,
+  "rounds": [
+    {
+      "round": 1,
+      "reviewers": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blockers": 4,
+      "majors": 11,
+      "nits": 2
+    },
+    {
+      "round": 2,
+      "model": "claude-fable-5-2",
+      "reviewers": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blockers": 0,
+      "majors": 7,
+      "nits": 6
+    },
+    {
+      "round": 3,
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "high",
+      "via": "Orca workers (run_e4ca667aba1e)",
+      "reviewers": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blockers": 1,
+      "majors": 8,
+      "nits": 4
+    },
+    {
+      "round": 4,
+      "reviewers": {
+        "codebase_details": "completed (omp openai-codex/gpt-6.2-sol high)",
+        "implementation_readiness": "completed (egm claude-fable-5-2)"
+      },
+      "clean": false,
+      "blockers": 0,
+      "majors": 2,
+      "nits": 5
+    },
+    {
+      "round": 5,
+      "reviewers": {
+        "codebase_details": "completed (omp openai-codex/gpt-6.2-sol high): not ready, 1 Major",
+        "implementation_readiness": "completed (egm claude-fable-5-2): ready, 0 Major"
+      },
+      "clean": false,
+      "blockers": 0,
+      "majors": 1,
+      "nits": 8
+    }
+  ],
+  "settled": [
+    "R3-02"
+  ],
+  "status": "accepted by Rohit at cap after round 5 (2026-12-07)",
+  "outcome": "accepted at cap"
+}
