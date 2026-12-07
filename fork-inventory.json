@@ -82,7 +82,7 @@
           "risk": "low"
         }
       ],
-      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand. 2026-12-07: added the \"Plans and EGM review artifacts\" section (EGM artifact directory docs/plans; review files beside the plan as JSON/JSONL). 2026-12-08: Fork & Upstream section now says the fork diverges on purpose and adds the upstream-fork mirror branch and upstream/<topic> branches for PRs to DueGin; Fork Inventory section reworded to match."
+      "notes": "AGENTS.md written by OMP plus fork and CodeGraph sections; CLAUDE.md imports it. Risk low: if upstream adds its own AGENTS.md or CLAUDE.md, merge by hand. 2026-12-07: added the \"Plans and EGM review artifacts\" section (EGM artifact directory docs/plans; review files beside the plan as JSON/JSONL). 2026-12-08: Fork & Upstream section now says the fork diverges on purpose and adds the upstream-fork mirror branch and upstream/<topic> branches for PRs to DueGin; Fork Inventory section reworded to match. AGENTS.md: prompt-zh alignment rule and \"localized\" dropped by F007."
     },
     {
       "id": "F004",
@@ -177,7 +177,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes."
+      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes. F007 removed the language controls from PanelStart, TeamEditor, RunReport and DesignSystem."
     },
     {
       "id": "F007",
@@ -208,9 +208,275 @@
           "path": "docs/plans/strip-chinese-language-support.review-state.json",
           "status": "added",
           "risk": "none"
+        },
+        {
+          "path": "src/shared/prompt-zh.ts",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "src/shared/prompts.ts",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "tests/prompt-zh.test.ts",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "docs/images/panel-zh.png",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "docs/images/run-report-zh.png",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "docs/images/run-report-team-zh-light.png",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "docs/images/team-editor-zh.png",
+          "status": "deleted",
+          "risk": "low"
+        },
+        {
+          "path": "tests/team.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "tests/i18n.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "tests/prompt.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/shared/collab.ts",
+          "status": "modified",
+          "risk": "high",
+          "change": "Run.language removed; inboxText/taskLine/taskBoardText/taskDetail/postLine/briefText/memberName lose their language parameter; WORDS.en only; say() deleted."
+        },
+        {
+          "path": "src/shared/modes.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "PROMPT_LANGUAGES, PromptLanguage, languageFromLocale, isPromptLanguage deleted."
+        },
+        {
+          "path": "src/shared/team.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "Team.language removed (old keys are dropped on parse)."
+        },
+        {
+          "path": "src/shared/planner.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "plannerPrompt loses its language parameter and the Chinese example."
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "language fields, AppState.locale and settings.language removed."
+        },
+        {
+          "path": "src/shared/prompt.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "Header comment; inboxText(mail) without a language."
+        },
+        {
+          "path": "src/shared/json.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "Comment no longer mentions the team's language."
+        },
+        {
+          "path": "src/worker/hooks.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "English prompts imported directly; HookDeps.locale and language reads removed."
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "Locale plumbing, isZh and the Agent language setting removed; English strings kept."
+        },
+        {
+          "path": "src/worker/client.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "start refuses --language with a clear error; help line and isPromptLanguage check removed."
+        },
+        {
+          "path": "src/ui/strings.ts",
+          "status": "modified",
+          "risk": "high",
+          "change": "zh tree and language keys deleted; STRINGS = { en }."
+        },
+        {
+          "path": "src/ui/i18n.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "t() looks up STRINGS.en only; isZh removed."
+        },
+        {
+          "path": "src/ui/orca.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "isZh and the locale request field removed; frame locale kept."
+        },
+        {
+          "path": "src/ui/panel/start.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "Language picker removed from start/adopt."
+        },
+        {
+          "path": "src/ui/team/StartModal.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "Language select removed."
+        },
+        {
+          "path": "src/ui/team/controls.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "Language control removed."
+        },
+        {
+          "path": "src/ui/team/Editor.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "Language section, fact chip and issue mapping removed; mode-hint regex ASCII colon only."
+        },
+        {
+          "path": "src/ui/team/draft.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "TeamDraft.language removed."
+        },
+        {
+          "path": "src/ui/team/team.css",
+          "status": "modified",
+          "risk": "low",
+          "change": ".te-lang and .te-label-strong rules removed."
+        },
+        {
+          "path": "src/ui/kit.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "languages icon removed."
+        },
+        {
+          "path": "src/ui/run-report.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "Language row removed."
+        },
+        {
+          "path": "src/ui/run/common.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "Run-language use removed; date locale kept."
+        },
+        {
+          "path": "tests/task-board.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "zh assertions removed; new shared signatures."
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "lead() helper without language; Chinese-team case removed."
+        },
+        {
+          "path": "tests/json.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "language and locale fixtures removed."
+        },
+        {
+          "path": "tests/client.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "language fixtures removed; --language refusal case added."
+        },
+        {
+          "path": "tests/windows.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "language and locale fixtures removed."
+        },
+        {
+          "path": "tests/launch.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "plannerPrompt calls without the language argument."
+        },
+        {
+          "path": "dev/fake-orca.js",
+          "status": "modified",
+          "risk": "low",
+          "change": "?lang= query removed; locale en-US."
+        },
+        {
+          "path": "dev/fake-team-orca.js",
+          "status": "modified",
+          "risk": "low",
+          "change": "?locale= query and language fields removed; locale en-US."
+        },
+        {
+          "path": "dev/teams-harness.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "?locale= query replaced by en-US."
+        },
+        {
+          "path": "dev/make-fixtures.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "language dropped from fixtures."
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "zh screenshots and the Agent language setting removed."
+        },
+        {
+          "path": "build.mjs",
+          "status": "modified",
+          "risk": "low",
+          "change": "UTF-8 output comment reworded without the Chinese prompts."
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "Title, language switch, 中文 section and language feature mentions removed."
+        },
+        {
+          "path": "dist/run-report.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "rebuilt"
         }
       ],
-      "notes": "Plan and review files; code change follows on chore/strip-chinese."
+      "notes": "English only; Chinese prompts, UI strings, language setting and flag removed. Rebase: drop the Chinese side of conflicts. Files also changed by this removal but listed in F009: src/worker/collab.ts, src/worker/api.ts (raised to high), src/worker/adapter.ts, src/worker/store.ts, tests/confirm-chat.test.ts, dist/worker.mjs, dist/panel.html, dist/team-editor.html; AGENTS.md is in F003 and the design canvas files in F006."
     },
     {
       "id": "F008",
@@ -263,19 +529,19 @@
           "path": "src/worker/adapter.ts",
           "status": "modified",
           "risk": "high",
-          "change": "#15: effort refusal retried without --effort (LaunchNote \"effort\"); #14: mail to a bot chat resent with --type question, unhandled send failures logged."
+          "change": "#15: effort refusal retried without --effort (LaunchNote \"effort\"); #14: mail to a bot chat resent with --type question, unhandled send failures logged.; Chinese removed (F007)"
         },
         {
           "path": "src/worker/api.ts",
           "status": "modified",
-          "risk": "low",
-          "change": "#15: notice text for an \"effort\" launch note."
+          "risk": "high",
+          "change": "#15: notice text for an \"effort\" launch note.; Chinese removed (F007)"
         },
         {
           "path": "src/worker/collab.ts",
           "status": "modified",
           "risk": "high",
-          "change": "#16: userConfirmed reads a chat lead via orca agent read after a brief-time snapshot, strips owner notes, drops Orca mail; #15: launchNoteText \"effort\" case."
+          "change": "#16: userConfirmed reads a chat lead via orca agent read after a brief-time snapshot, strips owner notes, drops Orca mail; #15: launchNoteText \"effort\" case.; Chinese removed (F007)"
         },
         {
           "path": "src/worker/transcripts.ts",
@@ -287,7 +553,7 @@
           "path": "src/worker/store.ts",
           "status": "modified",
           "risk": "low",
-          "change": "#16: LeadSession.brief gains chat?: string[] (the snapshot)."
+          "change": "#16: LeadSession.brief gains chat?: string[] (the snapshot).; Chinese removed (F007)"
         },
         {
           "path": "tests/adapter-refusals.test.ts",
@@ -308,7 +574,7 @@
           "path": "dist/worker.mjs",
           "status": "modified",
           "risk": "low",
-          "change": "rebuilt"
+          "change": "rebuilt; Chinese removed (F007)"
         },
         {
           "path": "dist/agent-team.cjs",
@@ -320,16 +586,16 @@
           "path": "dist/panel.html",
           "status": "modified",
           "risk": "low",
-          "change": "rebuilt"
+          "change": "rebuilt; Chinese removed (F007)"
         },
         {
           "path": "dist/team-editor.html",
           "status": "modified",
           "risk": "low",
-          "change": "rebuilt"
+          "change": "rebuilt; Chinese removed (F007)"
         }
       ],
-      "notes": "Tracked in fork issues #5-#8 (copies of upstream #13-#16). Drop these changes on rebase once upstream ships its own fixes."
+      "notes": "Tracked in fork issues #5-#8 (copies of upstream #13-#16). Drop these changes on rebase once upstream ships its own fixes. tests/confirm-chat.test.ts was made English by F007."
     }
   ]
 }
