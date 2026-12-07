@@ -19,6 +19,7 @@ The fork's first release, on top of upstream v0.5.15 (`be9e38d`).
 
 - English only: the plugin's UI, agent instructions and tool text are no longer selectable by language ([#11](https://github.com/Interstellar-code/orca-ensemble/pull/11)).
 - Antigravity and Hermes agents always start in a terminal, whatever a team file says ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
+- The README install command and the plugin's repository field (`orca-plugin.json`) now point at [Interstellar-code/orca-ensemble](https://github.com/Interstellar-code/orca-ensemble).
 
 ### Removed
 
