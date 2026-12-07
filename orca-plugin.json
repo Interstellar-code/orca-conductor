@@ -23,15 +23,7 @@
     },
     {
       "path": "docs/images/team-editor.png",
-      "alt": "Team editor: collaboration mode cards, agent language, the lead's agent and model, and fixed roles"
-    },
-    {
-      "path": "docs/images/run-report-zh.png",
-      "alt": "Run report in Chinese: the lead and two members with the data flow to the parts of team mode"
-    },
-    {
-      "path": "docs/images/team-editor-zh.png",
-      "alt": "Team editor in Chinese"
+      "alt": "Team editor: collaboration mode cards, the lead's agent and model, and fixed roles"
     }
   ],
   "engines": {
@@ -108,23 +100,6 @@
       }
     ],
     "settings": [
-      {
-        "key": "language",
-        "title": "Agent language",
-        "description": "The language of the instructions the plugin gives agents, and of their replies, briefs and board posts. A team can set its own.",
-        "type": "string",
-        "enum": [
-          "auto",
-          "zh",
-          "en"
-        ],
-        "enumLabels": [
-          "Follow Orca's language",
-          "中文",
-          "English"
-        ],
-        "default": "auto"
-      },
       {
         "key": "nativeDirective",
         "title": "Start teams with @team",
