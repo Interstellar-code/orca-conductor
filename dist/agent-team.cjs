@@ -14,6 +14,23 @@ function callerHandle(env) {
   if (env.ORCA_AGENT_SESSION_ID) return `${CHAT_HANDLE_PREFIX}${env.ORCA_AGENT_SESSION_ID}`;
   return null;
 }
+function sharedToolCaller(env) {
+  if (callerHandle(env)) return null;
+  const provider = env.ORCA_SHARED_TOOL_PROCESS_PROVIDER?.trim() || null;
+  if (provider || env.ORCA_AGENT_SESSION_TOOL_TOKEN?.trim()) return { provider };
+  return null;
+}
+function callerFromStatus(result) {
+  const caller = result?.caller;
+  if (!caller || typeof caller !== "object" || caller.refusal || caller.live === false) return null;
+  const id = typeof caller.orcaSessionId === "string" ? caller.orcaSessionId.trim() : "";
+  return id ? `${CHAT_HANDLE_PREFIX}${id}` : null;
+}
+function sharedCallerProblem(provider, detail) {
+  const agent = provider ?? "this agent";
+  const why = detail ? ` (${detail.replace(/\s+/g, " ").trim()})` : "";
+  return `agent-team: Orca runs this chat in a tool process several chats share (${provider ? `ORCA_SHARED_TOOL_PROCESS_PROVIDER=${provider}` : "ORCA_AGENT_SESSION_TOOL_TOKEN"}), and Orca could not tell which chat ran agent-team${why}, so nothing was sent to the team. Start ${agent} in a terminal, not a chat (for a team role, "surface": "terminal"), and start the session again.`;
+}
 
 // src/shared/json.ts
 function jsonInputProblem(text, error) {
@@ -161,11 +178,22 @@ async function main() {
 `);
     return 1;
   }
+  let terminalId = callerHandle(process.env);
+  const shared = sharedToolCaller(process.env);
+  if (shared) {
+    const status = await runOrca(["status"], 3e4);
+    terminalId = status.ok ? callerFromStatus(status.result) : null;
+    if (!terminalId && command === "check-team") terminalId = "shared-tool-process-unresolved";
+    if (!terminalId) {
+      process.stderr.write(`${sharedCallerProblem(shared.provider, status.ok ? null : status.error)}
+`);
+      return 1;
+    }
+  }
   const request = {
     command,
     input,
-    // A terminal's handle, or the chat whose shell runs this (ORCA_AGENT_SESSION_ID names it).
-    terminalId: callerHandle(process.env),
+    terminalId,
     workspaceId: process.env.ORCA_WORKSPACE_ID ?? process.env.ORCA_WORKTREE_ID ?? null,
     userDataPath: process.env.ORCA_USER_DATA_PATH ?? null,
     cwd: process.cwd(),

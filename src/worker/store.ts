@@ -39,7 +39,7 @@ export interface LeadSession {
   mode: TeamMode | null;
   locked: CollabMode | null;
   roles: SessionRole[];
-  brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[] }) | null;
+  brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
   agentSessionId: string | null;
   createdAt: string;
   endedAt: string | null;

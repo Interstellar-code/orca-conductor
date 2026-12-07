@@ -18,12 +18,12 @@ import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { parseTeam, runtimeLabel, type Team } from "../shared/team";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
+import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { asActor, newLaunchId, type LeadSession, type SessionRole, type Store } from "./store";
-import { claudeTranscript, claudeTurn, lastReplyFromScreen, typedAfter } from "./transcripts";
+import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, userMessagesAfter } from "./transcripts";
 
 const BOARD_LIMIT = 24_000;
 
@@ -110,15 +110,33 @@ async function leadContext(caller: { id: string; workspaceId?: string | null }):
   return { lead, workspaceId: lead.workspaceId ?? caller.workspaceId ?? "", team, file: source, override, locked, effective: effectiveMode(team.mode, override, locked), sessionRoles: team.candidates.length ? lead.roles : [] };
 }
 
-/** Whether the user confirmed the brief: Confirm in the panel, their own words in the lead's transcript or on its screen. */
-async function userConfirmed(leadId: string, pending: PendingBrief & { confirmedBy?: string; transcript?: string[] }, quote: string): Promise<boolean> {
+/** A chat's conversation as Orca keeps it, whatever agent runs the chat; null for a terminal, or when it can't be read. */
+async function chatConversation(leadId: string) {
+  return isChatHandle(leadId) ? orcaConversation((args, timeoutMs) => orca().runCli(args, timeoutMs), chatSessionId(leadId)) : null;
+}
+
+/** A chat lead's last messages when its brief is recorded: only what the user says after them can confirm it. */
+async function chatSnapshot(leadId: string): Promise<string[] | undefined> {
+  return (await chatConversation(leadId))?.filter((message) => message.role === "user").map((message) => message.text).slice(-3);
+}
+
+/**
+ * Whether the user confirmed the brief: Confirm in the panel, or their own words in the lead's Claude transcript, in its
+ * chat (any agent's, as Orca keeps it) or on its screen.
+ */
+async function userConfirmed(leadId: string, pending: PendingBrief & { confirmedBy?: string; transcript?: string[]; chat?: string[] }, quote: string): Promise<boolean> {
   if (pending.confirmedBy === "panel") return true;
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
   if (transcript) {
-    const messages = transcript.filter((message) => message.role === "user").map((message) => ({ role: "user" as const, text: message.text, seq: message.at }));
+    const messages = transcript.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user" as const, text: ownerWords(message.text), seq: message.at }));
     if (confirmsBrief(messages, after, quote)) return true;
+  }
+  // A chat has no screen: what the user said after the messages it had when the brief was recorded.
+  if (pending.chat) {
+    const conversation = await chatConversation(leadId);
+    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
   }
   const screen = await orca().readTerminal(leadId, 400);
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
@@ -271,6 +289,7 @@ async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prom
 /** What a retried launch gave up (the model, or the terminal), for the lead and the run's report. */
 function launchNoteText(agent: string, note: Exclude<LaunchNote, null>, lang: PromptLanguage): string {
   if (note === "chat") return lang === "zh" ? `${agent}：这个智能体只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent}: this agent takes a model only as a chat; it was started as one.`;
+  if (note === "effort") return lang === "zh" ? `${agent}：这个智能体不接受所指定的推理强度，改用它自己的默认强度。` : `${agent}: this agent doesn't take that effort at launch; it runs its own default effort.`;
   return lang === "zh" ? `${agent}：这个智能体不在启动时接收模型，改用它自己配置的模型。` : `${agent}: this agent doesn't take a model at launch; it runs its configured model.`;
 }
 
@@ -1387,8 +1406,9 @@ function buildTools(lang: PromptLanguage): { lead: ToolDef[]; member: ToolDef[] 
       if (check.errors.length) return fail(`${tr("The task plan has problems:", "任务计划有问题：")}\n${check.errors.map((error) => `- ${error}`).join("\n")}`);
       // Only what the user says after this point can confirm the brief.
       const tail = await orca().readTerminal(agent.id, 400);
+      const chat = await chatSnapshot(agent.id);
       const recorded = { title: brief.title.trim(), goal: brief.goal.trim(), requirements: brief.requirements, acceptance: brief.acceptance, constraints: brief.constraints, outOfScope: brief.outOfScope };
-      const pending: PendingBrief & { transcript?: string[] } = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail };
+      const pending: PendingBrief & { transcript?: string[]; chat?: string[] } = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail, ...(chat ? { chat } : {}) };
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await store.setPendingBrief(agent.id, pending);
       return ok([

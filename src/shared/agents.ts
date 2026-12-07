@@ -1,7 +1,8 @@
 // How Orca runs each agent: as a chat (Orca's own graphical client) or in a terminal, which model ids it takes, and how
 // a chat is named. claude, codex, omp and grok work as chats and default to one; opencode can be one; cursor, kimi and
 // copilot have a chat client that needs their CLI on the host. pi's chat starts and does nothing, so pi always runs in a
-// terminal; gemini, qwen-code, droid and the rest have no chat.
+// terminal; gemini, qwen-code, droid and the rest have no chat. antigravity and hermes chats run in a tool process several
+// chats share, whose shells carry no caller identity: the plugin runs them in terminals.
 
 /** Where an agent runs: Orca's chat (graphical) client, or its CLI in a terminal. */
 export const SURFACES = ["chat", "terminal"] as const;
@@ -16,15 +17,25 @@ export const CHAT_AGENTS: ReadonlySet<string> = new Set(["claude", "codex", "omp
 /** Agents whose chat starts but does no work (pi, Orca 1.4.261): always a terminal, whatever a team says. */
 export const TERMINAL_ONLY: ReadonlySet<string> = new Set(["pi"]);
 
+/**
+ * Agents Orca runs as chats in one tool process several chats share (`agy acp`, Hermes; Orca's
+ * SHARED_TOOL_PROCESS_SESSION_FILES). Their shells carry no ORCA_AGENT_SESSION_ID, only a token Orca's CLI trades for it,
+ * so a team runs them in a terminal, whatever it says (issue #13).
+ */
+export const SHARED_TOOL_PROCESS_AGENTS: ReadonlySet<string> = new Set(["antigravity", "hermes"]);
+
 export const canChat = (agent: string): boolean => CHAT_AGENTS.has(agent.trim());
 
 /** Agents the editor offers the chat-or-terminal choice for: the ones above, opencode, and dsh (a model works only in its chat). */
 export const CHAT_OFFERED: ReadonlySet<string> = new Set([...CHAT_AGENTS, "opencode", "dsh"]);
 
-/** Where an agent runs: never a chat for a terminal-only agent; else a chat when asked, else a chat when its chat works. */
+/**
+ * Where an agent runs: never a chat for a terminal-only agent or one whose chats share a tool process; else a chat when
+ * asked, else a chat when its chat works.
+ */
 export function surfaceOf(runtime: { agent: string; surface?: Surface | null }): Surface {
   const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent)) return "terminal";
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
   if (runtime.surface === "chat") return "chat";
   if (!canChat(agent)) return "terminal";
   return runtime.surface ?? "chat";
@@ -52,6 +63,41 @@ export function callerHandle(env: Record<string, string | undefined>): string | 
   if (env.ORCA_TERMINAL_HANDLE) return env.ORCA_TERMINAL_HANDLE;
   if (env.ORCA_AGENT_SESSION_ID) return `${CHAT_HANDLE_PREFIX}${env.ORCA_AGENT_SESSION_ID}`;
   return null;
+}
+
+/**
+ * A shell of a chat whose tools run in a process several chats share, with no identity of its own: Orca sets
+ * ORCA_SHARED_TOOL_PROCESS_PROVIDER on it (antigravity), or gives it ORCA_AGENT_SESSION_TOOL_TOKEN (Hermes). Orca's CLI
+ * trades that token with Orca for the chat's identity on every command. Null when the shell names its caller itself.
+ */
+export function sharedToolCaller(env: Record<string, string | undefined>): { provider: string | null } | null {
+  if (callerHandle(env)) return null;
+  const provider = env.ORCA_SHARED_TOOL_PROCESS_PROVIDER?.trim() || null;
+  if (provider || env.ORCA_AGENT_SESSION_TOOL_TOKEN?.trim()) return { provider };
+  return null;
+}
+
+/**
+ * The calling chat's handle from what `orca status --json` printed in its shell: Orca's CLI trades the shared process's
+ * token first, and status reports the chat it resolved as `caller.orcaSessionId`. Null when it resolved none, or one it
+ * refused or that is no longer live.
+ */
+export function callerFromStatus(result: unknown): string | null {
+  const caller = (result as { caller?: unknown } | null)?.caller as { orcaSessionId?: unknown; live?: unknown; refusal?: unknown } | null | undefined;
+  if (!caller || typeof caller !== "object" || caller.refusal || caller.live === false) return null;
+  const id = typeof caller.orcaSessionId === "string" ? caller.orcaSessionId.trim() : "";
+  return id ? `${CHAT_HANDLE_PREFIX}${id}` : null;
+}
+
+/** Why `agent-team` sent nothing from a shared tool process's chat whose identity Orca didn't give, and what to do. */
+export function sharedCallerProblem(provider: string | null, detail?: string | null): string {
+  const agent = provider ?? "this agent";
+  const why = detail ? ` (${detail.replace(/\s+/g, " ").trim()})` : "";
+  return (
+    `agent-team: Orca runs this chat in a tool process several chats share (${provider ? `ORCA_SHARED_TOOL_PROCESS_PROVIDER=${provider}` : "ORCA_AGENT_SESSION_TOOL_TOKEN"}), ` +
+    `and Orca could not tell which chat ran agent-team${why}, so nothing was sent to the team. ` +
+    `Start ${agent} in a terminal, not a chat (for a team role, "surface": "terminal"), and start the session again.`
+  );
 }
 
 // ----- Models an agent's own command line takes, for an Orca that won't pass one

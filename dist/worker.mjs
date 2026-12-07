@@ -159,11 +159,12 @@ import { delimiter, dirname, join as join2, posix as posix2, win32 as win322 } f
 var SURFACES = ["chat", "terminal"];
 var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
 var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
 var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
 var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
 function surfaceOf(runtime) {
   const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent)) return "terminal";
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
   if (runtime.surface === "chat") return "chat";
   if (!canChat(agent)) return "terminal";
   return runtime.surface ?? "chat";
@@ -290,6 +291,7 @@ function launchRefusal(message) {
   if (/can['’]t open as a chat|cannot open as a chat|no structured session/i.test(message)) return "chat";
   if (/only supports --model and --effort in chat mode/i.test(message)) return "model-chat";
   if (/does not support launch-time model selection/i.test(message)) return "model";
+  if (/does not support effort/i.test(message)) return "effort";
   return null;
 }
 function profileFromParent() {
@@ -606,17 +608,29 @@ var OrcaAdapter = class _OrcaAdapter {
   /**
    * A launch that keeps the model where Orca can pass it: an agent that takes a model only in its chat is started as a
    * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
-   * model applies. A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
+   * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
    */
   async withModelFallback(input, run) {
     const surface = input.surface ?? "terminal";
     try {
       return { ...await run(input), note: null };
     } catch (error2) {
-      if (!(error2 instanceof LaunchRefused) || !input.model) throw error2;
+      if (!(error2 instanceof LaunchRefused)) throw error2;
+      if (error2.reason === "effort") {
+        if (!input.effort) throw error2;
+        const retried = await this.withModelFallback({ ...input, effort: void 0 }, run);
+        return { ...retried, note: retried.note ?? "effort" };
+      }
+      if (!input.model) throw error2;
       if (error2.reason === "model-chat" && surface !== "chat" && input.chatPrompt) {
+        const inChat = (effort) => run({ ...input, effort, surface: "chat", prompt: input.chatPrompt });
         try {
-          return { ...await run({ ...input, surface: "chat", prompt: input.chatPrompt }), note: "chat" };
+          try {
+            return { ...await inChat(input.effort), note: "chat" };
+          } catch (again) {
+            if (!(again instanceof LaunchRefused) || again.reason !== "effort" || !input.effort) throw again;
+            return { ...await inChat(void 0), note: "chat" };
+          }
         } catch (again) {
           if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
         }
@@ -670,13 +684,21 @@ var OrcaAdapter = class _OrcaAdapter {
    * needs a terminal as its sender: the workspace's Ensemble terminal. A chat that is gone refuses it.
    */
   async mail(handle, text2) {
+    const botTyped = async (send) => {
+      try {
+        await send([]);
+      } catch (error2) {
+        if (!/takes --type/i.test(error2.message)) throw error2;
+        await send(["--type", "question"]);
+      }
+    };
     const home2 = this.chatHome(handle);
     if (!home2) return false;
     const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Ensemble").trim().slice(0, 80) || "Ensemble";
     const lead = this.chatLead(handle);
     if (callerIs(lead)) {
       try {
-        await this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2], 3e4);
+        await botTyped((extra) => this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
         this.noteWorking(handle);
         return true;
       } catch {
@@ -685,7 +707,7 @@ var OrcaAdapter = class _OrcaAdapter {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const from = await this.sender(home2);
       try {
-        await this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2], 3e4);
+        await botTyped((extra) => this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
         this.noteWorking(handle);
         return true;
       } catch (error2) {
@@ -695,6 +717,7 @@ var OrcaAdapter = class _OrcaAdapter {
           continue;
         }
         if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
+        else console.error(`[ensemble] mail to ${handle} failed (${code || "no code"}): ${error2.message}`);
         return false;
       }
     }
@@ -9190,6 +9213,56 @@ function typedAfter(lines, before) {
   if (current?.join(" ").trim()) messages.push({ role: "user", text: current.join(" "), seq: messages.length + 1 });
   return messages;
 }
+async function orcaConversation(cli, orcaSessionId) {
+  let result;
+  try {
+    result = await cli(["agent", "read", `orca_session_id:${orcaSessionId}`, "--limit", "100"], 15e3);
+  } catch {
+    return null;
+  }
+  const entries = result?.entries;
+  if (!Array.isArray(entries)) return null;
+  return entries.flatMap((entry) => {
+    const { kind, role, text: text2 } = entry && typeof entry === "object" ? entry : {};
+    if (kind !== "message" || role !== "user" && role !== "assistant" || typeof text2 !== "string" || !text2.trim()) return [];
+    return [{ role, text: text2 }];
+  });
+}
+function isOrcaMail(text2) {
+  const header = /^─{2,}\s*From:[^\n]*─{2,}\s*(?:\n|$)/;
+  return header.test(text2.trim()) || header.test(ownerWords(text2).trim());
+}
+var OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
+function ownerWords(text2) {
+  let rest = text2.trimStart();
+  while (OWNER_NOTE.test(rest)) {
+    let depth = 0;
+    let end = -1;
+    for (let index = 0; index < rest.length && end < 0; index += 1) {
+      if (rest[index] === "[") depth += 1;
+      else if (rest[index] === "]" && --depth === 0) end = index;
+    }
+    if (end < 0) return text2;
+    rest = rest.slice(end + 1).trimStart();
+  }
+  return rest;
+}
+function userMessagesAfter(conversation, before) {
+  const said = conversation.filter((message) => message.role === "user").map((message) => message.text);
+  const anchor2 = before.slice(-3);
+  let from = anchor2.length ? -1 : 0;
+  for (let index = said.length - anchor2.length; anchor2.length && index >= 0; index -= 1) {
+    if (anchor2.every((text2, offset) => said[index + offset] === text2)) {
+      from = index + anchor2.length;
+      break;
+    }
+  }
+  for (let shown2 = anchor2.length - 1; from < 0 && shown2 > 0; shown2 -= 1) {
+    if (anchor2.slice(-shown2).every((text2, offset) => said[offset] === text2)) from = shown2;
+  }
+  if (from < 0) return [];
+  return said.slice(from).filter((text2) => !isOrcaMail(text2)).map((text2, index) => ({ role: "user", text: ownerWords(text2), seq: index + 1 }));
+}
 
 // src/worker/collab.ts
 var BOARD_LIMIT = 24e3;
@@ -9235,14 +9308,24 @@ async function leadContext(caller) {
   const locked = lead.locked;
   return { lead, workspaceId: lead.workspaceId ?? caller.workspaceId ?? "", team, file: source, override, locked, effective: effectiveMode(team.mode, override, locked), sessionRoles: team.candidates.length ? lead.roles : [] };
 }
+async function chatConversation(leadId) {
+  return isChatHandle(leadId) ? orcaConversation((args, timeoutMs) => orca().runCli(args, timeoutMs), chatSessionId(leadId)) : null;
+}
+async function chatSnapshot(leadId) {
+  return (await chatConversation(leadId))?.filter((message) => message.role === "user").map((message) => message.text).slice(-3);
+}
 async function userConfirmed(leadId, pending, quote) {
   if (pending.confirmedBy === "panel") return true;
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
   if (transcript) {
-    const messages = transcript.filter((message) => message.role === "user").map((message) => ({ role: "user", text: message.text, seq: message.at }));
+    const messages = transcript.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user", text: ownerWords(message.text), seq: message.at }));
     if (confirmsBrief(messages, after, quote)) return true;
+  }
+  if (pending.chat) {
+    const conversation = await chatConversation(leadId);
+    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
   }
   const screen = await orca().readTerminal(leadId, 400);
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
@@ -9347,6 +9430,7 @@ ${P.memberStartPrompt(ctx.team, spec, prompt)}`;
 }
 function launchNoteText(agent, note, lang) {
   if (note === "chat") return lang === "zh" ? `${agent}：这个智能体只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent}: this agent takes a model only as a chat; it was started as one.`;
+  if (note === "effort") return lang === "zh" ? `${agent}：这个智能体不接受所指定的推理强度，改用它自己的默认强度。` : `${agent}: this agent doesn't take that effort at launch; it runs its own default effort.`;
   return lang === "zh" ? `${agent}：这个智能体不在启动时接收模型，改用它自己配置的模型。` : `${agent}: this agent doesn't take a model at launch; it runs its configured model.`;
 }
 async function attachWorker(ctx, leadId, member, spec, lang) {
@@ -10267,8 +10351,9 @@ ${task}` : task), lang);
       if (check.errors.length) return fail(`${tr("The task plan has problems:", "任务计划有问题：")}
 ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       const tail = await orca().readTerminal(agent.id, 400);
+      const chat = await chatSnapshot(agent.id);
       const recorded = { title: brief.title.trim(), goal: brief.goal.trim(), requirements: brief.requirements, acceptance: brief.acceptance, constraints: brief.constraints, outOfScope: brief.outOfScope };
-      const pending = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail };
+      const pending = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail, ...chat ? { chat } : {} };
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await store.setPendingBrief(agent.id, pending);
       return ok([
@@ -11321,7 +11406,7 @@ function createApi(deps) {
   async function noteLaunchAdjustment(agent, note) {
     if (!note) return;
     const zh = deps.locale().toLowerCase().startsWith("zh");
-    const text2 = note === "chat" ? zh ? `${agent} 只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent} takes a model only as a chat; it was started as one.` : zh ? `${agent} 不在启动时接收模型，改用它自己配置的模型。` : `${agent} doesn't take a model at launch; it runs its configured model.`;
+    const text2 = note === "chat" ? zh ? `${agent} 只有以聊天方式运行才接收模型，已按聊天启动。` : `${agent} takes a model only as a chat; it was started as one.` : note === "effort" ? zh ? `${agent} 不接受所指定的推理强度，改用它自己的默认强度。` : `${agent} doesn't take that effort at launch; it runs its own default effort.` : zh ? `${agent} 不在启动时接收模型，改用它自己配置的模型。` : `${agent} doesn't take a model at launch; it runs its configured model.`;
     await adapter.notify("Ensemble", text2).catch(() => void 0);
   }
   function notInWsl(path) {
