@@ -1,4 +1,4 @@
-// What the plugin tells agents, in English (see prompt-zh.ts for Chinese). The lead and members reach the team through
+// What the plugin tells agents (always in English). The lead and members reach the team through
 // the `agent-team` command the plugin puts on their PATH: `agent-team <command> '<json>'`, or the JSON on stdin.
 import { briefText, inboxText, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type Run, type RunMember } from "./collab";
 import { LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type TeamMode } from "./modes";
@@ -317,7 +317,7 @@ export function leadNoticePrompt(run: Run): string {
 /** Tells an idle lead what came in while it wasn't waiting: posts addressed to it, and members that wait for the user. */
 export function leadAttentionPrompt(run: Run, mail: readonly BoardPost[], attention: readonly RunMember[]): string {
   const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
-  if (mail.length) lines.push("", inboxText(mail, "en"), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
+  if (mail.length) lines.push("", inboxText(mail), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
   if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
   lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
   return lines.join("\n");
