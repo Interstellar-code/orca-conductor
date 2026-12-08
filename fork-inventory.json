@@ -101,10 +101,10 @@
           "path": ".gitignore",
           "status": "modified",
           "risk": "low",
-          "change": "appended lines: .codegraph/ and .inbox/"
+          "change": "appended lines: .codegraph/, .inbox/ and .claude/"
         }
       ],
-      "notes": "On conflict keep upstream's lines and re-append .codegraph/ and .inbox/."
+      "notes": "On conflict keep upstream's lines and re-append .codegraph/, .inbox/ and .claude/. 2026-12-08: .claude/ added (local briefs and handoffs)."
     },
     {
       "id": "F005",
