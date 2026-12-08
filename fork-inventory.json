@@ -834,6 +834,32 @@
         }
       ],
       "notes": "Concept doc for a plan template that maps onto the lead's brief and task plan (agent-team brief), for plans written by the owner and plans the lead makes in intake, with planning-quality signals per run. Also adds F5.5 to milestone M2 in RoadmapFeatures.dc.html and RoadmapTimeline.dc.html (F012), linking the draft. Proposal, not a supported feature."
+    },
+    {
+      "id": "F014",
+      "title": "M1 F1 Conductor rename and fresh-state implementation plan",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/plans/conductor-rename.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/conductor-rename.review-state.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/conductor-rename.review.jsonl",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Fork-only plan and review records for the Conductor identity, CLI and fresh state with no Ensemble migration. Planning only; no runtime or artwork changes."
     }
   ]
 }
