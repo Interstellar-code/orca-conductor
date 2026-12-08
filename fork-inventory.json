@@ -1365,7 +1365,7 @@
       "title": "M1F2: run outcome, end time and archive",
       "kind": "feature",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": ["0915235"],
       "upstreamable": false,
       "files": [
         { "path": "src/shared/collab.ts", "status": "modified", "risk": "high", "change": "Add RunOutcome, EndReason and six run end fields (defaulted in createRun/normalizeRun), pure deriveOutcome and idempotent endRun." },
