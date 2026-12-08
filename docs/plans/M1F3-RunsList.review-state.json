@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "targetFile": "docs/plans/M1F3-RunsList.md",
+  "semanticTarget": "## Detailed Implementation Plan to end of file",
+  "reviewers": [
+    "implementation_readiness",
+    "codebase_details"
+  ],
+  "standards": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "implementation-readiness-standard"
+  },
+  "goldfishContext": [
+    "/Users/rohits/Development/orca-conductor/docs/plans/M1F2-RunOutcomeArchive.md",
+    "/Users/rohits/Development/orca-conductor/AGENTS.md",
+    "/Users/rohits/Development/orca-conductor/src/worker/store.ts",
+    "/Users/rohits/Development/orca-conductor/src/worker/api.ts",
+    "/Users/rohits/Development/orca-conductor/src/worker/client.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/views.ts",
+    "/Users/rohits/Development/orca-conductor/tests/client.test.ts"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "lines": "243-381",
+      "clean": false,
+      "blocker": 3,
+      "major": 8,
+      "nit": 5,
+      "resolution": "auto accept: 16 applied, 0 contested, 0 escalated, 0 declined"
+    }
+  ],
+  "settled": [
+    {
+      "id": "r1-1",
+      "severity": "Blocker",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-2",
+      "severity": "Blocker",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-3",
+      "severity": "Blocker",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-4",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-5",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-6",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-7",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-8",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-9",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-10",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-11",
+      "severity": "Major",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-12",
+      "severity": "Nit",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-13",
+      "severity": "Nit",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-14",
+      "severity": "Nit",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-15",
+      "severity": "Nit",
+      "outcome": "applied"
+    },
+    {
+      "id": "r1-16",
+      "severity": "Nit",
+      "outcome": "applied"
+    }
+  ]
+}
