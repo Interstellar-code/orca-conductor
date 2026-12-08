@@ -75,7 +75,7 @@ export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: t
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   // A probe belongs to the Orca it asked: a second init (another Orca, or a test) asks again.
   resetOrchestrationSupport();
-  void detectOrchestration(adapter).then((on) => adapter.orca.log(`[ensemble] Orca orchestration ${on ? "on: members ride Orca's Runs" : "not available: members are dispatched by the plugin"}`)).catch(() => undefined);
+  void detectOrchestration(adapter).then((on) => adapter.orca.log(`[conductor] Orca orchestration ${on ? "on: members ride Orca's Runs" : "not available: members are dispatched by the plugin"}`)).catch(() => undefined);
   adapter.teamBin = teamBin;
   // A chat's team lead: the chat itself when it leads, else its member's lead.
   adapter.chatLead = (handle) => (store.lead(handle) ? handle : store.member(handle)?.leadTerminalId ?? null);
@@ -103,7 +103,7 @@ interface LeadContext {
 async function leadContext(caller: { id: string; workspaceId?: string | null }): Promise<LeadContext> {
   await store.load();
   const lead = store.lead(caller.id);
-  if (!lead) throw new Error(`This terminal is not an agent team's lead. Start a team session from the Ensemble panel, or begin the first prompt of a new agent with "@team".`);
+  if (!lead) throw new Error(`This terminal is not an agent team's lead. Start a team session from the Conductor panel, or begin the first prompt of a new agent with "@team".`);
   const { team, source } = await readTeamRef(lead);
   const override = lead.mode;
   const locked = lead.locked;
@@ -264,7 +264,7 @@ async function dispatch(ctx: LeadContext, leadId: string, spec: MemberSpec, prom
   // The marker lets the launch hook tie this launch to its terminal; agents without a system prompt get the
   // standing instructions in their first message. A chat has no launch hook: it gets the instructions and the command's
   // full path in its first message, and no marker.
-  const forTerminal = `[ensemble:${launchId}]\n${spec.agent === "claude" ? prompt : P.memberStartPrompt(ctx.team, spec, prompt)}`;
+  const forTerminal = `[conductor:${launchId}]\n${spec.agent === "claude" ? prompt : P.memberStartPrompt(ctx.team, spec, prompt)}`;
   const forChat = `${P.chatNote(orca().teamBin)}\n\n${P.memberStartPrompt(ctx.team, spec, prompt)}`;
   let notes: string[] = [];
   let started: { terminalId: string; surface: Surface; note: LaunchNote };
@@ -358,7 +358,7 @@ async function sendMember(id: string, text: string, leadId?: string): Promise<bo
   const member = store.member(id);
   const lead = member ? store.lead(member.leadTerminalId) : undefined;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
-    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Ensemble", text);
+    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text);
     if (sent) {
       noteAgentWorking(id);
       // A follow-up dispatch is the one that now ends this member's turn; keep the earlier one for reference only.
@@ -502,7 +502,7 @@ async function staff(runId: string): Promise<void> {
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error) {
-      console.error(`[ensemble] run ${runId}: could not staff ${role}`, error);
+      console.error(`[conductor] run ${runId}: could not staff ${role}`, error);
     } finally {
       staffing.delete(lock);
     }
@@ -529,7 +529,7 @@ function advance(runId: string, depth = 0): Promise<void> {
 
 async function moveAlong(runId: string, depth: number): Promise<void> {
   if (depth > 6) return;
-  await staff(runId).catch((error) => console.error(`[ensemble] staffing ${runId} failed`, error));
+  await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
   let action: Action | null = null;
   await store.mutate(runId, (current) => {
     const step = nextStep(current);
@@ -697,7 +697,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
 async function notReached(runId: string, agentId: string, dispatchedAt: string, missed: { round: boolean; reminded: boolean }): Promise<void> {
   const run = store.get(runId);
   const alive = await agentAlive(agentId, run ? (store.lead(run.leadAgentId)?.workspaceId ?? null) : null).catch(() => false);
-  if (!alive) console.error(`[ensemble] run ${runId}: ${agentId} is gone; its work goes back to the board`);
+  if (!alive) console.error(`[conductor] run ${runId}: ${agentId} is gone; its work goes back to the board`);
   await store.mutate(runId, (current) => {
     const member = memberOf(current, agentId);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working") return current;
@@ -829,7 +829,7 @@ export async function onAgentStatus(payload: { terminalId?: string; state: strin
     if (payload.state === "blocked" && member.state === "working") {
       await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "attention" }, now()));
       // The lead isn't waiting in a command: wake it, so it can tell the user who waits for them.
-      void advance(run.id).catch((error) => console.error(`[ensemble] attention in ${run.id}`, error));
+      void advance(run.id).catch((error) => console.error(`[conductor] attention in ${run.id}`, error));
     }
     if (payload.state === "working" && member.state === "attention") await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "working" }, now()));
     if (payload.state === "done" && (member.state === "working" || member.state === "attention")) {
@@ -894,7 +894,7 @@ async function finishPlanner(terminalId: string): Promise<void> {
       const workspaces = await orca().listWorkspaces().catch(() => []);
       const row = workspaces.find((entry) => entry.path === job.root);
       if (row) await orca().openFile(row.id, job.file).catch(() => undefined);
-      await orca().notify("Ensemble", `${job.file}`);
+      await orca().notify("Conductor", `${job.file}`);
     }
     return;
   }
@@ -1632,7 +1632,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const first = store.leadRun(agent.id, false);
       if (!first) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
       // Catch up on members whose turn end was missed meanwhile (for example while the plugin reloaded), once.
-      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error) => console.error(`[ensemble] reconcile ${first.id} failed`, error));
+      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error) => console.error(`[conductor] reconcile ${first.id} failed`, error));
       // A run isn't finished while the plugin is starting members for roles that have work.
       const finished = (run: Run) => runFinished(run) && !isStaffing(run.id) && (run.mode !== "team" || !staffableRoles(ctx, run).length);
       const run = store.get(first.id)!;
@@ -1704,7 +1704,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           if (orchestra?.holds(session)) {
             const result = await orchestra.stop(session.dispatchId);
             if (result.ok) stopped += 1;
-            else orca().orca.log(`[ensemble] run ${run.id}: Orca did not stop the worker of ${member.title} (${session.dispatchId}): ${result.error ?? result.state}`);
+            else orca().orca.log(`[conductor] run ${run.id}: Orca did not stop the worker of ${member.title} (${session.dispatchId}): ${result.error ?? result.state}`);
           }
           if (!(await isIdleAgent(member.agentId, store.lead(agent.id)?.workspaceId ?? null))) continue;
           await orca().closeTerminal(member.agentId).then(() => { archived += 1; }, () => undefined);
@@ -1774,7 +1774,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const everyone = recipients.some((name) => key(name) === TO_ALL);
       if (recipients.some((name) => key(name) === "lead")) {
         // The plugin wakes an idle lead with it (and keeps trying while it's busy); a busy one also gets it in its output.
-        await advance(run.id).catch((error) => console.error(`[ensemble] telling the lead of ${run.id}`, error));
+        await advance(run.id).catch((error) => console.error(`[conductor] telling the lead of ${run.id}`, error));
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
@@ -2028,7 +2028,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
   const member = store.member(terminalId);
   const tools = lead ? TOOLS.lead : member ? TOOLS.member : [];
   if (!tools.length) {
-    return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Ensemble panel, or begin a new agent's first prompt with @team."};
+    return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Conductor panel, or begin a new agent's first prompt with @team."};
   }
   noteAgentWorking(terminalId);
   const name = request.command.trim().toLowerCase();

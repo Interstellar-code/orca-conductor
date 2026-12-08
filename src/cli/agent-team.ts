@@ -6,7 +6,7 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { callerFromStatus, callerHandle, sharedCallerProblem, sharedToolCaller } from "../shared/agents";
 import { jsonInputProblem } from "../shared/json";
-import { runningSocket, socketOwner, socketPath } from "../shared/paths";
+import { defaultConductorSockets, socketOwner } from "../shared/paths";
 import { runOrca } from "./orca-cli";
 
 function pluginRoot(): string {
@@ -86,10 +86,8 @@ async function main(): Promise<number> {
     // This command can run Orca's CLI for the plugin, as this agent (see runOrca).
     protocol: 2,
   };
-  // The plugin's socket: the one the launch hook named, else this plugin folder's (an agent started by a version before
-  // 0.5.9 names the old /tmp socket), else the one the running worker wrote down (an update moved the plugin to another
-  // folder). Only a socket of this user's is used: another user's may stand where the plugin's was (see socketOwner).
-  const paths = [...new Set([process.env.AGENT_TEAM_SOCKET, socketPath(pluginRoot()), runningSocket()].filter((path): path is string => !!path))];
+  // The launch hook's explicit socket, this bundle's socket, then the active worker's discovery record.
+  const paths = [...new Set([process.env.AGENT_TEAM_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path): path is string => !!path))];
   const warned = new Set<string>();
   const reach = async (): Promise<Outcome> => {
     for (const path of paths) {
@@ -125,7 +123,7 @@ async function main(): Promise<number> {
       process.stderr.write(`agent-team: the plugin restarted while running "${command}". It may or may not have been done: run \`agent-team status\` to check before trying again.\n`);
       return 3;
     }
-    process.stderr.write("agent-team: the Ensemble plugin is not running in Orca (enable it in Settings → Plugins), so the team can't be reached.\n");
+    process.stderr.write("agent-team: the Conductor plugin is not running in Orca (enable it in Settings → Plugins), so the team can't be reached.\n");
     return 2;
   }
 }

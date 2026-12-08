@@ -202,7 +202,7 @@ type WsDef = { id: string; name: string; tone: string };
 const WS: WsDef[] = [{ id: "development", name: "Development", tone: C.dev }, { id: "support", name: "Support", tone: C.sup }, { id: "docs", name: "Docs", tone: C.docs }];
 
 const PALETTE: { kind: AnyData["kind"]; label: string; hint: string; tone: string }[] = [
-  { kind: "team", label: "Team stage", hint: "An Ensemble team does the work", tone: C.dev },
+  { kind: "team", label: "Team stage", hint: "A Conductor team does the work", tone: C.dev },
   { kind: "decision", label: "Decision", hint: "Yes or no: Jev (the decision model) or rules pick", tone: C.jev },
   { kind: "gate", label: "Approval gate", hint: "You approve, or send it back", tone: C.gate },
   { kind: "command", label: "Command", hint: "Run a script, or check it: yes or no", tone: "#fb923c" },
@@ -256,8 +256,8 @@ const TEAM_SEED: Record<string, TeamT> = {
 /** Presets: one list for the Teams list, the wizard's Start step and Save as preset. file: the file name a copy gets. */
 type PresetT = { file: string; where: string; team: TeamT };
 const PRESETS: Record<string, PresetT> = {
-  bugfix: { file: "bug-fix-strict", where: "Comes with Ensemble", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", ui: { on: true, testers: ["orca-browser", "e2e"] }, start: { kind: "cond", text: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", cmd: "", cmdId: "unit" } } as RoleT], cands: [] } },
-  bugtrace: { file: "bug-trace", where: "Comes with Ensemble", team: { display: "Bug Trace team", mode: "team", lang: "orca", goal: "Trace a bug to its cause; do not fix it.", lead: rt("claude/opus-5.5", "high"), roles: [role("tracer", "claude/opus-5.5", "high"), role("logger", "claude/sonnet-5.5", "medium")], cands: [cand("debugger", "claude/opus-5.5", "high", "Add when a trace needs a second look.")] } },
+  bugfix: { file: "bug-fix-strict", where: "Demo preset", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", ui: { on: true, testers: ["orca-browser", "e2e"] }, start: { kind: "cond", text: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", cmd: "", cmdId: "unit" } } as RoleT], cands: [] } },
+  bugtrace: { file: "bug-trace", where: "Demo preset", team: { display: "Bug Trace team", mode: "team", lang: "orca", goal: "Trace a bug to its cause; do not fix it.", lead: rt("claude/opus-5.5", "high"), roles: [role("tracer", "claude/opus-5.5", "high"), role("logger", "claude/sonnet-5.5", "medium")], cands: [cand("debugger", "claude/opus-5.5", "high", "Add when a trace needs a second look.")] } },
 };
 type UseRef = { ws: string; id: string; label: string };
 const Shared = { teams: clone(TEAM_SEED), usage: {} as Record<string, string[]>, uses: {} as Record<string, UseRef[]>, focus: null as string | null, v: 0, subs: new Set<() => void>() };
@@ -443,7 +443,7 @@ function TeamsApp() {
 function TeamListView({ onOpen, onNew, onPlan, job, onJob, onCancelJob }: { onOpen(n: string): void; onNew(src: string): void; onPlan(): void; job: PlanJob | null; onJob(): void; onCancelJob(): void }) {
   const names = Object.keys(Shared.teams);
   return <div className="tm-list">
-    <header className="tm-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22", width: 32, height: 32 }}>{people}</span><span className="tm-head-t"><b>Teams</b><small>The Ensemble teams in <code>.agents/teams/</code>. Workstream stages pick from these. Open one to see it; Edit takes you through its steps.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => onNew("blank")}>+ New team</button><button className="wf-btn tm-ai" onClick={onPlan}>✦ Plan with AI</button></header>
+    <header className="tm-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22", width: 32, height: 32 }}>{people}</span><span className="tm-head-t"><b>Teams</b><small>The Conductor teams in <code>.agents/teams/</code>. Workstream stages pick from these. Open one to see it; Edit takes you through its steps.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => onNew("blank")}>+ New team</button><button className="wf-btn tm-ai" onClick={onPlan}>✦ Plan with AI</button></header>
     {job && <div className={"tm-job " + job.st} role="status">{job.st === "planning" ? <><span className="tm-spin" /><span>Planning <code>{job.name}.team.json</code>… an agent is reading the project and checking which agent CLIs you have.</span><small>about 2 min</small><button className="st-link" onClick={onCancelJob}>Cancel planning</button></> : <><span style={{ color: C.ok }}>✓</span><span><code>{job.name}.team.json</code> is ready. Open it to check it step by step before it is created.</span><button className="st-link" onClick={onJob}>Open it →</button></>}</div>}
     {names.length ? <div className="tm-grid">{names.map((n) => { const t = Shared.teams[n]; const u = Shared.usage[n] || []; return <button key={n} className="tm-card" onClick={() => onOpen(n)}>
       <span className="tm-card-top"><b className="wf-mono">{n}</b><span className={"tm-used" + (u.length ? "" : " un")}>{usedText(n)}</span></span>
@@ -515,7 +515,7 @@ function TeamPage({ name, onBack, onSwitch, onEdit, onCopy, onDeleted, flash }: 
       <button className="wf-btn primary" disabled={!!errs.length} onClick={() => setStarted(true)}>▷ Start a session</button>
     </header>
     {pre !== null && <div className="tm-leave tm-preset-save"><label className="tm-f"><span>Preset name</span><input autoFocus value={pre} onChange={(e) => setPre(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") savePreset(); if (e.key === "Escape") setPre(null); }} /></label>
-      <small className={preErr ? "tm-err" : ""}>{preErr || <>Saved to <code>~/.orca-ensemble/presets/{slug(pre) || name}.team.json</code>. It shows under Presets in every project.</>}</small>
+      <small className={preErr ? "tm-err" : ""}>{preErr || "This demo saves the preset only in the canvas. In Orca, Conductor presets appear under Presets in every project."}</small>
       <span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => setPre(null)}>Cancel</button><button className="wf-btn primary" disabled={!!preErr} onClick={savePreset}>Save preset</button></div>}
     <div className="tm-main"><div className="tm-body tz-body">
       <section className="tm-sec"><h3>{t.display}</h3><p>Read-only. Edit opens the steps; saving there writes <code>.agents/teams/{name}.team.json</code>.</p>
@@ -1561,7 +1561,7 @@ function ArchiveSettings() {
       {im.past > im.gone ? <small className="cap-warn">⚠ "At least {ArSet.min} runs" wins: {plural(im.past - im.gone, "run")} older than {ArSet.keep} days stay.</small> : null}</section>
     <section className="ui-box"><h4>Evidence</h4><div className="tm-f">Delete screenshots and recordings after<Seg value={ArSet.rec} options={[["30", "30 days"], ["90", "90 days"], ["keep", "Keep with the run"]]} onChange={(v) => upd(() => { ArSet.rec = v; })} /><small>They are the bulk of the space; the run itself is small.</small></div>
       {im.evDays !== Infinity && im.keep !== Infinity && im.evDays > im.keep ? <small className="cap-warn">⚠ Runs go after {ArSet.keep} days, so their evidence goes with them before {ArSet.rec} days.</small> : null}</section>
-    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay in ~/.orca-ensemble/ on the host that ran them. A Markdown summary of each ended run also goes to <code>{ArSet.where}</code> in the repo, so it can be committed and searched.</small></section></div></div>;
+    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code> on the host that ran them. A Markdown summary of each ended run also goes to <code>{ArSet.where}</code> in the repo, so it can be committed and searched.</small></section></div></div>;
 }
 // Mounts into any <div data-wf-root> on the page (the Factory board's Workstreams tab), and again if the board re-renders it.
 type Host = HTMLElement & { __wf?: ReturnType<typeof createRoot>; __wfReady?: boolean };

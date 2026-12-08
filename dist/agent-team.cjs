@@ -64,11 +64,12 @@ function folderKey(pluginRoot2, os) {
   return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
 }
 var SOCKET_MAX = 100;
+var STATE_FOLDER = ".orca-conductor";
 function socketPath(pluginRoot2, os = process.platform, home = (0, import_node_os.homedir)(), uid = process.getuid?.()) {
   const key = folderKey(pluginRoot2, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-ensemble-${key}`;
-  const own = import_node_path.posix.join(home, ".orca-ensemble", `${key}.sock`);
-  return Buffer.byteLength(own) <= SOCKET_MAX ? own : `/tmp/orca-ensemble-${uid ?? "user"}/${key}.sock`;
+  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key}`;
+  const own = import_node_path.posix.join(home, STATE_FOLDER, `${key}.sock`);
+  return Buffer.byteLength(own) <= SOCKET_MAX ? own : `/tmp/orca-conductor-${uid ?? "user"}/${key}.sock`;
 }
 function socketOwner(path, uid = process.getuid?.()) {
   if (path.startsWith("\\\\")) return "own";
@@ -86,16 +87,63 @@ function orcaCliName(os = process.platform) {
 function commandLineTooLong(error, os = process.platform) {
   return os === "win32" && error?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
 }
+var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
+function stateStat(path) {
+  try {
+    return (0, import_node_fs.lstatSync)(path, { throwIfNoEntry: false });
+  } catch {
+    throw unsafeStatePath(path);
+  }
+}
+function stateDirectory(path) {
+  const stat = stateStat(path);
+  if (stat && !stat.isDirectory()) throw unsafeStatePath(path);
+  return stat;
+}
+function conductorStateRoot(home = (0, import_node_os.homedir)()) {
+  const root = (0, import_node_path.join)(home, STATE_FOLDER);
+  const stat = stateDirectory(root);
+  if (stat) {
+    const uid = process.getuid?.();
+    if (uid !== void 0 && (stat.uid !== uid || (stat.mode & 63) !== 0)) throw unsafeStatePath(root);
+    try {
+      (0, import_node_fs.accessSync)(root, import_node_fs.constants.R_OK | import_node_fs.constants.X_OK);
+    } catch {
+      throw unsafeStatePath(root);
+    }
+  }
+  return root;
+}
+function validateStateFile(file) {
+  const stat = stateStat(file);
+  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw unsafeStatePath(file);
+  return stat !== void 0;
+}
 function currentFile(home = (0, import_node_os.homedir)()) {
-  return (0, import_node_path.join)(home, ".orca-ensemble", "current.json");
+  return (0, import_node_path.join)(home, STATE_FOLDER, "current.json");
 }
 function runningSocket(home = (0, import_node_os.homedir)()) {
   try {
-    const written = JSON.parse((0, import_node_fs.readFileSync)(currentFile(home), "utf8"));
-    return typeof written.socket === "string" ? written.socket : null;
+    conductorStateRoot(home);
+    const file = currentFile(home);
+    if (!validateStateFile(file)) return null;
+    const written = JSON.parse((0, import_node_fs.readFileSync)(file, "utf8"));
+    const path = process.platform === "win32" ? import_node_path.win32 : import_node_path.posix;
+    if (typeof written?.pluginRoot !== "string" || !path.isAbsolute(written.pluginRoot)) return null;
+    if (path === import_node_path.win32 && path.parse(written.pluginRoot).root.length < 2) return null;
+    const expected = socketPath(written.pluginRoot, process.platform, home);
+    return written.socket === expected ? expected : null;
   } catch {
     return null;
   }
+}
+function defaultConductorSockets(pluginRoot2, home = (0, import_node_os.homedir)()) {
+  try {
+    conductorStateRoot(home);
+  } catch {
+    return [null, null];
+  }
+  return [pluginRoot2 ? socketPath(pluginRoot2, process.platform, home) : null, runningSocket(home)];
 }
 
 // src/cli/orca-cli.ts
@@ -200,7 +248,7 @@ async function main() {
     // This command can run Orca's CLI for the plugin, as this agent (see runOrca).
     protocol: 2
   };
-  const paths = [...new Set([process.env.AGENT_TEAM_SOCKET, socketPath(pluginRoot()), runningSocket()].filter((path) => !!path))];
+  const paths = [...new Set([process.env.AGENT_TEAM_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path) => !!path))];
   const warned = /* @__PURE__ */ new Set();
   const reach = async () => {
     for (const path of paths) {
@@ -238,7 +286,7 @@ async function main() {
 `);
       return 3;
     }
-    process.stderr.write("agent-team: the Ensemble plugin is not running in Orca (enable it in Settings → Plugins), so the team can't be reached.\n");
+    process.stderr.write("agent-team: the Conductor plugin is not running in Orca (enable it in Settings → Plugins), so the team can't be reached.\n");
     return 2;
   }
 }

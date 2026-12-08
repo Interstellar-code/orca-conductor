@@ -106,7 +106,7 @@ describe("mail to a chat that belongs to a bot", () => {
     const { adapter } = mailOrca(() => refusal("boom", "runtime_error"));
     expect(await adapter.mail("chat:session-1", "hello")).toBe(false);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(String(log.mock.calls[0]![0])).toMatch(/^\[ensemble\].*runtime_error.*boom/);
+    expect(String(log.mock.calls[0]![0])).toMatch(/^\[conductor\].*runtime_error.*boom/);
   });
 
   it("keeps the gone-chat handling and does not log it", async () => {

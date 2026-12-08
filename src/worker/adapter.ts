@@ -4,7 +4,7 @@
 //
 // An agent runs in a terminal or as a chat (Orca's graphical client). A chat has no terminal: it is reached by Orca's
 // orchestration mail, which Orca delivers when its current turn ends, and which needs a terminal as the sender. The
-// plugin keeps one quiet terminal per workspace for that ("Ensemble"), made when a chat first needs a message.
+// plugin keeps one quiet terminal per workspace for that ("Conductor"), made when a chat first needs a message.
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, platform } from "node:os";
@@ -190,9 +190,9 @@ export class OrcaAdapter {
   /** Whether Orca named the profile itself; then nothing an agent reports changes it. */
   private readonly pinned: boolean;
 
-  constructor(readonly orca: OrcaWorker) {
+  constructor(readonly orca: OrcaWorker, cliPath?: string) {
     // Beside Orca's own executable on macOS and Windows; on Linux, the shim Orca names in this worker's environment.
-    this.cli = cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
+    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
     // Orca names its profile folder in every plugin worker's environment; older Orcas leave it to a guess.
     const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
     this.pinned = !!fromOrca;
@@ -527,17 +527,17 @@ export class OrcaAdapter {
     const known = this.senders.get(path);
     if (known && (await this.terminalAlive(known))) return known;
     const note = [
-      "Ensemble: this terminal carries team messages to the lead and members that run as chats.",
+      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
       "Keep it open while a team works; closing it is safe, it comes back when needed.",
     ].join("\n");
-    const created = await this.runCli<{ terminal: { handle: string } }>(["terminal", "create", "--worktree", `path:${path}`, "--title", "Ensemble", "--command", `printf '%b\n' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 60_000);
+    const created = await this.runCli<{ terminal: { handle: string } }>(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b\n' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 60_000);
     this.senders.set(path, created.terminal.handle);
     return created.terminal.handle;
   }
 
   /**
    * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
-   * needs a terminal as its sender: the workspace's Ensemble terminal. A chat that is gone refuses it.
+   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
    */
   async mail(handle: string, text: string): Promise<boolean> {
     // A chat that belongs to an Orca bot refuses an untyped message ("A bot takes --type question ..."); a question wakes it.
@@ -552,7 +552,7 @@ export class OrcaAdapter {
     };
     const home = this.chatHome(handle);
     if (!home) return false;
-    const subject = (text.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Ensemble").trim().slice(0, 80) || "Ensemble";
+    const subject = (text.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
     // The lead is calling: the message goes out from the lead's own shell, as the lead (no sender terminal needed).
     const lead = this.chatLead(handle);
     if (callerIs(lead)) {
@@ -577,7 +577,7 @@ export class OrcaAdapter {
           continue;
         }
         if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[ensemble] mail to ${handle} failed (${code || "no code"}): ${(error as Error).message}`);
+        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${(error as Error).message}`);
         return false;
       }
     }

@@ -1,15 +1,14 @@
-// Builds dev/fixtures.js for the static run-report harness: the real runs in ~/.orca-ensemble/*/runs, converted to
-// RunDetail like the worker's detailView does, plus a team run and a delegation run played through the shared state
-// functions (so their data flow is traced exactly like a live run's).
-// Run: node dev/make-fixtures.mjs  (bundled from this file by dev/build-harness.mjs)
+// Builds dev/fixtures.js for the static run-report harness from synthetic team and delegation runs.
+// To include real Conductor runs, explicitly run: node dev/.make-fixtures.mjs --real-runs
+// This bundles local run content into the output; do not share or check it in.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   addBatch, addPost, addTasks, attachPacket, claimPaths, claimTask, completeTask, createRun, finishMember, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, normalizeRun, rejectTask, reviewPlan,
   startBatch, startRound, submitPlan, summarizeBatch, taskOf, updateMember, updateTasks, upsertMember, type Brief, type Run,
 } from "../src/shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../src/shared/flow";
+import { conductorStateRoot, validateStateFile, validateStorePaths } from "../src/shared/paths";
 import type { RunDetail } from "../src/shared/views";
 
 const T0 = Date.parse("2026-11-16T09:00:00.000Z");
@@ -215,19 +214,33 @@ fixtures[team.run.id] = detailOf(team.run, (id) => team.extra[id] ?? { agent: nu
 const delegation = delegationRun();
 fixtures[delegation.run.id] = detailOf(delegation.run, (id) => delegation.extra[id] ?? { agent: null, model: null, live: null });
 
-const root = join(homedir(), ".orca-ensemble");
-for (const store of existsSync(root) ? readdirSync(root) : []) {
-  const dir = join(root, store, "runs");
-  if (!existsSync(dir)) continue;
-  let index: { members?: Record<string, { agent: string; model?: string }> } = {};
-  try { index = JSON.parse(readFileSync(join(root, store, "index.json"), "utf8")); } catch {}
-  for (const file of readdirSync(dir).filter((name) => name.endsWith(".json"))) {
-    const run = normalizeRun(JSON.parse(readFileSync(join(dir, file), "utf8")) as Run);
-    const lives = ["working", "waiting", "done", "blocked"];
-    fixtures[run.id] = detailOf(run, (id) => {
-      const record = index.members?.[id];
-      return { agent: record?.agent ?? null, model: record?.model ?? null, live: run.members.find((member) => member.agentId === id)?.state === "working" ? "working" : lives[(id.charCodeAt(6) ?? 0) % 3]! };
-    });
+if (process.argv.slice(2).includes("--real-runs")) {
+  const root = conductorStateRoot();
+  const stores = [];
+  if (existsSync(root)) {
+    validateStateFile(join(root, "current.json"));
+    validateStateFile(join(root, "client-paths"));
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.name === "current.json" || entry.name === "client-paths") continue;
+      // Include malformed entries at namespace names so validation rejects them, rather than silently skipping them.
+      if (!entry.isDirectory() && !entry.isSymbolicLink() && !/^[0-9a-f]{12}$/.test(entry.name)) continue;
+      const dir = join(root, entry.name);
+      stores.push({ dir, files: validateStorePaths(dir) });
+    }
+  }
+  // Validate every namespace before reading any record or writing output.
+  for (const { dir, files } of stores) {
+    if (!files.length) continue;
+    let index: { members?: Record<string, { agent: string; model?: string }> } = {};
+    try { index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8")); } catch {}
+    for (const file of files) {
+      const run = normalizeRun(JSON.parse(readFileSync(file, "utf8")) as Run);
+      const lives = ["working", "waiting", "done", "blocked"];
+      fixtures[run.id] = detailOf(run, (id) => {
+        const record = index.members?.[id];
+        return { agent: record?.agent ?? null, model: record?.model ?? null, live: run.members.find((member) => member.agentId === id)?.state === "working" ? "working" : lives[(id.charCodeAt(6) ?? 0) % 3]! };
+      });
+    }
   }
 }
 

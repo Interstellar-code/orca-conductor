@@ -6,10 +6,10 @@ var __export = (target, all) => {
 };
 
 // src/worker/main.ts
-import { chmodSync as chmodSync3, realpathSync as realpathSync2, unlinkSync as unlinkSync3 } from "node:fs";
+import { chmodSync as chmodSync2, mkdirSync as mkdirSync4, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname4, join as join10 } from "node:path";
+import { dirname as dirname4, join as join9 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -68,12 +68,12 @@ var MEMBER_TOOLS = {
   task: `${TEAM_BIN} task`,
   report: `${TEAM_BIN} report`
 };
-var PLUGIN_MESSAGE_PREFIX = "[ensemble]";
+var PLUGIN_MESSAGE_PREFIX = "[conductor]";
 var LEGACY_MESSAGE_PREFIX = "[agent-team]";
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 function rootKey(pluginRoot2) {
@@ -83,21 +83,12 @@ function folderKey(pluginRoot2, os) {
   return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
 }
 var SOCKET_MAX = 100;
+var STATE_FOLDER = ".orca-conductor";
 function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
   const key2 = folderKey(pluginRoot2, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-ensemble-${key2}`;
-  const own2 = posix.join(home2, ".orca-ensemble", `${key2}.sock`);
-  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-ensemble-${uid ?? "user"}/${key2}.sock`;
-}
-function socketOwner(path, uid = process.getuid?.()) {
-  if (path.startsWith("\\\\")) return "own";
-  try {
-    const stat2 = lstatSync(path);
-    if (!stat2.isSocket()) return "none";
-    return uid === void 0 || stat2.uid === uid ? "own" : "foreign";
-  } catch {
-    return "none";
-  }
+  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key2}`;
+  const own2 = posix.join(home2, STATE_FOLDER, `${key2}.sock`);
+  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-conductor-${uid ?? "user"}/${key2}.sock`;
 }
 function orcaCliName(os = process.platform) {
   return os === "win32" ? "orca.exe" : "orca";
@@ -115,26 +106,79 @@ function isWslPath(path) {
 var VERSION_FOLDER = /^[0-9a-f]{64}$/;
 function versionsFolder(pluginRoot2, os = process.platform) {
   const path = os === "win32" ? win32 : posix;
-  return VERSION_FOLDER.test(path.basename(pluginRoot2)) ? path.dirname(pluginRoot2) : null;
+  const parent = path.dirname(pluginRoot2);
+  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
+  const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
+  return plugins === "plugins" && plugin === "duegin.conductor" && VERSION_FOLDER.test(version2) ? parent : null;
 }
 function otherVersions(pluginRoot2, os = process.platform) {
   const parent = versionsFolder(pluginRoot2, os);
   if (!parent) return [];
   const path = os === "win32" ? win32 : posix;
   try {
-    return readdirSync(parent).filter((name2) => VERSION_FOLDER.test(name2)).map((name2) => path.join(parent, name2)).filter((root) => root !== pluginRoot2);
+    const own2 = path.normalize(pluginRoot2);
+    return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name)).map((entry) => path.join(parent, entry.name)).filter((root) => os === "win32" ? root.toLowerCase() !== own2.toLowerCase() : root !== own2);
   } catch {
     return [];
   }
 }
-function dataDir(pluginRoot2, os = process.platform) {
-  return join(homedir(), ".orca-ensemble", folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
+function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
+  return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
 }
-function versionDataDir(pluginRoot2, os = process.platform) {
-  return join(homedir(), ".orca-ensemble", folderKey(pluginRoot2, os));
+var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
+function stateStat(path) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    throw unsafeStatePath(path);
+  }
+}
+function stateDirectory(path) {
+  const stat = stateStat(path);
+  if (stat && !stat.isDirectory()) throw unsafeStatePath(path);
+  return stat;
+}
+function conductorStateRoot(home2 = homedir()) {
+  const root = join(home2, STATE_FOLDER);
+  const stat = stateDirectory(root);
+  if (stat) {
+    const uid = process.getuid?.();
+    if (uid !== void 0 && (stat.uid !== uid || (stat.mode & 63) !== 0)) throw unsafeStatePath(root);
+    try {
+      accessSync(root, constants.R_OK | constants.X_OK);
+    } catch {
+      throw unsafeStatePath(root);
+    }
+  }
+  return root;
+}
+function validateStateFile(file) {
+  const stat = stateStat(file);
+  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw unsafeStatePath(file);
+  return stat !== void 0;
+}
+function validateStorePaths(dir) {
+  if (!stateDirectory(dir)) return [];
+  const runs = join(dir, "runs");
+  const existingRuns = stateDirectory(runs);
+  validateStateFile(join(dir, "index.json"));
+  if (!existingRuns) return [];
+  let names;
+  try {
+    names = readdirSync(runs);
+  } catch {
+    throw unsafeStatePath(runs);
+  }
+  const files = [];
+  for (const name2 of names) {
+    if (!name2.endsWith(".json")) continue;
+    const file = join(runs, name2);
+    if (validateStateFile(file)) files.push(file);
+  }
+  return files;
 }
 function currentFile(home2 = homedir()) {
-  return join(home2, ".orca-ensemble", "current.json");
+  return join(home2, STATE_FOLDER, "current.json");
 }
 var ENV = {
   socket: "AGENT_TEAM_SOCKET",
@@ -354,9 +398,9 @@ function listModelsCommand(agent, os = platform(), env = process.env, line = `${
   return { file: shell, args: ["-lc", line] };
 }
 var OrcaAdapter = class _OrcaAdapter {
-  constructor(orca2) {
+  constructor(orca2, cliPath) {
     this.orca = orca2;
-    this.cli = cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
+    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
     const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
     this.pinned = !!fromOrca;
     this.profile = fromOrca ?? profileFromParent();
@@ -399,7 +443,7 @@ var OrcaAdapter = class _OrcaAdapter {
     const cli = this.cli;
     if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
     const run = cliCommand(cli, [...args, "--json"], this.profilePath);
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       try {
         execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => {
           let parsed = null;
@@ -407,7 +451,7 @@ var OrcaAdapter = class _OrcaAdapter {
             parsed = JSON.parse(stdout);
           } catch {
           }
-          if (parsed?.ok) return resolve(parsed.result);
+          if (parsed?.ok) return resolve2(parsed.result);
           const message = parsed?.error?.message ?? error2?.message ?? (String(stdout).trim() || "orca CLI failed");
           reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
         });
@@ -425,8 +469,8 @@ var OrcaAdapter = class _OrcaAdapter {
     const cli = this.cli;
     if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
     const run = cliCommand(cli, args, this.profilePath);
-    return new Promise((resolve, reject) => {
-      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => error2 ? reject(error2) : resolve(String(stdout)));
+    return new Promise((resolve2, reject) => {
+      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => error2 ? reject(error2) : resolve2(String(stdout)));
     });
   }
   // ----- Agents and terminals
@@ -663,17 +707,17 @@ var OrcaAdapter = class _OrcaAdapter {
     const known = this.senders.get(path);
     if (known && await this.terminalAlive(known)) return known;
     const note = [
-      "Ensemble: this terminal carries team messages to the lead and members that run as chats.",
+      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
       "Keep it open while a team works; closing it is safe, it comes back when needed."
     ].join("\n");
-    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Ensemble", "--command", `printf '%b
+    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b
 ' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
     this.senders.set(path, created.terminal.handle);
     return created.terminal.handle;
   }
   /**
    * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
-   * needs a terminal as its sender: the workspace's Ensemble terminal. A chat that is gone refuses it.
+   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
    */
   async mail(handle, text2) {
     const botTyped = async (send) => {
@@ -686,7 +730,7 @@ var OrcaAdapter = class _OrcaAdapter {
     };
     const home2 = this.chatHome(handle);
     if (!home2) return false;
-    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Ensemble").trim().slice(0, 80) || "Ensemble";
+    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
     const lead = this.chatLead(handle);
     if (callerIs(lead)) {
       try {
@@ -709,7 +753,7 @@ var OrcaAdapter = class _OrcaAdapter {
           continue;
         }
         if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[ensemble] mail to ${handle} failed (${code || "no code"}): ${error2.message}`);
+        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error2.message}`);
         return false;
       }
     }
@@ -728,8 +772,8 @@ var OrcaAdapter = class _OrcaAdapter {
     let models = agent === "omp" ? await this.ompModelSelectors() : null;
     if (models === null) {
       const run = listModelsCommand(agent);
-      models = await new Promise((resolve) => {
-        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve(error2 && !stdout ? [] : parsePiModels(String(stdout))));
+      models = await new Promise((resolve2) => {
+        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve2(error2 && !stdout ? [] : parsePiModels(String(stdout))));
       });
     }
     this.modelLists.set(agent, { at: Date.now(), models });
@@ -738,8 +782,8 @@ var OrcaAdapter = class _OrcaAdapter {
   /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
   ompModelSelectors() {
     const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
-    return new Promise((resolve) => {
-      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve(error2 ? null : parseOmpModels(String(stdout))));
+    return new Promise((resolve2) => {
+      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve2(error2 ? null : parseOmpModels(String(stdout))));
     });
   }
   installed = null;
@@ -779,7 +823,7 @@ var OrcaAdapter = class _OrcaAdapter {
 
 // src/worker/api.ts
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir2, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir2, writeFile as writeFile2 } from "node:fs/promises";
 import { join as join7 } from "node:path";
 
 // src/shared/collab.ts
@@ -1416,7 +1460,9 @@ function confirmsBrief(conversation, after, quote) {
   const position = typeof after === "number" ? { seq: after } : after;
   const later = (message) => "at" in position ? message.at !== void 0 && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq;
   return conversation.some((message) => {
-    if (message.role !== "user" || !later(message) || [PLUGIN_MESSAGE_PREFIX, LEGACY_MESSAGE_PREFIX].some((prefix) => message.text.trimStart().startsWith(prefix))) return false;
+    if (message.role !== "user" || !later(message)) return false;
+    const raw = message.text.trimStart();
+    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
     const text2 = squash(message.text);
     return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
   });
@@ -2615,17 +2661,17 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse2 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse3(schema, value, ctx, finalizeParams(fn, _params));
+    return parse2(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var _decode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse2 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse3(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse2(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -3644,7 +3690,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse3 = inst._zod.parse;
+  const parse2 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -3658,7 +3704,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse3(payload, ctx);
+    return parse2(payload, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -4516,7 +4562,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve) {
+function isRecursive(inst, stack, resolve2) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -4526,7 +4572,7 @@ function isRecursive(inst, stack, resolve) {
   let result = NONE;
   const check = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve);
+      const answer = isRecursive(child, stack, resolve2);
       if (answer > result)
         result = answer;
     }
@@ -4537,7 +4583,7 @@ function isRecursive(inst, stack, resolve) {
       const desc = Object.getOwnPropertyDescriptor(sh, key2);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -4601,7 +4647,7 @@ function isRecursive(inst, stack, resolve) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -7889,7 +7935,7 @@ function teamRules() {
     "You are the team's liaison and lead. You work out the requirement with the user, plan the work as tasks on a shared task board, approve and check the members' work, and integrate the result. Never pass the user's message on as it is.",
     "1. Intake: restate the request in your own words and ask what you need to know: scope, acceptance criteria, constraints, priorities, which roles should take part. Ask at most five questions at a time. During intake, do not start members and do not change files; reading the repository is fine.",
     `2. Brief and plan: write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
-    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Ensemble panel). After a correction, record it again with \`${T.brief}\`.`,
+    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record it again with \`${T.brief}\`.`,
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
@@ -7922,7 +7968,7 @@ function orchestratorPrompt(team, source) {
     "",
     "## Rules",
     `- Start and message members only with \`${TEAM_BIN}\`. Never start them yourself with \`orca agent launch\`, \`orca orchestration\`, sub-agents or other tools: \`${TEAM_BIN}\` gives each role its own agent, model and place on the team's dashboard.`,
-    `- If \`${TEAM_BIN}\` is not found or says the plugin is not running, tell the user that the Ensemble plugin is not available and stop. Do not work around it.`,
+    `- If \`${TEAM_BIN}\` is not found or says the plugin is not running, tell the user that the Conductor plugin is not available and stop. Do not work around it.`,
     "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
@@ -8056,9 +8102,9 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run) {
   if (run.mode === "team") {
-    const open2 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open3 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open2 ? ` with ${open2} task${open2 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open3 ? ` with ${open3} task${open3 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -8083,7 +8129,7 @@ function chatNote(bin) {
   return [
     `${PLUGIN_MESSAGE_PREFIX} You run as an Orca chat, so \`${TEAM_BIN}\` is not on your PATH. Run it by its full path:`,
     `  '${bin}' status`,
-    `Team messages from the lead or other members arrive as Orca mail (a message from "Ensemble"). Answer with \`${TEAM_BIN}\` tools, such as ${M.report}, not with \`orca orchestration reply\`.`
+    `Team messages from the lead or other members arrive as Orca mail (a message from "Conductor"). Answer with \`${TEAM_BIN}\` tools, such as ${M.report}, not with \`orca orchestration reply\`.`
   ].join("\n");
 }
 function memberStartPrompt(team, role, work) {
@@ -8106,7 +8152,7 @@ function plannerPrompt(goal, file, known = KNOWN_AGENTS) {
   const given = goal.trim();
   const agents = known.join(" ");
   return [
-    "[ensemble] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
+    "[conductor] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
     given ? `Goal: ${given}` : "No goal was given: first read the project (README, layout, main sources) to work out what it is and what work it needs, then write the goal yourself.",
     "",
     "## Steps",
@@ -8455,14 +8501,24 @@ var Orchestra = class {
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { open as open2, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join as join3 } from "node:path";
 var actors = new AsyncLocalStorage2();
 var asActor = (actor, work) => actors.run(actor, work);
 async function writeAtomic(file, text2) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, text2);
-  await rename(temp, file);
+  const handle = await open2(temp, "wx", 384);
+  try {
+    try {
+      await handle.writeFile(text2);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+  } catch (error2) {
+    await unlink(temp).catch(() => void 0);
+    throw error2;
+  }
 }
 var Store = class {
   constructor(dir) {
@@ -8821,11 +8877,11 @@ var now = () => (/* @__PURE__ */ new Date()).toISOString();
 var ok = (text2, structuredContent) => ({ text: text2, ...structuredContent === void 0 ? {} : { structuredContent } });
 var fail = (text2) => ({ isError: true, text: text2 });
 var key = (value) => value.trim().toLowerCase();
-var sleep = (ms, signal) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
+var sleep = (ms, signal) => new Promise((resolve2) => {
+  const timer = setTimeout(resolve2, ms);
   signal?.addEventListener("abort", () => {
     clearTimeout(timer);
-    resolve();
+    resolve2();
   }, { once: true });
 });
 function defineTool(tool) {
@@ -8842,7 +8898,7 @@ function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team") {
   readTeamRef = readTeam;
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   resetOrchestrationSupport();
-  void detectOrchestration(adapter).then((on) => adapter.orca.log(`[ensemble] Orca orchestration ${on ? "on: members ride Orca's Runs" : "not available: members are dispatched by the plugin"}`)).catch(() => void 0);
+  void detectOrchestration(adapter).then((on) => adapter.orca.log(`[conductor] Orca orchestration ${on ? "on: members ride Orca's Runs" : "not available: members are dispatched by the plugin"}`)).catch(() => void 0);
   adapter.teamBin = teamBin;
   adapter.chatLead = (handle) => store.lead(handle) ? handle : store.member(handle)?.leadTerminalId ?? null;
   adapter.chatHome = (handle) => {
@@ -8853,7 +8909,7 @@ function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team") {
 async function leadContext(caller) {
   await store.load();
   const lead = store.lead(caller.id);
-  if (!lead) throw new Error(`This terminal is not an agent team's lead. Start a team session from the Ensemble panel, or begin the first prompt of a new agent with "@team".`);
+  if (!lead) throw new Error(`This terminal is not an agent team's lead. Start a team session from the Conductor panel, or begin the first prompt of a new agent with "@team".`);
   const { team, source } = await readTeamRef(lead);
   const override = lead.mode;
   const locked = lead.locked;
@@ -8956,7 +9012,7 @@ async function dispatch(ctx, leadId, spec, prompt) {
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
-  const forTerminal = `[ensemble:${launchId}]
+  const forTerminal = `[conductor:${launchId}]
 ${spec.agent === "claude" ? prompt : memberStartPrompt(ctx.team, spec, prompt)}`;
   const forChat = `${chatNote(orca().teamBin)}
 
@@ -9018,7 +9074,7 @@ async function sendMember(id, text2, leadId) {
   const member = store.member(id);
   const lead = member ? store.lead(member.leadTerminalId) : void 0;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
-    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Ensemble", text2);
+    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text2);
     if (sent) {
       noteAgentWorking(id);
       if (sent.dispatchId !== member.dispatchId) await store.setMember({ ...member, dispatchId: sent.dispatchId });
@@ -9136,7 +9192,7 @@ async function staff(runId) {
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error2) {
-      console.error(`[ensemble] run ${runId}: could not staff ${role}`, error2);
+      console.error(`[conductor] run ${runId}: could not staff ${role}`, error2);
     } finally {
       staffing.delete(lock);
     }
@@ -9147,7 +9203,7 @@ function advance(runId, depth = 0) {
 }
 async function moveAlong(runId, depth) {
   if (depth > 6) return;
-  await staff(runId).catch((error2) => console.error(`[ensemble] staffing ${runId} failed`, error2));
+  await staff(runId).catch((error2) => console.error(`[conductor] staffing ${runId} failed`, error2));
   let action = null;
   await store.mutate(runId, (current) => {
     const step = nextStep(current);
@@ -9298,7 +9354,7 @@ async function moveAlong(runId, depth) {
 async function notReached(runId, agentId, dispatchedAt, missed) {
   const run = store.get(runId);
   const alive = await agentAlive(agentId, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
-  if (!alive) console.error(`[ensemble] run ${runId}: ${agentId} is gone; its work goes back to the board`);
+  if (!alive) console.error(`[conductor] run ${runId}: ${agentId} is gone; its work goes back to the board`);
   await store.mutate(runId, (current) => {
     const member = memberOf(current, agentId);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working") return current;
@@ -9405,7 +9461,7 @@ async function onAgentStatus(payload) {
   if (run && member) {
     if (payload.state === "blocked" && member.state === "working") {
       await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "attention" }, now()));
-      void advance(run.id).catch((error2) => console.error(`[ensemble] attention in ${run.id}`, error2));
+      void advance(run.id).catch((error2) => console.error(`[conductor] attention in ${run.id}`, error2));
     }
     if (payload.state === "working" && member.state === "attention") await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "working" }, now()));
     if (payload.state === "done" && (member.state === "working" || member.state === "attention")) {
@@ -9460,7 +9516,7 @@ async function finishPlanner(terminalId) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
       const row = workspaces.find((entry) => entry.path === job.root);
       if (row) await orca().openFile(row.id, job.file).catch(() => void 0);
-      await orca().notify("Ensemble", `${job.file}`);
+      await orca().notify("Conductor", `${job.file}`);
     }
     return;
   }
@@ -10121,7 +10177,7 @@ ${message}` : message)).catch(() => false);
       const ctx = await leadContext(agent);
       const first = store.leadRun(agent.id, false);
       if (!first) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error2) => console.error(`[ensemble] reconcile ${first.id} failed`, error2));
+      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error2) => console.error(`[conductor] reconcile ${first.id} failed`, error2));
       const finished = (run2) => runFinished(run2) && !isStaffing(run2.id) && (run2.mode !== "team" || !staffableRoles(ctx, run2).length);
       const run = store.get(first.id);
       const final = finished(run);
@@ -10184,7 +10240,7 @@ ${page.text}`));
           if (orchestra?.holds(session)) {
             const result = await orchestra.stop(session.dispatchId);
             if (result.ok) stopped += 1;
-            else orca().orca.log(`[ensemble] run ${run.id}: Orca did not stop the worker of ${member.title} (${session.dispatchId}): ${result.error ?? result.state}`);
+            else orca().orca.log(`[conductor] run ${run.id}: Orca did not stop the worker of ${member.title} (${session.dispatchId}): ${result.error ?? result.state}`);
           }
           if (!await isIdleAgent(member.agentId, store.lead(agent.id)?.workspaceId ?? null)) continue;
           await orca().closeTerminal(member.agentId).then(() => {
@@ -10192,10 +10248,10 @@ ${page.text}`));
           }, () => void 0);
         }
       }
-      const open2 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open2.map((task) => task.id).join(", ");
+      const open3 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open3.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
-      return ok(`Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open2.length ? ` ${open2.length} task${open2.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok(`Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open3.length ? ` ${open3.length} task${open3.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -10253,7 +10309,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       const notes = [];
       const everyone = recipients.some((name2) => key(name2) === TO_ALL);
       if (recipients.some((name2) => key(name2) === "lead")) {
-        await advance(run.id).catch((error2) => console.error(`[ensemble] telling the lead of ${run.id}`, error2));
+        await advance(run.id).catch((error2) => console.error(`[conductor] telling the lead of ${run.id}`, error2));
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
@@ -10503,7 +10559,7 @@ ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
   const member = store.member(terminalId);
   const tools = lead ? TOOLS.lead : member ? TOOLS.member : [];
   if (!tools.length) {
-    return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Ensemble panel, or begin a new agent's first prompt with @team." };
+    return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Conductor panel, or begin a new agent's first prompt with @team." };
   }
   noteAgentWorking(terminalId);
   const name2 = request.command.trim().toLowerCase();
@@ -10544,7 +10600,7 @@ ${text2}`;
 
 // src/worker/teams.ts
 import { existsSync as existsSync2 } from "node:fs";
-import { mkdir, readdir as readdir2, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir, readdir as readdir2, readFile as readFile4, writeFile } from "node:fs/promises";
 import { join as join6 } from "node:path";
 async function teamFiles(root) {
   const dir = join6(root, TEAMS_DIR);
@@ -10559,7 +10615,7 @@ async function teamFiles(root) {
 }
 async function ensureIgnored(root) {
   const ignore = join6(root, ".agents", ".gitignore");
-  if (!existsSync2(ignore)) await writeFile2(ignore, "# Ensemble plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  if (!existsSync2(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
 }
 async function saveTeamFile(root, team, file) {
   const checked = checkTeam(team);
@@ -10572,7 +10628,7 @@ async function saveTeamFile(root, team, file) {
     relative = `${TEAMS_DIR}/${base}`;
     for (let index = 2; existsSync2(join6(root, relative)); index += 1) relative = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
   }
-  await writeFile2(join6(root, relative), serializeTeam(checked.team));
+  await writeFile(join6(root, relative), serializeTeam(checked.team));
   return relative;
 }
 var PRESETS_KEY = "presets";
@@ -10778,8 +10834,11 @@ async function runReportFile(lead, runId) {
   const relative = `.agents/runs/${runId}.team-run.json`;
   await mkdir2(join7(lead.path, ".agents", "runs"), { recursive: true });
   const ignore = join7(lead.path, ".agents", ".gitignore");
-  if (!existsSync3(ignore)) await writeFile3(ignore, "# Ensemble plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
-  await writeFile3(join7(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
+  if (!existsSync3(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
+  await writeFile2(join7(lead.path, relative), contents, { flag: "wx" }).catch((error2) => {
+    if (error2.code !== "EEXIST") throw error2;
+  });
   return relative;
 }
 function createApi(deps) {
@@ -10878,7 +10937,7 @@ function createApi(deps) {
   async function noteLaunchAdjustment(agent, note) {
     if (!note) return;
     const text2 = note === "chat" ? `${agent} takes a model only as a chat; it was started as one.` : note === "effort" ? `${agent} doesn't take that effort at launch; it runs its own default effort.` : `${agent} doesn't take a model at launch; it runs its configured model.`;
-    await adapter.notify("Ensemble", text2).catch(() => void 0);
+    await adapter.notify("Conductor", text2).catch(() => void 0);
   }
   function notInWsl(path) {
     if ((deps.platform ?? process.platform) === "win32" && isWslPath(path)) throw new Error("Agent teams can't run in a WSL workspace yet: its agents can't reach the plugin. Pick a Windows workspace.");
@@ -10899,13 +10958,13 @@ ${prompt}`;
     const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
-    const marked = wanted === "chat" ? chatMarked : `[ensemble:${launchId}]
+    const marked = wanted === "chat" ? chatMarked : `[conductor:${launchId}]
 ${prompt}`;
     if (input.newWorkspace && input.projectPath) {
       await store2.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path: "" }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
       const made = await adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: marked, chatPrompt: chatMarked, surface: wanted }).catch(async (error2) => {
         if (!(error2 instanceof LaunchRefused) || wanted !== "chat") throw error2;
-        return adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[ensemble:${launchId}]
+        return adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]
 ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
       await noteLaunchAdjustment(team.lead.agent, made.note);
@@ -10965,7 +11024,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const lead = store2.lead(input.terminalId);
     if (!lead?.brief) return { ok: false, notified: false };
     await store2.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
-    const text2 = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
+    const text2 = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Conductor panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text2);
     return { ok: true, notified };
   }
@@ -11007,7 +11066,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
-      const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[ensemble:${launchId}]
+      const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[conductor:${launchId}]
 ${prompt}`, focus: false });
       if (!store2.planner(terminalId)) await store2.setPlanner({ terminalId, root, file, goal, status: "planning", errors: [], startedAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
       return { terminalId, file };
@@ -11101,7 +11160,7 @@ ${prompt}`, focus: false });
 
 // src/worker/client.ts
 import { realpathSync } from "node:fs";
-var CLIENT_BIN = "orca-ensemble";
+var CLIENT_BIN = "orca-conductor";
 var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "timeout"]);
 function parseArgs(input) {
   const raw = input;
@@ -11130,7 +11189,7 @@ function parseArgs(input) {
 var text = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
 var ok2 = (lines, data) => ({ isError: false, text: lines.filter((line) => typeof line === "string").join("\n"), data });
 var fail2 = (message) => ({ isError: true, text: message, data: { error: message } });
-var CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca, from any shell.
+var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca, from any shell.
 
   ${CLIENT_BIN} projects                         Orca's projects, their team files, and the presets
   ${CLIENT_BIN} presets                          The preset teams: lead, roles, candidates, mode
@@ -11176,12 +11235,12 @@ var presetLine = (preset) => {
   return `${teamTitle(team)} (${preset.id}) · ${team.mode} · lead ${runtime(team.lead)} · ${team.roles.length} roles · ${team.candidates.length ? `candidates ${team.candidates.map(runtime).join(", ")}` : "no candidates"}`;
 };
 function pickLead(leads, given) {
-  if (!given) return leads.filter((lead) => !lead.ended).length === 1 ? leads.find((lead) => !lead.ended) : "Name the session: its lead id, from `orca-ensemble sessions`.";
+  if (!given) return leads.filter((lead) => !lead.ended).length === 1 ? leads.find((lead) => !lead.ended) : `Name the session: its lead id, from \`${CLIENT_BIN} sessions\`.`;
   const exact = leads.find((lead) => lead.terminalId === given);
   if (exact) return exact;
   const matches = leads.filter((lead) => lead.terminalId.startsWith(given) || lead.terminalId.includes(given));
   if (matches.length === 1) return matches[0];
-  return matches.length ? `"${given}" matches ${matches.length} sessions: ${matches.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`orca-ensemble sessions\` lists them.`;
+  return matches.length ? `"${given}" matches ${matches.length} sessions: ${matches.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`${CLIENT_BIN} sessions\` lists them.`;
 }
 var normalized = (path) => path.replace(/\/+$/, "");
 var realOr = (path) => {
@@ -11215,7 +11274,7 @@ function briefLines(lead) {
   const { brief } = pending;
   const list = (title, items) => items.length ? [title, ...items.map((item) => `  - ${item}`)] : [];
   return [
-    `Brief${pending.confirmed ? " (confirmed)" : " (waiting for confirmation: `orca-ensemble confirm`, or `say` what to change)"}: ${brief.title}`,
+    `Brief${pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
     `Goal: ${brief.goal}`,
     ...list("Requirements:", brief.requirements),
     ...list("Acceptance:", brief.acceptance),
@@ -11251,7 +11310,7 @@ function reportLines(run) {
 }
 async function handleClient(request, deps) {
   const { api } = deps;
-  const sleep2 = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const sleep2 = deps.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
   const now2 = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
   const { words, flags } = parseArgs(request.input);
@@ -11322,7 +11381,7 @@ async function handleClient(request, deps) {
     case "sessions": {
       const list = await leads();
       const shown2 = flags.all ? list : list.filter((entry) => !entry.ended);
-      return ok2(shown2.length ? shown2.flatMap(sessionLines) : ["No team sessions. Start one with `orca-ensemble start <path> <request>`."], { sessions: shown2 });
+      return ok2(shown2.length ? shown2.flatMap(sessionLines) : [`No team sessions. Start one with \`${CLIENT_BIN} start <path> <request>\`.`], { sessions: shown2 });
     }
     case "start": {
       if (flags.language !== void 0) return fail2("--language was removed: agents always work in English.");
@@ -11331,12 +11390,12 @@ async function handleClient(request, deps) {
       if (!where || !requestText) return fail2(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
       const state = await api.state();
       const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where);
-      if (!place) return fail2(`Orca has no project at ${where}. Add the folder to Orca first; \`orca-ensemble projects\` lists them.`);
+      if (!place) return fail2(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail2(`--mode takes ${TEAM_MODES.join(", ")}.`);
       const presetWanted = text(flags.preset);
-      if (flags.preset !== void 0 && !presetWanted) return fail2("--preset takes a preset's name or id (`orca-ensemble presets` lists them).");
+      if (flags.preset !== void 0 && !presetWanted) return fail2(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
       if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
       let file;
       let preset;
@@ -11433,43 +11492,161 @@ ${CLIENT_HELP}`);
 }
 
 // src/worker/client-install.ts
-import { chmodSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join8 } from "node:path";
-function writeCurrent(home2, info) {
-  const file = currentFile(home2);
-  mkdirSync2(dirname2(file), { recursive: true, mode: 448 });
-  const temporary = `${file}.${info.pid}.tmp`;
-  const record = { socket: info.socket, bin: join8(info.pluginRoot, "bin", CLIENT_BIN), node: info.node, pluginRoot: info.pluginRoot, pid: info.pid, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}
-`, { mode: 384 });
-  renameSync(temporary, file);
+import { closeSync, fchmodSync, mkdirSync as mkdirSync2, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname as dirname2, join as join8, resolve } from "node:path";
+function clientPathsFile(home2) {
+  return join8(dirname2(currentFile(home2)), "client-paths");
 }
-function removeCurrent(home2, pid) {
+function replaceFile(file, text2, pid, mode) {
+  const temp = `${file}.${pid}.tmp`;
+  const fd = openSync(temp, "wx", 384);
   try {
-    const file = currentFile(home2);
-    if (JSON.parse(readFileSync2(file, "utf8")).pid === pid) unlinkSync(file);
-  } catch {
+    try {
+      writeFileSync(fd, text2);
+      fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, file);
+  } catch (error2) {
+    try {
+      unlinkSync(temp);
+    } catch {
+    }
+    throw error2;
   }
 }
-var CLIENT_SCRIPT = [
-  "#!/bin/sh",
-  "# Installed by the Ensemble plugin for Orca: runs the orca-ensemble command of the plugin Orca is running now.",
-  'info="$HOME/.orca-ensemble/current.json"',
-  'field() { sed -n "s/.*\\"$1\\": *\\"\\([^\\"]*\\)\\".*/\\1/p" "$info" 2>/dev/null | head -n 1; }',
-  "bin=$(field bin)",
-  'if [ -z "$bin" ] || [ ! -x "$bin" ]; then',
-  '  echo "orca-ensemble: Orca with the Ensemble plugin is not running (open Orca and enable the plugin)." >&2',
-  "  exit 2",
-  "fi",
-  'ORCA_ENSEMBLE_SOCKET="${ORCA_ENSEMBLE_SOCKET:-$(field socket)}" AGENT_TEAM_NODE="${AGENT_TEAM_NODE:-$(field node)}" exec "$bin" "$@"',
-  ""
-].join("\n");
+function writeCurrent(home2, info, log = console.warn) {
+  mkdirSync2(conductorStateRoot(home2), { recursive: true, mode: 448 });
+  const { socket, pluginRoot: pluginRoot2, node: node2, pid } = info;
+  const launcher = resolve(pluginRoot2, "bin", CLIENT_BIN);
+  const fallback = resolve(node2);
+  const paths = clientPathsFile(home2);
+  replaceFile(paths, `${pid}
+
+
+`, pid, 384);
+  replaceFile(currentFile(home2), `${JSON.stringify({ socket, pluginRoot: pluginRoot2, pid, startedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)}
+`, pid, 384);
+  if (/[\r\n]/.test(launcher) || /[\r\n]/.test(fallback)) {
+    log(`${CLIENT_BIN}: launcher metadata is unavailable because an executable path contains CR or LF`);
+    return;
+  }
+  replaceFile(paths, `${pid}
+${launcher}
+${fallback}
+`, pid, 384);
+}
+var shellQuote = (text2) => `'${text2.replaceAll("'", "'\\''")}'`;
+var windowsMetadataCheck = String.raw`
+$ErrorActionPreference = 'Stop'
+try {
+  try { $root = Get-Item -LiteralPath $env:CONDUCTOR_STATE_ROOT -Force }
+  catch [System.Management.Automation.ItemNotFoundException] { exit 2 }
+  if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $root -isnot [IO.DirectoryInfo]) { exit 1 }
+  try { $file = Get-Item -LiteralPath $env:CONDUCTOR_CLIENT_PATHS -Force }
+  catch [System.Management.Automation.ItemNotFoundException] { exit 2 }
+  if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file -isnot [IO.FileInfo]) { exit 1 }
+
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class ConductorFileMetadata {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct FileInfo {
+    public uint Attributes;
+    public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+    public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+  }
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+  private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+  [DllImport("kernel32.dll")]
+  private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
+
+  public static bool IsSingleLinkFile(string path) {
+    // Attribute handle, no access to the contents; do not follow a reparse point.
+    using (var handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+      FileInfo info;
+      return !handle.IsInvalid && GetFileInformationByHandle(handle, out info)
+        && (info.Attributes & 0x410) == 0 && info.Links == 1;
+    }
+  }
+}
+'@
+  if (-not [ConductorFileMetadata]::IsSingleLinkFile($file.FullName)) { exit 1 }
+  exit 0
+} catch { exit 1 }
+`;
+function clientScript(file) {
+  const windows = process.platform === "win32";
+  const metadata = windows ? file.replaceAll("\\", "/") : file;
+  const ownerStat = process.platform === "darwin" ? "stat -f '%u %Lp'" : "stat -c '%u %a'";
+  const linkStat = process.platform === "darwin" ? "stat -f '%l'" : "stat -c '%h'";
+  return [
+    "#!/bin/sh",
+    "# Installed by Conductor. Runs the public CLI of the plugin currently published by Orca.",
+    `info=${shellQuote(metadata)}`,
+    "root=${info%/*}",
+    'unsafe() { echo "orca-conductor: unsafe launcher metadata path" >&2; exit 1; }',
+    'absent() { echo "orca-conductor: start the plugin in Orca first" >&2; exit 2; }',
+    ...windows ? [
+      'CONDUCTOR_STATE_ROOT="$root" CONDUCTOR_CLIENT_PATHS="$info" MSYS2_ENV_CONV_EXCL=CONDUCTOR_STATE_ROOT\\;CONDUCTOR_CLIENT_PATHS MSYS2_ARG_CONV_EXCL="*" \\',
+      `  powershell.exe -NoProfile -NonInteractive -Command ${shellQuote(windowsMetadataCheck)} >/dev/null 2>&1`,
+      'case "$?" in 0) ;; 2) absent ;; *) unsafe ;; esac'
+    ] : [
+      '[ ! -L "$root" ] || unsafe',
+      '[ -e "$root" ] || absent',
+      '[ -d "$root" ] && [ -r "$root" ] && [ -x "$root" ] || unsafe',
+      "uid=$(id -u 2>/dev/null) || unsafe",
+      `owner=$(${ownerStat} "$root" 2>/dev/null) || unsafe`,
+      'case "$owner" in "$uid "*[0-7]00) ;; *) unsafe ;; esac',
+      '[ ! -L "$info" ] || unsafe',
+      '[ -e "$info" ] || absent',
+      '[ -f "$info" ] || unsafe',
+      `links=$(${linkStat} "$info" 2>/dev/null) || unsafe`,
+      '[ "$links" = 1 ] || unsafe'
+    ],
+    "read_paths() {",
+    "  IFS= read -r pid && IFS= read -r bin && IFS= read -r node || return 1",
+    "  extra=",
+    '  ! IFS= read -r extra && [ -z "$extra" ]',
+    "}",
+    'read_paths 2>/dev/null < "$info" || absent',
+    'case "$pid" in [1-9]*) ;; *) absent ;; esac',
+    'case "$pid" in *[!0-9]*) absent ;; esac',
+    'if [ -z "$bin" ] && [ -z "$node" ]; then',
+    '  echo "orca-conductor: launcher metadata is unavailable" >&2',
+    "  exit 1",
+    "fi",
+    "cr=$(printf '\\r')",
+    'case "$bin$node" in *"$cr"*) absent ;; esac',
+    ...windows ? [
+      String.raw`absolute() { case "$1" in [a-zA-Z]:[\\/]*|\\\\*|//*) return 0 ;; *) return 1 ;; esac; }`,
+      'absolute "$bin" && absolute "$node" || absent',
+      'bin=$(cygpath -m -- "$bin" 2>/dev/null) || absent',
+      'node=$(cygpath -m -- "$node" 2>/dev/null) || absent'
+    ] : [
+      'case "$bin" in /*) ;; *) absent ;; esac',
+      'case "$node" in /*) ;; *) absent ;; esac'
+    ],
+    '[ -f "$bin" ] && [ -x "$bin" ] || absent',
+    'if [ "${AGENT_TEAM_NODE+x}" != x ]; then',
+    "  AGENT_TEAM_NODE=$node",
+    "  export AGENT_TEAM_NODE",
+    "fi",
+    'exec "$bin" "$@"',
+    ""
+  ].join("\n");
+}
 function installClientCommand(home2) {
   const dir = join8(home2, ".local", "bin");
   mkdirSync2(dir, { recursive: true });
   const path = join8(dir, CLIENT_BIN);
-  writeFileSync(path, CLIENT_SCRIPT, { mode: 493 });
-  chmodSync(path, 493);
+  replaceFile(path, clientScript(resolve(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
@@ -11506,10 +11683,10 @@ function shellTokens(command) {
   end(command.length);
   return words;
 }
-function shellQuote(word) {
+function shellQuote2(word) {
   return `'${word.replace(/'/g, `'\\''`)}'`;
 }
-var LAUNCH_MARKER = /^\[ensemble:(L[0-9A-F]{8})\]\n?/;
+var LAUNCH_MARKER = /^\[conductor:(L[0-9A-F]{8})\]\n?/;
 var TEAM_DIRECTIVE = /^@team(?:[ \t]+([^\n]*))?(?:\n|$)/i;
 function parseDirective(prompt) {
   const match = prompt.match(TEAM_DIRECTIVE);
@@ -11630,7 +11807,7 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
     }
     next = withFullAccess(event.agent, next, at, { text: (token) => token.value, make: (value) => ({ value }) }).words;
   }
-  return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote(token.value))).join(" ") };
+  return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote2(token.value))).join(" ") };
 }
 async function onAgentPrompt(deps, event, lookup) {
   if (deps.store.lead(event.terminalId) || deps.store.member(event.terminalId)) return null;
@@ -11648,7 +11825,7 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 }
 
 // src/worker/listen.ts
-import { chmodSync as chmodSync2, existsSync as existsSync4, lstatSync as lstatSync2, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, sep } from "node:path";
@@ -11657,155 +11834,161 @@ function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4())
   const dir = dirname3(path);
   try {
     mkdirSync3(dir, { recursive: true, mode: 448 });
-    const stat2 = dir.startsWith(home2 + sep) ? statSync(dir) : lstatSync2(dir);
-    if (!stat2.isDirectory()) return `${dir} is not a folder`;
-    if (uid !== void 0 && stat2.uid !== uid) return `${dir} belongs to another user`;
-    if ((stat2.mode & 63) !== 0) chmodSync2(dir, 448);
+    const stat = dir.startsWith(home2 + sep) ? statSync(dir) : lstatSync2(dir);
+    if (!stat.isDirectory()) return `${dir} is not a folder`;
+    if (uid !== void 0 && stat.uid !== uid) return `${dir} belongs to another user`;
+    if ((stat.mode & 63) !== 0) chmodSync(dir, 448);
     return null;
   } catch (error2) {
     return String(error2);
   }
 }
-function listenRetrying(server, path, log, attempts = 20, delayMs = 500) {
-  let tries = 0;
-  let timer;
-  let closed = false;
-  server.once("close", () => {
-    closed = true;
-    clearTimeout(timer);
-  });
-  server.on("error", (error2) => {
-    if (error2.code !== "EADDRINUSE" || server.listening) {
-      log(`agent-team socket: ${String(error2)}`);
-      return;
-    }
-    tries += 1;
-    if (tries === attempts) log(`agent-team socket: ${path} is still in use by another process; still trying`);
-    if (!closed) timer = setTimeout(() => closed || server.listen(path), tries >= attempts ? delayMs * 10 : delayMs);
-  });
-  server.listen(path);
+function listenRetrying(server, path, log, attempts = 20, delayMs = 500, onFailure) {
+  return listenWhenFree(server, path, log, attempts, delayMs, { primary: true, onFailure });
 }
-function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3) {
+function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options) {
   let tries = 0;
   let timer;
+  let probe;
   let closed = false;
-  server.once("close", () => {
+  const stopTrying = () => {
     closed = true;
     clearTimeout(timer);
-  });
+    probe?.destroy();
+  };
+  server.once("close", stopTrying);
+  const fail3 = (error2) => {
+    log(`agent-team socket ${path}: ${String(error2)}`);
+    options?.onFailure?.(error2);
+  };
   const later = () => {
-    tries += 1;
     if (closed) return;
+    tries += 1;
+    if (options?.primary && tries === attempts) log(`agent-team socket: ${path} is still in use by another process; still trying`);
     timer = setTimeout(attempt, tries >= attempts ? delayMs * 10 : delayMs);
-    timer.unref?.();
+    if (!options?.primary) timer.unref();
   };
   server.on("error", (error2) => {
     if (error2.code === "EADDRINUSE" && !server.listening) later();
-    else log(`agent-team socket ${path}: ${String(error2)}`);
+    else if (!closed) fail3(error2);
   });
   const attempt = () => {
     if (closed) return;
     if (path.startsWith("\\\\")) return void server.listen(path);
-    const owner = socketOwner(path);
-    if (owner === "foreign") return log(`agent-team socket: ${path} belongs to another user; not serving it`);
-    if (owner === "none") {
-      if (existsSync4(path)) return log(`agent-team socket: ${path} is not a socket; not serving it`);
-      return void server.listen(path);
+    let stat;
+    try {
+      stat = lstatSync2(path, { throwIfNoEntry: false });
+    } catch (error2) {
+      return fail3(error2);
     }
-    const probe = connect(path);
-    probe.once("connect", () => {
-      probe.destroy();
+    if (!stat) return void server.listen(path);
+    if (!stat.isSocket()) return fail3(new Error("not a socket; not serving it"));
+    const uid = process.getuid?.();
+    if (uid !== void 0 && stat.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
+    const stale = stat;
+    const pending = probe = connect(path);
+    pending.once("connect", () => {
+      pending.destroy();
+      probe = void 0;
       later();
     });
-    probe.once("error", (error2) => {
-      probe.destroy();
+    pending.once("error", (error2) => {
+      pending.destroy();
+      probe = void 0;
       if (closed) return;
-      if (error2.code !== "ECONNREFUSED" && error2.code !== "ENOENT") return later();
-      try {
-        if (socketOwner(path) === "own") unlinkSync2(path);
-      } catch {
+      if (error2.code !== "ECONNREFUSED" && error2.code !== "ENOENT") return fail3(error2);
+      if (error2.code === "ECONNREFUSED") {
+        try {
+          const current = lstatSync2(path, { throwIfNoEntry: false });
+          if (current?.isSocket() && current.uid === stale.uid && current.dev === stale.dev && current.ino === stale.ino) unlinkSync2(path);
+        } catch (error3) {
+          if (error3.code !== "ENOENT") return fail3(error3);
+        }
       }
       server.listen(path);
     });
   };
   attempt();
-}
-
-// src/worker/migrate.ts
-import { mkdirSync as mkdirSync4 } from "node:fs";
-import { readdir as readdir3, readFile as readFile5, rename as rename2, stat, writeFile as writeFile4 } from "node:fs/promises";
-import { basename, join as join9 } from "node:path";
-var SECTIONS = ["leads", "members", "launches", "planners"];
-var ADOPTED = "adopted.json";
-function parse2(text2) {
-  try {
-    return JSON.parse(text2);
-  } catch {
-    return null;
-  }
-}
-var readText = (file) => readFile5(file, "utf8").catch(() => "");
-var readJson = async (file) => parse2(await readText(file));
-async function writeAtomic2(file, text2) {
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile4(temp, text2);
-  await rename2(temp, file);
-}
-var modified = (file) => stat(file).then((info) => info.mtimeMs, () => 0);
-async function adoptEarlierState(dir, earlier) {
-  mkdirSync4(join9(dir, "runs"), { recursive: true });
-  const adopted = new Set((await readJson(join9(dir, ADOPTED)))?.folders ?? []);
-  const found = [];
-  for (const folder of earlier) {
-    if (folder === dir || adopted.has(basename(folder))) continue;
-    const at = Math.max(await modified(join9(folder, "index.json")), await modified(join9(folder, "runs")));
-    if (at) found.push({ folder, at });
-  }
-  if (!found.length) return [];
-  found.sort((a, b) => b.at - a.at);
-  const index = { leads: {}, members: {}, launches: {}, planners: {}, ...await readJson(join9(dir, "index.json")) };
-  for (const { folder } of found) {
-    const theirs = await readJson(join9(folder, "index.json"));
-    for (const section of SECTIONS) {
-      for (const [key2, value] of Object.entries(theirs?.[section] ?? {})) if (!(key2 in (index[section] ??= {}))) index[section][key2] = value;
-    }
-    for (const name2 of await readdir3(join9(folder, "runs")).catch(() => [])) {
-      if (!name2.endsWith(".json")) continue;
-      const text2 = await readText(join9(folder, "runs", name2));
-      const run = parse2(text2);
-      if (!run) continue;
-      const ours = await readJson(join9(dir, "runs", name2));
-      if (ours && (ours.updatedAt ?? "") >= (run.updatedAt ?? "")) continue;
-      await writeAtomic2(join9(dir, "runs", name2), text2);
-    }
-    adopted.add(basename(folder));
-  }
-  await writeAtomic2(join9(dir, "index.json"), JSON.stringify(index, null, 2) + "\n");
-  await writeAtomic2(join9(dir, ADOPTED), JSON.stringify({ folders: [...adopted].sort() }, null, 2) + "\n");
-  return found.map((entry) => entry.folder);
+  return () => {
+    stopTrying();
+    server.close();
+  };
 }
 
 // src/worker/main.ts
 var pluginRoot = (() => {
   const here = dirname4(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join10(here, ".."));
+    return realpathSync2(join9(here, ".."));
   } catch {
-    return join10(here, "..");
+    return join9(here, "..");
   }
 })();
 var debugStatus = false;
-async function activate(orca2) {
-  const adapter = new OrcaAdapter(orca2);
-  const earlier = otherVersions(pluginRoot);
-  const adopted = await adoptEarlierState(dataDir(pluginRoot), [pluginRoot, ...earlier].map((root) => versionDataDir(root))).catch((error2) => {
-    orca2.log(`taking in earlier versions' state: ${String(error2)}`);
-    return [];
-  });
-  if (adopted.length) orca2.log(`took in the teams of earlier versions from ${adopted.join(", ")}`);
-  const store2 = new Store(dataDir(pluginRoot));
-  await store2.load();
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join10(pluginRoot, "bin", "agent-team"));
+async function activate(orca2, { cliPath } = {}) {
+  const home2 = homedir5();
+  const root = conductorStateRoot(home2);
+  mkdirSync4(root, { recursive: true, mode: 448 });
+  const namespace = dataDir(pluginRoot, process.platform, home2);
+  const validate2 = () => {
+    conductorStateRoot(home2);
+    validateStorePaths(namespace);
+    validateStateFile(currentFile(home2));
+    validateStateFile(clientPathsFile(home2));
+  };
+  validate2();
+  const ownSocket = socketPath(pluginRoot, process.platform, home2);
+  const problem = privateSocketFolder(ownSocket);
+  if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
+  const log = (message) => orca2.log(message);
+  let serve;
+  const server = createShim(ownSocket, () => serve);
+  const closers = [];
+  let rejectBinding;
+  let cancelled = false;
+  const cancelledError = new Error("Conductor activation was cancelled");
+  const close = () => {
+    cancelled = true;
+    rejectBinding?.(cancelledError);
+    for (const stop of closers.splice(0)) stop();
+  };
+  deactivateHandlers.add(close);
+  try {
+    await new Promise((resolve2, reject) => {
+      rejectBinding = reject;
+      server.once("listening", resolve2);
+      closers.push(listenRetrying(server, ownSocket, log, void 0, void 0, reject));
+    });
+    rejectBinding = void 0;
+    if (cancelled) throw cancelledError;
+    validate2();
+    const store2 = new Store(namespace);
+    await store2.load();
+    if (cancelled) throw cancelledError;
+    writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
+    const adapter = new OrcaAdapter(orca2, cliPath);
+    const attached = attachWorker2(orca2, adapter, store2, ownSocket);
+    serve = attached.serve;
+    closers.push(attached.stop);
+    const bridges = new Set(otherVersions(pluginRoot).map((version2) => socketPath(version2, process.platform, home2)));
+    bridges.delete(ownSocket);
+    for (const path of bridges) {
+      const problem2 = privateSocketFolder(path);
+      if (problem2) {
+        log(`agent-team socket: not served at ${path}: ${problem2}`);
+        continue;
+      }
+      closers.push(listenWhenFree(createShim(path, () => serve), path, log));
+    }
+    log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
+  } catch (error2) {
+    deactivateHandlers.delete(close);
+    close();
+    throw error2;
+  }
+}
+function attachWorker2(orca2, adapter, store2, ownSocket) {
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join9(pluginRoot, "bin", "agent-team"));
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
@@ -11840,7 +12023,7 @@ async function activate(orca2) {
     const attention = active.some((run) => run.members.some((member) => member.state === "attention"));
     const briefs = store2.leads().filter((lead) => lead.brief && !lead.endedAt).length;
     const text2 = active.length ? `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}` : briefs ? `Teams · ${briefs} to confirm` : "Teams";
-    await orca2.host.call("statusBar.update", { id: "teams", text: text2, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Ensemble: open the panel", visible: true }).catch(() => void 0);
+    await orca2.host.call("statusBar.update", { id: "teams", text: text2, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Conductor: open the latest run report", visible: true }).catch(() => void 0);
   }
   void updateStatusBar();
   orca2.events.on("agent.status.changed", (payload) => {
@@ -11861,7 +12044,7 @@ async function activate(orca2) {
     orca: orca2,
     store: store2,
     pluginRoot,
-    socket: socketPath(pluginRoot),
+    socket: ownSocket,
     nodeBin: process.execPath,
     settings: async () => {
       const value = await settings();
@@ -11882,13 +12065,13 @@ async function activate(orca2) {
     }).catch(() => null);
     return next(changedPrompt ?? event);
   });
-  orca2.commands.register("ensemble.openLatestReport", async () => {
+  orca2.commands.register("conductor.openLatestReport", async () => {
     const run = store2.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (!run) return "No team run yet.";
     const result = await api.openReport({ runId: run.id });
     return result.ok ? void 0 : result.error;
   });
-  orca2.commands.register("ensemble.installCommand", async () => {
+  orca2.commands.register("conductor.installCommand", async () => {
     try {
       const path = installClientCommand(homedir5());
       return `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
@@ -11896,23 +12079,15 @@ async function activate(orca2) {
       return `Could not install the command: ${String(error2)}`;
     }
   });
-  orca2.commands.register("ensemble.startHere", async () => {
+  orca2.commands.register("conductor.startHere", async () => {
     await orca2.host.call("commands.run", { action: "sidebar.right.toggle" }).catch(() => void 0);
-    return "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
+    return "Pick a team in the Conductor panel on the right and start. You can also begin a new agent's first prompt with @team.";
   });
   const serve = (request, caller) => {
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text2) => adapter.send(id, text2), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
-  const log = (message) => orca2.log(message);
-  const ownSocket = socketPath(pluginRoot);
-  const server = serveShim(ownSocket, serve, log);
-  const bridges = [...new Set(earlier.map((root) => socketPath(root)))].filter((path) => path !== ownSocket).map((path) => serveShim(path, serve, log, { takeOver: false }));
-  try {
-    writeCurrent(homedir5(), { socket: socketPath(pluginRoot), pluginRoot, node: process.execPath, pid: process.pid });
-  } catch {
-  }
   const stopSweep = startSweep();
   const liveness = setInterval(() => {
     void (async () => {
@@ -11925,33 +12100,24 @@ async function activate(orca2) {
     })().catch(() => void 0);
   }, 12e4);
   liveness.unref?.();
-  orca2.log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${socketPath(pluginRoot)}, data ${dataDir(pluginRoot)}, cli ${adapter.cliPath ?? "missing"}`);
-  deactivateHandlers.push(() => {
-    stopSweep();
-    clearInterval(liveness);
-    server.close();
-    for (const bridge of bridges) bridge.close();
-    removeCurrent(homedir5(), process.pid);
-  });
-}
-var deactivateHandlers = [];
-function deactivate() {
-  for (const handler of deactivateHandlers.splice(0)) handler();
-}
-function serveShim(path, handle, log, options = {}) {
-  const takeOver = options.takeOver ?? true;
-  const problem = privateSocketFolder(path);
-  if (problem) {
-    log(`agent-team socket: not served at ${path}: ${problem}`);
-    return createServer();
-  }
-  if (takeOver && process.platform !== "win32") {
-    try {
-      unlinkSync3(path);
-    } catch {
+  return {
+    serve,
+    stop: () => {
+      stopSweep();
+      clearInterval(liveness);
+      clearTimeout(pending ?? void 0);
     }
-  }
+  };
+}
+var deactivateHandlers = /* @__PURE__ */ new Set();
+function deactivate() {
+  for (const handler of deactivateHandlers) handler();
+  deactivateHandlers.clear();
+}
+function createShim(path, handler) {
   const server = createServer((socket) => {
+    const handle = handler();
+    if (!handle) return socket.destroy();
     let buffer = "";
     let request = null;
     let next = 1;
@@ -12000,14 +12166,14 @@ function serveShim(path, handle, log, options = {}) {
         const twoWay = (live.protocol ?? 1) >= 2 && !!live.terminalId;
         const caller = twoWay ? {
           handle: live.terminalId,
-          exec: (args, timeoutMs = 12e4) => new Promise((resolve, reject) => {
+          exec: (args, timeoutMs = 12e4) => new Promise((resolve2, reject) => {
             if (closed) return reject(new Error("The agent-team command went away."));
             const id = next++;
             const timer = setTimeout(() => {
               pending.delete(id);
               reject(new Error(`orca ${args.slice(0, 2).join(" ")} timed out in the agent's shell`));
             }, timeoutMs + 5e3);
-            pending.set(id, { resolve, reject, timer });
+            pending.set(id, { resolve: resolve2, reject, timer });
             const message = { kind: "exec", id, args, timeoutMs };
             socket.write(JSON.stringify(message) + "\n");
           })
@@ -12024,13 +12190,11 @@ function serveShim(path, handle, log, options = {}) {
   if (process.platform !== "win32") {
     server.on("listening", () => {
       try {
-        chmodSync3(path, 384);
+        chmodSync2(path, 384);
       } catch {
       }
     });
   }
-  if (takeOver) listenRetrying(server, path, log);
-  else listenWhenFree(server, path, log);
   return server;
 }
 export {

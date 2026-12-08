@@ -1,23 +1,22 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
-import { chmodSync, realpathSync, unlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import { dataDir, otherVersions, socketPath, versionDataDir } from "../shared/paths";
+import { conductorStateRoot, currentFile, dataDir, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest } from "../shared/ipc";
 import type { Caller } from "./caller";
 import type { AppState } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
 import { CLIENT_BIN, handleClient } from "./client";
-import { installClientCommand, removeCurrent, writeCurrent } from "./client-install";
+import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
-import { adoptEarlierState } from "./migrate";
 import { Store } from "./store";
 import { teamOfLead } from "./teams";
 
@@ -33,17 +32,75 @@ const pluginRoot = (() => {
 /** Logs every agent status change to `orca plugin logs`; on while the plugin is young. */
 const debugStatus = false;
 
-export default async function activate(orca: OrcaWorker): Promise<void> {
-  const adapter = new OrcaAdapter(orca);
-  // An update installs the plugin in another folder: the versions Orca keeps beside this one are the ones it replaced.
-  const earlier = otherVersions(pluginRoot);
-  const adopted = await adoptEarlierState(dataDir(pluginRoot), [pluginRoot, ...earlier].map((root) => versionDataDir(root))).catch((error) => {
-    orca.log(`taking in earlier versions' state: ${String(error)}`);
-    return [] as string[];
-  });
-  if (adopted.length) orca.log(`took in the teams of earlier versions from ${adopted.join(", ")}`);
-  const store = new Store(dataDir(pluginRoot));
-  await store.load();
+export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?: string } = {}): Promise<void> {
+  const home = homedir();
+  const root = conductorStateRoot(home);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const namespace = dataDir(pluginRoot, process.platform, home);
+  const validate = () => {
+    conductorStateRoot(home);
+    validateStorePaths(namespace);
+    validateStateFile(currentFile(home));
+    validateStateFile(clientPathsFile(home));
+  };
+  validate();
+
+  const ownSocket = socketPath(pluginRoot, process.platform, home);
+  const problem = privateSocketFolder(ownSocket);
+  if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
+  const log = (message: string) => orca.log(message);
+  let serve: ShimHandler | undefined;
+  const server = createShim(ownSocket, () => serve);
+  const closers: Array<() => void> = [];
+  let rejectBinding: ((error: Error) => void) | undefined;
+  let cancelled = false;
+  const cancelledError = new Error("Conductor activation was cancelled");
+  const close = () => {
+    cancelled = true;
+    rejectBinding?.(cancelledError);
+    for (const stop of closers.splice(0)) stop();
+  };
+  deactivateHandlers.add(close);
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      rejectBinding = reject;
+      server.once("listening", resolve);
+      closers.push(listenRetrying(server, ownSocket, log, undefined, undefined, reject));
+    });
+    rejectBinding = undefined;
+    if (cancelled) throw cancelledError;
+    validate();
+    const store = new Store(namespace);
+    await store.load();
+    if (cancelled) throw cancelledError;
+
+    writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
+    const adapter = new OrcaAdapter(orca, cliPath);
+    const attached = attachWorker(orca, adapter, store, ownSocket);
+    serve = attached.serve;
+    closers.push(attached.stop);
+
+    // Agents launched by an earlier installed Conductor version retain that version's endpoint.
+    const bridges = new Set(otherVersions(pluginRoot).map((version) => socketPath(version, process.platform, home)));
+    bridges.delete(ownSocket);
+    for (const path of bridges) {
+      const problem = privateSocketFolder(path);
+      if (problem) {
+        log(`agent-team socket: not served at ${path}: ${problem}`);
+        continue;
+      }
+      closers.push(listenWhenFree(createShim(path, () => serve), path, log));
+    }
+    log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
+  } catch (error) {
+    deactivateHandlers.delete(close);
+    close();
+    throw error;
+  }
+}
+
+function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, ownSocket: string) {
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -88,7 +145,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
     const text = active.length
       ? `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}`
       : briefs ? `Teams · ${briefs} to confirm` : "Teams";
-    await orca.host.call("statusBar.update", { id: "teams", text, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Ensemble: open the panel", visible: true }).catch(() => undefined);
+    await orca.host.call("statusBar.update", { id: "teams", text, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Conductor: open the latest run report", visible: true }).catch(() => undefined);
   }
   void updateStatusBar();
 
@@ -114,7 +171,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
     orca,
     store,
     pluginRoot,
-    socket: socketPath(pluginRoot),
+    socket: ownSocket,
     nodeBin: process.execPath,
     settings: async () => {
       const value = await settings();
@@ -137,13 +194,13 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   });
 
   // ----- Commands
-  orca.commands.register("ensemble.openLatestReport", async () => {
+  orca.commands.register("conductor.openLatestReport", async () => {
     const run = store.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (!run) return "No team run yet.";
     const result = await api.openReport({ runId: run.id });
     return result.ok ? undefined : result.error;
   });
-  orca.commands.register("ensemble.installCommand", async () => {
+  orca.commands.register("conductor.installCommand", async () => {
     try {
       const path = installClientCommand(homedir());
       return `Installed ${path}. Other agents and shells can run \`${CLIENT_BIN} help\` to drive teams (with ~/.local/bin on the PATH, or by its full path).`;
@@ -151,28 +208,18 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
       return `Could not install the command: ${String(error)}`;
     }
   });
-  orca.commands.register("ensemble.startHere", async () => {
+  orca.commands.register("conductor.startHere", async () => {
     await orca.host.call("commands.run", { action: "sidebar.right.toggle" }).catch(() => undefined);
-    return "Pick a team in the Ensemble panel on the right and start. You can also begin a new agent's first prompt with @team.";
+    return "Pick a team in the Conductor panel on the right and start. You can also begin a new agent's first prompt with @team.";
   });
 
   // ----- The agents' `agent-team` command
-  const serve = (request: ShimRequest, caller: Caller | null) => {
-    // `orca-ensemble`, from any shell: the panel's actions, for other agents and people.
+  const serve: ShimHandler = (request, caller) => {
+    // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
-  const log = (message: string) => orca.log(message);
-  const ownSocket = socketPath(pluginRoot);
-  const server = serveShim(ownSocket, serve, log);
-  // Agents an earlier version started name its socket: served here too once that version's worker lets it go.
-  const bridges = [...new Set(earlier.map((root) => socketPath(root)))].filter((path) => path !== ownSocket).map((path) => serveShim(path, serve, log, { takeOver: false }));
-  try {
-    writeCurrent(homedir(), { socket: socketPath(pluginRoot), pluginRoot, node: process.execPath, pid: process.pid });
-  } catch {
-    // `orca-ensemble` still finds this plugin by its own folder.
-  }
   const stopSweep = startSweep();
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
@@ -188,21 +235,24 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   }, 120_000);
   liveness.unref?.();
 
-  orca.log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${socketPath(pluginRoot)}, data ${dataDir(pluginRoot)}, cli ${adapter.cliPath ?? "missing"}`);
-  deactivateHandlers.push(() => {
-    stopSweep();
-    clearInterval(liveness);
-    server.close();
-    for (const bridge of bridges) bridge.close();
-    removeCurrent(homedir(), process.pid);
-  });
+  return {
+    serve,
+    stop: () => {
+      stopSweep();
+      clearInterval(liveness);
+      clearTimeout(pending ?? undefined);
+    },
+  };
 }
 
-const deactivateHandlers: Array<() => void> = [];
+const deactivateHandlers = new Set<() => void>();
 
 export function deactivate(): void {
-  for (const handler of deactivateHandlers.splice(0)) handler();
+  for (const handler of deactivateHandlers) handler();
+  deactivateHandlers.clear();
 }
+
+type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<{ text: string; isError: boolean; data?: unknown }>;
 
 /**
  * Serves `agent-team` on a Unix socket (a named pipe on Windows). Protocol 1: one JSON request line in, one JSON
@@ -210,24 +260,10 @@ export function deactivate(): void {
  * lines, which the command runs as `orca <args> --json` in its own shell and answers with `exec-result` lines; the reply
  * line ends the connection.
  */
-function serveShim(path: string, handle: (request: ShimRequest, caller: Caller | null) => Promise<{ text: string; isError: boolean; data?: unknown }>, log: (message: string) => void, options: { takeOver?: boolean } = {}): Server {
-  const takeOver = options.takeOver ?? true;
-  // Only in a folder of this user's alone: no one else can make the socket first, or reach it.
-  const problem = privateSocketFolder(path);
-  if (problem) {
-    log(`agent-team socket: not served at ${path}: ${problem}`);
-    return createServer();
-  }
-  // A pipe can't be removed (trying connects to whoever holds it), and goes away with its last holder. An earlier
-  // version's socket is taken only once it is let go (see listenWhenFree).
-  if (takeOver && process.platform !== "win32") {
-    try {
-      unlinkSync(path);
-    } catch {
-      // No stale socket.
-    }
-  }
+function createShim(path: string, handler: () => ShimHandler | undefined): Server {
   const server = createServer((socket) => {
+    const handle = handler();
+    if (!handle) return socket.destroy();
     let buffer = "";
     let request: ShimRequest | null = null;
     let next = 1;
@@ -301,7 +337,7 @@ function serveShim(path: string, handle: (request: ShimRequest, caller: Caller |
     });
     socket.on("error", () => undefined);
   });
-  // Only this user may talk to the plugin: `orca-ensemble` can start agents. (A Windows pipe has no mode to set.)
+  // Only this user may talk to the plugin: `orca-conductor` can start agents. (A Windows pipe has no mode to set.)
   if (process.platform !== "win32") {
     server.on("listening", () => {
       try {
@@ -311,7 +347,5 @@ function serveShim(path: string, handle: (request: ShimRequest, caller: Caller |
       }
     });
   }
-  if (takeOver) listenRetrying(server, path, log);
-  else listenWhenFree(server, path, log);
   return server;
 }

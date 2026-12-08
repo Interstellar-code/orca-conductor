@@ -1,10 +1,10 @@
-// `orca-ensemble`: drives the Ensemble plugin in Orca from any shell, for other agents and people (see
+// `orca-conductor`: drives the Conductor plugin in Orca from any shell, for other agents and people (see
 // worker/client.ts for the commands). It sends one request to the plugin's worker over its socket and prints the answer.
-//   orca-ensemble <command> [arguments] [--json]      orca-ensemble help
+//   orca-conductor <command> [arguments] [--json]      orca-conductor help
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
-import { runningSocket, socketOwner, socketPath } from "../shared/paths";
+import { defaultConductorSockets, socketOwner } from "../shared/paths";
 
 function pluginRoot(): string | null {
   try {
@@ -15,13 +15,11 @@ function pluginRoot(): string | null {
 }
 
 /**
- * Where the worker may listen, in order: the socket named (--socket, $ORCA_ENSEMBLE_SOCKET), this plugin folder's, and
+ * Where the worker may listen, in order: the socket named (--socket, $ORCA_CONDUCTOR_SOCKET), this plugin folder's, and
  * the one the running plugin wrote down.
  */
 function socketsOf(named: string | undefined): string[] {
-  const root = pluginRoot();
-  const current = runningSocket();
-  return [...new Set([named, process.env.ORCA_ENSEMBLE_SOCKET, root ? socketPath(root) : null, current].filter((path): path is string => !!path))];
+  return [...new Set([named, process.env.ORCA_CONDUCTOR_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path): path is string => !!path))];
 }
 
 /**
@@ -31,7 +29,7 @@ function socketsOf(named: string | undefined): string[] {
 async function reach(paths: readonly string[], request: unknown, timeoutMs: number): Promise<Awaited<ReturnType<typeof send>>> {
   for (const path of paths) {
     const owner = socketOwner(path);
-    if (owner === "foreign") process.stderr.write(`orca-ensemble: ${path} belongs to another user; not using it.\n`);
+    if (owner === "foreign") process.stderr.write(`orca-conductor: ${path} belongs to another user; not using it.\n`);
     if (owner !== "own") continue;
     const answer = await send(path, request, timeoutMs);
     if (answer !== "unreachable") return answer;
@@ -116,12 +114,12 @@ async function main(): Promise<number> {
   const request = { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
   const answer = await reach(paths, request, timeoutMs);
   if (answer === "unreachable") {
-    const message = "orca-ensemble: Orca with the Ensemble plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
+    const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
     return 2;
   }
   if (answer === "dropped") {
-    const message = `orca-ensemble: the plugin stopped answering during "${command}" (Orca may have reloaded it). Check with \`orca-ensemble sessions\` before trying again.`;
+    const message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it). Check with \`orca-conductor sessions\` before trying again.`;
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
     return 3;
   }
@@ -133,7 +131,7 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error) => {
-    process.stderr.write(`orca-ensemble: ${String(error)}\n`);
+    process.stderr.write(`orca-conductor: ${String(error)}\n`);
     process.exit(1);
   },
 );

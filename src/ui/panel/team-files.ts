@@ -7,7 +7,7 @@ import { call } from "../orca";
 
 export type TeamFileEntry = { file: string; title: string; team: Team | null; errors: string[] };
 
-const RELOAD = "ensemble:team-files";
+const RELOAD = "conductor:team-files";
 
 /** Reads the team files again now, wherever they are shown; the panel's refresh button calls it. */
 export function reloadTeamFiles(): void {
