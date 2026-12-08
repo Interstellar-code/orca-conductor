@@ -12,8 +12,8 @@
   "roles": [
     {
       "name": "builder-core",
-      "agent": "claude",
-      "model": "claude-opus-5-5",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
       "effort": "high",
       "surface": "terminal",
       "folders": [
@@ -38,8 +38,8 @@
     },
     {
       "name": "builder-tests-docs",
-      "agent": "claude",
-      "model": "claude-sonnet-5-5",
+      "agent": "omp",
+      "model": "9router-cloud/auto",
       "effort": "medium",
       "surface": "terminal",
       "folders": [
@@ -54,9 +54,9 @@
     },
     {
       "name": "reviewer",
-      "agent": "omp",
-      "model": "openai-codex/gpt-6.2-sol",
-      "effort": "high",
+      "agent": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
       "surface": "terminal",
       "folders": [],
       "instructions": "Read-only reviewer: never edit files or commit. Review each done task against its plan task (Files, Done when), the Technical Plan and the Acceptance items, with file:line evidence; send back what misses the plan with exact feedback. Check that nothing marked Deferred was built. Use codegraph explore/impact and rg. Do not run installs or the full gates."
