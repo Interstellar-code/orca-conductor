@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "targetFile": "docs/plans/conductor-rename.md",
+  "semanticTarget": "full file",
+  "reviewers": ["implementation_readiness", "codebase_details"],
+  "standards": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "implementation-readiness-standard"
+  },
+  "goldfishContext": ["docs/plans/draft-software-factory-concept.md", "docs/designs/project/RoadmapFeatures.dc.html"],
+  "cap": 5,
+  "requiredConsecutiveCleanRounds": 2,
+  "consecutiveCleanRounds": 0,
+  "phase": "closed",
+  "closure": { "reason": "accepted_at_cap", "round": 6, "converged": false },
+  "externalReviews": [
+    {
+      "source": "antigravity",
+      "round": 1,
+      "aggregateIntoRound": 2,
+      "targetLines": [1, 143],
+      "requestId": "msg_0cae0f6225cd",
+      "responseId": "msg_3d6747c0345b",
+      "status": "completed",
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" }
+    },
+    {
+      "source": "antigravity",
+      "round": 2,
+      "aggregateIntoRound": 3,
+      "targetLines": [1, 150],
+      "requestId": "msg_e11b1afb4570",
+      "responseId": "msg_59e210094bbc",
+      "status": "completed",
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" }
+    },
+    {
+      "source": "claude_code",
+      "round": 1,
+      "aggregateIntoRound": 3,
+      "targetLines": [1, 150],
+      "requestId": "msg_fa437cbd4e1c",
+      "responseId": "msg_8bcee8b10d7f",
+      "status": "completed",
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "toolingLimitation": "CodeGraph unavailable inside Claude Goldfish contexts; reviewers used read-only literal search and file reads."
+    }
+  ],
+  "settledFindings": [
+    { "id": "antigravity-codebase_details-2-2", "scope": "Task 2 smoke and Task 3 metadata", "outcome": "contested", "reason": "The smoke is first run at the combined Tasks 1–3 checkpoint, after metadata and cleanup changes." }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "lines": [1, 131],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "counts": { "blocker": 0, "major": 7, "nit": 2, "duplicates": 3 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 9, "merged_duplicates": 3, "unaddressed": 0 }
+    },
+    {
+      "round": 2,
+      "lines": [1, 143],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "counts": { "blocker": 0, "major": 7, "nit": 6, "duplicates": 6 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 13, "merged_duplicates": 6, "unaddressed": 0 }
+    },
+    {
+      "round": 3,
+      "lines": [1, 150],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "counts": { "blocker": 3, "major": 15, "nit": 7, "duplicates": 6 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 24, "merged_duplicates": 6, "contested": 1, "unaddressed": 0 }
+    },
+    {
+      "round": 4,
+      "lines": [1, 156],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "reviewerModels": { "implementation_readiness": "openai-codex/gpt-6.2-astra", "codebase_details": "openai-codex/gpt-6.2-astra" },
+      "counts": { "blocker": 2, "major": 5, "nit": 1, "duplicates": 4 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 8, "merged_duplicates": 4, "unaddressed": 0 }
+    },
+    {
+      "round": 5,
+      "lines": [1, 162],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "reviewerModels": { "implementation_readiness": "openai-codex/gpt-6.2-astra", "codebase_details": "openai-codex/gpt-6.2-astra" },
+      "counts": { "blocker": 1, "major": 5, "nit": 1, "duplicates": 4 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 7, "merged_duplicates": 4, "unaddressed": 0 },
+      "checkpoint": "cap_reached",
+      "authorizedNextRound": 6
+    },
+    {
+      "round": 6,
+      "lines": [1, 167],
+      "reviewers": { "implementation_readiness": "completed", "codebase_details": "completed" },
+      "reviewerModels": { "implementation_readiness": "openai-codex/gpt-6.2-astra", "codebase_details": "openai-codex/gpt-6.2-astra" },
+      "counts": { "blocker": 2, "major": 5, "nit": 0, "duplicates": 4 },
+      "clean": false,
+      "resolution": "auto_accepted",
+      "outcomes": { "fixed": 7, "merged_duplicates": 4, "unaddressed": 0 },
+      "checkpoint": "past_cap"
+    }
+  ]
+}
