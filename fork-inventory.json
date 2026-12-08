@@ -1317,6 +1317,32 @@
         }
       ],
       "notes": "Fork-only identity and fresh-state cutover. The approved plan and review records remain under F015. No release or commit was made during F1 implementation."
+    },
+    {
+      "id": "F018",
+      "title": "M1F4 plan: factory settings file",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/plans/M1F4-FactorySettings.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F4-FactorySettings.review.jsonl",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F4-FactorySettings.review-state.json",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "F4 implementation plan and EGM review records. Plans a strict version-only project settings file and worker-internal reads and atomic saves. No implementation or UI changes in this entry."
     }
   ]
 }

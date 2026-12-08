@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "targetFile": "docs/plans/M1F4-FactorySettings.md",
+  "semanticTarget": "full file",
+  "reviewers": ["implementation_readiness", "codebase_details"],
+  "standards": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "re-implementation-standard"
+  },
+  "goldfishContext": [
+    "AGENTS.md",
+    "package.json",
+    "build.mjs",
+    "src/shared/team.ts",
+    "src/shared/paths.ts",
+    "src/worker/store.ts",
+    "tests/updates.test.ts",
+    ".agents/teams/plan-build.team.json",
+    "scripts/fork-inventory-check.mjs"
+  ],
+  "cap": 5,
+  "authorizedConfirmationRound": 6,
+  "rounds": [
+    { "round": 1, "lines": [1, 179], "clean": false, "blocker": 0, "major": 11, "nit": 1, "resolution": "12 fixes applied; both reviewers completed" },
+    { "round": 2, "lines": [1, 191], "clean": false, "blocker": 1, "major": 5, "nit": 2, "resolution": "8 fixes applied; both reviewers completed" },
+    { "round": 3, "lines": [1, 192], "clean": false, "blocker": 0, "major": 4, "nit": 1, "resolution": "5 fixes applied; both reviewers completed" },
+    { "round": 4, "lines": [1, 194], "clean": false, "blocker": 0, "major": 3, "nit": 1, "resolution": "4 fixes applied; both reviewers completed" },
+    { "round": 5, "lines": [1, 194], "clean": false, "blocker": 0, "major": 4, "nit": 2, "resolution": "6 fixes applied; both reviewers completed" },
+    { "round": 6, "scope": [[52, 81], [110, 138], [154, 195]], "clean": false, "blocker": 0, "major": 2, "nit": 2, "resolution": "Both reviewers completed the scoped confirmation; 2 major fixes applied, 2 nits recorded." },
+    { "round": 7, "reviewer": "agy-orchestrator", "clean": true, "blocker": 0, "major": 0, "minor": 3, "nit": 1, "resolution": "Independent AGY review supplied by the orchestrator; all four findings addressed." }
+  ],
+  "settled": [],
+  "final": {
+    "outcome": "agy_review_applied",
+    "rounds": 7,
+    "converged": false,
+    "openFindings": ["implementation_readiness-6-2", "codebase_details-6-2"],
+    "note": "The original five-round cap was followed by one scoped confirmation and an independent AGY review. The AGY review reported no blockers or majors; all its findings were addressed. Two round-6 nits remain recorded. Owner approval is pending."
+  }
+}
