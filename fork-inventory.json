@@ -512,7 +512,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local. 2026-12-08: release.team.json renamed to ship.team.json and rewritten as the Ship team (team mode; lead Claude Opus medium, release role OMP 9router-cloud/auto medium): next version from merged PRs since the last tag, one user go, then release PR, merge, tag, GitHub release and plugin reinstall."
+      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local. 2026-12-08: release.team.json renamed to ship.team.json and rewritten as the Ship team (team mode; lead Claude Opus medium, release role OMP 9router-cloud/auto medium): next version from merged PRs since the last tag, one user go, then release PR, merge, tag, GitHub release and plugin reinstall. 2026-12-08: plan-build lead moved to Claude Sonnet 5.5 medium; Ship team moved to mode none (lead works alone) with an AGY lead (antigravity, gemini-pro-orchestrator); its release role is kept for the schema and done by the lead."
     },
     {
       "id": "F009",
@@ -1540,7 +1540,7 @@
           "risk": "low"
         }
       ],
-      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor. 2026-12-08: lead moved to AGY (antigravity, gemini-pro-orchestrator, Orchestrator Carbon); builder-core and reviewer moved to OMP 9router-cloud/auto medium, so every member is on OMP auto."
+      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor. 2026-12-08: lead moved to AGY (antigravity, gemini-pro-orchestrator, Orchestrator Carbon); builder-core and reviewer moved to OMP 9router-cloud/auto medium, so every member is on OMP auto. 2026-12-08 (later): lead moved back to Claude, now Sonnet 5.5 medium; members stay on OMP 9router-cloud/auto medium."
     },
     {
       "id": "F023",
