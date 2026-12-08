@@ -324,7 +324,7 @@ All edits are made on `main` after F1 and F2 are merged, so file names and field
 
 ## Tasks
 
-Roles are from `.agents/teams/plan-build.team.json`. F3 has no UI work, so `builder-ui` gets no task; the harness fixtures keep F2's archived rows, since no view shows the new fields until F11 and F12. As that team file says, members run only their own focused tests; the lead alone edits `fork-inventory.json` and runs the full gates and `npm run build`.
+Roles are from `.agents/teams/plan-build.team.json`. F3 has no UI work, so `builder-ui` gets no task; the harness fixtures are left as they are (F2's UI and fixtures are deferred to F11/F12), since no view shows the new fields until then. As that team file says, members run only their own focused tests; the lead alone edits `fork-inventory.json` and runs the full gates and `npm run build`.
 
 ### 1. Entry types, the list function and widened archive rows
 - Role: builder-core

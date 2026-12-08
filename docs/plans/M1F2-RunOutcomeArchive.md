@@ -6,6 +6,7 @@
 *   **Layout:** EGM design doc; Tasks, Acceptance and Gates follow the conductor-plan v1 draft ([draft-conductor-plan-template.md](./draft-conductor-plan-template.md))
 *   **Roadmap:** F2, milestone M1 "Foundations" (Factory roadmap dashboard)
 *   **Team:** `.agents/teams/plan-build.team.json` · Mode: team · Rounds: 2 · Member plan approval: no
+*   **Deferred UI:** the panel and run report UI (Technical Plan §5, target files items 8 to 11 and 13, tasks 6 and 7 except README, the UI half of Acceptance 5) is deferred by the owner on 2026-12-08 and resumes when the UI work starts (F11 or F12). The build now runs tasks 1 to 5, the README part of task 7, then 8 and 9.
 *   **Build after:** F1 (Conductor rename, [conductor-rename.md](./conductor-rename.md)) is merged to `main`
 
 --------------------------------------------------------------------------------
@@ -184,6 +185,8 @@ Note: `closeTool` already has an `archiveMembers` input that means "close the me
 
 ### 5. What the user sees (`src/ui/panel.tsx`, `src/ui/panel/`, `src/ui/run/`, `src/ui/strings.ts`)
 
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+
 1.  Run rows in the panel and the run report's header show an outcome chip (Done, Partly done, Failed, Cancelled, Unknown) and the end time; a lead override shows "set by the lead" with its note and the derived value on hover.
 2.  The panel gets a fourth tab, "Archive", beside Session, Start and Teams: outcome, title, project, ended, tasks done of total; "Load more" after 50 rows; clicking a row opens the run report. It reuses the design system's chips and list rows (`src/ui/styles.css`, `kit.tsx`); the design canvas gets the same change (AGENTS.md rule for UI work).
 3.  The run report for an archived run shows a read-only note and hides Close, Send and Approve plan.
@@ -320,11 +323,15 @@ flowchart LR
 
 #### 8. `src/ui/panel.tsx`, `src/ui/panel/session.tsx`, `src/ui/panel/archive.tsx` (Modify, Modify, Create)
 
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+
 *   **Type / Scope**: panel UI.
 *   **Proposed Changes**: `panel.tsx` adds `"archive"` to `Tab` and the `Segmented` control; session run rows show the outcome chip and end time; new `archive.tsx` lists archived runs (outcome, title, project, ended, tasks done of total), newest first, with "Load more" after 50 rows; a row opens the run report.
 *   **Why**: Goal 5.
 
 #### 9. `src/ui/run/index.tsx`, `src/ui/run/common.tsx` (Modify)
+
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
 
 *   **Type / Scope**: run report.
 *   **Proposed Changes**: header shows outcome chip, "set by the lead" with the note, end reason and end time; when `archived` is true, a read-only note shows and Close, Send and Approve plan are hidden.
@@ -332,11 +339,15 @@ flowchart LR
 
 #### 10. `src/ui/strings.ts`, `src/ui/styles.css` (Modify)
 
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+
 *   **Type / Scope**: UI copy and tokens.
 *   **Proposed Changes**: outcome labels (Done, Partly done, Failed, Cancelled, Unknown), end reasons, the Archive tab label and list copy; outcome chip colours from existing status tokens (no new colours).
 *   **Why**: AGENTS.md: UI copy lives in `strings.ts`; reuse the design system.
 
 #### 11. `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs` (Modify)
+
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
 
 *   **Type / Scope**: browser harness data and build.
 *   **Proposed Changes**: `make-fixtures.ts` adds synthetic runs for each outcome, a lead override and archived rows (it does not read `archive/`); `build-teams-harness.mjs` also renders the Archive tab and session rows. `dev/fixtures.js` is generated and gitignored, so it is not edited or committed.
@@ -353,11 +364,15 @@ flowchart LR
 
 #### 13. `docs/designs/project/SidebarRuns.dc.html`, `docs/designs/project/PanelArchive.dc.html` (Modify, Create)
 
+Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+
 *   **Type / Scope**: design canvas.
 *   **Proposed Changes**: `SidebarRuns` run rows show the outcome chip and end time; new `PanelArchive` page shows the Archive tab with every outcome chip and "Load more".
 *   **Why**: AGENTS.md: update the canvas when the UI changes.
 
 #### 14. `README.md`, `fork-inventory.json`, `dist/worker.mjs`, `dist/panel.html`, `dist/run-report.html` (Modify, regenerate)
+
+While the UI is deferred, `dist/panel.html` and `dist/run-report.html` do not change; `npm run build` regenerates only what the source changes touch.
 
 *   **Type / Scope**: docs, fork record, built bundles.
 *   **Proposed Changes**: README describes outcome, end time and the archive; a new inventory entry lists every file above by exact path (`node scripts/fork-inventory-check.mjs` passes); `npm run build` regenerates the three bundles.
@@ -401,20 +416,22 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 - Done when: every case in target files item 12 is covered and the focused run `npm test -- tests/archive.test.ts tests/task-board.test.ts tests/worker.test.ts` passes.
 
 ### 6. Panel and run report UI
+- Status: Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
 - Role: builder-ui
 - After: 4
 - Files: `src/ui/panel.tsx`, `src/ui/panel/session.tsx`, `src/ui/panel/archive.tsx`, `src/ui/run/index.tsx`, `src/ui/run/common.tsx`, `src/ui/strings.ts`, `src/ui/styles.css`, `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs`
 - Done when: `node dev/build-teams-harness.mjs` and `node dev/build-harness.mjs` render the Archive tab, session rows and run report header for every outcome and for an archived run; headless Chrome screenshots (`--headless --screenshot`) of each are saved under `.inbox/<date>-M1F2/` (not committed).
 
 ### 7. Canvas and README
+- Status: canvas part deferred with task 6 (Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.) The README part runs now, after task 5: README describes outcome, end time and the archive.
 - Role: builder-tests-docs
-- After: 5, 6
+- After: 5, 6 (now: 5)
 - Files: `docs/designs/project/SidebarRuns.dc.html`, `docs/designs/project/PanelArchive.dc.html`, `README.md`
 - Done when: the canvas pages show the same outcome chips and Archive tab states as the harness screenshots; README describes outcome, end time and the archive.
 
 ### 8. Review
 - Role: reviewer
-- After: 7
+- After: 7 (README part)
 - Files: none
 - Done when: every Acceptance item below is checked against the code and test output; findings sent back as tasks.
 
@@ -430,7 +447,7 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 2.  Each end path (close, close with override, replaced, lead gone by timer, lead gone by workspace removal) leaves a run file with `endedAt`, `endReason` and `outcome` set, shown by tests in `tests/worker.test.ts`.
 3.  With more than 80 closed runs, the oldest past 80 are in `archive/` and the index, not in `runs/`; an archived file without a row, or a row without a file, is repaired at load (tests in `tests/archive.test.ts`).
 4.  A run file from before F2 loads and shows outcome "Unknown" (test in `tests/task-board.test.ts`).
-5.  The harness screenshots show every outcome chip and the Archive tab. Live check in Orca: close one run without an override and one with, and confirm the panel shows the outcome chip, and "set by the lead" with the note on the overridden one.
+5.  Live check in Orca: close one run without an override and one with, and confirm each run's file in the state folder has `outcome`, `outcomeBy` and `endedAt`, with the lead's note on the overridden one. Deferred with task 6: the harness screenshots show every outcome chip and the Archive tab, and the panel shows the chips and "set by the lead".
 
 ## Gates
 
@@ -444,7 +461,7 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 *   **Unit Tests**: `npm test` (focused: `npm test -- tests/archive.test.ts tests/task-board.test.ts tests/worker.test.ts`).
 *   **Static Analysis & Linting**: none defined beyond typecheck; the owner runs `codegraph cycles` (import cycle check, AGENTS.md) before opening the PR.
 *   **Test Coverage Requirement**: none configured; every behaviour in Technical Plan §1 to §4 has a test in target files item 12.
-*   **E2E/Integration**: harness screenshots (task 6); live run in Orca (Acceptance 5).
+*   **E2E/Integration**: live run in Orca (Acceptance 5); harness screenshots deferred with task 6.
 
 --------------------------------------------------------------------------------
 
