@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor Software Factory roadmap, risks and decisions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0f1115}
+*{box-sizing:border-box}
+a{color:#6d8cff}a:hover{color:#8fa6ff}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+</style>
+</helmet>
+<div style="width:1400px;min-height:880px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6;padding:32px;display:flex;flex-direction:column;gap:24px">
+<div style="display:flex;flex-direction:column;gap:6px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#9aa3ad">Roadmap · risks and decisions</span>
+<h1 style="margin:0;font-size:26px;font-weight:700;line-height:1.25">What is settled, and what could move the dates</h1>
+<span style="color:#9aa3ad">Decisions agreed with Rohit on Dec 8, and the gaps between the designs and what the plugin or Orca can do today, each tied to the features it affects.</span>
+</div>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:24px;align-items:start">
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#30a46c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Settled decisions</h2>
+<div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;display:flex;flex-direction:column">
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;"><b style="font-weight:650">Name</b><span style="color:#c9cfd6">The product is Conductor everywhere: plugin, CLI, UI and docs. It may still use Ensemble's run mechanism underneath.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Live state</b><span style="color:#c9cfd6">Work items, events, runs and the archive live in ~/.orca-conductor on each machine.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Settings</b><span style="color:#c9cfd6">factory.json, workstreams and team files live in the repo under .agents/, so they travel with the code.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Full board</b><span style="color:#c9cfd6">Opens in an Orca editor tab, the same way the team editor opens today. The sidebar keeps the four factory tabs.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Telegram</b><span style="color:#c9cfd6">Moves to v2, after the factory ships.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Jev</b><span style="color:#c9cfd6">In v1. Ships switched off until the TypeSafe API is connected. Merge, release, deleting anything and plan gates are never decided by Jev.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Your gates</b><span style="color:#c9cfd6">The factory never merges or releases on its own.</span></div>
+<div style="display:grid;grid-template-columns:110px minmax(0, 1fr);gap:12px;padding:12px 14px;border-top:1px solid #2a2f37;"><b style="font-weight:650">Target</b><span style="color:#c9cfd6">v1.0, fully working and polished, by Dec 31, 2026.</span></div>
+</div>
+<div style="border:1px dashed #2a2f37;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Decided later</span>
+<span style="color:#c9cfd6">How the features get built (which agents, lanes and teams). The roadmap fixes what ships and when, not how.</span>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f5a524" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Risks to check</h2>
+<article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R1</b><b style="font-weight:650;flex:1;min-width:0">Orca gives plugins no way to list or run quick commands</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 10</span></div>
+<span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F20</span></span>
+<span style="color:#c9cfd6;font-size:12.5px">Keep the factory's own command list in factory.json and run each in a new Orca terminal in the run's worktree.</span>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R2</b><b style="font-weight:650;flex:1;min-width:0">Limiting a role to "only these" skills is not enforceable</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 10</span></div>
+<span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F14, F19</span></span>
+<span style="color:#c9cfd6;font-size:12.5px">Name the skills in each member's brief and mark the limit as advice, unless R3 makes it enforceable for Claude.</span>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R3</b><b style="font-weight:650;flex:1;min-width:0">--strict-mcp-config for Claude is untested</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 10</span></div>
+<span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F14, F19</span></span>
+<span style="color:#c9cfd6;font-size:12.5px">A short test in M1. If it works, Claude roles get only their listed MCP tools.</span>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R4</b><b style="font-weight:650;flex:1;min-width:0">Out-of-credits wording differs per agent CLI</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 18</span></div>
+<span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F16</span></span>
+<span style="color:#c9cfd6;font-size:12.5px">Confirm the limit phrases for each CLI. Fallback signal: Orca reports the agent failed right after start, twice on the same model.</span>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R5</b><b style="font-weight:650;flex:1;min-width:0">Creating Orca automations from the plugin is unchecked</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 10</span></div>
+<span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F6, F17, F18</span></span>
+<span style="color:#c9cfd6;font-size:12.5px">Check in M1 whether the worker can create them through the orca CLI; if not, the conductor creates them once at setup.</span>
+</article>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":880}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor Software Factory roadmap, timeline</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0f1115}
+*{box-sizing:border-box}
+a{color:#6d8cff}a:hover{color:#8fa6ff}
+</style>
+</helmet>
+<div style="width:1400px;min-height:1260px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6;padding:32px;display:flex;flex-direction:column;gap:20px">
+<div style="display:flex;align-items:flex-end;gap:24px">
+<div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#9aa3ad">Roadmap · v1 · Dec 8 to Dec 31, 2026</span>
+<h1 style="margin:0;font-size:26px;font-weight:700;line-height:1.25">Conductor Software Factory: features and schedule</h1>
+<span style="color:#9aa3ad">23 features in 7 milestones, from today's team runs to the full factory. Bars are working days per feature; diamonds mark when a milestone is reached.</span>
+</div>
+<div style="display:flex;gap:14px;flex:none;font-size:12px;color:#9aa3ad">
+<sc-for list="{{ kindList }}" as="k" hint-placeholder-count="4"><span style="display:inline-flex;align-items:center;gap:6px"><span style="width:12px;height:12px;border-radius:3px;background:{{ k.color }}"></span>{{ k.label }}</span></sc-for>
+<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:10px;height:10px;transform:rotate(45deg);background:#f5a524"></span>Milestone</span>
+</div>
+</div>
+<div style="position:relative;border:1px solid #2a2f37;border-radius:8px;background:#161a20;overflow:hidden">
+<div aria-hidden="true" style="position:absolute;inset:0;display:grid;grid-template-columns:360px repeat(24, minmax(0, 1fr))">
+<div style="border-right:1px solid #2a2f37"></div>
+<sc-for list="{{ days }}" as="d" hint-placeholder-count="24"><div style="{{ d.colStyle }}"></div></sc-for>
+</div>
+<div style="position:relative;display:flex;flex-direction:column">
+<div style="display:grid;grid-template-columns:360px repeat(24, minmax(0, 1fr));height:44px;border-bottom:1px solid #2a2f37;align-items:center">
+<span style="padding:0 14px;font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Feature</span>
+<sc-for list="{{ days }}" as="d" hint-placeholder-count="24"><span style="display:flex;flex-direction:column;align-items:center;line-height:1.2;font-size:11px;{{ d.headStyle }}"><span>{{ d.wd }}</span><b style="font-size:12px">{{ d.n }}</b></span></sc-for>
+</div>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="7">
+<div style="display:grid;grid-template-columns:360px repeat(24, minmax(0, 1fr));height:34px;align-items:center;border-top:1px solid #2a2f37;background:rgb(255 255 255 / .025)">
+<span style="padding:0 14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span style="color:#f5a524">{{ g.id }}</span> {{ g.name }} <span style="font-weight:400;color:#9aa3ad">· by Dec {{ g.d }}</span></span>
+<span style="{{ g.diamondCol }};display:flex;justify-content:center"><span style="width:12px;height:12px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span></span>
+</div>
+<sc-for list="{{ g.items }}" as="f" hint-placeholder-count="3">
+<div style="display:grid;grid-template-columns:360px repeat(24, minmax(0, 1fr));height:28px;align-items:center">
+<span style="padding:0 14px 0 24px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span class="mono" style="color:#9aa3ad;display:inline-block;width:34px">{{ f.id }}</span>{{ f.name }}</span>
+<span style="{{ f.barStyle }};height:18px;margin:0 3px;border-radius:5px;display:flex;align-items:center;padding:0 7px;font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden">{{ f.dates }}</span>
+</div>
+</sc-for>
+</sc-for>
+</div>
+</div>
+<div style="display:flex;gap:16px">
+<div style="flex:1;border:1px dashed #2a2f37;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:6px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">v2, after the factory ships</span>
+<span>Telegram: one topic per work item, gates and replies by phone. Jev's later decision points: model routing per task, test and CI failure triage, PR risk tier.</span>
+</div>
+<div style="flex:1;border:1px dashed #2a2f37;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:6px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Reading the chart</span>
+<span>Today is Dec 8, outlined in blue. Weekends are shaded and count as working days. Features and their design parts are on the next board; risks and settled decisions on the one after.</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":1260}}'>
+class Component extends DCLogic {
+renderVals() {
+const D = {"features":[{"id":"F1","name":"Conductor rename, ~/.orca-conductor","s":8,"e":10,"m":"M1","k":"core"},{"id":"F2","name":"Run outcome, end time, archive","s":8,"e":10,"m":"M1","k":"core"},{"id":"F3","name":"Runs list across all leads","s":8,"e":10,"m":"M1","k":"core"},{"id":"F4","name":"Factory settings file","s":9,"e":11,"m":"M1","k":"core"},{"id":"F5","name":"Work items and event log","s":9,"e":11,"m":"M1","k":"core"},{"id":"F6","name":"Intake: manual and GitHub label","s":11,"e":14,"m":"M2","k":"core"},{"id":"F7","name":"Routing rules","s":11,"e":14,"m":"M2","k":"core"},{"id":"F8","name":"Workstream stages and exit checks","s":11,"e":15,"m":"M2","k":"core"},{"id":"F9","name":"Gates, retry cap, escalation","s":12,"e":15,"m":"M2","k":"core"},{"id":"F10","name":"Unified Approvals queue","s":13,"e":16,"m":"M2","k":"core"},{"id":"F11","name":"Sidebar: four factory tabs","s":13,"e":17,"m":"M3","k":"ui"},{"id":"F12","name":"Board: Overview, Runs, Activity, Archive","s":16,"e":20,"m":"M4","k":"ui"},{"id":"F13","name":"Board: Workstreams canvas","s":16,"e":22,"m":"M4","k":"ui"},{"id":"F14","name":"Board: Teams editor and wizard","s":17,"e":21,"m":"M4","k":"ui"},{"id":"F15","name":"Board: Settings, all sections","s":18,"e":22,"m":"M4","k":"ui"},{"id":"F16","name":"Fallback chains, credit limits","s":18,"e":23,"m":"M5","k":"ops"},{"id":"F17","name":"Capacity, quiet hours, stall watch","s":18,"e":23,"m":"M5","k":"ops"},{"id":"F18","name":"Notifications, daily digest","s":20,"e":23,"m":"M5","k":"ops"},{"id":"F19","name":"Skills scan per host","s":20,"e":23,"m":"M5","k":"ops"},{"id":"F20","name":"Run command","s":21,"e":24,"m":"M6","k":"ops"},{"id":"F21","name":"UI testing stage and evidence","s":21,"e":26,"m":"M6","k":"ops"},{"id":"F22","name":"Jev decisions, undo, log","s":22,"e":26,"m":"M6","k":"core"},{"id":"F23","name":"Real-backlog run, fixes, v1.0","s":27,"e":31,"m":"M7","k":"release"}],"milestones":[{"id":"M1","name":"Foundations","d":11},{"id":"M2","name":"First item ships","d":16},{"id":"M3","name":"Sidebar live","d":17},{"id":"M4","name":"Full board","d":22},{"id":"M5","name":"Runs unattended","d":23},{"id":"M6","name":"Evidence and Jev","d":26},{"id":"M7","name":"v1.0 release","d":31}],"kinds":{"core":["Core","#6d8cff"],"ui":["UI","#a78bfa"],"ops":["Operations","#2fb3a3"],"release":["Release","#30a46c"]}};
+const WD = ['S','M','T','W','T','F','S'];
+const today = 8;
+const days = [];
+for (let n = 8; n <= 31; n++) {
+const wd = new Date(2026, 11, n).getDay();
+const weekend = wd === 0 || wd === 6;
+const isToday = n === today;
+days.push({ n: n, wd: WD[wd],
+colStyle: 'border-right:1px solid rgb(255 255 255 / .04);' + (weekend ? 'background:rgb(255 255 255 / .035);' : '') + (isToday ? 'background:color-mix(in srgb, #6d8cff 10%, transparent);box-shadow:inset 0 0 0 1px #6d8cff;' : ''),
+headStyle: isToday ? 'color:#6d8cff' : (weekend ? 'color:#6b7480' : 'color:#9aa3ad') });
+}
+const col = (d) => d - 8 + 2;
+const kinds = D.kinds;
+const groups = D.milestones.map((m) => ({ id: m.id, name: m.name, d: m.d,
+diamondCol: 'grid-column:' + col(m.d) + ' / ' + (col(m.d) + 1),
+items: D.features.filter((f) => f.m === m.id).map((f) => { const c = kinds[f.k][1]; return { id: f.id, name: f.name, dates: f.s === f.e ? 'Dec ' + f.s : 'Dec ' + f.s + '–' + f.e,
+barStyle: 'grid-column:' + col(f.s) + ' / ' + (col(f.e) + 1) + ';background:color-mix(in srgb, ' + c + ' 32%, #161a20);border:1px solid ' + c + ';color:#e6e6e6' }; }) }));
+const kindList = Object.keys(kinds).map((k) => ({ label: kinds[k][0], color: kinds[k][1] }));
+return { days: days, groups: groups, kindList: kindList };
+}
+}
+</script>
+</body>
+</html>
