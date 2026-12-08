@@ -680,12 +680,72 @@
           "risk": "none"
         },
         {
+          "path": "docs/designs/src/wsflow/.gitignore",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/app.css",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/app.tsx",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/build.mjs",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/package-lock.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/package.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a5.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a6.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u1.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u2.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u3.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/xyflow-layer.css",
+          "status": "added",
+          "risk": "none"
+        },
+        {
           "path": "docs/plans/draft-software-factory-concept.md",
           "status": "added",
           "risk": "none"
         }
       ],
-      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006) and removes the Team editor, Run report and Task board boards from it. WorkstreamFlow.js is the built React Flow script (workstream canvas, Teams tab, commands) the board loads. Proposal, not a supported feature."
+      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006) and removes the Team editor, Run report and Task board boards from it. docs/designs/src/wsflow/ holds its source and build.mjs (npm ci, then node build.mjs), with headless test pages. WorkstreamFlow.js is the built React Flow script (workstream canvas, Teams tab, commands) the board loads. Proposal, not a supported feature."
     }
   ]
 }
