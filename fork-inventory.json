@@ -93,7 +93,8 @@
       "kind": "config",
       "added": "2026-12-07",
       "commits": [
-        "5d2f62a"
+        "5d2f62a",
+        "631a0f5"
       ],
       "upstreamable": false,
       "files": [
