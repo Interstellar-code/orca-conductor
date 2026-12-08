@@ -513,7 +513,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local. 2026-12-08: release.team.json renamed to ship.team.json and rewritten as the Ship team (team mode; lead Claude Opus medium, release role OMP 9router-cloud/auto medium): next version from merged PRs since the last tag, one user go, then release PR, merge, tag, GitHub release and plugin reinstall. 2026-12-08: plan-build lead moved to Claude Sonnet 5.5 medium; Ship team moved to mode none (lead works alone) with an AGY lead (antigravity, gemini-pro-orchestrator); its release role is kept for the schema and done by the lead."
+      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local. 2026-12-08: release.team.json renamed to ship.team.json and rewritten as the Ship team (team mode; lead Claude Opus medium, release role OMP 9router-cloud/auto medium): next version from merged PRs since the last tag, one user go, then release PR, merge, tag, GitHub release and plugin reinstall. 2026-12-08: plan-build lead moved to Claude Sonnet 5.5 medium; Ship team moved to mode none (lead works alone) with an AGY lead (antigravity, gemini-pro-orchestrator); its release role is kept for the schema and done by the lead. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run)."
     },
     {
       "id": "F009",
@@ -1542,7 +1542,7 @@
           "risk": "low"
         }
       ],
-      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor. 2026-12-08: lead moved to AGY (antigravity, gemini-pro-orchestrator, Orchestrator Carbon); builder-core and reviewer moved to OMP 9router-cloud/auto medium, so every member is on OMP auto. 2026-12-08 (later): lead moved back to Claude, now Sonnet 5.5 medium; members stay on OMP 9router-cloud/auto medium."
+      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor. 2026-12-08: lead moved to AGY (antigravity, gemini-pro-orchestrator, Orchestrator Carbon); builder-core and reviewer moved to OMP 9router-cloud/auto medium, so every member is on OMP auto. 2026-12-08 (later): lead moved back to Claude, now Sonnet 5.5 medium; members stay on OMP 9router-cloud/auto medium. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run)."
     },
     {
       "id": "F023",
@@ -1602,7 +1602,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Team mode for the UI work of an accepted plan (M2 screens on). Lead, builder-ui and builder-wiring OMP openai-codex/gpt-6.2-sol medium; builder-docs OMP 9router-cloud/auto medium; ui-verifier Claude Opus 5.5 medium (screenshots harness pages in Orca's built-in browser, compares with the design canvas); reviewer Claude Sonnet 5.5 medium. No high efforts by Rohit's choice. UI plan tasks need a Screens line (states to capture, canvas board to match)."
+      "notes": "Team mode for the UI work of an accepted plan (M2 screens on). Lead, builder-ui and builder-wiring OMP openai-codex/gpt-6.2-sol medium; builder-docs OMP 9router-cloud/auto medium; ui-verifier Claude Opus 5.5 medium (screenshots harness pages in Orca's built-in browser, compares with the design canvas); reviewer Claude Sonnet 5.5 medium. No high efforts by Rohit's choice. UI plan tasks need a Screens line (states to capture, canvas board to match). 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run)."
     },
     {
       "id": "F025",
@@ -1620,7 +1620,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build."
+      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run)."
     }
   ]
 }
