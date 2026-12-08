@@ -822,7 +822,9 @@
       "title": "Conductor Plan Template draft and roadmap item F5.5",
       "kind": "docs",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "543331f"
+      ],
       "upstreamable": false,
       "files": [
         {
