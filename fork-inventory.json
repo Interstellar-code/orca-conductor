@@ -1539,7 +1539,7 @@
           "risk": "low"
         }
       ],
-      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor."
+      "notes": "Copy of plan-build with lead Claude Opus medium; builder-core and reviewer OMP openai-codex/gpt-6.2-sol medium; builder-ui and builder-tests-docs OMP 9router-cloud/auto medium. Used for the F3/F5 builds run through Conductor. 2026-12-08: lead moved to AGY (antigravity, gemini-pro-orchestrator, Orchestrator Carbon); builder-core and reviewer moved to OMP 9router-cloud/auto medium, so every member is on OMP auto."
     },
     {
       "id": "F023",

@@ -4,16 +4,15 @@
   "goal": "Implement an accepted plan from docs/plans/ in this repo (the request names the plan file). Lead: read the plan in full. Its Decisions, Technical Plan and Alternatives are settled; do not reopen them. Skip anything the plan marks Deferred. Build the board from the plan's `## Tasks` section: one board task per plan task, keeping its number, Role, After (dependencies), Files and Done when word for word; add the target files items it cites. A task's Files list decides who edits a file, even outside that role's usual folders. Show the brief to the user and wait for confirmation before kickoff. Setup, once, by the lead: `npm ci` (Node 22.12+ or 24); members never install. A task is done only when its Done when holds, including any typecheck or focused test it names; members run only the focused tests their task names. Send a task back if its Done when is not met. After the review task, the lead alone runs the plan's gates task once (npm run typecheck, npm test, npm run build, the dev harness builds, node scripts/fork-inventory-check.mjs, and any searches or codegraph checks the plan names) and alone edits fork-inventory.json. Report per task: result, commit, Done when evidence (command and its output). Stop and report before any push, PR, GitHub write, `orca plugin dev load`, or other live action; the plan's live Orca check is the owner's, not the team's. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none.",
   "mode": "team",
   "lead": {
-    "agent": "claude",
-    "model": "claude-opus-5-5",
-    "effort": "medium",
+    "agent": "antigravity",
+    "model": "gemini-pro-orchestrator",
     "surface": "terminal"
   },
   "roles": [
     {
       "name": "builder-core",
       "agent": "omp",
-      "model": "openai-codex/gpt-6.2-sol",
+      "model": "9router-cloud/auto",
       "effort": "medium",
       "surface": "terminal",
       "folders": [
@@ -55,7 +54,7 @@
     {
       "name": "reviewer",
       "agent": "omp",
-      "model": "openai-codex/gpt-6.2-sol",
+      "model": "9router-cloud/auto",
       "effort": "medium",
       "surface": "terminal",
       "folders": [],
