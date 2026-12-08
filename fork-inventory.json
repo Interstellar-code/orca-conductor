@@ -1585,6 +1585,22 @@
         }
       ],
       "notes": "Version bump, changelog and release notes for v0.7.0. v0.6.0 was tagged after the fact on 303ba74 (the F1 rename merge)."
+    },
+    {
+      "id": "F024",
+      "title": "UI build team with a UI verifier",
+      "kind": "config",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": ".agents/teams/ui-build.team.json",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Team mode for the UI work of an accepted plan (M2 screens on). Lead, builder-ui and builder-wiring OMP openai-codex/gpt-6.2-sol medium; builder-docs OMP 9router-cloud/auto medium; ui-verifier Claude Opus 5.5 medium (screenshots harness pages in Orca's built-in browser, compares with the design canvas); reviewer Claude Sonnet 5.5 medium. No high efforts by Rohit's choice. UI plan tasks need a Screens line (states to capture, canvas board to match)."
     }
   ]
 }
