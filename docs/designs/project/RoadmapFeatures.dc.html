@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor Software Factory roadmap, features</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0f1115}
+*{box-sizing:border-box}
+a{color:#6d8cff}a:hover{color:#8fa6ff}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+</style>
+</helmet>
+<div style="width:1400px;min-height:2840px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6;padding:32px;display:flex;flex-direction:column;gap:28px">
+<div style="display:flex;flex-direction:column;gap:6px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#9aa3ad">Roadmap · v1 features</span>
+<h1 style="margin:0;font-size:26px;font-weight:700;line-height:1.25">What each feature delivers</h1>
+<span style="color:#9aa3ad">One card per feature: what ships, which part of the factory design it brings to life, what it needs first, and any risk from the risks board.</span>
+</div>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M1</span>Foundations<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 11 · 5 features</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F1</b><span>Dec 8–10</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Conductor rename, ~/.orca-conductor</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">The plugin, its CLI and its UI text say Conductor. Live state moves to ~/.orca-conductor, and the old ~/.orca-ensemble state migrates once.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Every view</span><span><span style="color:#9aa3ad">Needs: </span>None</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F2</b><span>Dec 8–10</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Run outcome, end time, archive</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">A run records how it ended and when. Ended runs move to Archive instead of being deleted beyond the newest 80.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Runs, Archive</span><span><span style="color:#9aa3ad">Needs: </span>F1</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F3</b><span>Dec 8–10</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Runs list across all leads</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">One API lists every run, whichever lead started it, for the factory views.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Runs, sidebar Runs</span><span><span style="color:#9aa3ad">Needs: </span>F2</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F4</b><span>Dec 9–11</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Factory settings file</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">.agents/factory.json with a checked schema and defaults, read and saved by the worker.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings</span><span><span style="color:#9aa3ad">Needs: </span>F1</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F5</b><span>Dec 9–11</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Work items and event log</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Work items with their stage history, plus the factory event log, stored in ~/.orca-conductor.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Overview, Activity</span><span><span style="color:#9aa3ad">Needs: </span>F1, F4</span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M2</span>First item ships<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 16 · 5 features</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F6</b><span>Dec 11–14</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Intake: manual and GitHub label</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Add a request by hand, or label a GitHub issue factory. An Orca automation sweeps both in every few minutes.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Inbox, Settings › Intake, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F5</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F7</b><span>Dec 11–14</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Routing rules</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Labels and kinds send each item to a workstream and its first stage; the conductor decides for manual requests.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Intake</span><span><span style="color:#9aa3ad">Needs: </span>F6</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F8</b><span>Dec 11–15</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Workstream stages and exit checks</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Each stage starts a team run in its own worktree on the Ubuntu server, checks its exit condition, and hands the item on.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams, Settings › Workstreams</span><span><span style="color:#9aa3ad">Needs: </span>F2, F5</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F9</b><span>Dec 12–15</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Gates, retry cap, escalation</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Plan and merge-and-release gates, a retry cap per stage, and escalation when an item sits too long.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Gates and guardrails</span><span><span style="color:#9aa3ad">Needs: </span>F8</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F10</b><span>Dec 13–16</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Unified Approvals queue</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">One queue for factory gates, plans inside runs and briefs to confirm: approve, send back, take over or retry.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Approvals tab</span><span><span style="color:#9aa3ad">Needs: </span>F9</span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M3</span>Sidebar live<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 17 · 1 feature</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F11</b><span>Dec 13–17</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Sidebar: four factory tabs</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Overview, Inbox, Approvals and Runs at 480 px. Session folds into Runs; Start becomes the Start a run card.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Sidebar · factory</span><span><span style="color:#9aa3ad">Needs: </span>F3, F6, F10</span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M4</span>Full board<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 22 · 4 features</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F12</b><span>Dec 16–20</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Overview, Runs, Activity, Archive</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">The full board in an Orca editor tab: factory flow, runs with the run report, factory and run events, and Archive.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Software factory</span><span><span style="color:#9aa3ad">Needs: </span>F5, F11</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F13</b><span>Dec 16–22</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Workstreams canvas</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">The flow canvas with team stages, decisions, approval gates and commands; display mode shows live items.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams tab</span><span><span style="color:#9aa3ad">Needs: </span>F8</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F14</b><span>Dec 17–21</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Teams editor and wizard</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Team list, the step-by-step wizard, roles, candidates, and the side panel for agent, model, effort and skills.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Teams tab</span><span><span style="color:#9aa3ad">Needs: </span>F4</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R2, R3</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F15</b><span>Dec 18–22</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Settings, all sections</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Every Settings section, from Automations to Archive, saved to factory.json.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings tab</span><span><span style="color:#9aa3ad">Needs: </span>F4</span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M5</span>Runs unattended<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 23 · 4 features</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F16</b><span>Dec 18–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Fallback chains, credit limits</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Spots an agent out of credits from its terminal, moves its roles to the next model, and notes when the limit resets.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Agents</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R4</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F17</b><span>Dec 18–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Capacity, quiet hours, stall watch</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Limits on items in flight and per workstream, quiet hours, and a stall watch that nudges idle teams, then escalates.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Capacity, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F18</b><span>Dec 20–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Notifications, daily digest</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Orca notifications and conductor chat lines for gates and escalations, GitHub comments, and a daily digest.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Notifications</span><span><span style="color:#9aa3ad">Needs: </span>F9</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F19</b><span>Dec 20–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Skills scan per host</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Lists the skills and tools found on the Mac and the Ubuntu server, and warns when a role's skill is missing.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Skills and tools</span><span><span style="color:#9aa3ad">Needs: </span>F4</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R2, R3</span></span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M6</span>Evidence and Jev<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 26 · 3 features</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F20</b><span>Dec 21–24</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Run command</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Commands kept in factory.json run in a run's worktree in a new Orca terminal, and as a Command block in workstreams.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Runs › Run command, Settings › Commands</span><span><span style="color:#9aa3ad">Needs: </span>F13</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R1</span></span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F21</b><span>Dec 21–26</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">UI testing stage and evidence</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">A UI check stage that collects screenshots and a recording from the Orca browser or an e2e suite for the gate.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Approvals › UI check, Settings › UI testing</span><span><span style="color:#9aa3ad">Needs: </span>F10, F20</span></div>
+</article>
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F22</b><span>Dec 22–26</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Jev decisions, undo, log</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">Jev answers routine questions with how sure it is: off, advise, or decide when sure. Every answer is logged and can be undone for 24 h. Off until the API is connected.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Decisions, Approvals</span><span><span style="color:#9aa3ad">Needs: </span>F5, F10</span></div>
+</article>
+</div>
+</section>
+<section style="display:flex;flex-direction:column;gap:12px">
+<h2 style="margin:0;font-size:16px;font-weight:650;display:flex;align-items:center;gap:10px"><span style="width:11px;height:11px;transform:rotate(45deg);background:#f5a524;border-radius:2px"></span><span style="color:#f5a524">M7</span>v1.0 release<span style="font-size:12.5px;font-weight:400;color:#9aa3ad">reached by Dec 31 · 1 feature</span></h2>
+<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));gap:12px">
+<article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #30a46c;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F23</b><span>Dec 27–31</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #30a46c 20%, transparent);color:#30a46c;font-weight:650">Release</span></div>
+<h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Real-backlog run, fixes, v1.0</h3>
+<p style="margin:0;font-size:12.5px;color:#c9cfd6">This repo's own issues go through the factory end to end; what breaks gets fixed, then docs and the v1.0 release.</p>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Everything</span><span><span style="color:#9aa3ad">Needs: </span>F1–F22</span></div>
+</article>
+</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":2840}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -768,6 +768,54 @@
         }
       ],
       "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006) and removes the Team editor, Run report and Task board boards from it. docs/designs/src/wsflow/ holds its source and build.mjs (npm ci, then node build.mjs), with headless test pages. WorkstreamFlow.js is the built React Flow script (workstream canvas, Teams tab, commands) the board loads. Proposal, not a supported feature."
+    },
+    {
+      "id": "F012",
+      "title": "Design canvas: factory sidebar pages and roadmap pages",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [
+        "c6ded0a"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/designs/project/SidebarOverview.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/SidebarInbox.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/SidebarApprovals.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/SidebarRuns.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/RoadmapFeatures.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/RoadmapTimeline.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/RoadmapRisks.dc.html",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Design canvas pages for the factory sidebar (Overview, Inbox, Approvals, Runs at sidebar width) and the roadmap (features, timeline, risks), synced from the canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93. Also updates canvas.json, DesignSystem, Main, PanelStart and PanelTeams (F006) to the canvas versions. Proposal, not a supported feature."
     }
   ]
 }

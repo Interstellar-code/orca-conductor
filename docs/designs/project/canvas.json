@@ -44,6 +44,62 @@
       "w": 400,
       "x": 960,
       "y": 0
+    },
+    "SidebarOverview.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 480,
+      "h": 1100,
+      "page": "sidebar-factory",
+      "title": "Sidebar · Overview tab (480 px)"
+    },
+    "SidebarInbox.dc.html": {
+      "x": 560,
+      "y": 0,
+      "w": 480,
+      "h": 1100,
+      "page": "sidebar-factory",
+      "title": "Sidebar · Inbox tab (480 px)"
+    },
+    "SidebarApprovals.dc.html": {
+      "x": 1120,
+      "y": 0,
+      "w": 480,
+      "h": 1100,
+      "page": "sidebar-factory",
+      "title": "Sidebar · Approvals tab (480 px)"
+    },
+    "SidebarRuns.dc.html": {
+      "x": 1680,
+      "y": 0,
+      "w": 480,
+      "h": 1100,
+      "page": "sidebar-factory",
+      "title": "Sidebar · Runs tab (480 px)"
+    },
+    "RoadmapTimeline.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1400,
+      "h": 1260,
+      "page": "roadmap",
+      "title": "Roadmap · timeline, Dec 8–31"
+    },
+    "RoadmapFeatures.dc.html": {
+      "x": 1480,
+      "y": 0,
+      "w": 1400,
+      "h": 2840,
+      "page": "roadmap",
+      "title": "Roadmap · features F1–F23"
+    },
+    "RoadmapRisks.dc.html": {
+      "x": 2960,
+      "y": 0,
+      "w": 1400,
+      "h": 880,
+      "page": "roadmap",
+      "title": "Roadmap · risks and decisions"
     }
   },
   "createdOnFiles": {
@@ -58,7 +114,11 @@
   "noteOrder": [
     "panelTitle",
     "panelNote",
-    "factoryNote"
+    "factoryNote",
+    "sfTitle",
+    "sfWidth",
+    "rmTitle",
+    "rmDash"
   ],
   "notes": {
     "factoryNote": {
@@ -80,10 +140,44 @@
       "kind": "title1",
       "maxW": 1360,
       "page": "panel",
-      "text": "Ensemble panel (Orca right sidebar)",
+      "text": "Conductor Software Factory panel today (Orca right sidebar)",
       "w": 240,
       "x": 0,
       "y": -260
+    },
+    "sfTitle": {
+      "kind": "title1",
+      "page": "sidebar-factory",
+      "text": "Conductor Software Factory sidebar (proposal)",
+      "x": 0,
+      "y": -260,
+      "w": 240,
+      "maxW": 2160
+    },
+    "sfWidth": {
+      "page": "sidebar-factory",
+      "fill": "blue",
+      "x": 2240,
+      "y": 0,
+      "w": 340,
+      "text": "Proposal. Four tabs named after the factory's: Overview, Inbox, Approvals, Runs. Workstreams, Teams, Activity, Settings and Archive stay in the full factory (Open factory). Session folds into Runs (this workspace's run is pinned and expanded); Start is the ad-hoc 'Start a run' card in Runs, with a shortcut on Overview.\n\nWidth: drawn at 480 px, the recommended default. 400 px (today) stays the minimum: three action buttons per approval and the four-figure status strip start to squeeze below that. Above ~560 px the single column gets too long a line, so that is the useful maximum. Sample data only; not wired to code."
+    },
+    "rmTitle": {
+      "kind": "title1",
+      "page": "roadmap",
+      "text": "Conductor Software Factory roadmap: v1 by Dec 31",
+      "x": 0,
+      "y": -260,
+      "w": 240,
+      "maxW": 4360
+    },
+    "rmDash": {
+      "page": "roadmap",
+      "fill": "blue",
+      "x": 4440,
+      "y": 0,
+      "w": 340,
+      "text": "Editable version: the Factory roadmap dashboard keeps statuses, dates, notes and history up to date.\n\nhttps://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW\n\nThese three boards are the Dec 8 snapshot."
     }
   },
   "order": [
@@ -91,12 +185,23 @@
     "PanelStart.dc.html",
     "PanelTeams.dc.html",
     "DesignSystem.dc.html",
-    "Factory.dc.html"
+    "Factory.dc.html",
+    "SidebarOverview.dc.html",
+    "SidebarInbox.dc.html",
+    "SidebarApprovals.dc.html",
+    "SidebarRuns.dc.html",
+    "RoadmapTimeline.dc.html",
+    "RoadmapFeatures.dc.html",
+    "RoadmapRisks.dc.html"
   ],
   "pages": [
     {
       "id": "panel",
       "name": "Sidebar panel"
+    },
+    {
+      "id": "sidebar-factory",
+      "name": "Sidebar · factory (proposal)"
     },
     {
       "id": "system",
@@ -105,7 +210,11 @@
     {
       "id": "factory",
       "name": "Software factory"
+    },
+    {
+      "id": "roadmap",
+      "name": "Roadmap"
     }
   ],
-  "title": "Ensemble UI: current design and design system"
+  "title": "Conductor Software Factory UI: current design and design system"
 }
