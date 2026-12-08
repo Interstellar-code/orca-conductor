@@ -159,27 +159,12 @@
           "risk": "none"
         },
         {
-          "path": "docs/designs/project/RunReport.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
-          "path": "docs/designs/project/TaskBoard.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
-          "path": "docs/designs/project/TeamEditor.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
           "path": "docs/designs/project/canvas.json",
           "status": "added",
           "risk": "none"
         }
       ],
-      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes. F007 removed the language controls from PanelStart, TeamEditor, RunReport and DesignSystem."
+      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes. F011 removed the Team editor, Run report and Task board boards (replaced by the Factory board). F007 removed the language controls from PanelStart, TeamEditor, RunReport and DesignSystem."
     },
     {
       "id": "F007",
@@ -671,6 +656,118 @@
         }
       ],
       "notes": "First release of the fork, on top of upstream v0.5.15. Rebase: take upstream's code and re-apply the fork's version."
+    },
+    {
+      "id": "F011",
+      "title": "Software factory design: concept draft and Factory board",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [
+        "b3043dd",
+        "e018460",
+        "5b54ebd",
+        "f0e515d",
+        "11f5a7d"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/designs/project/Factory.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/factory-polish-brief.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/WorkstreamFlow.js",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/.gitignore",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/app.css",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/app.tsx",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/build.mjs",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/package-lock.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/package.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a5.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a6.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/factory-polish-review.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a7.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/c1.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u1.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u2.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/u3.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/xyflow-layer.css",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/draft-software-factory-concept.md",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006) and removes the Team editor, Run report and Task board boards from it. docs/designs/src/wsflow/ holds its source and build.mjs (npm ci, then node build.mjs), with headless test pages. WorkstreamFlow.js is the built React Flow script (workstream canvas, Teams tab, commands) the board loads. Proposal, not a supported feature."
     }
   ]
 }

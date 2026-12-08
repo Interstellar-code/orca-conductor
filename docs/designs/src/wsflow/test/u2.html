@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="WorkstreamFlow.js"></script></head><body style="margin:0;background:#0f1115;color:#e6e6e6;font-family:-apple-system,sans-serif">
+<div style="padding:10px"><div data-teams-root style="height:1500px;border:1px solid #2a2f37;border-radius:10px"></div></div>
+<script>
+window.onerror=(m)=>{(window.__e=window.__e||[]).push(String(m))};
+const log=[];const find=(sel,t)=>[...document.querySelectorAll(sel)].find(b=>b.textContent.includes(t));
+const typ=(lab,v)=>{const ta=document.querySelector('textarea[aria-label="'+lab+'"]');if(!ta)return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,v);ta.dispatchEvent(new Event('input',{bubbles:true}));return true};
+const steps=[["button","+ New team"],[".tz-card","Bug Fix"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],[".tm-row","reviewer"],["button[aria-label='UI testing']",""]];let at=900;for(const s of steps){setTimeout(()=>{if(s[0]==='type'){log.push('type:'+typ(s[1],s[2]));return}const b=find(s[0],s[1]);if(b)b.click();log.push(s[1]+':'+!!b)},at);at+=s[2]&&s[0]!=='type'?s[2]:600}
+setTimeout(()=>{const d=document.createElement('pre');d.id='res';d.style='display:none';d.textContent=JSON.stringify(log)+' err:'+JSON.stringify(window.__e||[]);document.body.appendChild(d)},at+300);
+</script></body></html>
