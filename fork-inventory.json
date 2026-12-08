@@ -671,6 +671,27 @@
         }
       ],
       "notes": "First release of the fork, on top of upstream v0.5.15. Rebase: take upstream's code and re-apply the fork's version."
+    },
+    {
+      "id": "F011",
+      "title": "Software factory design: concept draft and Factory board",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/designs/project/Factory.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/draft-software-factory-concept.md",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006). Proposal, not a supported feature."
     }
   ]
 }

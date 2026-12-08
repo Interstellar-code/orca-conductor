@@ -1,14 +1,128 @@
 {
   "v": 3,
+  "attachments": {},
+  "boards": {
+    "DesignSystem.dc.html": {
+      "expand": "fill",
+      "h": 3050,
+      "page": "system",
+      "title": "Design system",
+      "w": 1400,
+      "x": 0,
+      "y": 0
+    },
+    "Factory.dc.html": {
+      "expand": "fill",
+      "h": 904,
+      "page": "factory",
+      "title": "Factory · Overview, Inbox, Approvals, Workstreams, Runs, Activity, Settings (concept)",
+      "w": 1400,
+      "x": 0,
+      "y": 0,
+      "is_interactive": true
+    },
+    "Main.dc.html": {
+      "h": 1860,
+      "page": "panel",
+      "title": "Panel · Session tab",
+      "w": 400,
+      "x": 0,
+      "y": 0
+    },
+    "PanelStart.dc.html": {
+      "h": 1180,
+      "page": "panel",
+      "title": "Panel · Start tab",
+      "w": 400,
+      "x": 480,
+      "y": 0
+    },
+    "PanelTeams.dc.html": {
+      "h": 1180,
+      "page": "panel",
+      "title": "Panel · Teams tab",
+      "w": 400,
+      "x": 960,
+      "y": 0
+    },
+    "RunReport.dc.html": {
+      "expand": "fill",
+      "h": 980,
+      "page": "report",
+      "title": "Run report · team mode",
+      "w": 1400,
+      "x": 0,
+      "y": 0
+    },
+    "TaskBoard.dc.html": {
+      "expand": "fill",
+      "h": 640,
+      "page": "report",
+      "title": "Run report · task board page",
+      "w": 1400,
+      "x": 0,
+      "y": 1100
+    },
+    "TeamEditor.dc.html": {
+      "expand": "fill",
+      "h": 1620,
+      "page": "editor",
+      "title": "Team editor (.team.json)",
+      "w": 1400,
+      "x": 0,
+      "y": 0
+    }
+  },
   "createdOnFiles": {
-    "v": 1,
-    "at": "2026-12-07T20:48:42Z"
+    "at": "2026-12-07T20:48:42Z",
+    "v": 1
   },
-  "title": "Ensemble UI: current design and design system",
+  "designSystems": [],
   "launch": {
-    "view": "canvas",
-    "page": "panel"
+    "page": "panel",
+    "view": "canvas"
   },
+  "noteOrder": [
+    "panelTitle",
+    "panelNote",
+    "factoryNote"
+  ],
+  "notes": {
+    "factoryNote": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "Concept mockup for docs/plans/draft-software-factory-concept.md. One interactive board with seven tabs: Overview (flow diagram: GitHub and manual intake, the conductor with its Orca automation and a planned Telegram channel, the teams), Inbox (add a manual request, or pick GitHub issues to label for the intake sweep), Approvals (your gates and escalations, plus the plans team leads approve inside runs), Workstreams (one lane per workstream, with its role count), Runs (every team run; the real run report captured from dist/run-report.html, with its Data flow, Brief, Task board, Team board and File claims tabs above the report), Activity (factory events, plus every hand-off inside a run) and Settings (automations, agents, intake, workstreams, gates, capacity, notifications). The header has a pause switch for the whole factory. The page scales to fit the window. Not wired to code.",
+      "w": 340,
+      "x": 1480,
+      "y": 0
+    },
+    "panelNote": {
+      "page": "panel",
+      "text": "Recreated from src/ui/panel.tsx, panel/session.tsx, start.tsx, teams.tsx and styles.css (dark theme, Orca fallback tokens). Data is the README demo run.",
+      "w": 320,
+      "x": 1440,
+      "y": 0
+    },
+    "panelTitle": {
+      "kind": "title1",
+      "maxW": 1360,
+      "page": "panel",
+      "text": "Ensemble panel (Orca right sidebar)",
+      "w": 240,
+      "x": 0,
+      "y": -260
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "PanelStart.dc.html",
+    "PanelTeams.dc.html",
+    "TeamEditor.dc.html",
+    "RunReport.dc.html",
+    "TaskBoard.dc.html",
+    "DesignSystem.dc.html",
+    "Factory.dc.html"
+  ],
   "pages": [
     {
       "id": "panel",
@@ -25,95 +139,11 @@
     {
       "id": "system",
       "name": "Design system"
+    },
+    {
+      "id": "factory",
+      "name": "Software factory"
     }
   ],
-  "boards": {
-    "Main.dc.html": {
-      "x": 0,
-      "y": 0,
-      "w": 400,
-      "h": 1860,
-      "title": "Panel · Session tab",
-      "page": "panel"
-    },
-    "PanelStart.dc.html": {
-      "x": 480,
-      "y": 0,
-      "w": 400,
-      "h": 1180,
-      "title": "Panel · Start tab",
-      "page": "panel"
-    },
-    "PanelTeams.dc.html": {
-      "x": 960,
-      "y": 0,
-      "w": 400,
-      "h": 1180,
-      "title": "Panel · Teams tab",
-      "page": "panel"
-    },
-    "TeamEditor.dc.html": {
-      "x": 0,
-      "y": 0,
-      "w": 1400,
-      "h": 1620,
-      "title": "Team editor (.team.json)",
-      "page": "editor",
-      "expand": "fill"
-    },
-    "RunReport.dc.html": {
-      "x": 0,
-      "y": 0,
-      "w": 1400,
-      "h": 980,
-      "title": "Run report · team mode",
-      "page": "report",
-      "expand": "fill"
-    },
-    "TaskBoard.dc.html": {
-      "x": 0,
-      "y": 1100,
-      "w": 1400,
-      "h": 640,
-      "title": "Run report · task board page",
-      "page": "report",
-      "expand": "fill"
-    },
-    "DesignSystem.dc.html": {
-      "x": 0,
-      "y": 0,
-      "w": 1400,
-      "h": 3050,
-      "title": "Design system",
-      "page": "system",
-      "expand": "fill"
-    }
-  },
-  "order": [
-    "Main.dc.html",
-    "PanelStart.dc.html",
-    "PanelTeams.dc.html",
-    "TeamEditor.dc.html",
-    "RunReport.dc.html",
-    "TaskBoard.dc.html",
-    "DesignSystem.dc.html"
-  ],
-  "notes": {
-    "panelTitle": {
-      "x": 0,
-      "y": -260,
-      "text": "Ensemble panel (Orca right sidebar)",
-      "kind": "title1",
-      "maxW": 1360,
-      "page": "panel"
-    },
-    "panelNote": {
-      "x": 1440,
-      "y": 0,
-      "w": 320,
-      "text": "Recreated from src/ui/panel.tsx, panel/session.tsx, start.tsx, teams.tsx and styles.css (dark theme, Orca fallback tokens). Data is the README demo run.",
-      "page": "panel"
-    }
-  },
-  "designSystems": []
+  "title": "Ensemble UI: current design and design system"
 }
