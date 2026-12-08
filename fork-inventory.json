@@ -665,12 +665,18 @@
       "commits": [
         "b3043dd",
         "e018460",
-        "5b54ebd"
+        "5b54ebd",
+        "f0e515d"
       ],
       "upstreamable": false,
       "files": [
         {
           "path": "docs/designs/project/Factory.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/factory-polish-brief.md",
           "status": "added",
           "risk": "none"
         },
