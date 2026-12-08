@@ -4,7 +4,17 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.6.0]
+## [0.7.0] - 2026-12-08
+### Added
+- Runs record `endedAt`, `endReason` and an `outcome` derived from the task board; closing a run can override the outcome with a note (F2).
+- Ended runs beyond the newest 80 move to `archive/` with an index instead of being deleted, and `archivedRuns` lists them (F2).
+- Runs whose lead is gone close once their members are idle (F2).
+- `.agents/factory.json` with a strict v1 schema and worker-internal read and atomic save (F4).
+- `.agents/teams/plan-build-omp.team.json`, a plan-build team on OMP models.
+### Changed
+- The atomic file writer moved from the run store to `src/worker/atomic-write.ts` (F4).
+See the [0.7.0 release notes](docs/releases/0.7.0.md).
+## [0.6.0] - 2026-12-08
 
 ### Changed
 
