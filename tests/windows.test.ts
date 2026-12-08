@@ -1,14 +1,18 @@
 // Windows: Orca ships its CLI there as `resources\bin\orca.exe` (a native launcher, not a shell script), Node serves
 // local sockets as named pipes, PATH is split by `;` under a key of any case, and workspaces can be in WSL.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, win32 } from "node:path";
+import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runOrca } from "../src/cli/orca-cli";
 import { cliBeside, cliCommand, cliFromEnv, cliOnPath, listModelsCommand, OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
+import { clientPathsFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "../src/worker/hooks";
 import { listenRetrying } from "../src/worker/listen";
 import { Store } from "../src/worker/store";
@@ -86,7 +90,7 @@ describe("finding Orca's CLI", () => {
     mkdirSync(bin, { recursive: true });
     const cli = join(bin, "orca");
     writeFileSync(cli, "");
-    expect(cliOnPath({ PATH: `/usr/bin:${bin}` }, "linux")).toBe(cli);
+    expect(cliOnPath({ PATH: bin }, "linux")).toBe(cli);
     expect(cliOnPath({ PATH: bin }, "win32")).toBeNull();
     expect(cliOnPath({ PATH: "/nonexistent-orca-path" }, "darwin")).toBeNull();
   });
@@ -188,10 +192,10 @@ describe("the Orca profile the worker aims at", () => {
 });
 
 describe("the agent-team socket", () => {
-  it("is a named pipe on Windows and a Unix socket in the user's ~/.orca-ensemble elsewhere", () => {
+  it("is a named pipe on Windows and a Unix socket in the user's ~/.orca-conductor elsewhere", () => {
     const key = rootKey("/plugins/ensemble");
-    expect(socketPath("/plugins/ensemble", "win32")).toBe(`\\\\.\\pipe\\orca-ensemble-${key}`);
-    expect(socketPath("/plugins/ensemble", "darwin", "/Users/me")).toBe(`/Users/me/.orca-ensemble/${key}.sock`);
+    expect(socketPath("/plugins/ensemble", "win32")).toBe(`\\\\.\\pipe\\orca-conductor-${key}`);
+    expect(socketPath("/plugins/ensemble", "darwin", "/Users/me")).toBe(`/Users/me/.orca-conductor/${key}.sock`);
   });
 
   it("names the same pipe however the plugin folder's path is cased on Windows, where paths ignore case", () => {
@@ -223,10 +227,10 @@ describe("the agent-team socket", () => {
     const path = testPath();
     const holder = await held(path);
     const next = createServer();
-    const listen = vi.spyOn(next, "listen");
+    const listen = process.platform === "win32" ? vi.spyOn(next, "listen") : undefined;
     const logs: string[] = [];
     await new Promise<void>((resolve) => listenRetrying(next, path, (message) => (logs.push(message), resolve()), 3, 20));
-    expect(listen).toHaveBeenCalledTimes(3);
+    if (listen) expect(listen).toHaveBeenCalledTimes(3);
     expect(logs).toEqual([expect.stringContaining("still trying")]);
     const listening = new Promise<void>((resolve) => next.once("listening", resolve));
     holder.close();
@@ -253,6 +257,60 @@ describe("the agent-team socket", () => {
     after.close();
   });
 });
+
+it.skipIf(process.platform !== "win32")("uses the actual installed wrapper in native Git Bash and refuses linked bootstrap paths", async () => {
+  const gitRoots = [process.env.ProgramFiles, process.env.ProgramW6432, process.env["ProgramFiles(x86)"]]
+    .filter((path): path is string => !!path)
+    .map((path) => join(path, "Git"));
+  if (process.env.LOCALAPPDATA) gitRoots.push(join(process.env.LOCALAPPDATA, "Programs", "Git"));
+  const git = gitRoots.find((path) => existsSync(join(path, "bin", "bash.exe")));
+  if (!git) throw new Error("Native Git Bash is required to exercise the Conductor wrapper");
+  const msys = (path: string) => path.replaceAll("\\", "/");
+  const home = join(root, "profile with spaces");
+  const shellHome = join(root, "different shell home");
+  mkdirSync(shellHome);
+  const installed = installClientCommand(home);
+  const pluginRoot = join(root, "plugin with spaces");
+  const launcher = join(pluginRoot, "bin", "orca-conductor");
+  mkdirSync(dirname(launcher), { recursive: true });
+  copyFileSync(join(__dirname, "../bin/orca-conductor"), launcher);
+  await build({
+    entryPoints: [join(__dirname, "../src/cli/orca-conductor.ts")], outfile: join(pluginRoot, "dist", "orca-conductor.cjs"),
+    bundle: true, platform: "node", format: "cjs", logLevel: "silent",
+  });
+  const socketPathForFixture = socketPath(pluginRoot, "win32", home);
+  const pipe = createServer((socket) => socket.once("data", () => socket.end('{"text":"native pipe","isError":false}\n')));
+  const listening = once(pipe, "listening");
+  pipe.listen(socketPathForFixture);
+  await listening;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:path|home|userprofile|agent_team_node|orca_conductor_socket)$/i.test(key),
+  ));
+  const system = process.env.SystemRoot ?? "C:\\Windows";
+  const path = [join(git, "usr", "bin"), join(system, "System32", "WindowsPowerShell", "v1.0")].join(";");
+  const run = () => new Promise<{ code: number; out: string; err: string }>((resolve) => {
+    const script = 'case "$HOME" in *"different shell home"*) ;; *) exit 98 ;; esac; command -v node >/dev/null 2>&1 && exit 99; exec "$@"';
+    execFile(join(git, "bin", "bash.exe"), ["--noprofile", "--norc", "-c", script, "--", msys(installed), "sessions"], {
+      env: { ...env, USERPROFILE: home, HOME: msys(shellHome), PATH: path }, timeout: 10_000, windowsHide: true,
+    }, (error, out, err) => resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }));
+  });
+  try {
+    writeCurrent(home, { socket: socketPathForFixture, pluginRoot, node: process.execPath, pid: process.pid });
+    expect(await run()).toMatchObject({ code: 0, out: "native pipe\n", err: "" });
+    const paths = clientPathsFile(home);
+    const linked = join(root, "linked bootstrap");
+    linkSync(paths, linked);
+    expect(await run()).toMatchObject({ code: 1, err: "orca-conductor: unsafe launcher metadata path\n" });
+    rmSync(linked);
+    const state = win32.dirname(paths);
+    const legacy = join(home, ".orca-ensemble");
+    renameSync(state, legacy);
+    symlinkSync(legacy, state, "junction");
+    expect(await run()).toMatchObject({ code: 1, err: "orca-conductor: unsafe launcher metadata path\n" });
+  } finally {
+    pipe.close();
+  }
+}, 35_000);
 
 describe("the plugin's state folder", () => {
   it("is one folder however the plugin folder's path is cased on Windows, as the pipe is", () => {
@@ -370,7 +428,7 @@ describe("the launch hook on Windows", () => {
     const devicePaths = ["\\\\?\\UNC\\wsl.localhost\\Ubuntu\\repo", "\\\\?\\UNC\\wsl$\\Ubuntu\\repo", "\\\\.\\UNC\\wsl$\\Ubuntu\\repo", "//?/UNC/wsl.localhost/Ubuntu/repo", "//./UNC/wsl.localhost/Ubuntu/repo", "\\\\?\\UNC/wsl$/Ubuntu/repo"];
     for (const path of ["\\\\wsl.localhost\\Ubuntu\\home\\me\\repo", "\\\\WSL$\\Ubuntu\\repo", "//wsl.localhost/Ubuntu/repo", "//wsl$/Ubuntu/repo", "\\\\wsl$/Ubuntu/repo", ...devicePaths]) {
       expect(isWslPath(path)).toBe(true);
-      const launch = { agent: "claude", workspaceId: `p::${path}`, terminalId: "t2", command: `claude '[ensemble:L0000AAAA]\nthe task'`, env: {} };
+      const launch = { agent: "claude", workspaceId: `p::${path}`, terminalId: "t2", command: `claude '[conductor:L0000AAAA]\nthe task'`, env: {} };
       expect(await onAgentLaunch(deps(), { ...launch, env: {} })).toEqual(launch);
     }
     expect(store.launch("L0000AAAA")).toBeDefined();

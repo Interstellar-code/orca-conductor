@@ -128,13 +128,16 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
   };
 }
 
-/** Writes the small file the run report opens on, in the lead's checkout, and returns its path there. */
+/** Creates the report link on first open, preserving any link already in the lead's checkout. */
 async function runReportFile(lead: LeadSession, runId: string): Promise<string> {
   const relative = `.agents/runs/${runId}.team-run.json`;
   await mkdir(join(lead.path, ".agents", "runs"), { recursive: true });
   const ignore = join(lead.path, ".agents", ".gitignore");
-  if (!existsSync(ignore)) await writeFile(ignore, "# Ensemble plugin: run report links are local; team files are shared.\nruns/\n").catch(() => undefined);
-  await writeFile(join(lead.path, relative), JSON.stringify({ agentTeamRun: runId, note: "Opens the Ensemble run report. The run itself is kept by the plugin." }, null, 2) + "\n");
+  if (!existsSync(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => undefined);
+  const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
+  await writeFile(join(lead.path, relative), contents, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+  });
   return relative;
 }
 
@@ -252,7 +255,7 @@ export function createApi(deps: ApiDeps) {
       : note === "effort"
       ? `${agent} doesn't take that effort at launch; it runs its own default effort.`
       : `${agent} doesn't take a model at launch; it runs its configured model.`;
-    await adapter.notify("Ensemble", text).catch(() => undefined);
+    await adapter.notify("Conductor", text).catch(() => undefined);
   }
 
   /** Refuses a workspace in WSL: the plugin leaves its agents' launches alone, so they have no `agent-team`. */
@@ -276,12 +279,12 @@ export function createApi(deps: ApiDeps) {
     const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
-    const marked = wanted === "chat" ? chatMarked : `[ensemble:${launchId}]\n${prompt}`;
+    const marked = wanted === "chat" ? chatMarked : `[conductor:${launchId}]\n${prompt}`;
     if (input.newWorkspace && input.projectPath) {
       await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path: "" }, createdAt: new Date().toISOString() });
       const made = await adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: marked, chatPrompt: chatMarked, surface: wanted }).catch(async (error: unknown) => {
         if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
-        return adapter.createWorkspace({ projectPath: input.projectPath!, name: input.newWorkspace!.name, baseBranch: input.newWorkspace!.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[ensemble:${launchId}]\n${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
+        return adapter.createWorkspace({ projectPath: input.projectPath!, name: input.newWorkspace!.name, baseBranch: input.newWorkspace!.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]\n${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
       await noteLaunchAdjustment(team.lead.agent, made.note);
       await store.updateIndex((index) => {
@@ -345,7 +348,7 @@ export function createApi(deps: ApiDeps) {
     const lead = store.lead(input.terminalId);
     if (!lead?.brief) return { ok: false, notified: false };
     await store.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
-    const text = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Ensemble panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
+    const text = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Conductor panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text);
     return { ok: true, notified };
   }
@@ -392,7 +395,7 @@ export function createApi(deps: ApiDeps) {
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file, (await adapter.installedAgents()) ?? KNOWN_AGENTS);
       await store.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: new Date().toISOString() });
-      const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[ensemble:${launchId}]\n${prompt}`, focus: false });
+      const { terminalId } = await adapter.launch({ path: root, agent: agent || "claude", model, prompt: `[conductor:${launchId}]\n${prompt}`, focus: false });
       if (!store.planner(terminalId)) await store.setPlanner({ terminalId, root, file, goal, status: "planning", errors: [], startedAt: new Date().toISOString(), endedAt: null });
       return { terminalId, file };
     },

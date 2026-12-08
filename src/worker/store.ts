@@ -1,8 +1,8 @@
-// The plugin's state on disk, under ~/.orca-ensemble/<plugin>: one file per run, and an index of lead sessions,
+// The plugin's state on disk, under ~/.orca-conductor/<namespace>: one file per run, and an index of lead sessions,
 // members and launches in flight. Changes to a run go one at a time and are traced into its data flow.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import { memberOf, newRunId, normalizeRun, type PendingBrief, type Run } from "../shared/collab";
@@ -106,8 +106,18 @@ export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T>
 
 async function writeAtomic(file: string, text: string): Promise<void> {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, text);
-  await rename(temp, file);
+  const handle = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await handle.writeFile(text);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+  } catch (error) {
+    await unlink(temp).catch(() => undefined);
+    throw error;
+  }
 }
 
 export class Store {

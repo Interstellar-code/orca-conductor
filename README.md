@@ -1,12 +1,12 @@
-<p align="center"><img src="assets/logo.png" width="128" alt="Ensemble logo: a round robot orca with an antenna and a black visor, two small robots in front of it"></p>
+<p align="center"><img src="assets/logo.png" width="128" alt="Conductor logo: an ivory baton and two gold strokes on a dark rounded square"></p>
 
-# Ensemble for Orca
+# Conductor for Orca
 
 ![Run report of a team run: members, the live data-flow diagram from the lead and members to the brief, task board, plan approval, team board and file claims, and the latest flows](docs/images/run-report-team.png)
 
 ---
 
-**Ensemble** runs a request with a team of coding agents in [Orca](https://github.com/stablyai/orca). A **lead** agent talks to you; **members** run in their own Orca terminals, each on its own agent CLI and model (Claude, Codex, Gemini, OpenCode, …). The lead works in one of two collaboration modes, or picks one per request:
+**Conductor** runs a request with a team of coding agents in [Orca](https://github.com/stablyai/orca). A **lead** agent talks to you; **members** run in their own Orca terminals, each on its own agent CLI and model (Claude, Codex, Gemini, OpenCode, …). The lead works in one of two collaboration modes, or picks one per request:
 
 | Mode | Pattern | How it goes |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
 
 ![Delegation run report: three isolated sub-agents, the data flow into task split, sub-agent contexts, reports and summary](docs/images/run-report-delegation.png)
 
-**Ensemble panel** in the right sidebar: the brief waiting for your confirmation, the data flow, and a page per component (task board, team board with read progress):
+**Conductor panel** in the right sidebar: the brief waiting for your confirmation, the data flow, and a page per component (task board, team board with read progress):
 
 ![Sidebar views: brief waiting for confirmation with data-flow cards, the task board page, and the team board timeline with inbox progress](docs/images/sidebar.png)
 
@@ -39,7 +39,7 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
 
 ### What you get in Orca
 
-- **Ensemble panel** (right sidebar, robot icon): the focused workspace's team session, its mode (switch it, or see it locked), the brief waiting for your **Confirm**, the members with their live state (click to show a member's terminal), and the run's data-flow diagram with a page per component. Members are named after their role, and each shows its agent CLI's mark with the model's mark on the corner.
+- **Conductor panel** (right sidebar, robot icon): the focused workspace's team session, its mode (switch it, or see it locked), the brief waiting for your **Confirm**, the members with their live state (click to show a member's terminal), and the run's data-flow diagram with a page per component. Members are named after their role, and each shows its agent CLI's mark with the model's mark on the corner.
   - **Start**: pick a team file of the project or a preset, write the request, choose this workspace or a **new worktree**, and the mode; or make an agent already running here the lead.
   - **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away.
 - **Team editor**: `.agents/teams/*.team.json` files open in a visual editor (Orca's Source view still shows the JSON): mode cards, the lead's agent/model/effort, fixed roles (folders, instructions) and the candidate pool (described by what each is good at and must not do), inline validation, undo/redo, **Save** (⌘S), **Save as preset**, **Start a session**. Edits reach Orca as you type; the file changes when you save it in Orca.
@@ -55,30 +55,30 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
   Add a dark mode toggle to the settings page
   ```
 
-  and it becomes the lead of the team `web` (a team file or preset name; optional when the project has one team), in the given mode (optional). Turn it off in Settings → Plugins → Ensemble.
+  and it becomes the lead of the team `web` (a team file or preset name; optional when the project has one team), in the given mode (optional). Turn it off in Settings → Plugins → Conductor.
 - **Status bar**: active runs, working members and briefs waiting for you; click to open the latest run report.
 
-### Drive it from other agents (`orca-ensemble`)
+### Drive it from other agents (`orca-conductor`)
 
-Any agent or shell on the same Mac, inside Orca or not (Claude Code, Codex, a script), can run tasks through a team with the `orca-ensemble` command. Run **Ensemble: Install the orca-ensemble command** in Orca's command palette once: it writes `~/.local/bin/orca-ensemble`, which always runs the plugin Orca is running now, even after updates.
+Any agent or shell on the same host, inside Orca or not, can run tasks through a team with `orca-conductor`. Run **Conductor: Install the orca-conductor command** in Orca's command palette: it writes `~/.local/bin/orca-conductor`. The launcher follows the active Conductor installation after updates.
 
 ```sh
-orca-ensemble projects                                   # Orca's projects, their teams, the presets
-orca-ensemble presets                                    # the preset teams: lead, roles, candidates, mode
-orca-ensemble start ~/code/app --team web "Add a dark mode toggle to the settings page" --wait
-orca-ensemble start ~/code/app --preset "Fast pair" "Fix the flaky login test"
-orca-ensemble wait <lead>          # until the lead replies, a brief waits for confirmation, or it needs a permission
-orca-ensemble say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
-orca-ensemble confirm <lead>       # confirm a team-mode brief (as the panel's Confirm)
-orca-ensemble report <lead>        # the run: brief, tasks, what each member did
-orca-ensemble sessions | status <lead> | mode <lead> <mode> | end <lead>
+orca-conductor projects                                   # Orca's projects, their teams, the presets
+orca-conductor presets                                    # the preset teams: lead, roles, candidates, mode
+orca-conductor start ~/code/app --team web "Add a dark mode toggle to the settings page" --wait
+orca-conductor start ~/code/app --preset "Fast pair" "Fix the flaky login test"
+orca-conductor wait <lead>          # until the lead replies, a brief waits for confirmation, or it needs a permission
+orca-conductor say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
+orca-conductor confirm <lead>       # confirm a team-mode brief (as the panel's Confirm)
+orca-conductor report <lead>        # the run: brief, tasks, what each member did
+orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 ```
 
-`start` takes `--preset` (a preset team, by name, id or a unique start of its name; it works in any project, even one without a team file), or `--team` (a team file of the project; a preset name also works when no team file has it), plus `--mode` and `--worktree <name>` (a new worktree). Without either it uses the project's only team, else the "Default team for @team" setting; `<lead>` is the id `start` prints, and a prefix is enough. Add `--json` to any command for JSON. Sessions started this way are ordinary sessions: they show in the Ensemble panel and the run report. The command talks to the plugin over a socket only you can open, and it needs Orca running.
+`start` takes `--preset` (a preset team, by name, id or a unique start of its name; it works in any project, even one without a team file), or `--team` (a team file of the project; a preset name also works when no team file has it), plus `--mode` and `--worktree <name>` (a new worktree). Without either it uses the project's only team, else the "Default team for @team" setting; `<lead>` is the id `start` prints, and a prefix is enough. Add `--json` to any command for JSON. Sessions started this way are ordinary sessions: they show in the Conductor panel and the run report. The command needs Orca running on the same host.
 
 ### How it works
 
-Orca plugins can't give agents new tools, so the plugin puts a command, `agent-team`, on the PATH of every agent Orca starts (an `agent.launch.before` hook). The lead runs `agent-team status`, `agent-team delegate '<json>'`, `agent-team brief`, `agent-team kickoff`, `agent-team wait`, …; members run `agent-team read`, `task`, `post`, `claim`, `report`. Each call goes over a Unix socket to the plugin's worker, which knows the caller by its Orca terminal (`ORCA_TERMINAL_HANDLE`) or chat session (`ORCA_AGENT_SESSION_ID`). Antigravity and Hermes chats share one tool process, so the plugin starts those agents in a terminal; from such a chat, `agent-team` asks Orca who the caller is (`orca status --json`) and says so when Orca can't tell. The socket lives in `~/.orca-ensemble`, a folder only you can open (on Windows it is a named pipe), and `agent-team` and `orca-ensemble` only connect to a socket that belongs to you, so another user on the same machine can't answer in the plugin's place. `agent-team help [command]` lists the commands and their JSON fields.
+Orca plugins can't give agents new tools, so Conductor puts `agent-team` on the PATH of agents Orca starts (an `agent.launch.before` hook). The lead runs `agent-team status`, `agent-team delegate '<json>'`, `agent-team brief`, `agent-team kickoff`, `agent-team wait`, …; members run `agent-team read`, `task`, `post`, `claim`, `report`. The worker knows the caller by its Orca terminal (`ORCA_TERMINAL_HANDLE`) or chat session (`ORCA_AGENT_SESSION_ID`). Antigravity and Hermes chats share one tool process, so Conductor starts those agents in a terminal; from such a chat, `agent-team` asks Orca who the caller is (`orca status --json`) and says so when Orca can't tell. On Unix both CLIs connect only to sockets owned by the caller, normally under `~/.orca-conductor` or in a private folder under `/tmp` if the path is too long. On Windows the worker uses a named pipe. `agent-team help [command]` lists the commands and their JSON fields.
 
 - Members start with `orca agent launch` (a chat or a terminal, the role's model and effort) in the lead's checkout; the launch hook ties each launch to its terminal and gives Claude its standing instructions as an appended system prompt (other agents get them in their first message).
 - Messages to idle agents are typed with `orca terminal send`, never into an agent mid-turn. Messages to a busy agent arrive in the output of its next `agent-team` command.
@@ -86,7 +86,7 @@ Orca plugins can't give agents new tools, so the plugin puts a command, `agent-t
 - A member whose turn ends while it still holds a team-mode task (it waits for another member, or for a background command) keeps the task, and its last reply goes on the board as an update, not as "done". The plugin reminds it twice; after that the lead hears which task is still held and wakes the member or gives the task to someone else. The review round starts only once every task is done. `agent-team board '{"task":"T1"}'` (members: `agent-team read`) shows one task in full, with its whole result.
 - Turn ends come from Orca's agent status and, for Claude, its session transcript (`stop_reason: end_turn`), so an agent's idle status while it starts up is not taken for a finished turn.
 - Team mode's intake can't be skipped: `agent-team kickoff` needs your own words confirming the brief, found in the lead's Claude transcript, in its chat (any agent's, read with `orca agent read`) or on its screen after the brief was recorded, or your **Confirm** in the panel. Orca mail never counts as your confirmation.
-- State lives in `~/.orca-ensemble/<plugin>/` (sessions and runs), one folder for every version Orca installs: updating the plugin while a team runs keeps the team, and the agents it started still reach the new version. Team files live in the project, `.agents/teams/*.team.json`, shared through git. A run report opens on a small link file in `.agents/runs/`, which the plugin keeps out of git.
+- State lives under `~/.orca-conductor/`. Versions installed by Orca share a run store, so ordinary Conductor updates preserve existing Conductor runs and their agents can still reach the worker. Development checkouts have separate state. Team files still live in `.agents/teams/*.team.json`; `.agents/runs/*.team-run.json` are local report links, not run records.
 
 **Native delegation.** When the lead runs `agent-team delegate` or `kickoff`, the plugin has that command run `orca agent launch` in the lead's own shell, so Orca treats the lead as the one delegating: each member shows in the lead's chat as **Handed off to agent**, exactly as when an agent in Orca launches another one itself. In delegation mode each task is also an Orca task assigned to its member (`orchestration task-create` and `dispatch`, without injecting another turn); when the member runs `agent-team report`, the plugin sends Orca's `worker_done` from the member's own shell, so the result shows in the lead's chat as **Update from worker** and Orca settles the task. Team-mode members work many turns (claims, reviews, mentions) and are tracked by the plugin. On an older Orca without `orca orchestration`, the plugin launches and reads members itself.
 
@@ -111,6 +111,12 @@ orca plugin install https://github.com/Interstellar-code/orca-ensemble
 ```
 
 or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build.
+
+If you already use Ensemble, disable it in Orca before enabling Conductor. Install Conductor separately, or use a separate development checkout, then start new agent sessions. Existing agents are not retargeted: their shells may still resolve `agent-team` from the old installation or checkout.
+
+Conductor starts fresh under plugin ID `conductor`: it does not read or import `~/.orca-ensemble`, and its Orca settings and presets start fresh. Keep using checked-in team files. Existing Ensemble report links stay on disk but cannot reopen Ensemble runs in Conductor.
+
+Update scripts to call `orca-conductor` instead of `orca-ensemble` and use `ORCA_CONDUCTOR_SOCKET` if they set a socket override. The separate `orca-conductor` skill is not this executable; update that skill outside this repository before running any of its automations that still invoke `orca-ensemble`.
 
 From a folder (development):
 

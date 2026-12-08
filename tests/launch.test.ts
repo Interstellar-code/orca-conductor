@@ -44,13 +44,13 @@ describe("launch refusals", () => {
 
   it("starts dsh as a chat when that is the only surface that takes its model", async () => {
     const { adapter, calls } = launchOrca((args) => (args.includes("--model") && args.includes("terminal") ? dshRefusal : null));
-    const started = await adapter.launch({ path: "/repo", agent: "dsh", model: "deepseek-v4-flash", prompt: "[ensemble:L00000001]\nthe task", chatPrompt: "the chat task", surface: "terminal" });
+    const started = await adapter.launch({ path: "/repo", agent: "dsh", model: "deepseek-v4-flash", prompt: "[conductor:L00000001]\nthe task", chatPrompt: "the chat task", surface: "terminal" });
     expect(calls[0]).toContain("terminal");
     expect(calls[1]).toContain("chat");
     expect(calls[1]).toContain("--model");
     // The chat gets the chat's prompt: the launch marker means nothing there.
     expect(calls[1]).toContain("the chat task");
-    expect(calls[1]).not.toContain("[ensemble:L00000001]\nthe task");
+    expect(calls[1]).not.toContain("[conductor:L00000001]\nthe task");
     expect(started.surface).toBe("chat");
     expect(started.note).toBe("chat");
   });

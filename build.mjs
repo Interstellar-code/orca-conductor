@@ -30,10 +30,10 @@ const common = { bundle: true, logLevel: "info", sourcemap: false, legalComments
 const targets = [
   { ...common, entryPoints: ["src/worker/main.ts"], outfile: "dist/worker.mjs", platform: "node", format: "esm", target: "node20", banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } },
   { ...common, entryPoints: ["src/cli/agent-team.ts"], outfile: "dist/agent-team.cjs", platform: "node", format: "cjs", target: "node18" },
-  { ...common, entryPoints: ["src/cli/orca-ensemble.ts"], outfile: "dist/orca-ensemble.cjs", platform: "node", format: "cjs", target: "node18" },
+  { ...common, entryPoints: ["src/cli/orca-conductor.ts"], outfile: "dist/orca-conductor.cjs", platform: "node", format: "cjs", target: "node18" },
 ];
 const frames = [
-  { name: "panel", entry: "src/ui/panel.tsx", title: "Agent Team" },
+  { name: "panel", entry: "src/ui/panel.tsx", title: "Conductor" },
   { name: "team-editor", entry: "src/ui/team-editor.tsx", title: "Team" },
   { name: "run-report", entry: "src/ui/run-report.tsx", title: "Run report" },
 ];

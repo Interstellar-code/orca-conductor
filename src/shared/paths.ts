@@ -1,7 +1,7 @@
 // Where the plugin keeps its state and how it reaches the agents' shell command. The worker and the `agent-team` command
 // derive the same socket and data folder from the plugin folder, so they find each other without configuration.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 
@@ -20,18 +20,19 @@ function folderKey(pluginRoot: string, os: NodeJS.Platform): string {
 
 /** The longest Unix socket path the plugin uses as it is: macOS caps them at 104 bytes, Linux at 108. */
 const SOCKET_MAX = 100;
+const STATE_FOLDER = ".orca-conductor";
 
 /**
- * The local socket the worker serves `agent-team` on. On macOS and Linux a Unix socket in this user's ~/.orca-ensemble,
+ * The local socket the worker serves `agent-team` on. On macOS and Linux a Unix socket in this user's ~/.orca-conductor,
  * a folder only this user may write to (the worker keeps it 0700), so no other user can make the path first and answer
- * in the plugin's place. When that path is too long for a Unix socket, /tmp/orca-ensemble-<uid>, a folder the worker
+ * in the plugin's place. When that path is too long for a Unix socket, /tmp/orca-conductor-<uid>, a folder the worker
  * makes and checks is this user's alone. On Windows a named pipe, which is what Node serves a local socket as there.
  */
 export function socketPath(pluginRoot: string, os: NodeJS.Platform = process.platform, home: string = homedir(), uid: number | undefined = process.getuid?.()): string {
   const key = folderKey(pluginRoot, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-ensemble-${key}`;
-  const own = posix.join(home, ".orca-ensemble", `${key}.sock`);
-  return Buffer.byteLength(own) <= SOCKET_MAX ? own : `/tmp/orca-ensemble-${uid ?? "user"}/${key}.sock`;
+  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key}`;
+  const own = posix.join(home, STATE_FOLDER, `${key}.sock`);
+  return Buffer.byteLength(own) <= SOCKET_MAX ? own : `/tmp/orca-conductor-${uid ?? "user"}/${key}.sock`;
 }
 
 export type SocketOwner = "own" | "foreign" | "none";
@@ -39,8 +40,8 @@ export type SocketOwner = "own" | "foreign" | "none";
 /**
  * Who serves the socket at `path`: this user ("own"), another user ("foreign"), or nothing is there ("none"). The
  * plugin's commands connect only to their own: another local user could otherwise answer in the plugin's place at a path
- * they made first (such as the /tmp socket of versions before 0.5.9, still named in older agents' environment) and have
- * the agent run `orca` commands for them. A Windows pipe counts as "own": Node can't tell who serves one.
+ * they made first and have the agent run `orca` commands for them. A Windows pipe counts as "own": Node can't tell
+ * who serves one.
  */
 export function socketOwner(path: string, uid: number | undefined = process.getuid?.()): SocketOwner {
   if (path.startsWith("\\\\")) return "own";
@@ -86,13 +87,16 @@ export function isWslPath(path: string | null | undefined): boolean {
   return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
 }
 
-/** Orca installs each version of a plugin in a folder named for its content: plugins/<plugin>/<sha-256 in hex>. */
+/** Orca installs each version under plugins/duegin.conductor/<sha-256 in hex>. */
 const VERSION_FOLDER = /^[0-9a-f]{64}$/;
 
 /** The folder Orca keeps a plugin's versions in, when `pluginRoot` is one of them; null for any other folder. */
 export function versionsFolder(pluginRoot: string, os: NodeJS.Platform = process.platform): string | null {
   const path = os === "win32" ? win32 : posix;
-  return VERSION_FOLDER.test(path.basename(pluginRoot)) ? path.dirname(pluginRoot) : null;
+  const parent = path.dirname(pluginRoot);
+  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot)];
+  const [plugins, plugin, version] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
+  return plugins === "plugins" && plugin === "duegin.conductor" && VERSION_FOLDER.test(version) ? parent : null;
 }
 
 /** The other versions of the plugin Orca keeps installed beside `pluginRoot` (an update keeps the one it replaced). */
@@ -101,10 +105,11 @@ export function otherVersions(pluginRoot: string, os: NodeJS.Platform = process.
   if (!parent) return [];
   const path = os === "win32" ? win32 : posix;
   try {
-    return readdirSync(parent)
-      .filter((name) => VERSION_FOLDER.test(name))
-      .map((name) => path.join(parent, name))
-      .filter((root) => root !== pluginRoot);
+    const own = path.normalize(pluginRoot);
+    return readdirSync(parent, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name))
+      .map((entry) => path.join(parent, entry.name))
+      .filter((root) => os === "win32" ? root.toLowerCase() !== own.toLowerCase() : root !== own);
   } catch {
     return [];
   }
@@ -114,28 +119,101 @@ export function otherVersions(pluginRoot: string, os: NodeJS.Platform = process.
  * The plugin's state: sessions, runs, the agents' instruction files. One folder for every version Orca installs, so an
  * update finds the teams that were running; a folder the plugin runs from otherwise (a dev checkout) keeps its own.
  */
-export function dataDir(pluginRoot: string, os: NodeJS.Platform = process.platform): string {
-  return join(homedir(), ".orca-ensemble", folderKey(versionsFolder(pluginRoot, os) ?? pluginRoot, os));
+export function dataDir(pluginRoot: string, os: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  return join(home, STATE_FOLDER, folderKey(versionsFolder(pluginRoot, os) ?? pluginRoot, os));
 }
 
-/** Where versions before 0.5.15 kept their state: a folder per plugin folder, so per installed version. */
-export function versionDataDir(pluginRoot: string, os: NodeJS.Platform = process.platform): string {
-  return join(homedir(), ".orca-ensemble", folderKey(pluginRoot, os));
+const unsafeStatePath = (path: string) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
+
+function stateStat(path: string) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    throw unsafeStatePath(path);
+  }
+}
+
+function stateDirectory(path: string) {
+  const stat = stateStat(path);
+  if (stat && !stat.isDirectory()) throw unsafeStatePath(path);
+  return stat;
+}
+
+/** Returns the home state root if absent or safe to use, without following a link. */
+export function conductorStateRoot(home: string = homedir()): string {
+  const root = join(home, STATE_FOLDER);
+  const stat = stateDirectory(root);
+  if (stat) {
+    const uid = process.getuid?.();
+    if (uid !== undefined && (stat.uid !== uid || (stat.mode & 0o077) !== 0)) throw unsafeStatePath(root);
+    try {
+      accessSync(root, constants.R_OK | constants.X_OK);
+    } catch {
+      throw unsafeStatePath(root);
+    }
+  }
+  return root;
+}
+
+/** Call only after validating the containing directory. Missing managed files are normal. */
+export function validateStateFile(file: string): boolean {
+  const stat = stateStat(file);
+  if (stat && (!stat.isFile() || stat.nlink !== 1)) throw unsafeStatePath(file);
+  return stat !== undefined;
+}
+
+/** Validates a store namespace under a checked root before any reads; returns its usable run paths. */
+export function validateStorePaths(dir: string): string[] {
+  if (!stateDirectory(dir)) return [];
+  const runs = join(dir, "runs");
+  const existingRuns = stateDirectory(runs);
+  validateStateFile(join(dir, "index.json"));
+  if (!existingRuns) return [];
+  let names: string[];
+  try {
+    names = readdirSync(runs);
+  } catch {
+    throw unsafeStatePath(runs);
+  }
+  const files: string[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    const file = join(runs, name);
+    if (validateStateFile(file)) files.push(file);
+  }
+  return files;
 }
 
 /** Where the running worker writes its socket and folder down, for commands that can't derive them (current.json). */
 export function currentFile(home: string = homedir()): string {
-  return join(home, ".orca-ensemble", "current.json");
+  return join(home, STATE_FOLDER, "current.json");
 }
 
-/** The socket the running worker wrote down, or null. */
+/** Accepts only a discovery record for the Conductor endpoint of its recorded absolute plugin root. */
 export function runningSocket(home: string = homedir()): string | null {
   try {
-    const written = JSON.parse(readFileSync(currentFile(home), "utf8")) as { socket?: unknown };
-    return typeof written.socket === "string" ? written.socket : null;
+    conductorStateRoot(home);
+    const file = currentFile(home);
+    if (!validateStateFile(file)) return null;
+    const written = JSON.parse(readFileSync(file, "utf8")) as { socket?: unknown; pluginRoot?: unknown } | null;
+    const path = process.platform === "win32" ? win32 : posix;
+    if (typeof written?.pluginRoot !== "string" || !path.isAbsolute(written.pluginRoot)) return null;
+    if (path === win32 && path.parse(written.pluginRoot).root.length < 2) return null;
+    const expected = socketPath(written.pluginRoot, process.platform, home);
+    return written.socket === expected ? expected : null;
   } catch {
     return null;
   }
+}
+
+/** Unsafe roots disable both defaults, including sockets outside the root. Explicit overrides are separate. */
+export function defaultConductorSockets(pluginRoot: string | null, home: string = homedir()): [string | null, string | null] {
+  try {
+    conductorStateRoot(home);
+  } catch {
+    return [null, null];
+  }
+  return [pluginRoot ? socketPath(pluginRoot, process.platform, home) : null, runningSocket(home)];
 }
 
 /** Environment the plugin gives every agent Orca launches, so `agent-team` works in its shell. */

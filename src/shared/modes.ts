@@ -88,6 +88,6 @@ export const MEMBER_TOOLS = {
 } as const;
 
 /** Prefix of every message the plugin types into an agent, so they can be told from the user's own. */
-export const PLUGIN_MESSAGE_PREFIX = "[ensemble]";
-/** Plugin messages from before the rename to Ensemble start with this. */
+export const PLUGIN_MESSAGE_PREFIX = "[conductor]";
+/** The original, pre-Ensemble plugin notice prefix. */
 export const LEGACY_MESSAGE_PREFIX = "[agent-team]";

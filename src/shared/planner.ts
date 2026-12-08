@@ -16,7 +16,7 @@ export function plannerPrompt(goal: string, file: string, known: readonly string
   const given = goal.trim();
   const agents = known.join(" ");
   return [
-    "[ensemble] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
+    "[conductor] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
     given ? `Goal: ${given}` : "No goal was given: first read the project (README, layout, main sources) to work out what it is and what work it needs, then write the goal yourself.",
     "",
     "## Steps",

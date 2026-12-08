@@ -2,9 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "ensemble",
-  "name": "Ensemble",
-  "version": "0.5.16",
+  "id": "conductor",
+  "name": "Conductor",
+  "version": "0.6.0",
   "description": "Run a request with a team of agents: a lead that does intake, a shared task board, plan approval, messages and file claims (team mode), or splits the work across isolated members (delegation mode). Each role runs on its own agent CLI and model. Live data-flow dashboard, visual team editor, presets, and @team in any new agent.",
   "author": {
     "name": "DueGin"
@@ -35,7 +35,7 @@
     "panels": [
       {
         "id": "dashboard",
-        "title": "Ensemble",
+        "title": "Conductor",
         "icon": "bot",
         "entry": "dist/panel.html"
       }
@@ -62,16 +62,16 @@
     ],
     "commands": [
       {
-        "id": "ensemble.openLatestReport",
-        "title": "Ensemble: Open the latest run report"
+        "id": "conductor.openLatestReport",
+        "title": "Conductor: Open the latest run report"
       },
       {
-        "id": "ensemble.installCommand",
-        "title": "Ensemble: Install the orca-ensemble command (drive teams from other agents)"
+        "id": "conductor.installCommand",
+        "title": "Conductor: Install the orca-conductor command (drive teams from other agents)"
       },
       {
-        "id": "ensemble.startHere",
-        "title": "Ensemble: Start a team session"
+        "id": "conductor.startHere",
+        "title": "Conductor: Start a team session"
       }
     ],
     "statusBarItems": [
@@ -79,8 +79,8 @@
         "id": "teams",
         "text": "Teams",
         "icon": "bot",
-        "tooltip": "Ensemble",
-        "command": "ensemble.openLatestReport"
+        "tooltip": "Conductor",
+        "command": "conductor.openLatestReport"
       }
     ],
     "events": [

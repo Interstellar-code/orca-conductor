@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
+import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import type { LeadView, ProjectView, StartInput } from "../src/shared/views";
 
 const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const, lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [] };
@@ -70,7 +75,7 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
   return { run, started, sent };
 }
 
-describe("orca-ensemble's arguments", () => {
+describe("orca-conductor's arguments", () => {
   it("takes values only for flags that have them, so a switch never swallows the request", () => {
     expect(parseArgs({ args: ["~/app", "--team", "web", "--wait", "Add", "dark mode"] })).toEqual({ words: ["~/app", "Add", "dark mode"], flags: { team: "web", wait: true } });
     expect(parseArgs({ args: ["--wait", "120", "x"] })).toEqual({ words: ["x"], flags: { wait: "120" } });
@@ -220,39 +225,159 @@ describe("talking to a session", () => {
     const { run } = harness({ leads: [lead()] });
     expect((await run("sessions")).text).toContain("term_abc123  web · auto · working · /code/app");
     expect((await run("projects")).text).toContain("team docs (.agents/teams/docs.team.json) · delegation");
-    expect((await run("help")).text).toContain("orca-ensemble start <path>");
+    expect((await run("help")).text).toContain("orca-conductor start <path>");
     expect((await run("nonsense")).isError).toBe(true);
   });
 });
 
-describe("the command installed in ~/.local/bin", () => {
-  it("runs the orca-ensemble of the plugin Orca runs now, with its socket and Node", async () => {
-    const { mkdtempSync, writeFileSync, mkdirSync, rmSync, statSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const { execFileSync } = await import("node:child_process");
-    const { installClientCommand, writeCurrent, removeCurrent, currentFile } = await import("../src/worker/client-install");
-    const home = mkdtempSync(join(tmpdir(), "ens-home-"));
-    try {
-      const installed = installClientCommand(home);
-      expect(statSync(installed).mode & 0o777).toBe(0o755);
-      // No plugin running: a clear error.
-      expect(() => execFileSync("/bin/sh", [installed, "sessions"], { env: { HOME: home, PATH: "/usr/bin:/bin" }, stdio: "pipe" })).toThrow();
-      // A plugin folder whose orca-ensemble prints what it got.
-      const root = join(home, "plugin dir");
-      mkdirSync(join(root, "bin"), { recursive: true });
-      writeFileSync(join(root, "bin", "orca-ensemble"), '#!/bin/sh\necho "$ORCA_ENSEMBLE_SOCKET|$AGENT_TEAM_NODE|$*"\n', { mode: 0o755 });
-      writeCurrent(home, { socket: "/tmp/x.sock", pluginRoot: root, node: "/Apps/Orca", pid: 4242 });
-      expect(statSync(currentFile(home)).mode & 0o777).toBe(0o600);
-      const out = execFileSync("/bin/sh", [installed, "start", "/code/app", "Add dark mode"], { env: { HOME: home, PATH: "/usr/bin:/bin" } }).toString();
-      expect(out.trim()).toBe("/tmp/x.sock|/Apps/Orca|start /code/app Add dark mode");
-      // Only the process that wrote it removes it.
-      removeCurrent(home, 1);
-      expect(statSync(currentFile(home)).isFile()).toBe(true);
-      removeCurrent(home, 4242);
-      expect(() => statSync(currentFile(home))).toThrow();
-    } finally {
-      rmSync(home, { recursive: true, force: true });
+describe.skipIf(process.platform === "win32")("the installed Unix command", () => {
+  let base: string;
+  let home: string;
+  let installed: string;
+  let pluginRoot: string;
+  let launcher: string;
+  let toolPath: string;
+  let marker: string;
+  const missing = { status: 2, stderr: "orca-conductor: start the plugin in Orca first\n" };
+  const unsafe = { status: 1, stderr: "orca-conductor: unsafe launcher metadata path\n" };
+  const unavailable = { status: 1, stderr: "orca-conductor: launcher metadata is unavailable\n" };
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), "conductor-client-"));
+    home = join(base, "owner's home");
+    installed = installClientCommand(home);
+    pluginRoot = join(base, "plugin dir\\with slash");
+    launcher = join(pluginRoot, "bin", "orca-conductor");
+    marker = join(base, "marker");
+    mkdirSync(dirname(launcher), { recursive: true });
+    writeFileSync(launcher, '#!/bin/sh\nprintf "%s\\n" "$ORCA_CONDUCTOR_SOCKET" "$AGENT_TEAM_NODE" "$@"\n: > "$TEST_MARKER"\n', { mode: 0o755 });
+    toolPath = join(base, "tools");
+    mkdirSync(toolPath);
+    for (const command of ["id", "stat"]) symlinkSync(`/usr/bin/${command}`, join(toolPath, command));
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  const run = (args = ["sessions"], env = {}) => spawnSync("/bin/sh", [installed, ...args], {
+    env: { HOME: join(base, "not the owner home"), PATH: toolPath, TEST_MARKER: marker, ...env },
+    encoding: "utf8", timeout: 2_000,
+  });
+  const publish = (changes = {}) => writeCurrent(home, {
+    pluginRoot, socket: join(base, "socket"), node: join(base, "runtime dir\\with slash", "node"), pid: 4242, ...changes,
+  });
+
+  it("uses the embedded home and raw bootstrap paths, passing arguments and no socket override", () => {
+    const node = join(base, "runtime dir\\with slash", "node");
+    expect(lstatSync(installed).mode & 0o777).toBe(0o755);
+    expect(run(["--socket", "/tmp/direct.sock", "sessions"])).toMatchObject(missing);
+    publish();
+    expect(readFileSync(clientPathsFile(home), "utf8")).toBe(`4242\n${launcher}\n${node}\n`);
+    expect(lstatSync(currentFile(home)).mode & 0o777).toBe(0o600);
+    expect(lstatSync(clientPathsFile(home)).mode & 0o777).toBe(0o600);
+    const args = ["--socket", "/tmp/direct.sock", "start", "/code/app", "Add dark mode"];
+    expect(run(args)).toMatchObject({ status: 0, stdout: ["", node, ...args, ""].join("\n"), stderr: "" });
+    expect(run(args, { AGENT_TEAM_NODE: "/chosen node", ORCA_CONDUCTOR_SOCKET: "/chosen socket" })).toMatchObject({
+      status: 0, stdout: ["/chosen socket", "/chosen node", ...args, ""].join("\n"),
+    });
+  });
+
+  it("distinguishes malformed, missing, stale, and explicitly unavailable bootstrap records", () => {
+    publish();
+    const file = clientPathsFile(home);
+    const valid = readFileSync(file, "utf8");
+    for (const malformed of ["bad\n/bin/x\n/bin/y\n", "4242\n/bin/x\n", valid.slice(0, -1), valid + "extra\n", `4242\n./relative\n${process.execPath}\n`]) {
+      writeFileSync(file, malformed);
+      expect(run()).toMatchObject(missing);
     }
+    writeFileSync(file, valid);
+    chmodSync(launcher, 0o644);
+    expect(run()).toMatchObject(missing);
+    rmSync(launcher);
+    expect(run()).toMatchObject(missing);
+    writeFileSync(file, "4242\n\n\n");
+    expect(run(["--socket", "/tmp/direct.sock", "sessions"])).toMatchObject(unavailable);
+    rmSync(file);
+    expect(run()).toMatchObject(missing);
+  });
+
+  it("publishes socket discovery but invalidates a prior launcher's bootstrap for CR or LF in either executable path", () => {
+    const file = clientPathsFile(home);
+    const diagnostics: string[] = [];
+    for (const invalid of ["\n", "\r"]) {
+      for (const field of ["pluginRoot", "node"] as const) {
+        publish();
+        const info = { pluginRoot, socket: join(base, "new.sock"), node: process.execPath, pid: 4243 };
+        info[field] += invalid + "invalid";
+        writeCurrent(home, info, (message) => diagnostics.push(message));
+        expect(readFileSync(file, "utf8")).toBe("4243\n\n\n");
+        expect(JSON.parse(readFileSync(currentFile(home), "utf8"))).toMatchObject({ pid: info.pid, pluginRoot: info.pluginRoot, socket: info.socket });
+        expect(run()).toMatchObject(unavailable);
+      }
+    }
+    expect(diagnostics).toEqual(Array(4).fill(expect.stringContaining("contains CR or LF")));
+  });
+
+  it("does not execute the marker launcher through a public root, file links, or a FIFO", () => {
+    publish();
+    const file = clientPathsFile(home);
+    const root = dirname(file);
+    const target = join(base, "legacy bootstrap");
+    const bytes = readFileSync(file);
+    writeFileSync(target, bytes);
+    chmodSync(root, 0o750);
+    expect(run()).toMatchObject(unsafe);
+    chmodSync(root, 0o700);
+    rmSync(file);
+    for (const link of [symlinkSync, linkSync]) {
+      link(target, file);
+      expect(run()).toMatchObject(unsafe);
+      rmSync(file);
+    }
+    execFileSync("mkfifo", [file]);
+    expect(run()).toMatchObject(unsafe);
+    rmSync(root, { recursive: true });
+    const legacy = join(home, ".orca-ensemble");
+    symlinkSync(legacy, root);
+    expect(run()).toMatchObject(unsafe);
+    mkdirSync(legacy, { mode: 0o700 });
+    writeFileSync(join(legacy, "client-paths"), bytes);
+    expect(run()).toMatchObject(unsafe);
+    expect(() => lstatSync(marker)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+    expect(readFileSync(target)).toEqual(bytes);
+    expect(readFileSync(join(legacy, "client-paths"))).toEqual(bytes);
+  });
+
+  it("replaces a destination symlink but never touches an old executable or linked temporary collision", () => {
+    const legacy = join(dirname(installed), "orca-ensemble");
+    const bytes = Buffer.from("#!/bin/sh\nexit 42\n");
+    writeFileSync(legacy, bytes, { mode: 0o711 });
+    rmSync(installed);
+    symlinkSync(legacy, installed);
+    expect(installClientCommand(home)).toBe(installed);
+    expect(lstatSync(installed).isFile()).toBe(true);
+    expect(lstatSync(installed).mode & 0o777).toBe(0o755);
+    const tmp = `${installed}.${process.pid}.tmp`;
+    const originalWrapper = readFileSync(installed);
+    linkSync(legacy, tmp);
+    expect(() => installClientCommand(home)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+    expect(readFileSync(installed)).toEqual(originalWrapper);
+    expect(readFileSync(tmp)).toEqual(bytes);
+    expect(lstatSync(legacy).nlink).toBe(2);
+    expect(readFileSync(legacy)).toEqual(bytes);
+    expect(lstatSync(legacy).mode & 0o777).toBe(0o711);
+  });
+
+  it.each([clientPathsFile, currentFile])("keeps a linked publication temporary and its target unchanged (%s)", (destination) => {
+    publish();
+    const record = destination(home);
+    const previous = readFileSync(record);
+    const target = join(base, "legacy record");
+    const tmp = `${record}.4242.tmp`;
+    writeFileSync(target, "untouched");
+    linkSync(target, tmp);
+    expect(() => publish()).toThrow(expect.objectContaining({ code: "EEXIST" }));
+    expect(readFileSync(record)).toEqual(previous);
+    expect(readFileSync(target, "utf8")).toBe("untouched");
+    expect(readFileSync(tmp, "utf8")).toBe("untouched");
+    expect(lstatSync(tmp).nlink).toBe(2);
   });
 });

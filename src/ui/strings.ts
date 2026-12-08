@@ -518,7 +518,7 @@ export const STRINGS = {
    "total": "Total"
   },
   "app": {
-   "title": "Ensemble",
+   "title": "Conductor",
    "tabs": {
     "session": "Session",
     "start": "Start",

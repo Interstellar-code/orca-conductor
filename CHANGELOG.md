@@ -4,6 +4,16 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0]
+
+### Changed
+
+- Ensemble is now Conductor in Orca, with new artwork and plugin ID `conductor`.
+- `orca-conductor` replaces the public `orca-ensemble` command. Update scripts and use `ORCA_CONDUCTOR_SOCKET` for explicit socket overrides. `agent-team` and its wire format are unchanged.
+- Conductor starts with fresh state under `~/.orca-conductor/` and fresh Orca settings and presets. Shared team files and local report-link paths are unchanged, but Conductor cannot reopen Ensemble runs.
+
+Disable Ensemble before enabling a separate Conductor installation or development checkout, then start new agent sessions. See the [0.6.0 release notes](docs/releases/0.6.0.md).
+
 ## [0.5.16] - 2026-12-08
 
 The fork's first release, on top of upstream v0.5.15 (`be9e38d`).

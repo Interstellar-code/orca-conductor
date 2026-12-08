@@ -1069,7 +1069,9 @@ export function confirmsBrief(conversation: readonly ChatMessage[], after: Brief
   const position = typeof after === "number" ? { seq: after } : after;
   const later = (message: ChatMessage) => ("at" in position ? message.at !== undefined && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq);
   return conversation.some((message) => {
-    if (message.role !== "user" || !later(message) || [PLUGIN_MESSAGE_PREFIX, LEGACY_MESSAGE_PREFIX].some((prefix) => message.text.trimStart().startsWith(prefix))) return false;
+    if (message.role !== "user" || !later(message)) return false;
+    const raw = message.text.trimStart();
+    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
     const text = squash(message.text);
     // A word picked out of a long correction isn't a confirmation.
     return text.includes(needle) && needle.length >= Math.min(text.length, Math.ceil(text.length * 0.4));

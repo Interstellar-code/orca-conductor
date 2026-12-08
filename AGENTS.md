@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-Ensemble is an Orca plugin that lets a lead agent coordinate members running their own agents and models. Team mode uses a user-confirmed brief, shared task board, file claims, and optional plan approval; delegation mode sends work packets to members that report back to the lead. The plugin also provides a live run report and a visual team editor.
+Conductor is an Orca plugin that lets a lead agent coordinate members running their own agents and models. Team mode uses a user-confirmed brief, shared task board, file claims, and optional plan approval; delegation mode sends work packets to members that report back to the lead. The plugin also provides a live run report and a visual team editor.
 
 ## Architecture & Data Flow
 
 - **Orca → worker:** `src/worker/main.ts` composes `OrcaAdapter`, `Store`, and `createApi`, then registers launch/prompt hooks and status listeners. `src/worker/collab.ts` drives sessions, dispatch, and turn handling; `src/worker/orchestra.ts` integrates with Orca's native orchestration. Use the adapter for live host state and operations.
-- **CLI → worker:** the launch hook puts `agent-team` on agents' `PATH`; `orca-ensemble` is the external control CLI. Both speak newline-delimited JSON over a local Unix socket or Windows named pipe. Keep socket ownership checks and `src/shared/ipc.ts` compatible with both clients. The `agent-team` protocol can run Orca commands in the caller's shell so native handoffs retain caller identity.
+- **CLI → worker:** the launch hook puts `agent-team` on new agents' `PATH`; `orca-conductor` is the external control CLI. Both speak newline-delimited JSON over a local Unix socket or Windows named pipe. Keep socket ownership checks and `src/shared/ipc.ts` compatible with both clients. The `agent-team` protocol can run Orca commands in the caller's shell so native handoffs retain caller identity. Existing Ensemble agent sessions are not retargeted; use a separate Conductor install or checkout and start new sessions.
 - **Frames → worker:** the panel, team editor, and run report are sandboxed React frames. `src/ui/orca.ts` calls typed `api.*` handlers via `window.orca`, strips non-JSON values, and subscribes to worker `changed` events. Frames keep drafts and view state; the worker owns persisted sessions and runs.
-- **State:** the store persists runs and a session index under `~/.orca-ensemble/`. Project team definitions are `.agents/teams/*.team.json`; `.agents/runs/` holds local report links, not the run state. Preserve the difference when changing migration or file handling.
+- **State:** the store persists runs and a session index under `~/.orca-conductor/`, isolated from Ensemble. The `conductor` plugin ID starts with fresh Orca settings and presets. Project team definitions are still `.agents/teams/*.team.json`; `.agents/runs/*.team-run.json` are local report links, not run records. Existing Ensemble links stay on disk but cannot open Ensemble runs in Conductor.
 
 ## Key Directories
 
@@ -32,7 +32,7 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 | `npm run watch` | Rebuild for a development-loaded plugin |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`); no lint script is defined |
 | `npm test` | Run Vitest; scope with `npm test -- tests/task-board.test.ts` |
-| `./bin/orca-ensemble help` | Inspect the control CLI; live commands require Orca and the plugin running |
+| `./bin/orca-conductor help` | Inspect the control CLI; requires Orca and the plugin running |
 
 ## Code Conventions & Common Patterns
 
@@ -68,7 +68,7 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - Work for upstream (fixing an upstream issue, or anything we offer DueGin): cut a short branch from a freshly fast-forwarded `upstream-fork`, named `upstream/<topic>` (for example `upstream/fix-bot-chat-mail`), one topic per branch, and open its PR with `gh pr create --repo DueGin/orca-ensemble --base main --head Interstellar-code:upstream/<topic>`. Commit messages and PR bodies there use DueGin's issue numbers, never the fork's. Delete the branch once DueGin merges or closes the PR.
 - To have such a fix on our `main` as well, cherry-pick its commits onto a normal fork branch from `main` and merge it through a fork PR. Fork issue copies reference the fork commits; the upstream issue references the upstream PR.
 - Work that comes from upstream: fast-forward `upstream-fork` first, then cherry-pick what we want onto a fork branch from `main`; read `fork-inventory.json` first to see which fork changes touch the same files.
-- The fork exists to tailor Ensemble to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
+- The fork exists to tailor Conductor to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
 
 ## Code Navigation (CodeGraph)
 

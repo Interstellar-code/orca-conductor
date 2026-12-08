@@ -1,4 +1,4 @@
-// `orca-ensemble`: how an agent or a person outside Orca's team terminals drives the plugin. It reaches the worker over
+// `orca-conductor`: how an agent or a person outside Orca's team terminals drives the plugin. It reaches the worker over
 // the same socket as `agent-team`, without a terminal of its own: it lists projects and teams, starts a team session
 // with a request, waits for the lead, confirms a brief, talks to the lead and reads the run. The panel's own actions
 // do the work, so a session started here is the same as one started in the panel.
@@ -9,7 +9,7 @@ import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, StartInput } from "../shared/views";
 import type { Api } from "./api";
 
-export const CLIENT_BIN = "orca-ensemble";
+export const CLIENT_BIN = "orca-conductor";
 
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
@@ -59,7 +59,7 @@ const text = (value: string | true | undefined): string | undefined => (typeof v
 const ok = (lines: (string | null | false | undefined)[], data: unknown): ShimResponse => ({ isError: false, text: lines.filter((line): line is string => typeof line === "string").join("\n"), data });
 const fail = (message: string): ShimResponse => ({ isError: true, text: message, data: { error: message } });
 
-export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with an Ensemble agent team in Orca, from any shell.
+export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca, from any shell.
 
   ${CLIENT_BIN} projects                         Orca's projects, their team files, and the presets
   ${CLIENT_BIN} presets                          The preset teams: lead, roles, candidates, mode
@@ -112,12 +112,12 @@ const presetLine = (preset: PresetEntry) => {
 
 /** The session a lead id (or a unique prefix of one) names, among the plugin's sessions. */
 function pickLead(leads: LeadView[], given: string | undefined): LeadView | string {
-  if (!given) return leads.filter((lead) => !lead.ended).length === 1 ? leads.find((lead) => !lead.ended)! : "Name the session: its lead id, from `orca-ensemble sessions`.";
+  if (!given) return leads.filter((lead) => !lead.ended).length === 1 ? leads.find((lead) => !lead.ended)! : `Name the session: its lead id, from \`${CLIENT_BIN} sessions\`.`;
   const exact = leads.find((lead) => lead.terminalId === given);
   if (exact) return exact;
   const matches = leads.filter((lead) => lead.terminalId.startsWith(given) || lead.terminalId.includes(given));
   if (matches.length === 1) return matches[0]!;
-  return matches.length ? `"${given}" matches ${matches.length} sessions: ${matches.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`orca-ensemble sessions\` lists them.`;
+  return matches.length ? `"${given}" matches ${matches.length} sessions: ${matches.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`${CLIENT_BIN} sessions\` lists them.`;
 }
 
 const normalized = (path: string) => path.replace(/\/+$/, "");
@@ -163,7 +163,7 @@ function briefLines(lead: LeadView): string[] {
   const { brief } = pending;
   const list = (title: string, items: string[]) => (items.length ? [title, ...items.map((item) => `  - ${item}`)] : []);
   return [
-    `Brief${pending.confirmed ? " (confirmed)" : " (waiting for confirmation: `orca-ensemble confirm`, or `say` what to change)"}: ${brief.title}`,
+    `Brief${pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
     `Goal: ${brief.goal}`,
     ...list("Requirements:", brief.requirements),
     ...list("Acceptance:", brief.acceptance),
@@ -197,7 +197,7 @@ function reportLines(run: RunDetail): string[] {
   return lines;
 }
 
-/** Runs one `orca-ensemble` command. */
+/** Runs one `orca-conductor` command. */
 export async function handleClient(request: ShimRequest, deps: ClientDeps): Promise<ShimResponse> {
   const { api } = deps;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -289,7 +289,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     case "sessions": {
       const list = await leads();
       const shown = flags.all ? list : list.filter((entry) => !entry.ended);
-      return ok(shown.length ? shown.flatMap(sessionLines) : ["No team sessions. Start one with `orca-ensemble start <path> <request>`."], { sessions: shown });
+      return ok(shown.length ? shown.flatMap(sessionLines) : [`No team sessions. Start one with \`${CLIENT_BIN} start <path> <request>\`.`], { sessions: shown });
     }
 
     case "start": {
@@ -299,14 +299,14 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       if (!where || !requestText) return fail(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
       const state = await api.state();
       const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where);
-      if (!place) return fail(`Orca has no project at ${where}. Add the folder to Orca first; \`orca-ensemble projects\` lists them.`);
+      if (!place) return fail(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail(`--mode takes ${TEAM_MODES.join(", ")}.`);
       // The team: a preset (--preset), a team file of the project (by name or path), a preset by name, the project's
       // only team, or the "Default team" setting.
       const presetWanted = text(flags.preset);
-      if (flags.preset !== undefined && !presetWanted) return fail("--preset takes a preset's name or id (`orca-ensemble presets` lists them).");
+      if (flags.preset !== undefined && !presetWanted) return fail(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
       if (presetWanted && flags.team !== undefined) return fail("Give --team or --preset, not both.");
       let file: ProjectView["teams"][number] | undefined;
       let preset: (typeof state.presets)[number] | undefined;

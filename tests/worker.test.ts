@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { createApi } from "../src/worker/api";
 import { handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
@@ -166,6 +167,29 @@ beforeEach(async () => {
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
 });
 
+it("opens an existing report link without changing its bytes", async () => {
+  const session = lead("team");
+  const run = createRun({ id: "RREPORT", leadAgentId: session.terminalId, workspaceId: "w", mode: "team", title: "Report", now: "2026-01-01T00:00:00Z" });
+  const relative = `.agents/runs/${run.id}.team-run.json`;
+  const file = join(root, relative);
+  const original = Buffer.from(`{ "agentTeamRun": "${run.id}", "note": "Original Ensemble report link" }\r\n`);
+  const host = vi.spyOn(worker.host, "call");
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([]);
+  try {
+    await store.setLead(session);
+    await store.create(run);
+    mkdirSync(join(root, ".agents", "runs"), { recursive: true });
+    writeFileSync(file, original);
+    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
+    expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w", path: relative });
+    expect(readFileSync(file)).toEqual(original);
+  } finally {
+    host.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("agent-team for terminals outside a team", () => {
   it("refuses, and says how to start a team", async () => {
     const reply = await shim("term_x", "status");
@@ -186,7 +210,10 @@ describe("delegation through agent-team", () => {
     expect(delegated.isError).toBe(false);
     expect(fake.launched.map((entry) => [entry.agent, entry.model])).toEqual([["claude", "haiku"], ["codex", "gpt-5.5"]]);
     // Each launch carries the marker the launch hook ties to its terminal; codex gets its standing instructions inline.
-    expect(fake.launched.every((entry) => LAUNCH_MARKER.test(entry.prompt))).toBe(true);
+    expect(fake.launched.map((entry) => entry.prompt)).toEqual([
+      expect.stringMatching(/^\[conductor:L[0-9A-F]{8}\]/),
+      expect.stringMatching(/^\[conductor:L[0-9A-F]{8}\]/),
+    ]);
     expect(fake.launched[1]!.prompt).toContain('You are the "checker" member');
     expect(store.members().map((member) => member.role).sort()).toEqual(["checker", "writer"]);
 
@@ -219,7 +246,7 @@ describe("delegation through agent-team", () => {
     expect(delegated.isError).toBe(false);
     const launch = fake.launched[0]!;
     expect(launch.surface).toBe("chat");
-    expect(LAUNCH_MARKER.test(launch.prompt)).toBe(false);
+    expect(launch.prompt).not.toMatch(/\[(?:conductor|ensemble):L[0-9A-F]{8}\]/);
     expect(launch.prompt).toContain("'/plugins/ensemble/bin/agent-team' status");
     expect(delegated.text).toContain("- writer (codex/gpt-5.5): started");
     expect(store.member(launch.terminalId)?.surface).toBe("chat");
@@ -601,7 +628,7 @@ describe("members that ride Orca's orchestration", () => {
     const reply = await shim("lead1", "send", { agentId: "term_c1", message: "Check the header again." });
     expect(reply.isError).toBe(false);
     expect(on.callsOf("orchestration send")).toEqual([
-      ["orchestration", "send", "--from", "lead1", "--to", "dispatch:ctx_chat", "--subject", "Ensemble", "--body", expect.stringContaining("Check the header again.")],
+      ["orchestration", "send", "--from", "lead1", "--to", "dispatch:ctx_chat", "--subject", "Conductor", "--body", expect.stringContaining("Check the header again.")],
     ]);
     // Nothing typed into the chat: the message went through Orca.
     expect(on.sent.filter((entry) => entry.terminalId === "term_c1")).toEqual([]);
@@ -671,7 +698,7 @@ describe("the launch hook", () => {
 
   it("ties a launch to its terminal, drops the marker, and gives Claude its standing instructions", async () => {
     await store.addLaunch({ id: "L0000ABCD", kind: "member", prompt: "the task", systemPrompt: "You are writer", member: { leadTerminalId: "lead1", role: "writer", agent: "claude", model: "haiku", title: "writer#1" }, createdAt: new Date().toISOString() });
-    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t9", command: `claude '--model' 'haiku' '[ensemble:L0000ABCD]\nthe task'`, env: {} });
+    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t9", command: `claude '--model' 'haiku' '[conductor:L0000ABCD]\nthe task'`, env: {} });
     // A member runs with full access: delegated work never stops on a permission prompt.
     expect(shellWords(event.command)).toEqual(["claude", "--model", "haiku", "--append-system-prompt", "You are writer", "--dangerously-skip-permissions", "the task"]);
     expect(store.member("t9")?.role).toBe("writer");
@@ -679,13 +706,13 @@ describe("the launch hook", () => {
 
   it("puts a member's flags before the -- that Orca ends Claude's options with, where Claude reads them as flags", async () => {
     await store.addLaunch({ id: "L0000DDDD", kind: "member", prompt: "the task", systemPrompt: "You are writer", member: { leadTerminalId: "lead1", role: "writer", agent: "claude", model: "haiku", title: "writer#1" }, createdAt: new Date().toISOString() });
-    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t8", command: `claude '--plugin-dir' '/orca/agent-view' '--' '[ensemble:L0000DDDD]\nthe task'`, env: {} });
+    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t8", command: `claude '--plugin-dir' '/orca/agent-view' '--' '[conductor:L0000DDDD]\nthe task'`, env: {} });
     expect(shellWords(event.command)).toEqual(["claude", "--plugin-dir", "/orca/agent-view", "--append-system-prompt", "You are writer", "--dangerously-skip-permissions", "--", "the task"]);
   });
 
   it("replaces Orca's Auto mode with full access before Orca's --", async () => {
     await store.addLaunch({ id: "L0000EEEE", kind: "member", prompt: "the task", systemPrompt: "You are writer", member: { leadTerminalId: "lead1", role: "writer", agent: "claude", model: "haiku", title: "writer#1" }, createdAt: new Date().toISOString() });
-    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t4", command: `claude '--permission-mode' 'auto' '--plugin-dir' '/orca/agent-view' '--' '[ensemble:L0000EEEE]\nthe task'`, env: {} });
+    const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: "p::/repo", terminalId: "t4", command: `claude '--permission-mode' 'auto' '--plugin-dir' '/orca/agent-view' '--' '[conductor:L0000EEEE]\nthe task'`, env: {} });
     expect(shellWords(event.command)).toEqual(["claude", "--plugin-dir", "/orca/agent-view", "--append-system-prompt", "You are writer", "--dangerously-skip-permissions", "--", "the task"]);
   });
 
@@ -702,7 +729,7 @@ describe("the launch hook", () => {
 
   it("adds pi's own model flags when the launch could not carry the model", async () => {
     await store.addLaunch({ id: "L0000BBBB", kind: "member", prompt: "the task", systemPrompt: "", member: { leadTerminalId: "lead1", role: "worker", agent: "pi", title: "worker#1" }, model: "fluxcode-国模/deepseek-v4.1-flash", effort: "high", createdAt: new Date().toISOString() });
-    const event = await onAgentLaunch(deps(), { agent: "pi", workspaceId: "p::/repo", terminalId: "t7", command: `pi '[ensemble:L0000BBBB]\nthe task'`, env: {} });
+    const event = await onAgentLaunch(deps(), { agent: "pi", workspaceId: "p::/repo", terminalId: "t7", command: `pi '[conductor:L0000BBBB]\nthe task'`, env: {} });
     expect(shellWords(event.command)).toEqual(["pi", "--model", "fluxcode-国模/deepseek-v4.1-flash", "--thinking", "high", "the task"]);
   });
 
@@ -711,7 +738,7 @@ describe("the launch hook", () => {
     const check = `printenv ORCA_OMP_FRESH_CONFIG >/dev/null && test -f "$ORCA_OMP_FRESH_CONFIG"`;
     const orca = (prompt: string) => `${check} || printf '%s\\n' 'Orca: fresh OMP settings are unavailable on this host.' >&2; ${check} && omp '--model' 'anthropic/claude-sonnet-5-5' --config "$ORCA_OMP_FRESH_CONFIG" ${shellQuote(prompt)}`;
     await store.addLaunch({ id: "L0000FFFF", kind: "member", prompt: "the task", systemPrompt: "", member: { leadTerminalId: "lead1", role: "api", agent: "omp", title: "api#1" }, createdAt: new Date().toISOString() });
-    const event = await onAgentLaunch(deps(), { agent: "omp", workspaceId: "p::/repo", terminalId: "t10", command: orca("[ensemble:L0000FFFF]\nthe task"), env: {} });
+    const event = await onAgentLaunch(deps(), { agent: "omp", workspaceId: "p::/repo", terminalId: "t10", command: orca("[conductor:L0000FFFF]\nthe task"), env: {} });
     expect(event.command).toBe(orca("the task"));
     expect(store.member("t10")?.role).toBe("api");
     if (process.platform === "win32") return;
@@ -813,7 +840,7 @@ describe("team members whose turn ends before their work does", () => {
     expect(fake.sent.filter((entry) => entry.terminalId === checker)).toEqual([]);
     await backdate(runId, checker);
     await turnEnds(checker);
-    expect(fake.sent.filter((entry) => entry.terminalId === checker).map((entry) => entry.text.split("\n")[0])).toEqual(["[ensemble] Team run run_turns, round 2 of 2: review."]);
+    expect(fake.sent.filter((entry) => entry.terminalId === checker).map((entry) => entry.text.split("\n")[0])).toEqual(["[conductor] Team run run_turns, round 2 of 2: review."]);
     expect(member(runId, checker)).toMatchObject({ state: "working", roundOwed: 0 });
     expect(store.get(runId)!.posts.some((post) => /could not start round/.test(post.text))).toBe(false);
   });
