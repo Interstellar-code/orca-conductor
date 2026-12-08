@@ -677,7 +677,9 @@
       "title": "Software factory design: concept draft and Factory board",
       "kind": "docs",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "b3043dd"
+      ],
       "upstreamable": false,
       "files": [
         {
