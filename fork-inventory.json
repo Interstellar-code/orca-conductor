@@ -1545,7 +1545,9 @@
       "title": "Release 0.7.0 (F2, F4)",
       "kind": "release",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "772beb3"
+      ],
       "upstreamable": false,
       "files": [
         {
