@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "targetFile": "docs/plans/M1F5-WorkItemsEventLog.md",
+  "semanticTarget": "## Technical Plan (Architecture) to end of file",
+  "reviewers": [
+    "implementation_readiness",
+    "codebase_details"
+  ],
+  "standards": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "implementation-readiness-standard"
+  },
+  "goldfishContext": [
+    "/Users/rohits/Development/orca-conductor/AGENTS.md",
+    "/Users/rohits/Development/orca-conductor/docs/plans/M1F2-RunOutcomeArchive.md",
+    "/Users/rohits/Development/orca-conductor/docs/plans/M1F3-RunsList.md",
+    "/Users/rohits/Development/orca-conductor/docs/plans/M1F4-FactorySettings.md",
+    "/Users/rohits/Development/orca-conductor/src/worker/store.ts",
+    "/Users/rohits/Development/orca-conductor/src/worker/api.ts",
+    "/Users/rohits/Development/orca-conductor/src/worker/client.ts",
+    "/Users/rohits/Development/orca-conductor/src/worker/main.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/collab.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/views.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/paths.ts",
+    "/Users/rohits/Development/orca-conductor/src/ui/run/common.tsx",
+    "/Users/rohits/Development/orca-conductor/dev/make-fixtures.ts",
+    "/Users/rohits/Development/orca-conductor/tests/worker.test.ts",
+    "/Users/rohits/Development/orca-conductor/tests/client.test.ts",
+    "/Users/rohits/Development/orca-conductor/tests/updates.test.ts"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "lines": "115-539",
+      "clean": false,
+      "blocker": 4,
+      "major": 11,
+      "nit": 2,
+      "resolution": "auto accept: 13 applied, 0 contested, 0 escalated. Three decisions routed to the orchestrator: the read-only worker surface, the shared-namespace ownership mechanism, and the manual stale-lock recovery. The lock recovery and its race safety were settled in three further exchanges."
+    },
+    {
+      "round": 2,
+      "lines": "189-664",
+      "clean": false,
+      "blocker": 3,
+      "major": 13,
+      "nit": 3,
+      "resolution": "auto accept: 16 applied, 0 contested, 0 escalated. The lock protocol was confirmed with the orchestrator before round 2: atomic mkdir acquisition, owner file written right after, incomplete owner means busy, no automatic stale recovery, manual recovery documented in the README."
+    },
+    {
+      "round": 3,
+      "lines": "189-724",
+      "clean": false,
+      "blocker": 3,
+      "major": 12,
+      "nit": 2,
+      "resolution": "auto accept: 17 applied, 0 contested, 0 escalated. The field validity table, the timestamp grammar and the append input contract were added in this round; the shared view types moved to task 1 and the production createApi call site moved into the same task as the required ApiDeps change."
+    },
+    {
+      "round": 4,
+      "lines": "189-725",
+      "clean": false,
+      "blocker": 2,
+      "major": 6,
+      "nit": 1,
+      "resolution": "auto accept: 9 applied, 0 contested, 0 escalated. The run-link projections moved into task 4 with their required fields; the filtered-cursor fixture, the fault-injection seams, the shell-quoted continuation and the full parent-chain path validation were pinned in this round."
+    },
+    {
+      "round": 5,
+      "lines": "189-720",
+      "clean": false,
+      "blocker": 1,
+      "major": 5,
+      "nit": 4,
+      "resolution": "auto accept: 10 applied, 0 contested, 0 escalated. Round 5 was the cap; the remaining findings were the sourceRef field rules, the timestamp year bound, the event fault tests moving to the event-log suite, the path-helper separation from validateStorePaths, the log callback, the inventory scope and the stale status line. No blocker was left open."
+    },
+    {
+      "round": 6,
+      "lines": "189-720",
+      "clean": false,
+      "blocker": 0,
+      "major": 3,
+      "nit": 4,
+      "resolution": "auto accept: 7 applied, 0 contested, 0 escalated. Reviewer agy-orchestrator (independent review of the round-2 draft). Its event fault-injection finding was already fixed in round 5, so it is recorded as superseded; the state-root option, the log callback, the sourceRef field rules, the task 7 simplification and the F019 docs split were applied from it."
+    }
+  ],
+  "settled": "r1-1,applied,Blocker,\nr1-2,applied: cross-process mkdir lock with a typed busy error, disk as the authority for items, and the event sequence derived from the file under the lock,Blocker,Installed plugin versions have distinct sockets but share dataDir, so two F5-capable workers can allocate the same event sequence and serve a stale item list.\nr1-3,applied,Blocker,\nr1-4,applied: each task owns its focused tests; the mutation signatures are Promise-returning,Blocker,Tasks wait for tests and a fixture repair that are scheduled after them, and the storage methods are written with synchronous return types.\nr1-5,applied,Major,\nr1-6,applied,Major,\nr1-7,applied,Major,\nr1-8,applied: F5 exposes no public write path, so no automatic event is written and CUJ 1 was rewritten,Major,Automatic logging is a second write with no failure contract, and CUJ 1 starts with an item already in Build and then calls an operation that closes Build.\nr1-9,applied,Major,\nr1-10,applied,Major,\nr1-11,applied,Major,\nr1-12,applied,Nit,\nr1-13,applied,Nit,\nr2-1,applied,Blocker,\nr2-2,applied,Blocker,\nr2-3,applied,Blocker,\nr2-4,applied,Major,\nr2-5,applied,Major,\nr2-6,applied,Major,\nr2-7,applied,Major,\nr2-8,applied,Major,\nr2-9,applied,Major,\nr2-10,applied,Major,\nr2-11,applied,Major,\nr2-12,applied,Major,\nr2-13,applied,Major,\nr2-14,applied,Major,\nr2-15,applied,Nit,\nr2-16,applied,Nit,\nr3-1,applied,Blocker,\nr3-2,applied,Blocker,\nr3-3,applied,Blocker,\nr3-4,applied,Major,\nr3-5,applied,Major,\nr3-6,applied,Major,\nr3-7,applied,Major,\nr3-8,applied,Major,\nr3-9,applied,Major,\nr3-10,applied,Major,\nr3-11,applied,Major,\nr3-12,applied,Major,\nr3-13,applied,Major,\nr3-14,applied,Major,\nr3-15,applied,Nit,\nr3-16,applied,Nit,\nr4-1,applied: task 4 is now the run link and its projections,Blocker,Task 4 requires a typecheck it cannot pass: the required view fields land in Task 4 but their projections land in Task 5, which depends on Task 4.\nr4-2,applied,Blocker,\nr4-3,applied, then simplified in round 6 to one real cross-process test with the deterministic contention in the lock suite,Major,The child harness cannot reach the stores constructed inside activation, and the contender can exhaust its retry budget while the parent waits for the barrier.\nr4-4,applied,Major,\nr4-5,applied,Major,\nr4-6,applied,Major,\nr4-7,applied,Major,\nr4-8,applied,Major,\nr4-9,applied,Nit,\nr5-1,applied,Blocker,\nr5-2,applied,Major,\nr5-3,applied,Major,\nr5-4,applied,Major,\nr5-5,applied,Major,\nr5-6,applied,Nit,\nr5-7,applied,Nit,\nr5-8,applied,Nit,\nr5-9,applied,Nit,\nr6-1,already applied in round 5 (r5-1); superseded,Major,The EventLog append fault-injection tests sit in item 12, which Task 2 runs before the event log exists.\nr6-2,applied,Major,\nr6-3,applied,Major,\nr6-4,applied,Minor,\nr6-5,applied,Minor,\nr6-6,applied,Minor,\nr6-7,applied,Minor,\n",
+  "final": {
+    "status": "accepted at cap (round 5, plus the AGY orchestrator review)",
+    "rounds": 5,
+    "openFindings": 0,
+    "note": "Every finding from rounds 1 to 5 and from the AGY orchestrator review was applied. No finding was contested and none needs a product decision."
+  }
+}

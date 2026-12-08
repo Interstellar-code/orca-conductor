@@ -1343,6 +1343,20 @@
         }
       ],
       "notes": "F4 implementation plan and EGM review records. Plans a strict version-only project settings file and worker-internal reads and atomic saves. No implementation or UI changes in this entry."
+    },
+    {
+      "id": "F019",
+      "title": "M1F5 plan: work items and event log",
+      "kind": "docs",
+      "added": "2026-12-08",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        { "path": "docs/plans/M1F5-WorkItemsEventLog.md", "status": "added", "risk": "none" },
+        { "path": "docs/plans/M1F5-WorkItemsEventLog.review.jsonl", "status": "added", "risk": "none" },
+        { "path": "docs/plans/M1F5-WorkItemsEventLog.review-state.json", "status": "added", "risk": "none" }
+      ],
+      "notes": "F5 implementation plan and EGM review records. Planning only; no runtime or UI changes."
     }
   ]
 }
