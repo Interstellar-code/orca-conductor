@@ -1431,7 +1431,9 @@
       "title": "Plan build team (OMP) for Conductor runs",
       "kind": "config",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "6288887"
+      ],
       "upstreamable": false,
       "files": [
         {
