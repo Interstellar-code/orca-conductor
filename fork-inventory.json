@@ -1365,7 +1365,7 @@
       "title": "M1F4: factory settings file",
       "kind": "feature",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": ["6c8b4d0"],
       "upstreamable": false,
       "files": [
         { "path": "src/shared/factory-settings.ts", "status": "added", "risk": "low" },
