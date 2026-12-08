@@ -88,6 +88,12 @@ Ensemble is an Orca plugin that lets a lead agent coordinate members running the
 - Work reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-ensemble`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
 - After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-ensemble --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
 
+## Decisions and options
+
+- Whenever you offer options for the user to choose from (architecture, storage, scope, next step), name your recommended option and why in one or two lines, then let the user choose.
+- Present the choice with the interactive options picker (`AskUserQuestion`) where the harness has one, with the recommended option first and marked "(Recommended)"; plain chat otherwise.
+- This applies inside EGM skills too: it replaces their "do not rank the options or mark a default" rule in this repo.
+
 ## Plans and EGM review artifacts
 
 - EGM artifact directory: docs/plans
