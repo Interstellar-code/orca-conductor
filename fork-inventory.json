@@ -726,6 +726,21 @@
           "risk": "none"
         },
         {
+          "path": "docs/designs/factory-polish-review.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/a7.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/src/wsflow/test/c1.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
           "path": "docs/designs/src/wsflow/test/u1.html",
           "status": "added",
           "risk": "none"
