@@ -916,9 +916,24 @@
           "path": "docs/plans/M1F3-RunsList.md",
           "status": "added",
           "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F3-RunsList.review.jsonl",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F3-RunsList.review-state.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F3-RunsList.review.md",
+          "status": "added",
+          "risk": "none"
         }
       ],
-      "notes": "Proposed plan for roadmap F3: one worker API, runs(query), listing every lead's runs, live and archived, in a lightweight entry shape with scope, status/outcome/lead/project filters and cursor paging; an orca-conductor `runs` CLI command; F2's archive index row widened with an index version and one-time rebuild. Proposal, not a supported feature; build waits for F1 and F2. F015 is reserved for the F1 plan on branch docs/conductor-rename."
+      "notes": "Proposed plan for roadmap F3: one worker API, runs(query), listing every lead's runs, live and archived, in a lightweight entry shape with scope, status/outcome/lead/project filters and cursor paging; an orca-conductor `runs` CLI command; F2's archive index row widened with an index version and one-time rebuild. Proposal, not a supported feature; build waits for F1 and F2. F015 is reserved for the F1 plan on branch docs/conductor-rename. EGM review round 1 (16 findings) resolved by auto accept; the review records are committed beside the plan."
     }
   ]
 }

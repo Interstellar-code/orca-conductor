@@ -98,7 +98,7 @@ interface RunListQuery {
   scope?: RunScope;               // default "live"
   status?: "active" | "closed";
   outcome?: (RunOutcome | "unknown")[]; // "unknown": closed with outcome null
-  leadAgentId?: string;
+  lead?: string;                  // a lead id or a unique prefix of one
   projectPath?: string;           // exact match on the lead's checkout path
   limit?: number;                 // 1 to 200, default 50
   cursor?: string;                // nextCursor from the previous page
@@ -135,22 +135,22 @@ interface RunListPage {
 
 ### 2. Building entries (`src/worker/runs-list.ts`, new)
 
-1.  `runEntry(run, lead)`: builds an entry from a live `Run` and its lead session (`store.lead(run.leadAgentId)`). `team` is `teamTitle(lead.team)`; `projectPath` and `projectName` come from `lead.path` and `lead.projectName`. With no lead session, the three are `null`.
+1.  `runEntry(run, lead)`: builds an entry from a live `Run` and its lead session (`store.lead(run.leadAgentId)`). `team` is `teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined)`, so an unnamed file team shows its file name as the panel does; `projectPath` and `projectName` come from `lead.path` and `lead.projectName`. With no lead session, the three are `null`.
 2.  `archivedEntry(row)`: maps one widened archive row (section 3) to an entry with `archived: true`.
-3.  `listRuns(liveRuns, archivedRows, leadOf, query): RunListPage`: a pure function. It validates the query, builds entries from the sources the scope names, applies the filters, sorts by `createdAt` descending then `id` descending, skips entries up to and including the cursor position, and returns at most `limit` entries. `total` counts matches before paging.
+3.  `listRuns(liveRuns, archivedRows, leads, query): RunListPage`: a pure function; `leads` is every lead session (`store.leads()`). It validates the query, resolves `lead` to one lead id, builds entries from the sources the scope names, drops an archived entry whose id is also live (a run being archived is briefly in both; the live entry wins), applies the filters, sorts by `createdAt` descending then `id` descending, skips entries up to and including the cursor position, and returns at most `limit` entries. `total` counts matches before paging.
 4.  The cursor is the base64 of `{"createdAt","id"}` of the page's last entry. Because it names a position and not an offset, runs that start or move to the archive between calls do not repeat or skip rows. A cursor that does not decode, or a `limit` outside 1 to 200, fails with a message naming the bad input.
 5.  Cost: every call works on data already in memory, the live runs and F2's in-memory archive index. Sorting 10,000 entries per call is a few milliseconds; no file is read.
 
 ### 3. Widening the archive row (`src/worker/store.ts`)
 
-1.  F2's `ArchivedRunView` gains the fields an entry needs that the row lacks: `status` (always `closed`), `leadAgentId`, `team`, `outcomeBy`, `updatedAt`, and `members` counts. `archiveRun` fills them when it archives a run, taking `team` from the lead session at that moment.
-2.  `archive/index.json` gains `"version": 2`. In `load()`, an index with no version or an older one goes through F2's existing rebuild path: every archived file is read once and its row rebuilt, then the index is written with the version. After that, rebuilds happen only for F2's own reasons (missing, unreadable, or ids out of step).
-3.  `Store.archivedRows()` returns the in-memory rows for `listRuns`; F2's `archivedRuns()` handler keeps its own shape and is not changed.
+1.  F2's `ArchivedRunView` gains the fields an entry needs that the row lacks: `status` (always `closed`), `leadAgentId`, `team`, `outcomeBy`, `updatedAt`, and `members` counts. `archiveRun` fills them when it archives a run, taking `team` from the lead session at that moment, with the same `teamTitle` call as `runEntry`.
+2.  `archive/index.json` is written as `{ "version": 2, "rows": [ArchivedRunView, ...] }`. In `load()`, after the lead index is read (the rebuild needs lead sessions for `team`), an index whose top level is not an object with `version === 2` goes through F2's existing rebuild path: every archived file is read once and its row rebuilt, then the index is written with the version. After that, rebuilds happen only for F2's own reasons (missing, unreadable, or ids out of step).
+3.  `listRuns` reads F2's `store.archivedRuns()`. F2's `archivedRuns()` API handler then returns the widened rows: the change only adds fields, and its filter and order stay as F2 defines them.
 
 ### 4. The API and CLI
 
-1.  `src/worker/api.ts`: new handler `runs(query: RunListQuery): RunListPage`, which calls `listRuns(store.allRuns(), store.archivedRows(), (id) => store.lead(id), query)`. `leadRuns` and `archivedRuns` stay unchanged.
-2.  `src/worker/client.ts`: new command `runs` with `--scope`, `--status`, `--outcome` (comma-separated), `--lead` (an id or unique prefix, resolved as other commands do), `--project` (a path, resolved to an absolute path), `--limit`, `--cursor` and `--json`. Text output is one line per entry (id, outcome or status, title, team, project, age) and a last line with the `--cursor` to pass for the next page. The command is added to `CLIENT_HELP`.
+1.  `src/worker/api.ts`: new handler `runs(query: RunListQuery): RunListPage`, which calls `listRuns(store.allRuns(), store.archivedRuns(), store.leads(), query)`. `leadRuns` is unchanged; `archivedRuns` returns the widened rows (§3).
+2.  `src/worker/client.ts`: new command `runs` with `--scope`, `--status`, `--outcome` (comma-separated), `--lead` (an id or unique prefix, resolved by `listRuns`), `--project` (a path, resolved against the caller's working directory), `--limit` and `--cursor`. `--json` is handled by the `orca-conductor` launcher, which prints the command's data. Text output is one line per entry (id, outcome or status, title, team, project, age) and a last line with the `--cursor` to pass for the next page. The command is added to `CLIENT_HELP`.
 3.  The shell launcher and `src/cli/` need no change: they pass words and flags to the worker, which parses them in `client.ts`.
 
 ### 5. Updates
@@ -221,7 +221,7 @@ Each was weighed against the chosen option during drafting on 2026-12-08.
 ## Non-Functional Requirements
 
 *   **Performance**: `runs()` reads no file. It works on the live runs (active runs plus the newest 80 closed) and F2's in-memory archive index, so its cost is one filter and sort over at most a few thousand small objects per call. The one-time index rebuild for an F2-era archive reads each archived file once at start; at about 75 KB per run (F2's measurement), 1,000 archived runs is about 75 MB read once.
-*   **Rollout and rollback**: the index version only adds fields. If F3 is rolled back, F2's code reads the widened rows and ignores the extra fields; a later F3 start sees version 2 and does not rebuild again. Nothing is deleted or moved.
+*   **Rollout and rollback**: the index version only adds fields. If F3 is rolled back, F2's reader finds an index shape it does not know, treats it as unreadable and rebuilds it through its own path into F2 rows; a later F3 start sees no version 2 and rebuilds once more. Each rebuild reads the archived files once. Nothing is deleted or moved.
 *   **Security**: no new socket or file access. The CLI command goes through the existing client socket and its ownership checks.
 
 --------------------------------------------------------------------------------
@@ -249,49 +249,49 @@ All edits are made on `main` after F1 and F2 are merged, so file names and field
 #### 1. `src/shared/views.ts` (Modify)
 
 *   **Type / Scope**: worker-to-UI contracts.
-*   **Proposed Changes**: add `RunScope`, `RunListQuery`, `RunListEntry` and `RunListPage` as in Technical Plan §1. Widen F2's `ArchivedRunView` with `status`, `leadAgentId`, `team`, `outcomeBy`, `updatedAt` and `members: { total, working, attention, failed }`.
+*   **Proposed Changes**: add `RunScope`, `RunListQuery`, `RunListEntry` and `RunListPage` as in Technical Plan §1. (`RunListQuery` has `lead`, an id or unique prefix, as in §1.) The `ArchivedRunView` widening is done in item 3, with the store, so typecheck passes after each task.
 *   **Why**: the API, the CLI and later the F11 and F12 views share one entry type.
 
 #### 2. `src/worker/runs-list.ts` (Create)
 
 *   **Type / Scope**: worker module, pure functions with no Orca or file calls.
-*   **Proposed Changes**: `runEntry(run, lead)`, `archivedEntry(row)`, `listRuns(liveRuns, archivedRows, leadOf, query)`, `encodeCursor(entry)` and `decodeCursor(text)` as in Technical Plan §2. Validation errors are thrown as `Error` with messages naming the input: `Unknown scope "x": use live, archived or all.`, `limit must be a whole number from 1 to 200.`, `This cursor is not valid: start from the first page.` Member counts: `total` counts members that are not retired; `working`, `attention` and `failed` count those states among them. Task counts follow F2: `total` excludes dropped tasks.
+*   **Proposed Changes**: `runEntry(run, lead)`, `archivedEntry(row)`, `runCounts(run)` (exported; returns `{ tasks, members }`), `listRuns(liveRuns, archivedRows, leads, query)`, `encodeCursor(entry)` and `decodeCursor(text)` as in Technical Plan §2. `listRuns` de-duplicates by id: when a run is in both inputs, the live entry wins. `lead` is matched against every lead id in `leads` and in the archived rows: an exact id wins, else a unique prefix; no `lead` means no lead filter. Validation errors are thrown as `Error` with messages naming the input: `Unknown scope "x": use live, archived or all.`, `Unknown status "x": use active or closed.`, `Unknown outcome "x": use done, partial, failed, cancelled or unknown.`, `No lead matches "x".`, `"x" matches N leads: id1, id2, …` (at most 5 ids), `limit must be a whole number from 1 to 200.`, `This cursor is not valid: start from the first page.` An empty `outcome` list means no outcome filter. Member counts: `total` counts members that are not retired; `working`, `attention` and `failed` count those states among them. Task counts follow F2: `total` excludes dropped tasks.
 *   **Why**: one tested place builds entries and pages them, for both the API and the CLI.
 
 #### 3. `src/worker/store.ts` (Modify)
 
 *   **Type / Scope**: persistence.
-*   **Proposed Changes**: F2's archive row builder fills the new `ArchivedRunView` fields (`team` from `teamTitle(lead.team)` of the run's lead session, `null` without one). `archive/index.json` is written with `"version": 2`; `load()` sends an index with no or an older version through F2's rebuild path, which now builds widened rows. Add `archivedRows(): ArchivedRunView[]`, returning the in-memory rows.
+*   **Proposed Changes**: widen F2's `ArchivedRunView` (in `src/shared/views.ts`) with `status`, `leadAgentId`, `team`, `outcomeBy`, `updatedAt` and `members: { total, working, attention, failed }`. F2's archive row builder fills them: `team` is `teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined)` of the run's lead session, `null` without one; task and member counts come from `runCounts(run)` imported from `runs-list.ts`. `archive/index.json` is written as `{ "version": 2, "rows": [...] }`; `load()` reads the lead index first, then sends an index whose top level is not an object with `version === 2` through F2's rebuild path, which now builds widened rows. No new accessor: `listRuns` uses F2's `store.archivedRuns()`, which returns the widened rows (an additive change to what F2's handler returns).
 *   **Why**: archived entries need lead, team and member counts without reading run files (Decision 5).
 
 #### 4. `src/worker/api.ts` (Modify)
 
 *   **Type / Scope**: frame API handlers.
-*   **Proposed Changes**: add `runs: async (query: RunListQuery) => listRuns(store.allRuns(), store.archivedRows(), (id) => store.lead(id), query)`, after `await store.load()`. `leadRuns` and `archivedRuns` stay unchanged.
+*   **Proposed Changes**: add `runs: async (query: RunListQuery) => { await store.load(); return listRuns(store.allRuns(), store.archivedRuns(), store.leads(), query); }`. `leadRuns` is unchanged; `archivedRuns` returns the widened rows.
 *   **Why**: Goal 1; frames reach it through `window.orca` like other handlers.
 
 #### 5. `src/worker/client.ts` (Modify)
 
 *   **Type / Scope**: control CLI commands, run inside the worker.
-*   **Proposed Changes**: new `runs` case. Flags: `--scope`, `--status`, `--outcome` (comma-separated), `--lead` (id or unique prefix, resolved with the existing lead-matching helper; an ambiguous or unknown prefix fails with its existing message), `--project` (resolved to an absolute path), `--limit`, `--cursor`, `--json`. Text output: one line per entry, `<id>  <outcome or active>  <title>  · <team> · <project name> · <age>`, then `More: orca-conductor runs <same flags> --cursor <nextCursor>` when `nextCursor` is set, or `No runs match.` when empty. `--json` returns the `RunListPage`. Add the command to `CLIENT_HELP`.
+*   **Proposed Changes**: new `runs` case. Add `scope`, `status`, `outcome`, `lead`, `project`, `limit` and `cursor` to `VALUED`, so `parseArgs` reads their values. Flags: `--scope`, `--status`, `--outcome` (comma-separated), `--lead` (passed as the query's `lead`; `listRuns` resolves it, not `pickLead`, which sees only the newest 40 leads), `--project` (resolved as `normalized(realOr(resolve(request.cwd, expand(p))))`, the same helpers as `placeOf`, with the request's working directory as the base), `--limit`, `--cursor`. A valued flag given with no value fails with `--<flag> needs a value.` The case catches the `Error` from `listRuns` and returns `fail(message)`. Text output: one line per entry, `<id>  <outcome|active|unknown>  <title> · <team|-> · <projectName|-> · <age>` (`active` for an active run, `unknown` for a closed run with `outcome: null`); age is from `endedAt ?? createdAt`, in whole units as the panel's `ago` (`s`, `min`, `h`, `d`), through a new helper in `client.ts`. Then `More: ${CLIENT_BIN} runs` plus the valued flags that were given, in the fixed order scope, status, outcome, lead, project, limit, each value quoted with `JSON.stringify` when it holds a space, plus `--cursor <nextCursor>`, when `nextCursor` is set; `No runs match.` when the page is empty. The `ok()` data argument is the `RunListPage`, so `orca-conductor runs --json` prints `{ ok, entries, total, nextCursor }` (the launcher handles `--json`; the case does not). Add the command to `CLIENT_HELP`.
 *   **Why**: Decision 4; the conductor skill finds runs across leads from the shell.
 
 #### 6. `tests/runs-list.test.ts` (Create)
 
 *   **Type / Scope**: Vitest, fixed inputs.
-*   **Proposed Changes**: `listRuns` cases: each scope; each filter alone and combined; `outcome: ["unknown"]` matches a closed run with `outcome: null`; order by `createdAt` then `id` when two runs share a `createdAt`; paging through 120 entries at `limit: 50` returns 50, 50, 20 with no repeats; a run added before the cursor between calls does not shift the next page; a run removed from live and added to archived between calls (scope `all`) is neither repeated nor skipped; `total` counts all matches; a lead session missing gives `team`, `projectPath`, `projectName` of `null`; bad scope, limit and cursor fail with the messages in item 2; entries carry no `posts`, `events` or task list.
+*   **Proposed Changes**: `listRuns` cases: each scope; each filter alone and combined; `outcome: ["unknown"]` matches a closed run with `outcome: null`; order by `createdAt` then `id` when two runs share a `createdAt`; paging through 120 entries at `limit: 50` returns 50, 50, 20 with no repeats; a run added before the cursor between calls does not shift the next page; a run removed from live and added to archived between calls (scope `all`) is neither repeated nor skipped; `total` counts all matches; a lead session missing gives `team`, `projectPath`, `projectName` of `null`; a run present in both live and archived inputs appears once, as the live entry; `lead` by exact id, by unique prefix, unknown and ambiguous; bad scope, status, outcome, limit and cursor fail with the messages in item 2; entries carry no `posts`, `events` or task list.
 *   **Why**: AGENTS.md: shared logic is tested with fixed inputs.
 
 #### 7. `tests/archive.test.ts` (Modify; created by F2)
 
 *   **Type / Scope**: Vitest.
-*   **Proposed Changes**: archiving writes widened rows with lead, team, `outcomeBy` and member counts; an `index.json` without `version` is rebuilt at `load()` into widened rows and written with `"version": 2`; a version 2 index is not rebuilt again; `archivedRows()` returns the in-memory rows.
+*   **Proposed Changes**: archiving writes widened rows with lead, team, `outcomeBy` and member counts; an `index.json` in F2's shape is rebuilt at `load()` into widened rows and written as `{ "version": 2, "rows": [...] }`; a version 2 index is not rebuilt again; `archivedRuns()` returns the widened rows.
 *   **Why**: Decision 5 and CUJ 4.
 
 #### 8. `tests/worker.test.ts`, `tests/client.test.ts` (Modify)
 
 *   **Type / Scope**: Vitest with fake Orca.
-*   **Proposed Changes**: `worker.test.ts`: two leads with runs in different projects, one ended lead, and archived runs; `api.runs` with scope `all` returns runs of both leads and of the ended lead, and `leadRuns` still returns only its lead's runs. `client.test.ts`: `runs` text output and `--json` page, the `More:` line with the cursor, `--lead` with a prefix, `--outcome failed,partial`, `--project` with a relative path, and the error text for a bad `--limit`.
+*   **Proposed Changes**: `worker.test.ts`: two leads with runs in different projects, one ended lead (made with `store.patchLead(id, { endedAt })`), and archived runs (close the runs, then call F2's `store.archiveRun(id)` directly); `api.runs` with scope `all` returns runs of both leads and of the ended lead, and `leadRuns` still returns only its lead's runs. `client.test.ts`: `harness()` gains `runs(query)`, which records the query and returns a fixed two-entry page with `nextCursor: "c1"`; cases: `runs` text output, `response.data` is the page, the `More:` line with the cursor and the given flags, `--lead` with a prefix passed through as `lead`, `--outcome failed,partial`, `--project` with a relative path resolving to the expected real path, a valued flag with no value, and the error text for a bad `--limit`.
 *   **Why**: AGENTS.md test placement: worker flows in `worker.test.ts`, CLI in `client.test.ts`.
 
 #### 9. `README.md` (Modify)
@@ -303,53 +303,65 @@ All edits are made on `main` after F1 and F2 are merged, so file names and field
 #### 10. `fork-inventory.json`, `dist/worker.mjs` (Modify, regenerate)
 
 *   **Type / Scope**: fork record and built bundle.
-*   **Proposed Changes**: a new inventory entry lists every file above by exact path, with `change` lines for modified upstream files (`src/shared/views.ts`, `src/worker/store.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `tests/worker.test.ts`, `tests/client.test.ts`, `README.md`); `node scripts/fork-inventory-check.mjs` passes. `npm run build` regenerates `dist/worker.mjs`; the CLI launcher bundle does not change, since commands are parsed in the worker.
+*   **Proposed Changes**: a new inventory entry lists every file above by exact path, with `change` lines for modified upstream files (`src/shared/views.ts`, `src/worker/store.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `tests/worker.test.ts`, `tests/client.test.ts`, `README.md`, `dev/make-fixtures.ts`, `dist/worker.mjs`); `tests/archive.test.ts` stays under F2's entry, and F3's notes name it; `node scripts/fork-inventory-check.mjs` passes. `npm run build` regenerates `dist/worker.mjs`; the CLI launcher bundle does not change, since commands are parsed in the worker.
 *   **Why**: AGENTS.md fork-inventory and tracked-`dist/` rules.
+
+#### 11. `dev/make-fixtures.ts` (Modify; edited by F2)
+
+*   **Type / Scope**: harness fixtures.
+*   **Proposed Changes**: the synthetic archived rows F2 added fill the new `ArchivedRunView` fields (`status`, `leadAgentId`, `team`, `outcomeBy`, `updatedAt`, `members`).
+*   **Why**: the widened type would otherwise fail typecheck in the harness build.
 
 ## Tasks
 
-Roles are from `.agents/teams/plan-build.team.json`. F3 has no UI work, so `builder-ui` gets no task. As that team file says, members run only their own focused tests; the lead alone edits `fork-inventory.json` and runs the full gates and `npm run build`.
+Roles are from `.agents/teams/plan-build.team.json`. F3 has no UI work; `builder-ui` only updates the harness fixtures for the widened archive rows (task 3). As that team file says, members run only their own focused tests; the lead alone edits `fork-inventory.json` and runs the full gates and `npm run build`.
 
 ### 1. Entry types and the list function
 - Role: builder-core
 - After: none
 - Files: `src/shared/views.ts`, `src/worker/runs-list.ts`
-- Done when: the types match Technical Plan §1; `listRuns`, the cursor functions and the validation messages match target files item 2.
+- Done when: the types match Technical Plan §1 (without the `ArchivedRunView` widening, which is task 2); `listRuns`, `runCounts`, the cursor functions and the validation messages match target files item 2.
 - Detail: pure functions only; no Orca or file calls.
 
 ### 2. Widened archive rows and index version
 - Role: builder-core
 - After: 1
-- Files: `src/worker/store.ts`
-- Done when: archiving writes widened rows; an index without version 2 is rebuilt once at load; `archivedRows()` exists.
+- Files: `src/shared/views.ts` (`ArchivedRunView` only), `src/worker/store.ts`
+- Done when: `ArchivedRunView` is widened; archiving writes widened rows; an index that is not `{ "version": 2, "rows" }` is rebuilt once at load, after the lead index is read; `npm run typecheck` passes.
 
-### 3. API handler and CLI command
+### 3. Harness fixtures
+- Role: builder-ui
+- After: 2
+- Files: `dev/make-fixtures.ts`
+- Done when: its synthetic archived rows fill the new `ArchivedRunView` fields and `npm run typecheck` passes.
+
+### 4. API handler and CLI command
 - Role: builder-core
 - After: 2
 - Files: `src/worker/api.ts`, `src/worker/client.ts`
 - Done when: `api.runs` and the `runs` command behave as in target files items 4 and 5; `CLIENT_HELP` lists the command.
 
-### 4. Tests
+### 5. Tests
 - Role: builder-tests-docs
-- After: 3
+- After: 3, 4
 - Files: `tests/runs-list.test.ts`, `tests/archive.test.ts`, `tests/worker.test.ts`, `tests/client.test.ts`
 - Done when: every case in target files items 6 to 8 is covered and `npm test -- tests/runs-list.test.ts tests/archive.test.ts tests/worker.test.ts tests/client.test.ts` passes.
 
-### 5. README
+### 6. README
 - Role: builder-tests-docs
-- After: 3
+- After: 4
 - Files: `README.md`
 - Done when: the CLI list and the paragraph in target files item 9 are in place.
 
-### 6. Review
+### 7. Review
 - Role: reviewer
-- After: 4, 5
+- After: 5, 6
 - Files: none
 - Done when: every Acceptance item below is checked against the code and test output; findings sent back as tasks.
 
-### 7. Gates, inventory and build (lead)
+### 8. Gates, inventory and build (lead)
 - Role: lead
-- After: 6
+- After: 7
 - Files: `fork-inventory.json`, `dist/worker.mjs`
 - Done when: the inventory entry lists every changed file; `npm run typecheck`, `npm test`, `npm run build` and `node scripts/fork-inventory-check.mjs` pass.
 
