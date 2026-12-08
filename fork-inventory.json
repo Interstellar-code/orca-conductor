@@ -159,27 +159,12 @@
           "risk": "none"
         },
         {
-          "path": "docs/designs/project/RunReport.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
-          "path": "docs/designs/project/TaskBoard.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
-          "path": "docs/designs/project/TeamEditor.dc.html",
-          "status": "added",
-          "risk": "none"
-        },
-        {
           "path": "docs/designs/project/canvas.json",
           "status": "added",
           "risk": "none"
         }
       ],
-      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes. F007 removed the language controls from PanelStart, TeamEditor, RunReport and DesignSystem."
+      "notes": "Source files of the Claude Design canvas https://claude.ai/artifact/9dydTmQvnSth7KsutUMV93 (pages: Sidebar panel, Team editor, Run report, Design system). Recreated from src/ui at upstream v0.5.15; update when the UI changes. F011 removed the Team editor, Run report and Task board boards (replaced by the Factory board). F007 removed the language controls from PanelStart, TeamEditor, RunReport and DesignSystem."
     },
     {
       "id": "F007",
@@ -688,12 +673,17 @@
           "risk": "none"
         },
         {
+          "path": "docs/designs/project/WorkstreamFlow.js",
+          "status": "added",
+          "risk": "none"
+        },
+        {
           "path": "docs/plans/draft-software-factory-concept.md",
           "status": "added",
           "risk": "none"
         }
       ],
-      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006). Proposal, not a supported feature."
+      "notes": "Design mockup for the software factory (workstreams, teams, runs, fallback chains, Jev decisions) on the design canvas, plus its draft concept doc. Also adds the board to canvas.json (F006) and removes the Team editor, Run report and Task board boards from it. WorkstreamFlow.js is the built React Flow script (workstream canvas, Teams tab, commands) the board loads. Proposal, not a supported feature."
     }
   ]
 }

@@ -44,33 +44,6 @@
       "w": 400,
       "x": 960,
       "y": 0
-    },
-    "RunReport.dc.html": {
-      "expand": "fill",
-      "h": 980,
-      "page": "report",
-      "title": "Run report · team mode",
-      "w": 1400,
-      "x": 0,
-      "y": 0
-    },
-    "TaskBoard.dc.html": {
-      "expand": "fill",
-      "h": 640,
-      "page": "report",
-      "title": "Run report · task board page",
-      "w": 1400,
-      "x": 0,
-      "y": 1100
-    },
-    "TeamEditor.dc.html": {
-      "expand": "fill",
-      "h": 1620,
-      "page": "editor",
-      "title": "Team editor (.team.json)",
-      "w": 1400,
-      "x": 0,
-      "y": 0
     }
   },
   "createdOnFiles": {
@@ -91,7 +64,7 @@
     "factoryNote": {
       "fill": "blue",
       "page": "factory",
-      "text": "Concept mockup for docs/plans/draft-software-factory-concept.md. One interactive board with seven tabs: Overview (flow diagram: GitHub and manual intake, the conductor with its Orca automation and a planned Telegram channel, the teams), Inbox (add a manual request, or pick GitHub issues to label for the intake sweep), Approvals (your gates and escalations, plus the plans team leads approve inside runs), Workstreams (one lane per workstream, with its role count), Runs (every team run; the real run report captured from dist/run-report.html, with its Data flow, Brief, Task board, Team board and File claims tabs above the report), Activity (factory events, plus every hand-off inside a run) and Settings (automations, agents, intake, workstreams, gates, capacity, notifications). The header has a pause switch for the whole factory. The page scales to fit the window. Not wired to code.",
+      "text": "Concept mockup for docs/plans/draft-software-factory-concept.md. One interactive board with eight tabs: Overview (flow diagram: GitHub and manual intake, the conductor with its Orca automation and a planned Telegram channel, the teams), Inbox (add a manual request, or pick GitHub issues to label for the intake sweep), Approvals (your gates and escalations, plus the plans team leads approve inside runs), Workstreams (a React Flow canvas per workstream: team stages, yes/no decision and approval diamonds; display mode shows live runs, ✎ Edit flow changes it), Teams (a team list, then the full team editor: Overview with goal, Collaboration modes and agent language, Lead, Fixed roles and Candidates; tapping a lead, role or candidate opens a side panel for agent, model, effort, opens as, fallback model, skills, folders and instructions; the only place teams are edited), Runs (every team run; the real run report captured from dist/run-report.html, with its Data flow, Brief, Task board, Team board and File claims tabs above the report), Activity (factory events, plus every hand-off inside a run) and Settings (automations, agents, intake, workstreams, skills, gates, decisions, capacity, notifications). The header has a pause switch for the whole factory. The page scales to fit the window. Not wired to code.",
       "w": 340,
       "x": 1480,
       "y": 0
@@ -117,9 +90,6 @@
     "Main.dc.html",
     "PanelStart.dc.html",
     "PanelTeams.dc.html",
-    "TeamEditor.dc.html",
-    "RunReport.dc.html",
-    "TaskBoard.dc.html",
     "DesignSystem.dc.html",
     "Factory.dc.html"
   ],
@@ -127,14 +97,6 @@
     {
       "id": "panel",
       "name": "Sidebar panel"
-    },
-    {
-      "id": "editor",
-      "name": "Team editor"
-    },
-    {
-      "id": "report",
-      "name": "Run report"
     },
     {
       "id": "system",
