@@ -1377,6 +1377,31 @@
       "notes": "F5 implementation plan and EGM review records. Planning only; no runtime or UI changes."
     },
     {
+      "id": "F020",
+      "title": "M1F2: run outcome, end time and archive",
+      "kind": "feature",
+      "added": "2026-12-08",
+      "commits": ["0915235"],
+      "upstreamable": false,
+      "files": [
+        { "path": "src/shared/collab.ts", "status": "modified", "risk": "high", "change": "Add RunOutcome, EndReason and six run end fields (defaulted in createRun/normalizeRun), pure deriveOutcome and idempotent endRun." },
+        { "path": "src/worker/collab.ts", "status": "modified", "risk": "high", "change": "close takes an optional outcome override with a required note; close and closeActive end runs through endRun (lead-closed, replaced); new endOrphanedRuns ends runs whose lead is gone once members are idle (lead-gone)." },
+        { "path": "src/worker/main.ts", "status": "modified", "risk": "medium", "change": "Liveness timer calls endOrphanedRuns then store.archiveEnded instead of prune, and logs errors instead of swallowing them." },
+        { "path": "src/worker/store.ts", "status": "modified", "risk": "high", "change": "Replace prune with an archive: closed runs past the newest 80 move to archive/ with an index.json (queued atomic writes, rebuilt at load), readArchived with run id check, read-only mutate on archived ids; optional log callback." },
+        { "path": "src/shared/views.ts", "status": "modified", "risk": "medium", "change": "RunView and RunDetail carry the six end fields; RunDetail.archived; new ArchivedRunView." },
+        { "path": "src/worker/api.ts", "status": "modified", "risk": "medium", "change": "Project the end fields, add archivedRuns, and let runDetail and openReport fall back to archived runs." },
+        { "path": "src/shared/prompt.ts", "status": "modified", "risk": "medium", "change": "Team and delegation lead rules explain the close outcome override." },
+        { "path": "src/ui/run/common.tsx", "status": "modified", "risk": "low", "change": "overviewOf passes the six new RunView fields through; no visible UI change." },
+        { "path": "tests/task-board.test.ts", "status": "modified", "risk": "medium", "change": "Cover deriveOutcome, endRun and pre-F2 run normalization." },
+        { "path": "tests/worker.test.ts", "status": "modified", "risk": "high", "change": "Cover close with and without override, replaced, endOrphanedRuns via the real liveness timer and workspace.removed handler, and archived runDetail/openReport." },
+        { "path": "tests/archive.test.ts", "status": "added", "risk": "none" },
+        { "path": "README.md", "status": "modified", "risk": "low", "change": "Describe run outcome, end time, end reasons and the archive." },
+        { "path": "dist/worker.mjs", "status": "modified", "risk": "high", "change": "Regenerated from source." },
+        { "path": "dist/run-report.html", "status": "modified", "risk": "low", "change": "Regenerated; only the overviewOf pass-through changed." }
+      ],
+      "notes": "F2 backend: every run records outcome, endedAt and endReason on close, replacement or lead loss; closed runs past the newest 80 are archived, never deleted. Panel Archive tab, run report header and canvas pages are deferred to F11/F12. dist/panel.html unchanged."
+    },
+    {
       "id": "F021",
       "title": "M1F4: factory settings file",
       "kind": "feature",

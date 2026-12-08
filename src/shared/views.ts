@@ -1,9 +1,12 @@
 // What the panel, the team editor and the run report get from the worker.
+import type { Run } from "./collab";
 import type { RunEvent } from "./flow";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 
-export interface RunView {
+type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote">;
+
+export interface RunView extends RunEndFields {
   id: string;
   mode: CollabMode;
   title: string;
@@ -23,8 +26,9 @@ export interface RunView {
   batches: { round: number; title: string; packets: number; warnings: number; followUp: boolean; summarized: boolean }[];
 }
 
-export interface RunDetail {
+export interface RunDetail extends RunEndFields {
   id: string;
+  archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;
   mode: CollabMode;
@@ -44,6 +48,12 @@ export interface RunDetail {
   claims: { role: string; agentId: string; path: string; at: string }[];
   events: RunEvent[];
   batches: { round: number; title: string; reason: string; at: string; taskIds: string[]; warnings: string[]; followUp: boolean; summary: string; summaryAt: string | null }[];
+}
+
+export interface ArchivedRunView extends Pick<RunView, "id" | "title" | "mode" | "createdAt" | "endedAt" | "endReason" | "outcome"> {
+  projectPath: string;
+  projectName: string;
+  tasks: { done: number; total: number };
 }
 
 export interface PendingBriefView {

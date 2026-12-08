@@ -150,6 +150,10 @@ export interface NewTask {
   files?: string[];
 }
 
+export const RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"] as const;
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+export type EndReason = "lead-closed" | "replaced" | "lead-gone";
+
 export interface Run {
   version: 1;
   id: string;
@@ -162,6 +166,12 @@ export interface Run {
   createdAt: string;
   updatedAt: string;
   status: "active" | "closed";
+  endedAt: string | null;
+  endReason: EndReason | null;
+  outcome: RunOutcome | null;
+  outcomeBy: "plugin" | "lead" | null;
+  derivedOutcome: RunOutcome | null;
+  outcomeNote: string;
   /** The Orca Run this team run rides on (Orca's orchestration), when it has one. */
   orcaRunId?: string | null;
   /** Team: the round in progress. Delegation: the batch of tasks in progress. */
@@ -242,6 +252,12 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
     createdAt: input.now,
     updatedAt: input.now,
     status: "active",
+    endedAt: null,
+    endReason: null,
+    outcome: null,
+    outcomeBy: null,
+    derivedOutcome: null,
+    outcomeNote: "",
     round: 1,
     rounds,
     brief: input.brief ?? null,
@@ -264,6 +280,12 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
 export function normalizeRun(run: Run): Run {
   return {
     ...run,
+    endedAt: run.endedAt ?? null,
+    endReason: run.endReason ?? null,
+    outcome: run.outcome ?? null,
+    outcomeBy: run.outcomeBy ?? null,
+    derivedOutcome: run.derivedOutcome ?? null,
+    outcomeNote: run.outcomeNote ?? "",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
@@ -272,6 +294,40 @@ export function normalizeRun(run: Run): Run {
     eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
     tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null })),
     members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 })),
+  };
+}
+
+export function deriveOutcome(run: Run): RunOutcome {
+  let counted = 0;
+  let done = 0;
+  let failed = false;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") {
+      failed ||= task.result.startsWith("failed:");
+    } else {
+      counted += 1;
+      if (task.state === "done") done += 1;
+    }
+  }
+  if (done > 0) return done === counted ? "done" : "partial";
+  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
+  return "cancelled";
+}
+
+export function endRun(run: Run, { endReason, now, lead }: { endReason: EndReason; now: string; lead?: { outcome: RunOutcome; note: string } }): Run {
+  if (run.status === "closed") return run;
+  const derivedOutcome = deriveOutcome(run);
+  return {
+    ...run,
+    status: "closed",
+    claims: [],
+    updatedAt: now,
+    endedAt: now,
+    endReason,
+    derivedOutcome,
+    outcome: lead?.outcome ?? derivedOutcome,
+    outcomeBy: lead ? "lead" : "plugin",
+    outcomeNote: lead?.note ?? "",
   };
 }
 

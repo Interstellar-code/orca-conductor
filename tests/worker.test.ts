@@ -1,16 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
-import { handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
+import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
+import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { Store, type LeadSession } from "../src/worker/store";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
-import { addTasks, claimTask, createRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { dataDir } from "../src/shared/paths";
+import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { checkTeam, type Team } from "../src/shared/team";
 
 const worker: OrcaWorker = {
@@ -853,5 +856,258 @@ describe("team members whose turn ends before their work does", () => {
     await turnEnds(writer);
     expect(member(runId, checker).state).toBe("failed");
     expect(member(runId, writer).state).toBe("working");
+  });
+});
+
+describe("run outcomes, end paths and archived views", () => {
+  const runFile = (id: string): Run => JSON.parse(readFileSync(join(root, ".data", "runs", `${id}.json`), "utf8")) as Run;
+
+  const finishedDelegation = async (id: string, leadId = "lead1"): Promise<Run> => {
+    const at = "2026-12-01T00:00:00.000Z";
+    let run = createRun({ id, leadAgentId: leadId, workspaceId: "w", mode: "delegation", title: `Run ${id}`, now: at });
+    run = upsertMember(run, { role: "writer", agentId: "term_w1", title: "writer", task: "Write notes" }, at);
+    run = addTasks(run, [{ title: "Write notes", role: "writer" }], "lead", at).run;
+    run = { ...run, tasks: run.tasks.map((task) => ({ ...task, state: "doing" as const, owner: "term_w1", ownerTitle: "writer" })) };
+    run = finishMember(run, "term_w1", "completed", "Done.", at);
+    return store.create(run);
+  };
+
+  it("records derived outcome on close, requires a note for an override, and writes the run file", async () => {
+    await store.setLead(lead("delegation"));
+    const run = await finishedDelegation("R00000101");
+
+    // Override without a note (or blank note) fails and leaves the run active.
+    const missingNote = await shim("lead1", "close", { outcome: "partial" });
+    expect(missingNote.isError).toBe(true);
+    expect(missingNote.text).toContain("Give a note saying why the outcome differs.");
+    const blankNote = await shim("lead1", "close", { outcome: "partial", note: "   " });
+    expect(blankNote.isError).toBe(true);
+    expect(store.get(run.id)!.status).toBe("active");
+
+    // Plain close derives the outcome from the board and writes it to disk.
+    const closed = await shim("lead1", "close");
+    expect(closed.isError).toBe(false);
+    expect(closed.text).toContain("Outcome: done.");
+    const saved = runFile(run.id);
+    expect(saved).toMatchObject({
+      status: "closed",
+      endReason: "lead-closed",
+      outcome: "done",
+      outcomeBy: "plugin",
+      derivedOutcome: "done",
+      outcomeNote: "",
+    });
+    expect(saved.endedAt).toBeTruthy();
+
+    // Close with override keeps both the lead's outcome/note and the derived outcome on disk.
+    const second = await finishedDelegation("R00000102");
+    const overridden = await shim("lead1", "close", { outcome: "partial", note: "Acceptance criterion 2 was skipped." });
+    expect(overridden.isError).toBe(false);
+    expect(overridden.text).toContain("Outcome: partial (derived: done).");
+    const savedOverride = runFile(second.id);
+    expect(savedOverride).toMatchObject({
+      status: "closed",
+      endReason: "lead-closed",
+      outcome: "partial",
+      outcomeBy: "lead",
+      derivedOutcome: "done",
+      outcomeNote: "Acceptance criterion 2 was skipped.",
+    });
+    expect(savedOverride.endedAt).toBeTruthy();
+  });
+
+  it("records replaced when a new run closes the lead's previous active run", async () => {
+    await store.setLead(lead("team"));
+    const first = await finishedDelegation("R00000103");
+    const brief = { title: "Second", goal: "Build v2", requirements: ["Ship it"], acceptance: ["Passes"], constraints: [], outOfScope: [] };
+    await store.setPendingBrief("lead1", { brief, roles: ["writer"], rounds: 1, reason: "", tasks: [], planApproval: false, seq: 0, at: new Date().toISOString(), confirmedBy: "panel" });
+    const kicked = await shim("lead1", "kickoff", { userConfirmation: "Confirmed" });
+    expect(kicked.isError).toBe(false);
+
+    const saved = runFile(first.id);
+    expect(saved).toMatchObject({
+      status: "closed",
+      endReason: "replaced",
+      outcome: "done",
+      outcomeBy: "plugin",
+      derivedOutcome: "done",
+    });
+    expect(saved.endedAt).toBeTruthy();
+  });
+
+  it("ends orphaned runs whose lead ended by liveness timer, workspace removal, or before start, while leaving working runs active", async () => {
+    // 1. Lead ended by liveness timer (terminal gone).
+    await store.setLead({ ...lead("team"), terminalId: "lead_timer", path: join(root, "ws-timer") });
+    const timerRun = await finishedDelegation("R00000201", "lead_timer");
+    fake.gone.add("lead_timer");
+    if (!(await fake.terminalAlive("lead_timer"))) {
+      await store.patchLead("lead_timer", { endedAt: "2026-12-01T00:05:00.000Z" });
+    }
+
+    // 2. Lead ended by workspace.removed.
+    const removedPath = join(root, "ws-removed");
+    await store.setLead({ ...lead("team"), terminalId: "lead_ws", path: removedPath });
+    const wsRun = await finishedDelegation("R00000202", "lead_ws");
+    for (const entry of store.leads()) {
+      if (entry.path === removedPath && !entry.endedAt) await store.patchLead(entry.terminalId, { endedAt: "2026-12-01T00:06:00.000Z" });
+    }
+
+    // 3. Lead already ended before the run started (and no live lead).
+    await store.setLead({ ...lead("team"), terminalId: "lead_before", endedAt: "2026-11-30T23:59:00.000Z" });
+    const beforeRun = await finishedDelegation("R00000203", "lead_before");
+
+    // 4. Orphaned run with a member still working stays active.
+    await store.setLead({ ...lead("team"), terminalId: "lead_busy", endedAt: "2026-12-01T00:05:00.000Z" });
+    let busyRun = createRun({ id: "R00000204", leadAgentId: "lead_busy", workspaceId: "w", mode: "team", title: "Busy", now: "2026-12-01T00:00:00.000Z" });
+    busyRun = upsertMember(busyRun, { role: "writer", agentId: "term_busy", title: "writer", task: "Working" }, "2026-12-01T00:00:00.000Z");
+    await store.create(busyRun);
+
+    await endOrphanedRuns();
+
+    for (const id of [timerRun.id, wsRun.id, beforeRun.id]) {
+      const saved = runFile(id);
+      expect(saved).toMatchObject({
+        status: "closed",
+        endReason: "lead-gone",
+        outcome: "done",
+        outcomeBy: "plugin",
+        derivedOutcome: "done",
+      });
+      expect(saved.endedAt).toBeTruthy();
+    }
+    expect(store.get(busyRun.id)!.status).toBe("active");
+    expect(runFile(busyRun.id).status).toBe("active");
+  });
+
+  it("reads archived runs through runDetail with archived: true and rejects openReport when the workspace is gone", async () => {
+    const workspaceDir = join(root, "gone-workspace");
+    mkdirSync(workspaceDir, { recursive: true });
+    await store.setLead({ ...lead("team"), path: workspaceDir });
+    const at = "2026-12-01T00:00:00.000Z";
+    let run = createRun({ id: "R00000301", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Archived report", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "term_w", title: "writer", task: "" }, at);
+    run = addTasks(run, [{ title: "Ship", role: "writer" }], "lead", at).run;
+    run = completeTask(claimTask(run, "term_w", "T1", at).run, "term_w", "T1", "done", at).run;
+    run = endRun(run, { endReason: "lead-closed", now: "2026-12-01T00:10:00.000Z", lead: { outcome: "partial", note: "Needs follow-up." } });
+    await store.create(run);
+    await store.archiveRun(run.id);
+
+    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const detail = await api.runDetail({ runId: run.id });
+    expect(detail).toMatchObject({
+      id: run.id,
+      archived: true,
+      status: "closed",
+      endedAt: "2026-12-01T00:10:00.000Z",
+      endReason: "lead-closed",
+      outcome: "partial",
+      outcomeBy: "lead",
+      derivedOutcome: "done",
+      outcomeNote: "Needs follow-up.",
+    });
+
+    rmSync(workspaceDir, { recursive: true, force: true });
+    expect(await api.openReport({ runId: run.id })).toEqual({ ok: false, error: "This run's workspace no longer exists." });
+  });
+
+  it("ends orphaned runs through main.ts's registered workspace.removed handler and liveness timer", async () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), "o-"));
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    const events = new Map<string, (payload: unknown) => void>();
+    let livenessTick: (() => void) | undefined;
+    const realSetInterval = globalThis.setInterval;
+    const intervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms === 120_000 && typeof fn === "function") {
+        livenessTick = fn as () => void;
+        const dummy = { unref() { return this; } } as unknown as ReturnType<typeof setInterval>;
+        return dummy;
+      }
+      return realSetInterval(fn, ms, ...args);
+    }) as typeof setInterval);
+    const aliveSpy = vi.spyOn(OrcaAdapter.prototype, "terminalAlive").mockImplementation(async (terminalId) => terminalId !== "lead_timer");
+    const rawCliSpy = vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("no cli in test"));
+    const runCliSpy = vi.spyOn(OrcaAdapter.prototype, "runCli").mockRejectedValue(new Error("no cli in test"));
+
+    try {
+      process.env.HOME = fakeHome;
+      process.env.USERPROFILE = fakeHome;
+      const mainRoot = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src"));
+      const namespace = dataDir(mainRoot, process.platform, fakeHome);
+      const removedPath = join(fakeHome, "ws-removed");
+      const alivePath = join(fakeHome, "ws-alive");
+
+      // Seed the store namespace before activate() loads it (state root must be 0o700).
+      const stateRoot = join(fakeHome, ".orca-conductor");
+      mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+      chmodSync(stateRoot, 0o700);
+      const seed = new Store(namespace);
+      await seed.load();
+      await seed.setLead({ ...lead("delegation"), terminalId: "lead_timer", path: join(fakeHome, "ws-timer") });
+      await seed.setLead({ ...lead("delegation"), terminalId: "lead_ws", path: removedPath });
+      await seed.setLead({ ...lead("delegation"), terminalId: "lead_alive", path: alivePath });
+
+      const makeDone = (id: string, leadId: string): Run => {
+        const at = "2026-12-01T00:00:00.000Z";
+        let r = createRun({ id, leadAgentId: leadId, workspaceId: "w", mode: "delegation", title: `Run ${id}`, now: at });
+        r = upsertMember(r, { role: "writer", agentId: `w_${id}`, title: "writer", task: "Write" }, at);
+        r = addTasks(r, [{ title: "Write", role: "writer" }], "lead", at).run;
+        r = { ...r, tasks: r.tasks.map((task) => ({ ...task, state: "doing" as const, owner: `w_${id}`, ownerTitle: "writer" })) };
+        return finishMember(r, `w_${id}`, "completed", "Done.", at);
+      };
+      await seed.create(makeDone("R00000401", "lead_timer"));
+      await seed.create(makeDone("R00000402", "lead_ws"));
+      await seed.create(makeDone("R00000403", "lead_alive"));
+
+      const fakeHost: OrcaWorker = {
+        ...worker,
+        events: {
+          on: (name, fn) => {
+            events.set(name, fn as (payload: unknown) => void);
+            return { dispose() { events.delete(name); } };
+          },
+        },
+      };
+
+      await activateWorker(fakeHost);
+      expect(events.has("workspace.removed")).toBe(true);
+      expect(livenessTick).toBeTypeOf("function");
+
+      // 1. Trigger the real workspace.removed handler for lead_ws.
+      events.get("workspace.removed")!({ workspaceId: "w", path: removedPath });
+      // Wait for its async patchLead to persist, then run the real liveness timer callback.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      livenessTick!();
+
+      const readDisk = (id: string): Run => JSON.parse(readFileSync(join(namespace, "runs", `${id}.json`), "utf8")) as Run;
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) {
+        if (readDisk("R00000401").status === "closed" && readDisk("R00000402").status === "closed") break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      for (const id of ["R00000401", "R00000402"]) {
+        const saved = readDisk(id);
+        expect(saved).toMatchObject({
+          status: "closed",
+          endReason: "lead-gone",
+          outcome: "done",
+          outcomeBy: "plugin",
+          derivedOutcome: "done",
+        });
+        expect(saved.endedAt).toBeTruthy();
+      }
+      // Live lead's run remains active.
+      expect(readDisk("R00000403")).toMatchObject({ status: "active", endedAt: null, endReason: null, outcome: null });
+    } finally {
+      deactivateWorker();
+      intervalSpy.mockRestore();
+      aliveSpy.mockRestore();
+      rawCliSpy.mockRestore();
+      runCliSpy.mockRestore();
+      if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUserProfile;
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 });

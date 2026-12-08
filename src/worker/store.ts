@@ -1,13 +1,15 @@
 // The plugin's state on disk, under ~/.orca-conductor/<namespace>: one file per run, and an index of lead sessions,
 // members and launches in flight. Changes to a run go one at a time and are traced into its data flow.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
-import { readdir, readFile, unlink } from "node:fs/promises";
+import { lstatSync, mkdirSync } from "node:fs";
+import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
-import { memberOf, newRunId, normalizeRun, type PendingBrief, type Run } from "../shared/collab";
+import * as z from "zod";
+import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type PendingBrief, type Run } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
+import { validateStateFile } from "../shared/paths";
 import type { Team } from "../shared/team";
 import { writeAtomic } from "./atomic-write";
 
@@ -101,6 +103,36 @@ interface Index {
   planners: Record<string, PlannerJob>;
 }
 
+const KEEP_CLOSED_IN_MEMORY = 80;
+const ARCHIVED_RUN_ID = /^R[0-9A-F]{8}$/;
+const archiveIndexSchema = z.array(z.object({
+  id: z.string().regex(ARCHIVED_RUN_ID),
+  title: z.string(),
+  mode: z.enum(["team", "delegation"]),
+  projectPath: z.string(),
+  projectName: z.string(),
+  createdAt: z.string(),
+  endedAt: z.string().nullable(),
+  endReason: z.enum(["lead-closed", "replaced", "lead-gone"]).nullable(),
+  outcome: z.enum(RUN_OUTCOMES).nullable(),
+  tasks: z.object({ done: z.number(), total: z.number() }),
+}));
+type ArchivedRunRow = z.infer<typeof archiveIndexSchema>[number];
+
+function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
+  let done = 0;
+  let total = 0;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") continue;
+    total += 1;
+    if (task.state === "done") done += 1;
+  }
+  return {
+    id: run.id, title: run.title, mode: run.mode, projectPath: lead?.path ?? "", projectName: lead?.projectName ?? "",
+    createdAt: run.createdAt, endedAt: run.endedAt, endReason: run.endReason, outcome: run.outcome, tasks: { done, total },
+  };
+}
+
 /** Who is changing runs right now: "lead", a member's terminal, or the plugin moving a run along. */
 const actors = new AsyncLocalStorage<FlowParty>();
 export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T> => actors.run(actor, work);
@@ -108,14 +140,22 @@ export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T>
 export class Store {
   private readonly runs = new Map<string, Run>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly archiveDir: string;
+  /** A damaged archived file still reserves its id. */
+  private readonly archiveIndex = new Map<string, ArchivedRunRow | undefined>();
+  private archiveIndexQueue: Promise<void> = Promise.resolve();
   private index: Index = { leads: {}, members: {}, launches: {}, planners: {} };
   private indexQueue: Promise<unknown> = Promise.resolve();
   private loaded: Promise<void> | null = null;
   /** Called after any change, so panels and the status bar refresh. */
   onChange: (runId: string | null) => void = () => undefined;
 
-  constructor(readonly dir: string) {
+  constructor(readonly dir: string, private readonly report: (message: string) => void = console.warn) {
+    this.archiveDir = join(dir, "archive");
+    const archive = lstatSync(this.archiveDir, { throwIfNoEntry: false });
+    if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
     mkdirSync(join(dir, "runs"), { recursive: true });
+    if (!archive) mkdirSync(this.archiveDir, { recursive: true });
   }
 
   load(): Promise<void> {
@@ -134,6 +174,7 @@ export class Store {
           // A broken run file is skipped.
         }
       }
+      await this.loadArchiveIndex();
     })();
     return this.loaded;
   }
@@ -151,7 +192,7 @@ export class Store {
   newId(): string {
     for (;;) {
       const id = newRunId();
-      if (!this.runs.has(id)) return id;
+      if (!this.runs.has(id) && !this.archiveIndex.has(id)) return id;
     }
   }
 
@@ -170,7 +211,7 @@ export class Store {
   }
 
   async create(created: Run): Promise<Run> {
-    if (this.runs.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
+    if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
     const run = logEvents(created, traceRun(null, created, actors.getStore() ?? "plugin"), created.createdAt);
     this.runs.set(run.id, run);
     await this.save(run.id);
@@ -180,10 +221,16 @@ export class Store {
   /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
   mutate(id: string, change: (run: Run) => Run, options: { trace?: boolean } = {}): Promise<Run> {
     const actor = actors.getStore() ?? "plugin";
-    const previous = this.queues.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(async () => {
+    return this.queueRun(id, async () => {
       const before = this.runs.get(id);
-      if (!before) throw new Error(`Run ${id} was not found.`);
+      if (!before) {
+        if (this.archiveIndex.has(id)) {
+          this.report(`[conductor] Ignored change to archived run ${id}`);
+          const archived = await this.readArchived(id);
+          if (archived) return archived;
+        }
+        throw new Error(`Run ${id} was not found.`);
+      }
       const after = change(before);
       if (after === before) return before;
       const run = options.trace === false ? after : logEvents(after, traceRun(before, after, actor), new Date().toISOString());
@@ -191,7 +238,16 @@ export class Store {
       await this.save(id);
       return run;
     });
+  }
+
+  private queueRun<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(id) ?? Promise.resolve();
+    const next = previous.then(work, work);
     this.queues.set(id, next);
+    const clear = () => {
+      if (this.queues.get(id) === next) this.queues.delete(id);
+    };
+    void next.then(clear, clear);
     return next;
   }
 
@@ -207,13 +263,73 @@ export class Store {
     this.onChange(id);
   }
 
-  /** Forgets closed runs past the newest `keep`. */
-  async prune(keep = 80): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    for (const run of closed.slice(keep)) {
-      this.runs.delete(run.id);
-      await unlink(join(this.dir, "runs", `${run.id}.json`)).catch(() => undefined);
+  /** Move closed runs past the newest 80, regardless of how long ago they ended. */
+  async archiveEnded(_now: string): Promise<void> {
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed")
+      .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
+    for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
+  }
+
+  archiveRun(id: string): Promise<void> {
+    return this.queueRun(id, async () => {
+      const run = this.runs.get(id);
+      if (run?.status !== "closed") return;
+      if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
+      const path = join(this.archiveDir, `${id}.json`);
+      if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
+      const row = archiveRow(run, this.lead(run.leadAgentId));
+      await rename(join(this.dir, "runs", `${id}.json`), path);
+      this.archiveIndex.set(id, row);
+      this.runs.delete(id);
+      this.onChange(id);
+      await this.saveArchiveIndex();
+    });
+  }
+
+  archivedRuns(projectPath?: string): ArchivedRunRow[] {
+    const rows: ArchivedRunRow[] = [];
+    for (const row of this.archiveIndex.values()) {
+      if (row && (projectPath === undefined || row.projectPath === projectPath)) rows.push(row);
     }
+    return rows.sort((a, b) => (b.endedAt ?? b.createdAt).localeCompare(a.endedAt ?? a.createdAt));
+  }
+
+  async readArchived(id: string): Promise<Run | undefined> {
+    if (!ARCHIVED_RUN_ID.test(id)) return undefined;
+    const path = join(this.archiveDir, `${id}.json`);
+    if (!validateStateFile(path)) return undefined;
+    const run = normalizeRun(JSON.parse(await readFile(path, "utf8")) as Run);
+    if (run.id !== id || run.status !== "closed") throw new Error(`Invalid archived run ${id}.`);
+    return run;
+  }
+
+  private async loadArchiveIndex(): Promise<void> {
+    const path = join(this.archiveDir, "index.json");
+    const ids = new Set((await readdir(this.archiveDir)).filter((name) => name.endsWith(".json"))
+      .map((name) => name.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
+    if (validateStateFile(path)) {
+      const rows = await readFile(path, "utf8")
+        .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
+      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
+        for (const row of rows) this.archiveIndex.set(row.id, row);
+        return;
+      }
+    }
+    for (const id of ids) {
+      const run = await this.readArchived(id).catch((error) => {
+        this.report(`[conductor] Could not read archived run ${id}: ${String(error)}`);
+        return undefined;
+      });
+      this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+    }
+    await this.saveArchiveIndex();
+  }
+
+  private saveArchiveIndex(): Promise<void> {
+    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify([...this.archiveIndex.values()].filter(Boolean), null, 2) + "\n");
+    const next = this.archiveIndexQueue.then(save, save);
+    this.archiveIndexQueue = next;
+    return next;
   }
 
   // ----- Sessions
