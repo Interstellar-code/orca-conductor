@@ -8548,8 +8548,28 @@ var Orchestra = class {
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { lstatSync as lstatSync2, mkdirSync } from "node:fs";
-import { open as open2, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { readdir, readFile, rename as rename2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
+
+// src/worker/atomic-write.ts
+import { open as open2, rename, unlink } from "node:fs/promises";
+async function writeAtomic(file, text2) {
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const handle = await open2(temp, "wx", 384);
+  try {
+    try {
+      await handle.writeFile(text2);
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+  } catch (error2) {
+    await unlink(temp).catch(() => void 0);
+    throw error2;
+  }
+}
+
+// src/worker/store.ts
 var KEEP_CLOSED_IN_MEMORY = 80;
 var ARCHIVED_RUN_ID = /^R[0-9A-F]{8}$/;
 var archiveIndexSchema = array(object({
@@ -8587,21 +8607,6 @@ function archiveRow(run, lead) {
 }
 var actors = new AsyncLocalStorage2();
 var asActor = (actor, work) => actors.run(actor, work);
-async function writeAtomic(file, text2) {
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  const handle = await open2(temp, "wx", 384);
-  try {
-    try {
-      await handle.writeFile(text2);
-    } finally {
-      await handle.close();
-    }
-    await rename(temp, file);
-  } catch (error2) {
-    await unlink(temp).catch(() => void 0);
-    throw error2;
-  }
-}
 var Store = class {
   constructor(dir, report = console.warn) {
     this.dir = dir;
@@ -8726,7 +8731,7 @@ var Store = class {
       const path = join3(this.archiveDir, `${id}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
       const row = archiveRow(run, this.lead(run.leadAgentId));
-      await rename(join3(this.dir, "runs", `${id}.json`), path);
+      await rename2(join3(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
       this.runs.delete(id);
       this.onChange(id);

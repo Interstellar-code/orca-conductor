@@ -1,0 +1,266 @@
+import { once } from "node:events";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    readFile: vi.fn(actual.readFile),
+    realpath: vi.fn(actual.realpath),
+    rename: vi.fn(actual.rename),
+  };
+});
+
+const actual = await vi.importActual<typeof fs>("node:fs/promises");
+const settings = { version: 1 };
+const canonical = '{\n  "version": 1\n}\n';
+const original = '{"version":1}';
+const malformed = '{"private-json-marker":';
+const messages = {
+  invalid_json: "Factory settings are not valid JSON.",
+  invalid_settings: "Factory settings do not match the v1 schema.",
+  unsupported_version: "Factory settings version is not supported by this worker.",
+  read_failed: "Cannot read factory settings at this path.",
+  write_failed: "Cannot save factory settings at this path.",
+};
+
+const agentsPath = (root: string) => join(root, ".agents");
+const settingsPath = (root: string) => join(agentsPath(root), "factory.json");
+const failure = (code: keyof typeof messages, path: string) => ({
+  ok: false,
+  error: { code, path, message: messages[code] },
+});
+
+function barrier() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { wait, release };
+}
+
+async function within<T>(work: Promise<T>, description: string): Promise<T> {
+  const cleanup = new AbortController();
+  const deadline = once(AbortSignal.timeout(2_000), "abort", { signal: cleanup.signal }).then(() => {
+    throw new Error(`Timed out waiting for ${description}`);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    cleanup.abort();
+  }
+}
+
+let root: string;
+let file: string;
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  root = await fs.mkdtemp(join(await actual.realpath(tmpdir()), "factory-settings-"));
+  file = settingsPath(root);
+});
+
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+async function rootAlias() {
+  const alias = join(root, "alias");
+  await fs.symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  return alias;
+}
+
+async function writeExisting(contents: string | Buffer = original) {
+  await fs.mkdir(agentsPath(root));
+  await fs.writeFile(file, contents);
+}
+
+describe("factory settings", () => {
+  it("returns defaults without creating directories or files", async () => {
+    const expected = { ok: true, path: file, settings, source: "defaults" };
+    expect(await readFactorySettings(root)).toEqual(expected);
+    expect(await fs.readdir(root)).toEqual([]);
+    await fs.mkdir(agentsPath(root));
+    expect(await readFactorySettings(root)).toEqual(expected);
+    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+  });
+
+  it("reads the current file, not a cached value", async () => {
+    await writeExisting();
+    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "file" });
+    await fs.writeFile(file, malformed);
+    expect(await readFactorySettings(root)).toEqual(failure("invalid_json", file));
+  });
+
+  it("reports the resolved path for successful reads and saves through a root alias", async () => {
+    const alias = await rootAlias();
+    await writeExisting();
+    expect(await readFactorySettings(alias)).toEqual({ ok: true, path: file, settings, source: "file" });
+    expect(await saveFactorySettings(alias, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+  });
+
+  it("writes canonical JSON on explicit saves without affecting another root", async () => {
+    const other = await fs.mkdtemp(join(root, "other-"));
+    const saved = { ok: true, path: file, settings };
+    expect(await saveFactorySettings(root, settings)).toEqual(saved);
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+    expect(await readFactorySettings(other)).toEqual({ ok: true, path: settingsPath(other), settings, source: "defaults" });
+    expect(await fs.readdir(other)).toEqual([]);
+    await fs.writeFile(file, original);
+    expect(await saveFactorySettings(root, settings)).toEqual(saved);
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+  });
+
+  it("rejects an unsupported incoming version before inspecting the root alias", async () => {
+    const alias = await rootAlias();
+    await writeExisting();
+    expect(await saveFactorySettings(alias, { version: 2 })).toEqual(failure("unsupported_version", settingsPath(alias)));
+    expect(fs.realpath).not.toHaveBeenCalled();
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+  });
+
+  it.each([
+    ["fractional version", { version: 1.5 }],
+    ["null", null],
+    ["array", []],
+  ])("rejects %s both as save input and on disk", async (_label, input) => {
+    await writeExisting();
+    expect(await saveFactorySettings(root, input)).toEqual(failure("invalid_settings", file));
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+    const bytes = Buffer.from(JSON.stringify(input));
+    await fs.writeFile(file, bytes);
+    expect(await readFactorySettings(root)).toEqual(failure("invalid_settings", file));
+    expect(await saveFactorySettings(root, settings)).toEqual(failure("invalid_settings", file));
+    expect(await fs.readFile(file)).toEqual(bytes);
+  });
+
+  it.each([
+    { label: "malformed JSON", contents: malformed, code: "invalid_json" },
+    { label: "unknown key", contents: '{"version":1,"private-key-marker":true}', code: "invalid_settings" },
+    { label: "unsupported version", contents: '{"version":2}', code: "unsupported_version" },
+    { label: "missing version", contents: "{}", code: "invalid_settings" },
+    { label: "BOM", contents: Buffer.from(`\ufeff${original}`), code: "invalid_json" },
+    {
+      label: "invalid UTF-8",
+      // Replacement decoding would leave valid JSON with an integer version.
+      contents: Buffer.concat([Buffer.from('{"version":"'), Buffer.from([0xff]), Buffer.from('","version":1}')]),
+      code: "invalid_json",
+    },
+  ] as const)("reports a fixed diagnostic and preserves $label", async ({ contents, code }) => {
+    const bytes = Buffer.from(contents);
+    await writeExisting(bytes);
+    expect(await readFactorySettings(root)).toEqual(failure(code, file));
+    expect(await saveFactorySettings(root, settings)).toEqual(failure(code, file));
+    expect(await fs.readFile(file)).toEqual(bytes);
+  });
+
+  it("reports a missing root at its lexical path", async () => {
+    const missing = join(root, "missing");
+    expect(await readFactorySettings(missing)).toEqual(failure("read_failed", settingsPath(missing)));
+    expect(await saveFactorySettings(missing, settings)).toEqual(failure("read_failed", settingsPath(missing)));
+    expect(await fs.readdir(root)).toEqual([]);
+  });
+
+  it.each([".agents is a regular file", "factory.json is a directory"])("refuses %s at the resolved path", async (label) => {
+    const alias = await rootAlias();
+    if (label === ".agents is a regular file") await fs.writeFile(agentsPath(root), "sentinel");
+    else await fs.mkdir(file, { recursive: true });
+    expect(await readFactorySettings(alias)).toEqual(failure("read_failed", file));
+    expect(await saveFactorySettings(alias, settings)).toEqual(failure("read_failed", file));
+  });
+
+  it("refuses a root alias resolving to a regular file at the resolved path", async () => {
+    const target = join(root, "file");
+    const alias = join(root, "alias");
+    await fs.writeFile(target, "sentinel");
+    if (process.platform === "win32") {
+      // Windows file symlinks can require privileges; keep the directory check real.
+      vi.mocked(fs.realpath).mockResolvedValueOnce(target).mockResolvedValueOnce(target);
+    } else {
+      await fs.symlink(target, alias, "file");
+    }
+    const expected = failure("read_failed", settingsPath(target));
+    expect(await readFactorySettings(alias)).toEqual(expected);
+    expect(await saveFactorySettings(alias, settings)).toEqual(expected);
+  });
+
+  it.each(process.platform === "win32" ? ["directory"] : ["directory", "file"])("refuses a linked settings %s without modifying its target", async (kind) => {
+    const workspace = await fs.mkdtemp(join(root, "workspace-"));
+    await writeExisting();
+    if (kind === "directory") {
+      await fs.symlink(agentsPath(root), agentsPath(workspace), process.platform === "win32" ? "junction" : "dir");
+    } else {
+      await fs.mkdir(agentsPath(workspace));
+      await fs.symlink(file, settingsPath(workspace), "file");
+    }
+    const expected = failure("read_failed", settingsPath(workspace));
+    expect(await readFactorySettings(workspace)).toEqual(expected);
+    expect(await saveFactorySettings(workspace, settings)).toEqual(expected);
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+  });
+
+  it.each(["read", "save"])("does not treat a file disappearing during %s as missing settings", async (operation) => {
+    await writeExisting();
+    const alias = await rootAlias();
+    vi.mocked(fs.readFile).mockImplementationOnce(async (path, options) => {
+      if (path === file) await fs.unlink(file);
+      return actual.readFile(path, options);
+    });
+    const result = operation === "read" ? await readFactorySettings(alias) : await saveFactorySettings(alias, settings);
+    expect(result).toEqual(failure("read_failed", file));
+    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+  });
+
+  it("leaves previous bytes intact on failed replacement and can save again", async () => {
+    await writeExisting();
+    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
+    expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+    expect(await fs.readdir(agentsPath(root))).toEqual(["factory.json"]);
+    expect(await saveFactorySettings(root, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+  });
+
+  it("leaves a newly created .agents directory empty on failed replacement", async () => {
+    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
+    expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
+    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+  });
+
+  it.each(["success", "failure"])("serializes overlapping alias saves after first replacement %s", async (outcome) => {
+    await writeExisting();
+    const alias = await rootAlias();
+    const other = await fs.mkdtemp(join(root, "other-"));
+    const atReplacement = barrier();
+    const release = barrier();
+    vi.mocked(fs.rename).mockImplementationOnce(async (from, to) => {
+      atReplacement.release();
+      await release.wait;
+      if (outcome === "failure") throw new Error("injected replacement error");
+      await actual.rename(from, to);
+      // The next save must check the destination after this save settles.
+      await fs.writeFile(file, malformed);
+    });
+    const first = saveFactorySettings(root, settings);
+    const started: Promise<unknown>[] = [first];
+    try {
+      await within(atReplacement.wait, "first replacement");
+      const second = saveFactorySettings(alias, settings);
+      const independent = saveFactorySettings(other, settings);
+      started.push(second, independent);
+      expect(await within(independent, "separate root save")).toEqual({ ok: true, path: settingsPath(other), settings });
+      expect(await fs.readFile(settingsPath(other), "utf8")).toBe(canonical);
+      release.release();
+      const saved = { ok: true, path: file, settings };
+      expect(await within(first, "first save")).toEqual(outcome === "failure" ? failure("write_failed", file) : saved);
+      expect(await within(second, "alias save")).toEqual(outcome === "failure" ? saved : failure("invalid_json", file));
+      expect(await fs.readFile(file, "utf8")).toBe(outcome === "failure" ? canonical : malformed);
+    } finally {
+      release.release();
+      await within(Promise.allSettled(started), "started saves to settle");
+    }
+  });
+});

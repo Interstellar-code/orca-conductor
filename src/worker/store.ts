@@ -2,7 +2,7 @@
 // members and launches in flight. Changes to a run go one at a time and are traced into its data flow.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, mkdirSync } from "node:fs";
-import { open, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
@@ -11,6 +11,7 @@ import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/fl
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { validateStateFile } from "../shared/paths";
 import type { Team } from "../shared/team";
+import { writeAtomic } from "./atomic-write";
 
 /** Where a session's team comes from: a team file of the project (re-read on every status), a preset, or a copy. */
 export type TeamSource = { kind: "file"; file: string } | { kind: "preset"; presetId: string } | { kind: "inline" };
@@ -135,22 +136,6 @@ function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
 /** Who is changing runs right now: "lead", a member's terminal, or the plugin moving a run along. */
 const actors = new AsyncLocalStorage<FlowParty>();
 export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T> => actors.run(actor, work);
-
-async function writeAtomic(file: string, text: string): Promise<void> {
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  const handle = await open(temp, "wx", 0o600);
-  try {
-    try {
-      await handle.writeFile(text);
-    } finally {
-      await handle.close();
-    }
-    await rename(temp, file);
-  } catch (error) {
-    await unlink(temp).catch(() => undefined);
-    throw error;
-  }
-}
 
 export class Store {
   private readonly runs = new Map<string, Run>();
