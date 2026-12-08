@@ -1529,7 +1529,8 @@
       "kind": "config",
       "added": "2026-12-08",
       "commits": [
-        "6288887"
+        "6288887",
+        "2027d43"
       ],
       "upstreamable": false,
       "files": [
