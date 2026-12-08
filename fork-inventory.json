@@ -1591,7 +1591,9 @@
       "title": "UI build team with a UI verifier",
       "kind": "config",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "0f1df85"
+      ],
       "upstreamable": false,
       "files": [
         {
