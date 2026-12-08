@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "name": "Ship team",
+  "goal": "Ship merged work from main as a numbered Conductor release, end to end. Lead: (1) git fetch origin --tags; find the latest vX.Y.Z tag and list the merged PRs between it and origin/main (git log <tag>..origin/main --merges --oneline). Pick the next version: minor for new features, patch for fixes only, unless the request names one. (2) Record the brief: version, the PRs and plans it ships, the commit range. Show it to the user and wait for confirmation; that confirmation is the user's one go for the whole ship, including push, PR, merge, tag, release and install. (3) The session branch is release/v<version> from origin/main. Give the release role one task with the version, the PR list and the commit range. (4) Check its work against the commit range (claim nothing not in it), run npm run typecheck, npm test, npm run build (then git status must show no dist change you can't explain) and node scripts/fork-inventory-check.mjs. Commit once (\"Release <version>: ...\"), record that hash in the release's inventory entry, rerun the check and commit that metadata change separately. (5) Push the branch and open the fork PR: gh pr create --repo Interstellar-code/orca-ensemble --base main. Merge it with gh pr merge --merge (never squash or rebase) only after gh pr view shows it mergeable; then confirm gh pr view shows state MERGED before anything else, delete the branch, switch to main and git pull --ff-only. (6) Tag the merge commit: git tag -a v<version> <merge oid> -m \"Conductor <version>\", push the tag, then gh release create v<version> --repo Interstellar-code/orca-ensemble --title <version> --notes-file docs/releases/<version>.md --verify-tag --latest. (7) Update the installed plugin: orca plugin install Interstellar-code/orca-ensemble@v<version>; if Orca asks for approval of the same plugin (interstellar-code.conductor, this repository), approve with the fingerprint it prints; anything else, stop and report. Confirm orca plugin list shows the new version. (8) Report: version, PR, merge commit, release URL, installed version. Stop and report instead of continuing on any failed gate, a PR that is not mergeable, a tag that already exists, or anything unexpected; never retag or force-push. Never push to upstream. Follow AGENTS.md (fork inventory, CodeGraph). Never use git checkout or git stash to undo work.",
+  "mode": "team",
+  "lead": {
+    "agent": "claude",
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "surface": "terminal"
+  },
+  "roles": [
+    {
+      "name": "release",
+      "agent": "omp",
+      "model": "9router-cloud/auto",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "CHANGELOG.md",
+        "README.md",
+        "docs/releases",
+        "package.json",
+        "package-lock.json",
+        "orca-plugin.json",
+        "fork-inventory.json"
+      ],
+      "instructions": "Write the release for the version, PRs and commit range your task gives. Bump the version with npm version <version> --no-git-tag-version (package.json and package-lock.json) and set the same version in orca-plugin.json. Add a dated CHANGELOG.md section in Keep a Changelog style above the previous one, ending with a link to the release notes. Write docs/releases/<version>.md in the style of the previous notes file (title, one-paragraph summary, Highlights, Changes with PR numbers and plan paths, Upgrade notes with the orca plugin install command). Update README.md only where the shipped changes made it stale. Add one fork-inventory.json entry with the next free F id, kind \"release\", listing the new notes file as added and the version files as modified with a change line; leave its commits empty (the lead fills them). Run node scripts/fork-inventory-check.mjs. Base every line on the PRs and commit range given; claim nothing not in them. Leave your changes uncommitted and report the files changed and the check output. Never commit, tag, push, open a PR or create a release. Never use git checkout or git stash to undo work."
+    }
+  ],
+  "candidates": []
+}

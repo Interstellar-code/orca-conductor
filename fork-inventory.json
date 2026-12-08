@@ -501,7 +501,7 @@
           "risk": "none"
         },
         {
-          "path": ".agents/teams/release.team.json",
+          "path": ".agents/teams/ship.team.json",
           "status": "added",
           "risk": "none"
         },
@@ -511,7 +511,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local."
+      "notes": "Plan build team (team mode: lead, three builders, OMP reviewer) and Release team (delegation: one release role). Opus roles at medium effort by Rohit's choice. .agents/.gitignore is written by the Ensemble plugin (src/worker/api.ts:139, src/worker/teams.ts:32) to keep run-report links (.agents/runs/) local. 2026-12-08: release.team.json renamed to ship.team.json and rewritten as the Ship team (team mode; lead Claude Opus medium, release role OMP 9router-cloud/auto medium): next version from merged PRs since the last tag, one user go, then release PR, merge, tag, GitHub release and plugin reinstall."
     },
     {
       "id": "F009",
