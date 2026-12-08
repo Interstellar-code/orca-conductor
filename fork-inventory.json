@@ -68,7 +68,8 @@
         "7cbd8d8",
         "0c39cee",
         "4258044",
-        "69d2a67"
+        "69d2a67",
+        "e06edb8"
       ],
       "upstreamable": false,
       "files": [
@@ -840,7 +841,9 @@
       "title": "M1F2 plan: run outcome, end time and archive, with its EGM review",
       "kind": "docs",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "e06edb8"
+      ],
       "upstreamable": false,
       "files": [
         {
