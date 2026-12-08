@@ -8501,10 +8501,11 @@ var Orchestra = class {
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { mkdirSync } from "node:fs";
-import { open as open2, readdir, readFile, rename, unlink } from "node:fs/promises";
+import { readdir, readFile, unlink as unlink2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
-var actors = new AsyncLocalStorage2();
-var asActor = (actor, work) => actors.run(actor, work);
+
+// src/worker/atomic-write.ts
+import { open as open2, rename, unlink } from "node:fs/promises";
 async function writeAtomic(file, text2) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open2(temp, "wx", 384);
@@ -8520,6 +8521,10 @@ async function writeAtomic(file, text2) {
     throw error2;
   }
 }
+
+// src/worker/store.ts
+var actors = new AsyncLocalStorage2();
+var asActor = (actor, work) => actors.run(actor, work);
 var Store = class {
   constructor(dir) {
     this.dir = dir;
@@ -8612,7 +8617,7 @@ var Store = class {
     const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     for (const run of closed.slice(keep)) {
       this.runs.delete(run.id);
-      await unlink(join3(this.dir, "runs", `${run.id}.json`)).catch(() => void 0);
+      await unlink2(join3(this.dir, "runs", `${run.id}.json`)).catch(() => void 0);
     }
   }
   // ----- Sessions
