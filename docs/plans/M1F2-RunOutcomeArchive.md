@@ -358,7 +358,7 @@ Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to 
 *   **Type / Scope**: Vitest.
 *   **Proposed Changes**:
     1.  `task-board.test.ts`: `deriveOutcome` truth table (all done; some done; none done with a failed member; none done with a `failed:` dropped task; empty board; all dropped; delegation failed then sent again then done); `endRun` is idempotent and keeps the override beside the derived value; `normalizeRun` gives a pre-F2 closed run outcome `null` (shown as Unknown).
-    2.  `archive.test.ts`: `archiveEnded` moves only closed runs past the newest 80, oldest by `endedAt ?? updatedAt` first; an archived file with no index row, and a row with no file, are repaired at `load()`; `archivedRuns` filter and order; `mutate` on an archived id changes nothing; `readArchived` refuses a malformed id; nothing is deleted from `archive/`.
+    2.  `archive.test.ts`: `archiveEnded` moves only closed runs past the newest 80, oldest by `endedAt ?? updatedAt` first; an archived file with no index row, and a row with no file, are repaired at `load()`; `archivedRuns` filter and order; `mutate` on an archived id changes nothing; `readArchived` refuses a malformed id; nothing is deleted from `archive/`; a `mutate` queued on a run while `archiveRun` is moving it either applies before the move (and the archived file holds the change) or is dropped with a log line, and never writes the run back into `runs/` (no file for that id in `runs/` after both settle).
     3.  `worker.test.ts`: `close` with and without override, and `outcome` without `note` fails; `closeActive` records `replaced`; `endOrphanedRuns` ends a run whose lead was ended by the liveness timer, by `workspace.removed` and before start, and leaves a run with a working member active; `runDetail` reads an archived run with `archived: true`; `openReport` on an archived run whose workspace is gone fails with the stated message.
 *   **Why**: AGENTS.md test placement rules.
 
@@ -439,7 +439,7 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 - Role: lead
 - After: 8
 - Files: `fork-inventory.json`, `dist/worker.mjs`, `dist/panel.html`, `dist/run-report.html`
-- Done when: the inventory entry lists every changed file; `npm run typecheck`, `npm test`, `npm run build`, both harness builds and `node scripts/fork-inventory-check.mjs` pass.
+- Done when: the inventory entry lists every changed file; `npm run typecheck`, `npm test`, `npm run build`, both harness builds and `node scripts/fork-inventory-check.mjs` pass; `rg -n "prune\(" src` finds nothing, and `rg -n "endOrphanedRuns|archiveEnded" src/worker/main.ts` shows both called in the liveness timer.
 
 ## Acceptance
 
