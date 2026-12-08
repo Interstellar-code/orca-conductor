@@ -85,7 +85,8 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 
 ## Branches and pull requests
 
-- Work reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-ensemble`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
+- Work done directly on `main` (in this checkout, on the `main` branch) is committed and pushed to `origin/main`; it needs no PR.
+- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-ensemble`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
 - After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-ensemble --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
 
 ## Decisions and options

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "targetFile": "docs/plans/M1F3-RunsList.md",
-  "semanticTarget": "## Detailed Implementation Plan to end of file",
+  "semanticTarget": "## Technical Plan (Architecture) to end of file",
   "reviewers": [
     "implementation_readiness",
     "codebase_details"
@@ -17,7 +17,10 @@
     "/Users/rohits/Development/orca-conductor/src/worker/api.ts",
     "/Users/rohits/Development/orca-conductor/src/worker/client.ts",
     "/Users/rohits/Development/orca-conductor/src/shared/views.ts",
-    "/Users/rohits/Development/orca-conductor/tests/client.test.ts"
+    "/Users/rohits/Development/orca-conductor/tests/client.test.ts",
+    "/Users/rohits/Development/orca-conductor/src/cli/orca-ensemble.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/ipc.ts",
+    "/Users/rohits/Development/orca-conductor/src/shared/team.ts"
   ],
   "rounds": [
     {
@@ -28,6 +31,43 @@
       "major": 8,
       "nit": 5,
       "resolution": "auto accept: 16 applied, 0 contested, 0 escalated, 0 declined"
+    },
+    {
+      "round": 2,
+      "lines": "90-393",
+      "clean": false,
+      "blocker": 0,
+      "major": 7,
+      "nit": 12,
+      "churn": [
+        "r2-1 and r2-2 at the scope of r1-8"
+      ],
+      "resolution": "auto accept: 18 applied, 1 contested (r2-15)"
+    },
+    {
+      "round": 3,
+      "lines": "90-375",
+      "clean": false,
+      "blocker": 0,
+      "major": 4,
+      "nit": 11,
+      "churn": [
+        "r3-1 at r2-4's fix",
+        "r3-2 at r2-14's fix"
+      ],
+      "resolution": "auto accept: 15 applied, plus 2 from AGY's parallel round 3 (r3-16, r3-17); AGY's harness-options form adopted for r3-7"
+    },
+    {
+      "round": 4,
+      "lines": "90-391",
+      "clean": false,
+      "blocker": 0,
+      "major": 1,
+      "nit": 9,
+      "churn": [
+        "r4-1 at r3-13's fix"
+      ],
+      "resolution": "auto accept: 10 applied"
     }
   ],
   "settled": [
@@ -110,6 +150,18 @@
       "id": "r1-16",
       "severity": "Nit",
       "outcome": "applied"
+    },
+    {
+      "id": "r2-15",
+      "severity": "Nit",
+      "outcome": "contested",
+      "issue": "inventory change lines do not exist"
     }
-  ]
+  ],
+  "final": {
+    "status": "accepted at cap (user chose to stop after round 4)",
+    "rounds": 4,
+    "openFindings": 0,
+    "note": "Round 4's fixes were not re-reviewed."
+  }
 }
