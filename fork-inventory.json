@@ -1323,7 +1323,7 @@
       "title": "M1F4 plan: factory settings file",
       "kind": "docs",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": ["e06486a"],
       "upstreamable": false,
       "files": [
         {
