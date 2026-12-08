@@ -774,7 +774,9 @@
       "title": "Design canvas: factory sidebar pages and roadmap pages",
       "kind": "docs",
       "added": "2026-12-08",
-      "commits": [],
+      "commits": [
+        "c6ded0a"
+      ],
       "upstreamable": false,
       "files": [
         {
