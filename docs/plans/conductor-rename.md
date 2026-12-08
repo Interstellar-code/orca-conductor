@@ -1,7 +1,7 @@
 # M1 F1: Conductor rename and fresh state
 
 - **Author:** Rohit Sharma
-- **Status:** Approved plan; implementation not started
+- **Status:** Implemented (PR #18, Conductor 0.6.0, merged 2026-12-08; live team run checked by the owner)
 - **Date:** 2026-12-08
 - **Roadmap:** M1 Foundations; F1 has no prerequisites. F2 and F4 depend on F1; F5 depends on F1 and F4.
 

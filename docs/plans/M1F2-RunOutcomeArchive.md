@@ -1,7 +1,7 @@
 # M1F2: Run outcome, end time and archive
 
 *   **Author:** Rohit Sharma
-*   **Status:** Proposed (EGM review resolved 2026-12-08)
+*   **Status:** Approved by the owner 2026-12-08 (EGM review resolved 2026-12-08)
 *   **Date:** 2026-12-08
 *   **Layout:** EGM design doc; Tasks, Acceptance and Gates follow the conductor-plan v1 draft ([draft-conductor-plan-template.md](./draft-conductor-plan-template.md))
 *   **Roadmap:** F2, milestone M1 "Foundations" (Factory roadmap dashboard)

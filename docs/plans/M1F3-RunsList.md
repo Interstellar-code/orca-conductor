@@ -1,7 +1,7 @@
 # M1F3: Runs list across all leads
 
 *   **Author:** Rohit Sharma
-*   **Status:** Proposed
+*   **Status:** Approved by the owner 2026-12-08 (EGM review loop stopped after round 4)
 *   **Date:** 2026-12-08
 *   **Layout:** EGM design doc; Tasks, Acceptance and Gates follow the conductor-plan v1 draft ([draft-conductor-plan-template.md](./draft-conductor-plan-template.md))
 *   **Roadmap:** F3, milestone M1 "Foundations" (Factory roadmap dashboard). Needs F2. Used by F11 (sidebar Runs tab) and F12 (board Runs and Archive pages).
