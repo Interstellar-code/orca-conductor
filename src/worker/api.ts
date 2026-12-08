@@ -8,11 +8,12 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput } from "../shared/views";
+import type { AppState, ArchivedRunView, LeadView, PendingBriefView, ProjectView, RunDetail, RunListQuery, RunView, StartInput } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
 import { advance, resolveModel } from "./collab";
+import { listRuns } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { readPresets, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
 import { modelChoices } from "./model-choices";
@@ -433,6 +434,10 @@ export function createApi(deps: ApiDeps) {
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
     archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
+    runs: async (query: RunListQuery = {}) => {
+      await store.load();
+      return listRuns(store.allRuns(), store.archivedRuns(), store.leads(), query);
+    },
     setMode,
     confirmBrief,
     openReport,

@@ -1585,6 +1585,80 @@
         }
       ],
       "notes": "Version bump, changelog and release notes for v0.7.0. v0.6.0 was tagged after the fact on 303ba74 (the F1 rename merge)."
+    },
+    {
+      "id": "F024",
+      "title": "M1F3: runs list across all leads",
+      "kind": "feature",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "src/worker/runs-list.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/shared/run-counts.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "tests/runs-list.test.ts",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "added RunScope, RunListQuery, RunListEntry and RunListPage; widened ArchivedRunView with status, lead, team, outcomeBy, updatedAt and member counts, and made projectPath/projectName nullable"
+        },
+        {
+          "path": "src/worker/store.ts",
+          "status": "modified",
+          "risk": "high",
+          "change": "widened the archive row schema and builder (runCounts, team title), wrote archive/index.json as { version: 2, rows } with a one-time rebuild of older indexes, and moved archiveRun's onChange after the index write"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "added the runs handler over listRuns"
+        },
+        {
+          "path": "src/worker/client.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "added the runs command, its valued flags, help line and age helper"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "added cases for api.runs across leads, an ended lead and archived runs"
+        },
+        {
+          "path": "tests/client.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "harness gained now, cwd, page, runsError and recorded queries; added runs command cases"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "added the orca-conductor runs command and a paragraph on the cross-lead list"
+        },
+        {
+          "path": "dist/worker.mjs",
+          "status": "modified",
+          "risk": "high",
+          "change": "rebuilt with the runs list"
+        }
+      ],
+      "notes": "F3: api.runs and `orca-conductor runs` list every lead's live and archived runs with filters and cursor paging; no UI. tests/archive.test.ts also changed (widened rows, index version, rebuild cases) and stays listed under F020. Rollback needs no extra step: F2's reader rejects { version, rows } and rebuilds the index through its own path."
     }
   ]
 }

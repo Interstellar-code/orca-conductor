@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createRun, endRun, type Run } from "../src/shared/collab";
+import { createRun, endRun, type Run, type RunMember } from "../src/shared/collab";
 import { checkTeam } from "../src/shared/team";
 import { Store, type LeadSession } from "../src/worker/store";
 
@@ -107,10 +107,11 @@ describe("archiving ended runs", () => {
     expect(readdirSync(join(root, ".data", "archive")).filter((name) => name.endsWith(".json") && name !== "index.json")).toHaveLength(3);
 
     // Persisted archive/index.json contains the exact archived rows.
-    const persistedIndex = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { id: string; endedAt: string | null; outcome: string | null }[];
-    expect(persistedIndex.map((row) => row.id).sort()).toEqual([runId(0), runId(1), runId(900)].sort());
-    expect(persistedIndex.find((row) => row.id === runId(0))).toMatchObject({ id: runId(0), endedAt: T, outcome: "cancelled" });
-    expect(persistedIndex.find((row) => row.id === runId(900))).toMatchObject({ id: runId(900), endedAt: null, outcome: null });
+    const persistedIndex = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { version: number; rows: { id: string; endedAt: string | null; outcome: string | null }[] };
+    expect(persistedIndex.version).toBe(2);
+    expect(persistedIndex.rows.map((row) => row.id).sort()).toEqual([runId(0), runId(1), runId(900)].sort());
+    expect(persistedIndex.rows.find((row) => row.id === runId(0))).toMatchObject({ id: runId(0), endedAt: T, outcome: "cancelled" });
+    expect(persistedIndex.rows.find((row) => row.id === runId(900))).toMatchObject({ id: runId(900), endedAt: null, outcome: null });
     expect(store.archivedRuns().map((row) => row.id)).toEqual([runId(1), runId(0), runId(900)]);
   });
 
@@ -125,7 +126,7 @@ describe("archiving ended runs", () => {
 
     const rows = store.archivedRuns();
     expect(rows.map((row) => row.id)).toEqual([runId(2), runId(1), runId(0)]);
-    expect(rows[0]).toMatchObject({ id: runId(2), mode: "team", projectPath: "/repo/one", projectName: "one", outcome: "cancelled", endReason: "lead-closed", tasks: { done: 0, total: 0 } });
+    expect(rows[0]).toMatchObject({ id: runId(2), mode: "team", status: "closed", leadAgentId: "lead1", team: "notes", projectPath: "/repo/one", projectName: "one", outcome: "cancelled", outcomeBy: "plugin", endReason: "lead-closed", tasks: { done: 0, total: 0 }, members: { total: 0, working: 0, attention: 0, failed: 0 } });
     expect(store.archivedRuns("/repo/one")).toHaveLength(3);
     expect(store.archivedRuns("/repo/other")).toEqual([]);
   });
@@ -227,27 +228,29 @@ describe("the archive index", () => {
     await store.create(closedRun(runId(1), T));
     await store.archiveRun(runId(1));
     // A crash between the move and the index write: the file is there, its row is not.
-    writeFileSync(join(root, ".data", "archive", "index.json"), "[]\n");
+    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify({ version: 2, rows: [] })}\n`);
 
     const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
     await reopened.load();
 
     expect(reopened.archivedRuns().map((row) => row.id)).toEqual([runId(1)]);
-    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { id: string }[];
-    expect(index.map((row) => row.id)).toEqual([runId(1)]);
+    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { version: number; rows: { id: string }[] };
+    expect(index.version).toBe(2);
+    expect(index.rows.map((row) => row.id)).toEqual([runId(1)]);
   });
 
   it("repairs an index row with no archived file at load", async () => {
     await store.create(closedRun(runId(1), T));
     await store.archiveRun(runId(1));
-    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify([{ id: runId(2), title: "Ghost", mode: "team", projectPath: "", projectName: "", createdAt: T, endedAt: T, endReason: "lead-closed", outcome: "done", tasks: { done: 1, total: 1 } }], null, 2)}\n`);
+    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify({ version: 2, rows: [{ id: runId(2), title: "Ghost", mode: "team", status: "closed", leadAgentId: "lead1", team: null, projectPath: null, projectName: null, createdAt: T, updatedAt: T, endedAt: T, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin", tasks: { done: 1, total: 1 }, members: { total: 0, working: 0, attention: 0, failed: 0 } }] }, null, 2)}\n`);
 
     const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
     await reopened.load();
 
     expect(reopened.archivedRuns().map((row) => row.id)).toEqual([runId(1)]);
-    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { id: string }[];
-    expect(index.map((row) => row.id)).toEqual([runId(1)]);
+    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { version: number; rows: { id: string }[] };
+    expect(index.version).toBe(2);
+    expect(index.rows.map((row) => row.id)).toEqual([runId(1)]);
   });
 
   it("rebuilds the index when the file cannot be read", async () => {
@@ -259,5 +262,111 @@ describe("the archive index", () => {
     await reopened.load();
 
     expect(reopened.archivedRuns().map((row) => row.id)).toEqual([runId(1)]);
+  });
+
+});
+
+/** A member as the store keeps it, in the state a case needs. */
+const member = (agentId: string, state: RunMember["state"], retired = false): RunMember => ({
+  role: agentId, agentId, title: agentId, task: "", state, result: null, collected: false, doneRound: 0, readSeq: 0, nudges: 0,
+  dispatchedAt: T, dispatches: 0, inboxSeq: 0, retired, attentionTold: "", reminders: 0, roundOwed: 0,
+});
+
+describe("the widened archive rows", () => {
+  it("writes lead, team, outcomeBy and member counts when it archives a run", async () => {
+    await store.setLead({ ...lead("/repo/one", "one"), source: { kind: "file", file: ".agents/teams/notes.team.json" } });
+    const run = {
+      ...closedRun(runId(1), T),
+    members: [member("term_a", "working"), member("term_b", "failed"), member("term_c", "done", true)],
+    };
+    await store.create(run);
+
+    await store.archiveRun(run.id);
+
+    const row = store.archivedRuns()[0]!;
+    expect(row).toMatchObject({
+      id: run.id,
+      status: "closed",
+      leadAgentId: "lead1",
+      team: "notes",
+      projectPath: "/repo/one",
+      projectName: "one",
+      outcomeBy: "plugin",
+      members: { total: 2, working: 1, attention: 0, failed: 1 },
+    });
+    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { rows: { members: unknown }[] };
+    expect(index.rows[0]).toMatchObject({ members: { total: 2, working: 1, attention: 0, failed: 1 } });
+  });
+
+  it("takes an archived row's projectPath from its lead's path", async () => {
+    await store.setLead(lead("/repo/checkout", "checkout"));
+    await store.create(closedRun(runId(1), T));
+
+    await store.archiveRun(runId(1));
+
+    expect(store.archivedRuns()[0]!.projectPath).toBe("/repo/checkout");
+  });
+
+  it("calls onChange with the run's id once the run has left memory", async () => {
+    await store.create(closedRun(runId(1), T));
+    const seen: { id: string | null; stillThere: boolean }[] = [];
+    store.onChange = (id) => seen.push({ id, stillThere: store.get(runId(1)) !== undefined });
+
+    await store.archiveRun(runId(1));
+
+    expect(seen).toContainEqual({ id: runId(1), stillThere: false });
+  });
+
+  it("rebuilds an F2-era index (a bare array) into widened rows marked version 2", async () => {
+    await store.setLead(lead("/repo/one", "one"));
+    await store.create(closedRun(runId(1), T));
+    await store.archiveRun(runId(1));
+    // F2 wrote the rows as a bare array, without status, lead, team, outcomeBy, updatedAt or members.
+    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify([{ id: runId(1), title: `Run ${runId(1)}`, mode: "team", projectPath: "", projectName: "", createdAt: T, endedAt: T, endReason: "lead-closed", outcome: "cancelled", tasks: { done: 0, total: 0 } }], null, 2)}\n`);
+
+    const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
+    await reopened.load();
+
+    const row = reopened.archivedRuns()[0]!;
+    expect(row).toMatchObject({ id: runId(1), status: "closed", leadAgentId: "lead1", team: "notes", projectPath: "/repo/one", projectName: "one", outcomeBy: "plugin", members: { total: 0, working: 0, attention: 0, failed: 0 } });
+    const index = JSON.parse(readFileSync(join(root, ".data", "archive", "index.json"), "utf8")) as { version: number; rows: unknown[] };
+    expect(index.version).toBe(2);
+    expect(index.rows).toHaveLength(1);
+  });
+
+  it("rebuilds an index whose rows lack F3's fields, then writes version 2", async () => {
+    await store.setLead(lead("/repo/one", "one"));
+    await store.create(closedRun(runId(1), T));
+    await store.archiveRun(runId(1));
+    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify({ version: 2, rows: [{ id: runId(1), title: "Old", mode: "team", projectPath: "", projectName: "", createdAt: T, endedAt: T, endReason: "lead-closed", outcome: "cancelled", tasks: { done: 0, total: 0 } }] }, null, 2)}\n`);
+
+    const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
+    await reopened.load();
+
+    expect(reopened.archivedRuns()[0]).toMatchObject({ id: runId(1), projectPath: "/repo/one", team: "notes" });
+  });
+
+  it("does not rebuild a version 2 index: it keeps the rows on disk", async () => {
+    await store.setLead(lead("/repo/one", "one"));
+    await store.create(closedRun(runId(1), T));
+    await store.archiveRun(runId(1));
+    // A row that differs from the archived file: a rebuild would take the file's title instead.
+    const saved = store.archivedRuns()[0]!;
+    writeFileSync(join(root, ".data", "archive", "index.json"), `${JSON.stringify({ version: 2, rows: [{ ...saved, title: "From the index" }] }, null, 2)}\n`);
+
+    const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
+    await reopened.load();
+
+    expect(reopened.archivedRuns()[0]!.title).toBe("From the index");
+  });
+
+  it("returns the widened rows from archivedRuns(), with their member counts", async () => {
+    await store.setLead(lead("/repo/one", "one"));
+    const run = { ...closedRun(runId(1), T), members: [member("term_a", "attention")] };
+    await store.create(run);
+
+    await store.archiveRun(run.id);
+
+    expect(store.archivedRuns()[0]).toMatchObject({ status: "closed", leadAgentId: "lead1", team: "notes", outcomeBy: "plugin", members: { total: 1, working: 0, attention: 1, failed: 0 } });
   });
 });
