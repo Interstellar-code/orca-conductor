@@ -14,7 +14,7 @@ import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
 import { CLIENT_BIN, handleClient } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { Store } from "./store";
@@ -71,7 +71,7 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
     rejectBinding = undefined;
     if (cancelled) throw cancelledError;
     validate();
-    const store = new Store(namespace);
+    const store = new Store(namespace, log);
     await store.load();
     if (cancelled) throw cancelledError;
 
@@ -230,8 +230,9 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, ownS
         if (seen && Date.now() - seen.at < 120_000) continue;
         if (!(await adapter.terminalAlive(lead.terminalId))) await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
       }
-      await store.prune();
-    })().catch(() => undefined);
+      await endOrphanedRuns();
+      await store.archiveEnded(new Date().toISOString());
+    })().catch((error) => orca.log(`liveness: ${String(error)}`));
   }, 120_000);
   liveness.unref?.();
 

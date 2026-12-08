@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addPost, addTasks, assignTasks, claimTask, completeTask, createRun, dispatchPlan, finishMember, inboxOf, inboxText, leadInbox, markInbox,
+  addPost, addTasks, assignTasks, claimTask, completeTask, createRun, deriveOutcome, dispatchPlan, endRun, finishMember, inboxOf, inboxText, leadInbox, markInbox,
   markPlansNotified, MAX_DISPATCHES, mayTake, nextStep, normalizeRun, pendingPlans, rejectTask, releaseTask, retireRole, reviewPlan, runFinished, startRound,
   submitPlan, taskBoardText, taskOf, taskReady, unstaffedRoles, updateMember, updateTasks, upsertMember, waitingOn, TO_ALL, type Run,
   claimPaths, markVerdictsDelivered, retireMember, touchMember, undeliveredVerdicts, memberName, memberTitle,
@@ -478,5 +478,120 @@ describe("task dependencies by position or id", () => {
     expect(two.added.map((task) => task.deps)).toEqual([[], ["T5"]]);
     const later = addTasks(createRun({ id: "R", leadAgentId: "l", workspaceId: "w", mode: "team", title: "t", now: T }), [{ title: "A", after: [2] }, { title: "B" }], "lead", T);
     expect(later.errors[0]).toContain('"2" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)');
+  });
+});
+
+describe("run outcomes and endRun", () => {
+  const baseRun = (mode: "team" | "delegation" = "team") =>
+    upsertMember(
+      createRun({ id: "R_out", leadAgentId: "lead", workspaceId: "w", mode, title: "Outcome", now: T }),
+      { role: "api", agentId: "a", title: "api#1", task: "" },
+      T,
+    );
+
+  it("derives the outcome from the board in priority order", () => {
+    // Empty board -> cancelled.
+    expect(deriveOutcome(baseRun())).toBe("cancelled");
+
+    // All dropped without a failed: result -> cancelled.
+    let droppedOnly = addTasks(baseRun(), [{ title: "A", role: "api" }, { title: "B", role: "api" }], "lead", T).run;
+    droppedOnly = updateTasks(droppedOnly, [{ id: "T1", state: "dropped" }, { id: "T2", state: "dropped" }], T).run;
+    expect(deriveOutcome(droppedOnly)).toBe("cancelled");
+
+    // All counted tasks done (even alongside dropped tasks) -> done.
+    let allDone = addTasks(baseRun(), [{ title: "A", role: "api" }, { title: "B", role: "api" }], "lead", T).run;
+    allDone = completeTask(claimTask(allDone, "a", "T1", T).run, "a", "T1", "ok", T).run;
+    allDone = updateTasks(allDone, [{ id: "T2", state: "dropped" }], T).run;
+    expect(deriveOutcome(allDone)).toBe("done");
+
+    // Some counted tasks done -> partial.
+    let partial = addTasks(baseRun(), [{ title: "A", role: "api" }, { title: "B", role: "api" }], "lead", T).run;
+    partial = completeTask(claimTask(partial, "a", "T1", T).run, "a", "T1", "ok", T).run;
+    expect(deriveOutcome(partial)).toBe("partial");
+
+    // None done with a failed member -> failed.
+    let failedMember = addTasks(baseRun(), [{ title: "A", role: "api" }], "lead", T).run;
+    failedMember = updateMember(failedMember, "a", { state: "failed" }, T);
+    expect(deriveOutcome(failedMember)).toBe("failed");
+
+    // None done with a failed: dropped task -> failed.
+    let failedDropped = addTasks(baseRun("delegation"), [{ title: "A", role: "api" }], "lead", T).run;
+    failedDropped = { ...failedDropped, tasks: failedDropped.tasks.map((task) => ({ ...task, state: "doing" as const, owner: "a", ownerTitle: "api#1" })) };
+    failedDropped = finishMember(failedDropped, "a", "failed", "crash", T);
+    // Reset member state to done so only the failed: dropped task triggers failed.
+    failedDropped = updateMember(failedDropped, "a", { state: "done" }, T);
+    expect(taskOf(failedDropped, "T1")).toMatchObject({ state: "dropped", result: "failed: crash" });
+    expect(deriveOutcome(failedDropped)).toBe("failed");
+
+    // Delegation: failed once (dropped with failed:), sent again as a new task, then done -> done.
+    let retried = addTasks(baseRun("delegation"), [{ title: "A", role: "api" }], "lead", T).run;
+    retried = { ...retried, tasks: retried.tasks.map((task) => ({ ...task, state: "doing" as const, owner: "a", ownerTitle: "api#1" })) };
+    retried = finishMember(retried, "a", "failed", "first try failed", T);
+    retried = addTasks(retried, [{ title: "A retry", role: "api" }], "lead", T).run;
+    retried = { ...retried, tasks: retried.tasks.map((task) => (task.id === "T2" ? { ...task, state: "doing" as const, owner: "a", ownerTitle: "api#1" } : task)) };
+    retried = finishMember(retried, "a", "completed", "fixed", T);
+    expect(deriveOutcome(retried)).toBe("done");
+  });
+
+  it("ends a run idempotently, clears claims, and keeps a lead override beside the derived outcome", () => {
+    const T2 = "2026-11-12T00:05:00.000Z";
+    const T3 = "2026-11-12T00:10:00.000Z";
+    let run = addTasks(baseRun(), [{ title: "A", role: "api", files: ["src/a.ts"] }], "lead", T).run;
+    run = completeTask(claimTask(run, "a", "T1", T).run, "a", "T1", "ok", T).run;
+    run = claimPaths(run, "a", ["src/b.ts"], T).run;
+    expect(run.claims).toHaveLength(1);
+
+    const pluginClosed = endRun(run, { endReason: "lead-closed", now: T2 });
+    expect(pluginClosed).toMatchObject({
+      status: "closed",
+      claims: [],
+      updatedAt: T2,
+      endedAt: T2,
+      endReason: "lead-closed",
+      derivedOutcome: "done",
+      outcome: "done",
+      outcomeBy: "plugin",
+      outcomeNote: "",
+    });
+
+    // Idempotent: a second endRun returns the exact same closed run unchanged.
+    const again = endRun(pluginClosed, { endReason: "replaced", now: T3, lead: { outcome: "failed", note: "too late" } });
+    expect(again).toBe(pluginClosed);
+
+    // Lead override keeps derivedOutcome alongside the lead's outcome and note.
+    const overridden = endRun(run, { endReason: "lead-closed", now: T2, lead: { outcome: "partial", note: "Acceptance criterion 2 was skipped." } });
+    expect(overridden).toMatchObject({
+      status: "closed",
+      claims: [],
+      endedAt: T2,
+      endReason: "lead-closed",
+      derivedOutcome: "done",
+      outcome: "partial",
+      outcomeBy: "lead",
+      outcomeNote: "Acceptance criterion 2 was skipped.",
+    });
+  });
+
+  it("normalizes a pre-F2 closed run with outcome null (Unknown)", () => {
+    const old = {
+      ...createRun({ id: "R_pre_f2", leadAgentId: "lead", workspaceId: "w", mode: "team", title: "Legacy", now: T }),
+      status: "closed" as const,
+    } as Partial<Run>;
+    delete old.endedAt;
+    delete old.endReason;
+    delete old.outcome;
+    delete old.outcomeBy;
+    delete old.derivedOutcome;
+    delete old.outcomeNote;
+    const normalized = normalizeRun(old as Run);
+    expect(normalized).toMatchObject({
+      status: "closed",
+      endedAt: null,
+      endReason: null,
+      outcome: null,
+      outcomeBy: null,
+      derivedOutcome: null,
+      outcomeNote: "",
+    });
   });
 });

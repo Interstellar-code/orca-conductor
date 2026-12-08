@@ -8,7 +8,7 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput } from "../shared/views";
+import type { AppState, ArchivedRunView, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
@@ -43,6 +43,12 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     planApproval: run.planApproval,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome,
+    outcomeNote: run.outcomeNote,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
@@ -57,9 +63,10 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
   };
 }
 
-function detailView(run: Run, deps: ApiDeps): RunDetail {
+function detailView(run: Run, deps: ApiDeps, archived: boolean): RunDetail {
   return {
     id: run.id,
+    archived,
     leadAgentId: run.leadAgentId,
     mode: run.mode,
     title: run.title,
@@ -70,6 +77,12 @@ function detailView(run: Run, deps: ApiDeps): RunDetail {
     planApproval: run.planApproval,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome,
+    outcomeNote: run.outcomeNote,
     brief: run.brief,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
@@ -354,9 +367,10 @@ export function createApi(deps: ApiDeps) {
   }
 
   async function openReport(input: { runId: string }): Promise<{ ok: boolean; error?: string }> {
-    const run = store.get(input.runId);
+    const run = store.get(input.runId) ?? await store.readArchived(input.runId);
     const lead = run ? store.lead(run.leadAgentId) : undefined;
     if (!run || !lead) return { ok: false, error: "The run was not found." };
+    if (!existsSync(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
     const file = await runReportFile(lead, run.id);
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     const ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id): id is string => !!id))];
@@ -413,9 +427,12 @@ export function createApi(deps: ApiDeps) {
     runDetail: async ({ runId }: { runId: string }) => {
       await store.load();
       const run = store.get(runId);
-      return run ? detailView(run, deps) : null;
+      if (run) return detailView(run, deps, false);
+      const archived = await store.readArchived(runId);
+      return archived ? detailView(archived, deps, true) : null;
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
+    archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
     setMode,
     confirmBrief,
     openReport,

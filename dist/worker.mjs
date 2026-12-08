@@ -829,6 +829,7 @@ import { join as join7 } from "node:path";
 // src/shared/collab.ts
 var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
 var TASK_STATES = ["todo", "doing", "done", "dropped"];
+var RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"];
 var MAX_NUDGES = 3;
 var MAX_REMINDERS = 2;
 var MAX_DISPATCHES = 6;
@@ -867,6 +868,12 @@ function createRun(input) {
     createdAt: input.now,
     updatedAt: input.now,
     status: "active",
+    endedAt: null,
+    endReason: null,
+    outcome: null,
+    outcomeBy: null,
+    derivedOutcome: null,
+    outcomeNote: "",
     round: 1,
     rounds,
     brief: input.brief ?? null,
@@ -887,6 +894,12 @@ function createRun(input) {
 function normalizeRun(run) {
   return {
     ...run,
+    endedAt: run.endedAt ?? null,
+    endReason: run.endReason ?? null,
+    outcome: run.outcome ?? null,
+    outcomeBy: run.outcomeBy ?? null,
+    derivedOutcome: run.derivedOutcome ?? null,
+    outcomeNote: run.outcomeNote ?? "",
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
@@ -895,6 +908,38 @@ function normalizeRun(run) {
     eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
     tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null })),
     members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
+  };
+}
+function deriveOutcome(run) {
+  let counted = 0;
+  let done = 0;
+  let failed = false;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") {
+      failed ||= task.result.startsWith("failed:");
+    } else {
+      counted += 1;
+      if (task.state === "done") done += 1;
+    }
+  }
+  if (done > 0) return done === counted ? "done" : "partial";
+  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
+  return "cancelled";
+}
+function endRun(run, { endReason, now: now2, lead }) {
+  if (run.status === "closed") return run;
+  const derivedOutcome = deriveOutcome(run);
+  return {
+    ...run,
+    status: "closed",
+    claims: [],
+    updatedAt: now2,
+    endedAt: now2,
+    endReason,
+    derivedOutcome,
+    outcome: lead?.outcome ?? derivedOutcome,
+    outcomeBy: lead ? "lead" : "plugin",
+    outcomeNote: lead?.note ?? ""
   };
 }
 function memberOf(run, agentId) {
@@ -7917,6 +7962,7 @@ function formingRules() {
     "- Fixed roles stay available next to the candidates. When you split work, say in one line which candidate gets what and why, citing its description."
   ];
 }
+var outcomeRule = "If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.";
 function delegationRules(team) {
   const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";
   return [
@@ -7926,7 +7972,8 @@ function delegationRules(team) {
     `2. Run \`${T.delegate}\` once with all the parts. A member sees only its own task, not the user's request or the other members, so make each task self-contained: context, files, acceptance criteria and what to report back.`,
     "3. Give parts that touch the same files to one role, or delegate the second after the first has finished.",
     `4. End your turn: never sit in a command waiting for members. The plugin messages you when every member has finished, when a member writes to you or needs the user (a permission prompt). Then run \`${T.wait}\`, which returns at once with the results. When a result is incomplete or wrong, follow up with \`${T.send}\` and end your turn again.`,
-    "5. Report what each role did, what was checked and what is left. Your reply after collecting the results is recorded as the batch's summary."
+    "5. Report what each role did, what was checked and what is left. Your reply after collecting the results is recorded as the batch's summary.",
+    `6. When you close the run with \`${T.close}\`: ${outcomeRule}`
   ];
 }
 function teamRules() {
@@ -7939,7 +7986,7 @@ function teamRules() {
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
-    `7. When the user accepts the result, run \`${T.close}\`. A follow-up that changes the requirement goes through intake again.`
+    `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`
   ];
 }
 function orchestratorPrompt(team, source) {
@@ -8500,9 +8547,44 @@ var Orchestra = class {
 
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
+import { lstatSync as lstatSync2, mkdirSync } from "node:fs";
 import { open as open2, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join as join3 } from "node:path";
+var KEEP_CLOSED_IN_MEMORY = 80;
+var ARCHIVED_RUN_ID = /^R[0-9A-F]{8}$/;
+var archiveIndexSchema = array(object({
+  id: string2().regex(ARCHIVED_RUN_ID),
+  title: string2(),
+  mode: _enum(["team", "delegation"]),
+  projectPath: string2(),
+  projectName: string2(),
+  createdAt: string2(),
+  endedAt: string2().nullable(),
+  endReason: _enum(["lead-closed", "replaced", "lead-gone"]).nullable(),
+  outcome: _enum(RUN_OUTCOMES).nullable(),
+  tasks: object({ done: number2(), total: number2() })
+}));
+function archiveRow(run, lead) {
+  let done = 0;
+  let total = 0;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") continue;
+    total += 1;
+    if (task.state === "done") done += 1;
+  }
+  return {
+    id: run.id,
+    title: run.title,
+    mode: run.mode,
+    projectPath: lead?.path ?? "",
+    projectName: lead?.projectName ?? "",
+    createdAt: run.createdAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    tasks: { done, total }
+  };
+}
 var actors = new AsyncLocalStorage2();
 var asActor = (actor, work) => actors.run(actor, work);
 async function writeAtomic(file, text2) {
@@ -8521,12 +8603,21 @@ async function writeAtomic(file, text2) {
   }
 }
 var Store = class {
-  constructor(dir) {
+  constructor(dir, report = console.warn) {
     this.dir = dir;
+    this.report = report;
+    this.archiveDir = join3(dir, "archive");
+    const archive = lstatSync2(this.archiveDir, { throwIfNoEntry: false });
+    if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
     mkdirSync(join3(dir, "runs"), { recursive: true });
+    if (!archive) mkdirSync(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
+  archiveDir;
+  /** A damaged archived file still reserves its id. */
+  archiveIndex = /* @__PURE__ */ new Map();
+  archiveIndexQueue = Promise.resolve();
   index = { leads: {}, members: {}, launches: {}, planners: {} };
   indexQueue = Promise.resolve();
   loaded = null;
@@ -8546,6 +8637,7 @@ var Store = class {
         } catch {
         }
       }
+      await this.loadArchiveIndex();
     })();
     return this.loaded;
   }
@@ -8559,7 +8651,7 @@ var Store = class {
   newId() {
     for (; ; ) {
       const id = newRunId();
-      if (!this.runs.has(id)) return id;
+      if (!this.runs.has(id) && !this.archiveIndex.has(id)) return id;
     }
   }
   /** The lead's newest run, or its newest active one. */
@@ -8574,7 +8666,7 @@ var Store = class {
     return [...this.runs.values()].filter((run) => run.status === "active" && memberOf(run, terminalId) !== void 0).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
   async create(created) {
-    if (this.runs.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
+    if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
     const run = logEvents(created, traceRun(null, created, actors.getStore() ?? "plugin"), created.createdAt);
     this.runs.set(run.id, run);
     await this.save(run.id);
@@ -8583,10 +8675,16 @@ var Store = class {
   /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
   mutate(id, change, options = {}) {
     const actor = actors.getStore() ?? "plugin";
-    const previous = this.queues.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => void 0).then(async () => {
+    return this.queueRun(id, async () => {
       const before = this.runs.get(id);
-      if (!before) throw new Error(`Run ${id} was not found.`);
+      if (!before) {
+        if (this.archiveIndex.has(id)) {
+          this.report(`[conductor] Ignored change to archived run ${id}`);
+          const archived = await this.readArchived(id);
+          if (archived) return archived;
+        }
+        throw new Error(`Run ${id} was not found.`);
+      }
       const after = change(before);
       if (after === before) return before;
       const run = options.trace === false ? after : logEvents(after, traceRun(before, after, actor), (/* @__PURE__ */ new Date()).toISOString());
@@ -8594,7 +8692,15 @@ var Store = class {
       await this.save(id);
       return run;
     });
+  }
+  queueRun(id, work) {
+    const previous = this.queues.get(id) ?? Promise.resolve();
+    const next = previous.then(work, work);
     this.queues.set(id, next);
+    const clear = () => {
+      if (this.queues.get(id) === next) this.queues.delete(id);
+    };
+    void next.then(clear, clear);
     return next;
   }
   /** Records events no state change shows, such as a refused file claim or a notice that went out. */
@@ -8607,13 +8713,65 @@ var Store = class {
     await writeAtomic(join3(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
     this.onChange(id);
   }
-  /** Forgets closed runs past the newest `keep`. */
-  async prune(keep = 80) {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    for (const run of closed.slice(keep)) {
-      this.runs.delete(run.id);
-      await unlink(join3(this.dir, "runs", `${run.id}.json`)).catch(() => void 0);
+  /** Move closed runs past the newest 80, regardless of how long ago they ended. */
+  async archiveEnded(_now) {
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
+    for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
+  }
+  archiveRun(id) {
+    return this.queueRun(id, async () => {
+      const run = this.runs.get(id);
+      if (run?.status !== "closed") return;
+      if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
+      const path = join3(this.archiveDir, `${id}.json`);
+      if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
+      const row = archiveRow(run, this.lead(run.leadAgentId));
+      await rename(join3(this.dir, "runs", `${id}.json`), path);
+      this.archiveIndex.set(id, row);
+      this.runs.delete(id);
+      this.onChange(id);
+      await this.saveArchiveIndex();
+    });
+  }
+  archivedRuns(projectPath) {
+    const rows = [];
+    for (const row of this.archiveIndex.values()) {
+      if (row && (projectPath === void 0 || row.projectPath === projectPath)) rows.push(row);
     }
+    return rows.sort((a, b) => (b.endedAt ?? b.createdAt).localeCompare(a.endedAt ?? a.createdAt));
+  }
+  async readArchived(id) {
+    if (!ARCHIVED_RUN_ID.test(id)) return void 0;
+    const path = join3(this.archiveDir, `${id}.json`);
+    if (!validateStateFile(path)) return void 0;
+    const run = normalizeRun(JSON.parse(await readFile(path, "utf8")));
+    if (run.id !== id || run.status !== "closed") throw new Error(`Invalid archived run ${id}.`);
+    return run;
+  }
+  async loadArchiveIndex() {
+    const path = join3(this.archiveDir, "index.json");
+    const ids = new Set((await readdir(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
+    if (validateStateFile(path)) {
+      const rows = await readFile(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
+      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
+        for (const row of rows) this.archiveIndex.set(row.id, row);
+        return;
+      }
+    }
+    for (const id of ids) {
+      const run = await this.readArchived(id).catch((error2) => {
+        this.report(`[conductor] Could not read archived run ${id}: ${String(error2)}`);
+        return void 0;
+      });
+      this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+    }
+    await this.saveArchiveIndex();
+  }
+  saveArchiveIndex() {
+    const save = () => writeAtomic(join3(this.archiveDir, "index.json"), JSON.stringify([...this.archiveIndex.values()].filter(Boolean), null, 2) + "\n");
+    const next = this.archiveIndexQueue.then(save, save);
+    this.archiveIndexQueue = next;
+    return next;
   }
   // ----- Sessions
   lead(terminalId) {
@@ -9151,15 +9309,23 @@ async function memberTurnEnded(terminalId, member) {
   const worked = (seenWorking.get(terminalId) ?? 0) >= since;
   return { ended: agent !== "claude" && worked && Date.now() - since > 15e3, text: null };
 }
+var canEndRun = (run) => run.members.length === 0 || roundComplete(run);
 async function closeActive(leadId) {
   const active = store.leadRun(leadId, true);
   if (!active) return null;
-  if (!roundComplete(active) && active.members.length) {
-    const working = workingMembers(active).map((member) => member.title).join(", ");
-    return `Run ${active.id} (${active.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
+  const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
+  if (closed.status === "active") {
+    const working = workingMembers(closed).map((member) => member.title).join(", ");
+    return `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
   }
-  await store.mutate(active.id, (run) => ({ ...run, status: "closed", claims: [], updatedAt: now() }));
   return null;
+}
+async function endOrphanedRuns() {
+  for (const run of store.activeRuns()) {
+    const lead = store.lead(run.leadAgentId);
+    if (lead && !lead.endedAt || !canEndRun(run)) continue;
+    await store.mutate(run.id, (current) => canEndRun(current) ? endRun(current, { endReason: "lead-gone", now: now() }) : current);
+  }
 }
 var staffing = /* @__PURE__ */ new Set();
 var isStaffing = (runId) => [...staffing].some((lock) => lock.startsWith(`${runId}:`));
@@ -10219,19 +10385,25 @@ ${page.text}`));
     input: object({
       closeMembers: boolean2().optional().describe("Close the members' terminals; they are started again when needed"),
       archiveMembers: boolean2().optional().describe("Same as closeMembers"),
-      note: string2().optional().describe("A closing note for the board")
+      note: string2().optional().describe("A closing note for the board; required to override the outcome"),
+      outcome: _enum(RUN_OUTCOMES).optional().describe("Override the outcome derived from the task board")
     }),
-    async execute({ closeMembers, archiveMembers: legacyArchive, note }, { agent }) {
+    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
+      const closingNote = note?.trim() ?? "";
+      if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
-      const run = store.leadRun(agent.id, true);
-      if (!run) return ok("No run is in progress.");
-      const working = workingMembers(run);
-      if (working.length) return fail(`${working.map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
-      await store.mutate(run.id, (current) => {
-        const noted = note?.trim() && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: note.trim(), to: [], files: [] }, now()).run : current;
-        return { ...noted, status: "closed", claims: [], updatedAt: now() };
+      const active = store.leadRun(agent.id, true);
+      if (!active) return ok("No run is in progress.");
+      const run = await store.mutate(active.id, (current) => {
+        if (current.status === "closed" || !canEndRun(current)) return current;
+        const at = now();
+        const noted = closingNote && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: closingNote, to: [], files: [] }, at).run : current;
+        return endRun(noted, { endReason: "lead-closed", now: at, lead: outcome ? { outcome, note: closingNote } : void 0 });
       });
+      if (run.status === "active") {
+        return fail(`${workingMembers(run).map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
+      }
       let archived = 0;
       let stopped = 0;
       if (archiveMembers) {
@@ -10251,7 +10423,8 @@ ${page.text}`));
       const open3 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
       const ids = open3.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
-      return ok(`Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open3.length ? ` ${open3.length} task${open3.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
+      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open3.length ? ` ${open3.length} task${open3.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -10750,6 +10923,12 @@ function runView(run, memberOf2 = () => void 0) {
     planApproval: run.planApproval,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome,
+    outcomeNote: run.outcomeNote,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf2(member.agentId);
@@ -10763,9 +10942,10 @@ function runView(run, memberOf2 = () => void 0) {
     batches: run.batches.map((batch) => ({ round: batch.round, title: excerpt(batch.title, 120), packets: batch.taskIds.length, warnings: batch.warnings.length, followUp: batch.followUp, summarized: batch.summaryAt !== null }))
   };
 }
-function detailView(run, deps) {
+function detailView(run, deps, archived) {
   return {
     id: run.id,
+    archived,
     leadAgentId: run.leadAgentId,
     mode: run.mode,
     title: run.title,
@@ -10776,6 +10956,12 @@ function detailView(run, deps) {
     planApproval: run.planApproval,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome,
+    outcomeNote: run.outcomeNote,
     brief: run.brief,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
@@ -11029,9 +11215,10 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     return { ok: true, notified };
   }
   async function openReport(input) {
-    const run = store2.get(input.runId);
+    const run = store2.get(input.runId) ?? await store2.readArchived(input.runId);
     const lead = run ? store2.lead(run.leadAgentId) : void 0;
     if (!run || !lead) return { ok: false, error: "The run was not found." };
+    if (!existsSync3(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
     const file = await runReportFile(lead, run.id);
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     const ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id) => !!id))];
@@ -11085,9 +11272,12 @@ ${prompt}`, focus: false });
     runDetail: async ({ runId }) => {
       await store2.load();
       const run = store2.get(runId);
-      return run ? detailView(run, deps) : null;
+      if (run) return detailView(run, deps, false);
+      const archived = await store2.readArchived(runId);
+      return archived ? detailView(archived, deps, true) : null;
     },
     leadRuns: async ({ terminalId }) => store2.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store2.member(agentId))),
+    archivedRuns: async ({ projectPath } = {}) => store2.archivedRuns(projectPath),
     setMode,
     confirmBrief,
     openReport,
@@ -11825,7 +12015,7 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 }
 
 // src/worker/listen.ts
-import { chmodSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, sep } from "node:path";
@@ -11834,7 +12024,7 @@ function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4())
   const dir = dirname3(path);
   try {
     mkdirSync3(dir, { recursive: true, mode: 448 });
-    const stat = dir.startsWith(home2 + sep) ? statSync(dir) : lstatSync2(dir);
+    const stat = dir.startsWith(home2 + sep) ? statSync(dir) : lstatSync3(dir);
     if (!stat.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat.uid !== uid) return `${dir} belongs to another user`;
     if ((stat.mode & 63) !== 0) chmodSync(dir, 448);
@@ -11877,7 +12067,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
     if (path.startsWith("\\\\")) return void server.listen(path);
     let stat;
     try {
-      stat = lstatSync2(path, { throwIfNoEntry: false });
+      stat = lstatSync3(path, { throwIfNoEntry: false });
     } catch (error2) {
       return fail3(error2);
     }
@@ -11899,7 +12089,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
       if (error2.code !== "ECONNREFUSED" && error2.code !== "ENOENT") return fail3(error2);
       if (error2.code === "ECONNREFUSED") {
         try {
-          const current = lstatSync2(path, { throwIfNoEntry: false });
+          const current = lstatSync3(path, { throwIfNoEntry: false });
           if (current?.isSocket() && current.uid === stale.uid && current.dev === stale.dev && current.ino === stale.ino) unlinkSync2(path);
         } catch (error3) {
           if (error3.code !== "ENOENT") return fail3(error3);
@@ -11962,7 +12152,7 @@ async function activate(orca2, { cliPath } = {}) {
     rejectBinding = void 0;
     if (cancelled) throw cancelledError;
     validate2();
-    const store2 = new Store(namespace);
+    const store2 = new Store(namespace, log);
     await store2.load();
     if (cancelled) throw cancelledError;
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
@@ -12096,8 +12286,9 @@ function attachWorker2(orca2, adapter, store2, ownSocket) {
         if (seen && Date.now() - seen.at < 12e4) continue;
         if (!await adapter.terminalAlive(lead.terminalId)) await store2.patchLead(lead.terminalId, { endedAt: (/* @__PURE__ */ new Date()).toISOString() });
       }
-      await store2.prune();
-    })().catch(() => void 0);
+      await endOrphanedRuns();
+      await store2.archiveEnded((/* @__PURE__ */ new Date()).toISOString());
+    })().catch((error2) => orca2.log(`liveness: ${String(error2)}`));
   }, 12e4);
   liveness.unref?.();
   return {

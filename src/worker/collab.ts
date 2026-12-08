@@ -4,9 +4,9 @@
 import * as z from "zod";
 import {
   addBatch, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
-  DEFAULT_TEAM_ROUNDS, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
+  DEFAULT_TEAM_ROUNDS, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MAX_TEAM_SIZE, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
-  retireMember, retireRole, reviewPlan, roundComplete, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
+  retireMember, retireRole, reviewPlan, roundComplete, RUN_OUTCOMES, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, workingMembers, mayTake,
   boardPage, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
 } from "../shared/collab";
@@ -454,16 +454,27 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
   return { ended: agent !== "claude" && worked && Date.now() - since > 15_000, text: null };
 }
 
+const canEndRun = (run: Run) => run.members.length === 0 || roundComplete(run);
+
 /** Closes the lead's active run so a new one can start; refuses while its members still work. */
 async function closeActive(leadId: string): Promise<string | null> {
   const active = store.leadRun(leadId, true);
   if (!active) return null;
-  if (!roundComplete(active) && active.members.length) {
-    const working = workingMembers(active).map((member) => member.title).join(", ");
-    return `Run ${active.id} (${active.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
+  const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
+  if (closed.status === "active") {
+    const working = workingMembers(closed).map((member) => member.title).join(", ");
+    return `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
   }
-  await store.mutate(active.id, (run) => ({ ...run, status: "closed", claims: [], updatedAt: now() }));
   return null;
+}
+
+/** End runs whose leads are gone, once their members stop working. Leave the members' terminals alone. */
+export async function endOrphanedRuns(): Promise<void> {
+  for (const run of store.activeRuns()) {
+    const lead = store.lead(run.leadAgentId);
+    if ((lead && !lead.endedAt) || !canEndRun(run)) continue;
+    await store.mutate(run.id, (current) => canEndRun(current) ? endRun(current, { endReason: "lead-gone", now: now() }) : current);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1680,19 +1691,25 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     input: z.object({
       closeMembers: z.boolean().optional().describe("Close the members' terminals; they are started again when needed"),
       archiveMembers: z.boolean().optional().describe("Same as closeMembers"),
-      note: z.string().optional().describe("A closing note for the board"),
+      note: z.string().optional().describe("A closing note for the board; required to override the outcome"),
+      outcome: z.enum(RUN_OUTCOMES).optional().describe("Override the outcome derived from the task board"),
     }),
-    async execute({ closeMembers, archiveMembers: legacyArchive, note }, { agent }) {
+    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
+      const closingNote = note?.trim() ?? "";
+      if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
-      const run = store.leadRun(agent.id, true);
-      if (!run) return ok("No run is in progress.");
-      const working = workingMembers(run);
-      if (working.length) return fail(`${working.map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
-      await store.mutate(run.id, (current) => {
-        const noted = note?.trim() && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: note.trim(), to: [], files: [] }, now()).run : current;
-        return { ...noted, status: "closed", claims: [], updatedAt: now() };
+      const active = store.leadRun(agent.id, true);
+      if (!active) return ok("No run is in progress.");
+      const run = await store.mutate(active.id, (current) => {
+        if (current.status === "closed" || !canEndRun(current)) return current;
+        const at = now();
+        const noted = closingNote && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: closingNote, to: [], files: [] }, at).run : current;
+        return endRun(noted, { endReason: "lead-closed", now: at, lead: outcome ? { outcome, note: closingNote } : undefined });
       });
+      if (run.status === "active") {
+        return fail(`${workingMembers(run).map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
+      }
       let archived = 0;
       let stopped = 0;
       if (archiveMembers) {
@@ -1713,7 +1730,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const open = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
       const ids = open.map((task) => task.id).join(", ");
       const stoppedNote = (` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`);
-      return ok(`Closed run ${run.id} "${run.title}".${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open.length ? ` ${open.length} task${open.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
+      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open.length ? ` ${open.length} task${open.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     },
   });
 
