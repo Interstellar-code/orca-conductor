@@ -1603,6 +1603,22 @@
         }
       ],
       "notes": "Team mode for the UI work of an accepted plan (M2 screens on). Lead, builder-ui and builder-wiring OMP openai-codex/gpt-6.2-sol medium; builder-docs OMP 9router-cloud/auto medium; ui-verifier Claude Opus 5.5 medium (screenshots harness pages in Orca's built-in browser, compares with the design canvas); reviewer Claude Sonnet 5.5 medium. No high efforts by Rohit's choice. UI plan tasks need a Screens line (states to capture, canvas board to match)."
+    },
+    {
+      "id": "F025",
+      "title": "Plan draft team for roadmap plans",
+      "kind": "config",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": ".agents/teams/plan-draft.team.json",
+          "status": "added",
+          "risk": "none"
+        }
+      ],
+      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build."
     }
   ]
 }
