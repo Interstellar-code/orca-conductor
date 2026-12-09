@@ -1,0 +1,9 @@
+- text: Conductor Settings · settings · main
+- button "Retry"
+- tablist:
+  - tab "Session" [selected]
+  - tab "Start"
+  - tab "Teams"
+  - tab "Archive"
+- text: No team session in this workspace yet.
+- button "Start a team session"

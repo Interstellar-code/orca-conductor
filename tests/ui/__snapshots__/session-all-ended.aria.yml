@@ -1,0 +1,11 @@
+- text: Conductor Settings · settings · main
+- button "Retry"
+- tablist:
+  - tab "Session" [selected]
+  - tab "Start"
+  - tab "Teams"
+  - tab "Archive"
+- text: No open team session. 2 ended.
+- checkbox "Show ended"
+- text: Show ended
+- button "Start a team session"

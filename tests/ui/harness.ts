@@ -33,6 +33,17 @@ export async function openArchive(page: Page, scenario: ArchiveScenario = "paged
   await page.getByRole("tab", { name: "Archive" }).click();
 }
 
+export type SessionScenario = "none" | "all-ended";
+
+/** Opens the panel harness on its Session tab with no open sessions (dev/fake-orca.js, ?session=). */
+export async function openSession(page: Page, scenario: SessionScenario): Promise<void> {
+  if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
+  await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
+  await page.setViewportSize({ width: 480, height: 1000 });
+  await page.goto(`${pathToFileURL(panelFile).href}?session=${scenario}`);
+  await page.getByRole("tab", { name: "Session" }).click();
+}
+
 /** Compares a part of the page with its screenshot reference; macOS only, since fonts and rendering differ per OS. */
 export async function expectLook(page: Page, target: Locator, name: string): Promise<void> {
   if (process.platform !== "darwin") return;

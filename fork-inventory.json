@@ -2,7 +2,7 @@
   "$comment": "Fork inventory: every way this fork differs from upstream. Update it in the same commit as any fork change. Check it with: node scripts/fork-inventory-check.mjs",
   "schemaVersion": 1,
   "fork": {
-    "repo": "Interstellar-code/orca-ensemble",
+    "repo": "Interstellar-code/orca-conductor",
     "defaultBranch": "main"
   },
   "upstream": {
@@ -2767,6 +2767,171 @@
         }
       ],
       "notes": "Version bump, changelog and release notes for v0.8.1 (PR #29)."
+    },
+    {
+      "id": "F039",
+      "title": "Fork repository renamed to orca-conductor",
+      "kind": "docs",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": ".agents/teams/ship.team.json",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "AGENTS.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "fork repository links renamed from Interstellar-code/orca-ensemble to Interstellar-code/orca-conductor"
+        },
+        {
+          "path": "docs/designs/project/Factory.dc.html",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/designs/project/RoadmapFeatures.dc.html",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.5.16.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.6.0.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.7.0.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.7.5.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.8.0.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "docs/releases/0.8.1.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "fork repository links renamed from Interstellar-code/orca-ensemble to Interstellar-code/orca-conductor"
+        }
+      ],
+      "notes": "GitHub repo Interstellar-code/orca-ensemble renamed to Interstellar-code/orca-conductor (GitHub redirects the old URL); links in docs, manifest and team files updated. Upstream stays DueGin/orca-ensemble."
+    },
+    {
+      "id": "F040",
+      "title": "Archive tab lists closed runs; Session tab reaches ended sessions",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/ui/panel/archive.tsx",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/ui/panel/session.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "Session tab shows the Show ended toggle and count when no session is open; ended sessions in other workspaces selectable"
+        },
+        {
+          "path": "src/ui/strings.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "Session tab shows the Show ended toggle and count when no session is open; ended sessions in other workspaces selectable"
+        },
+        {
+          "path": "dev/fake-orca.js",
+          "status": "modified",
+          "risk": "low",
+          "change": "Session tab shows the Show ended toggle and count when no session is open; ended sessions in other workspaces selectable"
+        },
+        {
+          "path": "tests/ui/archive.pw.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/harness.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/session.pw.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/session-all-ended-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/session-all-ended.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/session-none.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "dist/panel.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "regenerated"
+        },
+        {
+          "path": "dist/run-report.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "regenerated"
+        },
+        {
+          "path": "dist/team-editor.html",
+          "status": "modified",
+          "risk": "low",
+          "change": "regenerated"
+        },
+        {
+          "path": "tests/runs-list.test.ts",
+          "status": "added",
+          "risk": "low"
+        }
+      ],
+      "notes": "Runs reach the on-disk archive only after 80 newer closed runs, so the Archive tab was empty; it now lists live closed and archived runs. With every session ended, the Session tab showed only an empty state with no Show ended toggle."
     }
   ]
 }

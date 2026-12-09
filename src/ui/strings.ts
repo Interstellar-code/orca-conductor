@@ -472,13 +472,13 @@ export const STRINGS = {
   },
   "archive": {
    "loading": "Loading the archive…",
-   "empty": "No archived runs yet. Closed runs move here once there are more than 80.",
+   "empty": "No closed runs yet.",
    "more": "Load more",
-   "count": "{{count}} of {{total}} archived runs",
+   "count": "{{count}} of {{total}} closed runs",
    "tasks": "{{done}}/{{total}} done",
    "ended": "ended",
    "initialError": "Could not load the archive: {{error}}",
-   "pageError": "Could not load more archived runs.",
+   "pageError": "Could not load more closed runs.",
    "openError": "Could not open the run report."
   },
   "report": {
@@ -598,6 +598,7 @@ export const STRINGS = {
     "archive": "Archive"
    },
    "noSession": "No team session in this workspace yet.",
+   "noOpenSession": "No open team session. {{count}} ended.",
    "otherSessions": "Other sessions",
    "showEnded": "Show ended",
    "ended": "ended",

@@ -28,7 +28,7 @@ export function ArchiveTab() {
     setLoading(true);
     setListError(null);
     try {
-      const next = await call("runs", cursor === undefined ? { scope: "archived", limit: 50 } : { scope: "archived", limit: 50, cursor });
+      const next = await call("runs", cursor === undefined ? { scope: "all", status: "closed", limit: 50 } : { scope: "all", status: "closed", limit: 50, cursor });
       setPage((previous) => cursor !== undefined && previous ? { ...next, entries: [...previous.entries, ...next.entries] } : next);
     } catch (error) {
       setListError(cursor === undefined

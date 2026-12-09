@@ -163,6 +163,25 @@ describe("the runs list", () => {
     expect(page.nextCursor).not.toBeNull();
   });
 
+  it("lists closed runs from both places newest first, pages across them, and shows a run in both places once as live", () => {
+    const at = (second: number): string => new Date(Date.parse(T2) + second * 1000).toISOString();
+    const live = [1, 2, 3].map((index) => closedRun(runId(index), { createdAt: at(index), updatedAt: at(index), endedAt: at(index) }));
+    const running = liveRun(runId(9));
+    const old = (second: number): string => new Date(Date.parse(T) + second * 1000).toISOString();
+    const rows = [4, 5, 6].map((index) => archivedRow({ id: runId(index), createdAt: old(index), updatedAt: old(index), endedAt: old(index) }));
+    rows.push(archivedRow({ id: runId(1), createdAt: old(9), updatedAt: old(9), endedAt: old(9) }));
+    const query = { scope: "all", status: "closed", limit: 2 } as const;
+    const first = listRuns([...live, running], rows, [leadSession()], query);
+    const second = listRuns([...live, running], rows, [leadSession()], { ...query, cursor: first.nextCursor! });
+    const third = listRuns([...live, running], rows, [leadSession()], { ...query, cursor: second.nextCursor! });
+
+    const all = [...first.entries, ...second.entries, ...third.entries];
+    expect(all.map((entry) => entry.id)).toEqual([runId(3), runId(2), runId(1), runId(6), runId(5), runId(4)]);
+    expect(all.map((entry) => entry.archived)).toEqual([false, false, false, true, true, true]);
+    expect(first.total).toBe(6);
+    expect(third.nextCursor).toBeNull();
+  });
+
   it("pages through 120 entries without repeating or skipping one", () => {
     const runs = manyRuns(120);
     const first = listRuns(runs, [], [leadSession()], { limit: 50 });
