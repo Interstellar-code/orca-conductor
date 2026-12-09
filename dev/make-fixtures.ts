@@ -9,6 +9,7 @@ import {
 } from "../src/shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../src/shared/flow";
 import { conductorStateRoot, validateStateFile, validateStorePaths } from "../src/shared/paths";
+import { emptySignals, type PlanSignals } from "../src/shared/plan-signals";
 import type { RunDetail } from "../src/shared/views";
 
 const T0 = Date.parse("2026-11-16T09:00:00.000Z");
@@ -221,6 +222,37 @@ const team = teamRun();
 fixtures[team.run.id] = detailOf(team.run, (id) => team.extra[id] ?? { agent: null, model: null, live: null });
 const delegation = delegationRun();
 fixtures[delegation.run.id] = detailOf(delegation.run, (id) => delegation.extra[id] ?? { agent: null, model: null, live: null });
+
+// Keep the report context fixed while varying recorded provenance and signals.
+const plan: NonNullable<Run["plan"]> = {
+  template: "conductor-plan v1",
+  path: "docs/plans/M2F5.5-PlanTemplate.md",
+  digest: "4c0ffee91b62".padEnd(64, "0"),
+  phase: 2,
+  phases: 2,
+  source: "lead-draft",
+  labels: [14, 15, 16, 17],
+  entry: null,
+  review: "required-passed",
+};
+const populated: PlanSignals = {
+  seeded: 4, added: { member: 2, lead: 1 }, sentBack: 3, sentBackTasks: ["T2", "T3"],
+  feedback: [
+    { task: "T2", round: 1, by: "term_test", text: "Verify that a run without saved counters is shown as not recorded. Compare it with a new template run whose counters were recorded as zero, and include both views in the evidence. Keep the source path, digest and phase visible, then open the feedback at a narrow width to check it wraps.".slice(0, 280) },
+    { task: "T3", round: 2, by: "plugin", text: "Recheck the focused test output before closing the task." },
+  ],
+  feedbackDropped: 1, planReturns: 1, drops: 1, reassigns: 2, roleChanges: 1,
+  stalled: [{ task: "T3", round: 1 }], roundsPlanned: 2, roundsEntered: 2,
+};
+const reportRuns: Run[] = [
+  { ...team.run, id: "f55-zero", plan, signals: emptySignals() },
+  { ...team.run, id: "f55-feedback", plan, signals: populated },
+  { ...team.run, id: "f55-legacy", plan: undefined, signals: undefined },
+  { ...team.run, id: "f55-non-template", plan: undefined, signals: populated },
+];
+for (const run of reportRuns) {
+  fixtures[run.id] = detailOf(run, (id) => team.extra[id] ?? { agent: null, model: null, live: null });
+}
 
 if (process.argv.slice(2).includes("--real-runs")) {
   const root = conductorStateRoot();

@@ -12,6 +12,7 @@ import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, me
 import { useRunDetail } from "./run/data";
 import { FlowDiagram } from "./run/diagram";
 import { ComponentBody } from "./run/pages";
+import { PlanSignalsPanel } from "./run/plan-signals";
 
 /** The run id a report file names; null when the file names none. */
 function runIdOf(text: string): string | null {
@@ -98,6 +99,7 @@ function Report({ runId }: { runId: string }) {
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}`}>
       <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} />
       <Members run={run} />
+      <PlanSignalsPanel run={run} />
       <section className="r-panel r-diagram-panel">
         <FlowDiagram
           run={view}
