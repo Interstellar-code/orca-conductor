@@ -1592,7 +1592,8 @@
       "kind": "feature",
       "added": "2026-12-09",
       "commits": [
-        "f6fb627"
+        "f6fb627",
+        "c670e0f"
       ],
       "upstreamable": false,
       "files": [
