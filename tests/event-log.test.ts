@@ -1,0 +1,250 @@
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eventMonthFile } from "../src/shared/paths";
+import type { AppendFactoryEventInput } from "../src/shared/work-items";
+import { EventLog } from "../src/worker/event-log";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
+
+const actual = await vi.importActual<typeof fs>("node:fs/promises");
+
+const T1 = "2026-12-08T18:00:00.000Z";
+const T2 = "2026-12-08T19:00:00.000Z";
+const T3 = "2026-12-08T20:00:00.000Z";
+const NEXT_MONTH = "2027-01-02T08:00:00.000Z";
+
+function eventInput(overrides: Partial<AppendFactoryEventInput> = {}): AppendFactoryEventInput {
+  return {
+    kind: "conductor",
+    action: "routed",
+    text: "Routed item",
+    actor: "conductor",
+    ...overrides,
+  };
+}
+
+describe("factory event log", () => {
+  let dir: string;
+  const log = vi.fn();
+  let events: EventLog;
+
+  beforeEach(async () => {
+    vi.mocked(fs.open).mockImplementation(actual.open);
+    dir = await actual.mkdtemp(join(await actual.realpath(tmpdir()), "event-log-"));
+    log.mockClear();
+    events = new EventLog(dir, { log });
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await actual.rm(dir, { recursive: true, force: true });
+  });
+
+  it("appends sequential ids in one month file, separates months, and reads newest first", async () => {
+    const e1 = await events.append(eventInput({ text: "First" }), T1);
+    const e2 = await events.append(eventInput({ text: "Second" }), T2);
+    const e3 = await events.append(eventInput({ text: "Third" }), T3);
+    expect([e1.id, e2.id, e3.id]).toEqual(["2026-12-000001", "2026-12-000002", "2026-12-000003"]);
+
+    const decLines = (await actual.readFile(eventMonthFile(dir, "2026-12"), "utf8")).trimEnd().split("\n");
+    expect(decLines).toHaveLength(3);
+
+    const e4 = await events.append(eventInput({ text: "January" }), NEXT_MONTH);
+    expect(e4.id).toBe("2027-01-000001");
+    expect(await actual.readdir(join(dir, "events"))).toEqual(["2026-12.jsonl", "2027-01.jsonl"]);
+
+    const page1 = await events.list({ limit: 2 });
+    expect(page1.events.map((e) => e.id)).toEqual(["2027-01-000001", "2026-12-000003"]);
+    expect(page1.nextBefore).toBe("2026-12-000003");
+
+    const page2 = await events.list({ limit: 2, before: page1.nextBefore! });
+    expect(page2.events.map((e) => e.id)).toEqual(["2026-12-000002", "2026-12-000001"]);
+    expect(page2.nextBefore).toBeNull();
+  });
+
+  it("writes no separator into an existing zero-byte month file", async () => {
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    const file = eventMonthFile(dir, "2026-12");
+    await actual.writeFile(file, "", "utf8");
+
+    const first = await events.append(eventInput({ text: "First in empty file" }), T1);
+    expect(first.id).toBe("2026-12-000001");
+    const raw = await actual.readFile(file, "utf8");
+    expect(raw.startsWith("{")).toBe(true);
+    expect((await events.list()).events).toEqual([first]);
+  });
+
+  it("filters by itemId, runId and kind, rejects unknown before, and pages from a filtered-out valid cursor", async () => {
+    const older = await events.append(eventInput({ kind: "team", itemId: "W00000001", runId: "R11111111", text: "Older" }), T1);
+    const cursor = await events.append(eventInput({ kind: "github", itemId: "W00000002", runId: "R22222222", text: "Middle" }), T2);
+    const newer = await events.append(eventInput({ kind: "team", itemId: "W00000001", runId: "R11111111", text: "Newer" }), T3);
+
+    expect((await events.list({ itemId: "W00000001" })).events.map((e) => e.id)).toEqual([newer.id, older.id]);
+    expect((await events.list({ runId: "R22222222" })).events.map((e) => e.id)).toEqual([cursor.id]);
+    expect((await events.list({ kind: ["github"] })).events.map((e) => e.id)).toEqual([cursor.id]);
+    expect((await events.list({ kind: [] })).events).toEqual([]);
+
+    await expect(events.list({ before: "2026-12-000099" })).rejects.toThrow(/2026-12-000099/);
+
+    // Valid cursor excluded by the filter still pages to the older matching record.
+    const paged = await events.list({ kind: ["team"], before: cursor.id });
+    expect(paged).toEqual({ events: [older], nextBefore: null });
+
+    // Separate fixture with no older matching event yields an empty page.
+    const emptyDir = await actual.mkdtemp(join(await actual.realpath(tmpdir()), "event-log-empty-"));
+    try {
+      const other = new EventLog(emptyDir);
+      const nonMatching = await other.append(eventInput({ kind: "github", text: "Cursor" }), T1);
+      await other.append(eventInput({ kind: "team", text: "Newer match" }), T2);
+      expect(await other.list({ kind: ["team"], before: nonMatching.id })).toEqual({ events: [], nextBefore: null });
+    } finally {
+      await actual.rm(emptyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("diagnoses and skips malformed middle lines, wrong-slot records, and blank lines without reusing slots", async () => {
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    const file = eventMonthFile(dir, "2026-12");
+    const valid1 = JSON.stringify({ id: "2026-12-000001", at: T1, kind: "conductor", action: "a", text: "One", meta: "", itemId: null, runId: null, actor: "c" });
+    const wrongSlot = JSON.stringify({ id: "2026-12-000099", at: T2, kind: "conductor", action: "a", text: "Wrong", meta: "", itemId: null, runId: null, actor: "c" });
+    const valid4 = JSON.stringify({ id: "2026-12-000004", at: T3, kind: "conductor", action: "a", text: "Four", meta: "", itemId: null, runId: null, actor: "c" });
+    await actual.writeFile(file, `${valid1}\n{bad-json\n${wrongSlot}\n${valid4}\n`, "utf8");
+
+    const listed = await events.list();
+    expect(listed.events.map((e) => e.id)).toEqual(["2026-12-000004", "2026-12-000001"]);
+    expect(log).toHaveBeenCalledTimes(2);
+
+    const next = await events.append(eventInput({ text: "Five" }), T3);
+    expect(next.id).toBe("2026-12-000005");
+
+    // Blank line between records consumes slot 2 so the next record is slot 3.
+    const blankDir = await actual.mkdtemp(join(await actual.realpath(tmpdir()), "event-log-blank-"));
+    try {
+      await actual.mkdir(join(blankDir, "events"), { recursive: true });
+      await actual.writeFile(eventMonthFile(blankDir, "2026-12"), `${valid1}\n\n`, "utf8");
+      const blankLog = new EventLog(blankDir);
+      const third = await blankLog.append(eventInput({ text: "Slot 3" }), T2);
+      expect(third.id).toBe("2026-12-000003");
+    } finally {
+      await actual.rm(blankDir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles a torn last line and a valid unterminated final line cleanly", async () => {
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    const file = eventMonthFile(dir, "2026-12");
+    const valid1 = JSON.stringify({ id: "2026-12-000001", at: T1, kind: "conductor", action: "a", text: "One", meta: "", itemId: null, runId: null, actor: "c" });
+    await actual.writeFile(file, `${valid1}\n{"id":"2026-12-000002","torn`, "utf8");
+
+    expect((await events.list()).events.map((e) => e.id)).toEqual(["2026-12-000001"]);
+    const afterTorn = await events.append(eventInput({ text: "After torn" }), T2);
+    expect(afterTorn.id).toBe("2026-12-000003");
+    const raw = await actual.readFile(file, "utf8");
+    expect(raw).toContain('{"id":"2026-12-000002","torn\n{"id":"2026-12-000003"');
+    expect((await events.list()).events.map((e) => e.id)).toEqual(["2026-12-000003", "2026-12-000001"]);
+
+    // Valid final line without trailing newline is readable and next append starts on a new line.
+    const noNlDir = await actual.mkdtemp(join(await actual.realpath(tmpdir()), "event-log-nonl-"));
+    try {
+      await actual.mkdir(join(noNlDir, "events"), { recursive: true });
+      const noNlFile = eventMonthFile(noNlDir, "2026-12");
+      await actual.writeFile(noNlFile, valid1, "utf8");
+      const noNlLog = new EventLog(noNlDir);
+      expect((await noNlLog.list()).events.map((e) => e.id)).toEqual(["2026-12-000001"]);
+      const second = await noNlLog.append(eventInput({ text: "Second" }), T2);
+      expect(second.id).toBe("2026-12-000002");
+      expect((await noNlLog.list()).events.map((e) => e.id)).toEqual(["2026-12-000002", "2026-12-000001"]);
+    } finally {
+      await actual.rm(noNlDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects invalid inputs before touching disk and preserves physical append order over timestamps", async () => {
+    await expect(events.append(eventInput({ action: "  " }), T1)).rejects.toThrow(/action/);
+    await expect(events.append({ ...eventInput(), kind: "bogus" as never }, T1)).rejects.toThrow(/kind/);
+    await expect(events.append(eventInput(), "2026-02-30T00:00:00Z")).rejects.toThrow(/now/);
+    await expect(actual.stat(join(dir, "events"))).rejects.toThrow(/ENOENT/);
+    const first = await events.append(eventInput({ text: "Later first" }), T3);
+    const second = await events.append(eventInput({ text: "Earlier second" }), T1);
+    expect([first.id, second.id]).toEqual(["2026-12-000001", "2026-12-000002"]);
+    expect((await events.list()).events).toEqual([second, first]);
+  });
+
+  it("preserves exact bytes and slot numbering across append failures", async () => {
+    const base = await events.append(eventInput({ text: "Base" }), T1);
+    const file = eventMonthFile(dir, "2026-12");
+    const baseBytes = await actual.readFile(file);
+    // 1. Failure before any byte is written leaves exact bytes unchanged.
+    const openFailure = new Error("open failed");
+    let failedOnce = false;
+    vi.mocked(fs.open).mockImplementation(async (path, ...rest) => {
+      if (path === file && !failedOnce) {
+        failedOnce = true;
+        throw openFailure;
+      }
+      return actual.open(path, ...rest);
+    });
+    await expect(events.append(eventInput({ text: "Pre-write fail" }), T2)).rejects.toBe(openFailure);
+    vi.mocked(fs.open).mockImplementation(actual.open);
+    expect(await actual.readFile(file)).toEqual(baseBytes);
+    const afterPreWrite = await events.append(eventInput({ text: "Slot 2" }), T2);
+    expect(afterPreWrite.id).toBe("2026-12-000002");
+
+    // 2. Failure after a known partial write leaves a torn tail and the next append takes the next slot.
+    const beforePartial = await actual.readFile(file, "utf8");
+    const partialPrefix = '{"id":"2026-12-000003","partial":';
+    const partialError = new Error("short write");
+    let partialOnce = false;
+    vi.mocked(fs.open).mockImplementation(async (path, ...rest) => {
+      const handle = await actual.open(path, ...rest);
+      if (path !== file || partialOnce) return handle;
+      partialOnce = true;
+      return {
+        ...handle,
+        writeFile: async () => {
+          await handle.writeFile(partialPrefix, "utf8");
+          throw partialError;
+        },
+        close: () => handle.close(),
+      } as typeof handle;
+    });
+    await expect(events.append(eventInput({ text: "Partial fail" }), T2)).rejects.toBe(partialError);
+    vi.mocked(fs.open).mockImplementation(actual.open);
+    expect(await actual.readFile(file, "utf8")).toBe(`${beforePartial}${partialPrefix}`);
+    const afterPartial = await events.append(eventInput({ text: "Slot 4" }), T2);
+    expect(afterPartial.id).toBe("2026-12-000004");
+
+    // 3. Failure at close after writing a complete line leaves a readable record and the next append takes the next slot.
+    const closeError = new Error("close failed");
+    const beforeCloseFail = await actual.readFile(file, "utf8");
+    let closeOnce = false;
+    vi.mocked(fs.open).mockImplementation(async (path, ...rest) => {
+      const handle = await actual.open(path, ...rest);
+      if (path !== file || closeOnce) return handle;
+      closeOnce = true;
+      return {
+        ...handle,
+        writeFile: (data: Parameters<typeof handle.writeFile>[0], opts?: Parameters<typeof handle.writeFile>[1]) =>
+          handle.writeFile(data, opts),
+        close: async () => {
+          await handle.close();
+          throw closeError;
+        },
+      } as typeof handle;
+    });
+    await expect(events.append(eventInput({ text: "Slot 5 written" }), T3)).rejects.toBe(closeError);
+    vi.mocked(fs.open).mockImplementation(actual.open);
+    const afterCloseRaw = await actual.readFile(file, "utf8");
+    const slot5 = `${JSON.stringify({ id: "2026-12-000005", at: T3, kind: "conductor", action: "routed", text: "Slot 5 written", meta: "", itemId: null, runId: null, actor: "conductor" })}\n`;
+    expect(afterCloseRaw).toBe(`${beforeCloseFail}${slot5}`);
+    expect((await events.list()).events[0].id).toBe("2026-12-000005");
+    const afterClose = await events.append(eventInput({ text: "Slot 6" }), T3);
+    expect(afterClose.id).toBe("2026-12-000006");
+    expect(base.id).toBe("2026-12-000001");
+  });
+});
