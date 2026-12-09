@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import { conductorStateRoot, currentFile, dataDir, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
+import { adoptLegacyState } from "./adopt-state";
+import { conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest } from "../shared/ipc";
 import type { Caller } from "./caller";
 import type { AppState } from "../shared/views";
@@ -39,6 +40,7 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const namespace = dataDir(pluginRoot, process.platform, home);
+  adoptLegacyState(namespace, legacyDataDirs(pluginRoot, process.platform, home), (message) => orca.log(message));
   const validate = () => {
     conductorStateRoot(home);
     validateStorePaths(namespace);

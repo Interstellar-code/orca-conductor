@@ -2593,6 +2593,39 @@
         }
       ],
       "notes": "Archive tab on the panel harness at 480 px: first page and count, outcome labels, paging with the worker's cursors, Load more disabled while loading, empty, first-page and next-page errors with Retry, loading, opening a read-only report, and a run whose workspace is gone."
+    },
+    {
+      "id": "F035",
+      "title": "Share the state folder across the fork's installed versions",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "src/shared/paths.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "versionsFolder accepts any <publisher>.conductor install folder (was duegin.conductor only); adds legacyDataDirs for the per-version folders"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "adopts the legacy per-version state folders into the shared one at activation"
+        },
+        {
+          "path": "src/worker/adopt-state.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/adopt-state.test.ts",
+          "status": "added",
+          "risk": "low"
+        }
+      ],
+      "notes": "The fork installs as plugins/interstellar-code.conductor, which versionsFolder did not recognise, so each installed version keyed its own ~/.orca-conductor folder and every update started with no sessions or runs (and found no older version to bridge to). The first start after the fix copies the per-version folders, newest index first, into the shared folder when it is empty; a folder with an unsafe file is refused and the old folders stay on disk."
     }
   ]
 }

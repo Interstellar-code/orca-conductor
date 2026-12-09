@@ -6,10 +6,10 @@ var __export = (target, all) => {
 };
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, mkdirSync as mkdirSync4, realpathSync as realpathSync2 } from "node:fs";
+import { chmodSync as chmodSync2, mkdirSync as mkdirSync5, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname4, join as join12 } from "node:path";
+import { dirname as dirname4, join as join13 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -71,6 +71,10 @@ var MEMBER_TOOLS = {
 };
 var PLUGIN_MESSAGE_PREFIX = "[conductor]";
 var LEGACY_MESSAGE_PREFIX = "[agent-team]";
+
+// src/worker/adopt-state.ts
+import { cpSync, existsSync, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync2, readdirSync as readdirSync2, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join as join2 } from "node:path";
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
@@ -359,12 +363,13 @@ function isWslPath(path) {
   return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
 }
 var VERSION_FOLDER = /^[0-9a-f]{64}$/;
+var PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
 function versionsFolder(pluginRoot2, os = process.platform) {
   const path = os === "win32" ? win32 : posix;
   const parent = path.dirname(pluginRoot2);
   const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
   const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
-  return plugins === "plugins" && plugin === "duegin.conductor" && VERSION_FOLDER.test(version2) ? parent : null;
+  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version2) ? parent : null;
 }
 function otherVersions(pluginRoot2, os = process.platform) {
   const parent = versionsFolder(pluginRoot2, os);
@@ -379,6 +384,11 @@ function otherVersions(pluginRoot2, os = process.platform) {
 }
 function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
   return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
+}
+function legacyDataDirs(pluginRoot2, os = process.platform, home2 = homedir()) {
+  if (!versionsFolder(pluginRoot2, os)) return [];
+  const mtime = (dir) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return [pluginRoot2, ...otherVersions(pluginRoot2, os)].map((root) => join(home2, STATE_FOLDER, folderKey(root, os))).filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).sort((a, b) => mtime(b) - mtime(a));
 }
 var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
 function stateStat(path) {
@@ -482,11 +492,92 @@ var ENV = {
   node: "AGENT_TEAM_NODE"
 };
 
+// src/worker/adopt-state.ts
+function holdsState(dir) {
+  if (lstatSync2(join2(dir, "index.json"), { throwIfNoEntry: false })) return true;
+  try {
+    return readdirSync2(join2(dir, "runs")).some((name2) => name2.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
+function keep(source) {
+  const stat = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink()) return false;
+  const name2 = basename(source);
+  return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
+}
+function mergedIndex(dirs) {
+  let merged = null;
+  for (const dir of dirs) {
+    let index;
+    try {
+      index = JSON.parse(readFileSync2(join2(dir, "index.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!index || typeof index !== "object" || Array.isArray(index)) continue;
+    merged ??= {};
+    for (const [key2, map] of Object.entries(index)) {
+      if (!map || typeof map !== "object" || Array.isArray(map)) {
+        if (!(key2 in merged)) merged[key2] = map;
+        continue;
+      }
+      const into = merged[key2] ??= {};
+      for (const [id, entry] of Object.entries(map)) if (!(id in into)) into[id] = entry;
+    }
+  }
+  return merged;
+}
+var reason = (error2) => error2 instanceof Error ? error2.message : String(error2);
+function adoptLegacyState(namespace, legacy, log) {
+  try {
+    validateStorePaths(namespace);
+  } catch (error2) {
+    log(`[conductor] state: not adopting into ${namespace}: ${reason(error2)}`);
+    return [];
+  }
+  if (holdsState(namespace)) return [];
+  const sources = legacy.filter((dir) => dir !== namespace && holdsState(dir)).filter((dir) => {
+    try {
+      validateStorePaths(dir);
+      return true;
+    } catch (error2) {
+      log(`[conductor] state: could not adopt ${dir}: ${reason(error2)}`);
+      return false;
+    }
+  });
+  if (!sources.length) return [];
+  const staging = `${namespace}.adopting`;
+  try {
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { mode: 448 });
+    for (const dir of sources) cpSync(dir, staging, { recursive: true, force: false, errorOnExist: false, filter: keep });
+    const index = mergedIndex(sources);
+    if (existsSync(namespace)) {
+      cpSync(staging, namespace, { recursive: true, force: false, errorOnExist: false, filter: keep });
+      if (index) writeFileSync(join2(namespace, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384, flag: "wx" });
+      rmSync(staging, { recursive: true, force: true });
+    } else {
+      if (index) writeFileSync(join2(staging, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384 });
+      renameSync(staging, namespace);
+    }
+  } catch (error2) {
+    rmSync(staging, { recursive: true, force: true });
+    log(`[conductor] state: adopting into ${namespace} failed, will retry next start: ${reason(error2)}`);
+    return [];
+  }
+  log(`[conductor] state: adopted ${sources.join(", ")} into ${namespace}; a version still running keeps writing to its own folder`);
+  return sources;
+}
+
 // src/worker/adapter.ts
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync as existsSync2 } from "node:fs";
 import { homedir as homedir2, platform } from "node:os";
-import { delimiter, dirname, join as join2, posix as posix2, win32 as win322 } from "node:path";
+import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
 
 // src/shared/agents.ts
 var SURFACES = ["chat", "terminal"];
@@ -615,9 +706,9 @@ function callerIs(handle) {
 
 // src/worker/adapter.ts
 var LaunchRefused = class extends Error {
-  constructor(reason, message) {
+  constructor(reason2, message) {
     super(message);
-    this.reason = reason;
+    this.reason = reason2;
   }
 };
 function launchRefusal(message) {
@@ -638,30 +729,30 @@ function profileFromParent() {
   }
 }
 function defaultProfile() {
-  if (platform() === "darwin") return join2(homedir2(), "Library", "Application Support", "orca");
-  if (platform() === "win32") return join2(process.env.APPDATA ?? join2(homedir2(), "AppData", "Roaming"), "orca");
-  return join2(process.env.XDG_CONFIG_HOME ?? join2(homedir2(), ".config"), "orca");
+  if (platform() === "darwin") return join3(homedir2(), "Library", "Application Support", "orca");
+  if (platform() === "win32") return join3(process.env.APPDATA ?? join3(homedir2(), "AppData", "Roaming"), "orca");
+  return join3(process.env.XDG_CONFIG_HOME ?? join3(homedir2(), ".config"), "orca");
 }
 function cliBeside(execPath, os = platform()) {
   const name2 = orcaCliName(os);
   if (os === "win32") {
-    const cli = join2(dirname(execPath), "resources", "bin", name2);
-    return existsSync(cli) ? cli : null;
+    const cli = join3(dirname(execPath), "resources", "bin", name2);
+    return existsSync2(cli) ? cli : null;
   }
   const marker = ".app/Contents/";
   const at = execPath.indexOf(marker);
   if (at >= 0) {
-    const cli = join2(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
-    if (existsSync(cli)) return cli;
+    const cli = join3(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
+    if (existsSync2(cli)) return cli;
   }
   for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
-    for (const candidate of [join2(dir, "resources", "bin", name2), join2(dir, "bin", name2)]) if (existsSync(candidate)) return candidate;
+    for (const candidate of [join3(dir, "resources", "bin", name2), join3(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
   }
   return null;
 }
 function cliFromEnv(env = process.env, os = platform()) {
   const name2 = orcaCliName(os);
-  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join2(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync(candidate)) return candidate;
+  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join3(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync2(candidate)) return candidate;
   return null;
 }
 function cliOnPath(env = process.env, os = platform()) {
@@ -669,8 +760,8 @@ function cliOnPath(env = process.env, os = platform()) {
   const name2 = orcaCliName(os);
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (!dir) continue;
-    const candidate = join2(dir, name2);
-    if (existsSync(candidate)) return candidate;
+    const candidate = join3(dir, name2);
+    if (existsSync2(candidate)) return candidate;
   }
   return null;
 }
@@ -690,7 +781,7 @@ function cliCommand(cli, args, profile, os = platform(), env = process.env) {
 }
 function listModelsCommand(agent, os = platform(), env = process.env, line = `${agent} --list-models`) {
   if (os === "win32") return { file: windowsVar(env, "ComSpec") ?? "cmd.exe", args: ["/d", "/s", "/c", line] };
-  const shell = env.SHELL && existsSync(env.SHELL) ? env.SHELL : "/bin/zsh";
+  const shell = env.SHELL && existsSync2(env.SHELL) ? env.SHELL : "/bin/zsh";
   return { file: shell, args: ["-lc", line] };
 }
 var OrcaAdapter = class _OrcaAdapter {
@@ -1118,9 +1209,9 @@ var OrcaAdapter = class _OrcaAdapter {
 };
 
 // src/worker/api.ts
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 import { mkdir as mkdir2, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 
 // src/shared/collab.ts
 var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
@@ -9324,7 +9415,7 @@ none
 
 // src/worker/collab.ts
 import { readFile as readFile4 } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, join as join7 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join8 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/worker/orchestra.ts
@@ -9528,40 +9619,40 @@ import { execFile as execFile2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { lstat, open as open2, realpath } from "node:fs/promises";
-import { join as join4, relative as relative2, sep as sep2 } from "node:path";
+import { join as join5, relative as relative2, sep as sep2 } from "node:path";
 import { promisify } from "node:util";
 
 // src/worker/teams.ts
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 async function teamFiles(root) {
-  const dir = join3(root, TEAMS_DIR);
+  const dir = join4(root, TEAMS_DIR);
   const names = await readdir(dir).catch(() => []);
   const files = [];
   for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
     const file = `${TEAMS_DIR}/${name2}`;
-    const parsed = parseTeam(await readFile(join3(dir, name2), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile(join4(dir, name2), "utf8").catch(() => ""));
     files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
   }
   return files;
 }
 async function ensureIgnored(root) {
-  const ignore = join3(root, ".agents", ".gitignore");
-  if (!existsSync2(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  const ignore = join4(root, ".agents", ".gitignore");
+  if (!existsSync3(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
 }
 async function saveTeamFile(root, team, file) {
   const checked = checkTeam(team);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
-  await mkdir(join3(root, TEAMS_DIR), { recursive: true });
+  await mkdir(join4(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
   let relative3 = file;
   if (!relative3) {
     const base = teamFileName(teamTitle(checked.team));
     relative3 = `${TEAMS_DIR}/${base}`;
-    for (let index = 2; existsSync2(join3(root, relative3)); index += 1) relative3 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
+    for (let index = 2; existsSync3(join4(root, relative3)); index += 1) relative3 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
   }
-  await writeFile(join3(root, relative3), serializeTeam(checked.team));
+  await writeFile(join4(root, relative3), serializeTeam(checked.team));
   return relative3;
 }
 var PRESETS_KEY = "presets";
@@ -9579,7 +9670,7 @@ async function writePresets(orca2, presets) {
 async function teamOfLead(orca2, lead) {
   const source = lead.source;
   if (source.kind === "file") {
-    const parsed = parseTeam(await readFile(join3(lead.path, source.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile(join4(lead.path, source.file), "utf8").catch(() => ""));
     if (parsed.ok) return { team: parsed.team, source: source.file };
     return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
   }
@@ -9630,7 +9721,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
   if (!parts.length || /^(?:\/|[a-z]:)|\0/i.test(raw) || parts.includes("..")) throw new Error("Use a file path relative to the workspace root.");
   let target = root;
   for (const [index, part] of parts.entries()) {
-    target = join4(target, part);
+    target = join5(target, part);
     const info = await lstat(target);
     if (info.isSymbolicLink()) throw new Error("Symlinks are not allowed in the import path.");
     if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("The import path must name a regular file.");
@@ -9641,7 +9732,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
     const actual = await realpath(target);
     const inside = relative2(root, actual);
     const current = await lstat(target);
-    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join4(root, inside) !== actual) {
+    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join5(root, inside) !== actual) {
       throw new Error("The import path no longer names a regular file inside the workspace.");
     }
     if (maxBytes === void 0) return { path: parts.join("/"), bytes: await file.readFile() };
@@ -9777,9 +9868,9 @@ async function importPlan(input) {
 
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { lstatSync as lstatSync2, mkdirSync } from "node:fs";
+import { lstatSync as lstatSync3, mkdirSync as mkdirSync2 } from "node:fs";
 import { readdir as readdir2, readFile as readFile2, rename as rename2 } from "node:fs/promises";
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 
 // src/shared/plan-signals.ts
 var MAX_FEEDBACK = 20;
@@ -9950,11 +10041,11 @@ var Store = class {
   constructor(dir, report = console.warn) {
     this.dir = dir;
     this.report = report;
-    this.archiveDir = join5(dir, "archive");
-    const archive = lstatSync2(this.archiveDir, { throwIfNoEntry: false });
+    this.archiveDir = join6(dir, "archive");
+    const archive = lstatSync3(this.archiveDir, { throwIfNoEntry: false });
     if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
-    mkdirSync(join5(dir, "runs"), { recursive: true });
-    if (!archive) mkdirSync(this.archiveDir, { recursive: true });
+    mkdirSync2(join6(dir, "runs"), { recursive: true });
+    if (!archive) mkdirSync2(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
@@ -9970,13 +10061,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile2(join5(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile2(join6(this.dir, "index.json"), "utf8")) };
       } catch {
       }
-      for (const name2 of await readdir2(join5(this.dir, "runs")).catch(() => [])) {
+      for (const name2 of await readdir2(join6(this.dir, "runs")).catch(() => [])) {
         if (!name2.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile2(join5(this.dir, "runs", name2), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile2(join6(this.dir, "runs", name2), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -10057,7 +10148,7 @@ var Store = class {
   async save(id) {
     const run = this.runs.get(id);
     if (!run) return;
-    await writeAtomic(join5(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
+    await writeAtomic(join6(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
     this.onChange(id);
   }
   /** Move closed runs past the newest 80, regardless of how long ago they ended. */
@@ -10070,10 +10161,10 @@ var Store = class {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
       if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
-      const path = join5(this.archiveDir, `${id}.json`);
+      const path = join6(this.archiveDir, `${id}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
       const row = archiveRow(run, this.lead(run.leadAgentId));
-      await rename2(join5(this.dir, "runs", `${id}.json`), path);
+      await rename2(join6(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
       this.runs.delete(id);
       await this.saveArchiveIndex();
@@ -10089,14 +10180,14 @@ var Store = class {
   }
   async readArchived(id) {
     if (!ARCHIVED_RUN_ID.test(id)) return void 0;
-    const path = join5(this.archiveDir, `${id}.json`);
+    const path = join6(this.archiveDir, `${id}.json`);
     if (!validateStateFile(path)) return void 0;
     const run = normalizeRun(JSON.parse(await readFile2(path, "utf8")));
     if (run.id !== id || run.status !== "closed") throw new Error(`Invalid archived run ${id}.`);
     return run;
   }
   async loadArchiveIndex() {
-    const path = join5(this.archiveDir, "index.json");
+    const path = join6(this.archiveDir, "index.json");
     const ids = new Set((await readdir2(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
     if (validateStateFile(path)) {
       const parsed = await readFile2(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
@@ -10116,7 +10207,7 @@ var Store = class {
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join5(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
+    const save = () => writeAtomic(join6(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
@@ -10141,7 +10232,7 @@ var Store = class {
   updateIndex(change) {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
       change(this.index);
-      await writeAtomic(join5(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
+      await writeAtomic(join6(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
       this.onChange(null);
     });
     this.indexQueue = next;
@@ -10220,11 +10311,11 @@ var newLaunchId = () => `L${Math.floor(Math.random() * 4294967296).toString(16).
 // src/worker/transcripts.ts
 import { readFile as readFile3 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 function claudeProjectDirs(cwd) {
-  const base = process.env.CLAUDE_CONFIG_DIR || join6(homedir3(), ".claude");
+  const base = process.env.CLAUDE_CONFIG_DIR || join7(homedir3(), ".claude");
   const variants = /* @__PURE__ */ new Set([cwd, cwd.replace(/^\/private\//, "/"), cwd.startsWith("/tmp/") ? `/private${cwd}` : cwd]);
-  return [...variants].map((dir) => join6(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
+  return [...variants].map((dir) => join7(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
 }
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -10236,7 +10327,7 @@ async function claudeTranscript(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile3(join6(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile3(join7(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -10261,7 +10352,7 @@ async function claudeTurn(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile3(join6(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile3(join7(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -11036,7 +11127,7 @@ async function finishPlanner(terminalId) {
     if (delay2) await sleep(delay2);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile4(join7(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile4(join8(job.root, job.file), "utf8").catch(() => ""));
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
@@ -11344,7 +11435,7 @@ function buildTools() {
       title: string2().optional().describe("A short title for the user's request"),
       reason: string2().optional().describe("In auto mode: why delegation fits this request")
     }),
-    async execute({ tasks, title, reason }, { agent }) {
+    async execute({ tasks, title, reason: reason2 }, { agent }) {
       const ctx = await leadContext(agent);
       if (!allowsMode(ctx.effective, "delegation")) return fail(refusal(ctx));
       const resolved = jobRoles(ctx, tasks);
@@ -11369,14 +11460,14 @@ function buildTools() {
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await lockIfAuto(ctx, agent.id, "delegation");
       if (run) {
-        run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason?.trim() || current.reason }));
+        run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason2?.trim() || current.reason }));
       } else {
         const first = tasks[0].task;
-        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason, now: now() }));
+        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason: reason2, now: now() }));
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
       const warnings = overlaps.map(([a, b]) => `${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`);
-      run = await store.mutate(run.id, (current) => addBatch(current, { title: title?.trim() || excerpt(tasks[0].task, 60), reason: reason?.trim() ?? "", warnings: overlaps.map(([a, b]) => `${a} ↔ ${b}`), followUp: false }, now()));
+      run = await store.mutate(run.id, (current) => addBatch(current, { title: title?.trim() || excerpt(tasks[0].task, 60), reason: reason2?.trim() ?? "", warnings: overlaps.map(([a, b]) => `${a} ↔ ${b}`), followUp: false }, now()));
       const lines = [];
       for (const { spec, tasks: parts } of byRole.values()) {
         const task = parts.length === 1 ? parts[0] : parts.map((part, index) => `### Part ${index + 1}
@@ -11433,7 +11524,7 @@ ${task}` : task));
       planApproval: boolean2().optional().describe("Members submit a plan per task and wait for your approval before doing it"),
       reason: string2().optional().describe("In auto mode: why team mode fits this request")
     }),
-    async execute({ brief, tasks, roles, rounds, planApproval, reason }, { agent }) {
+    async execute({ brief, tasks, roles, rounds, planApproval, reason: reason2 }, { agent }) {
       const ctx = await leadContext(agent);
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const plan = (tasks ?? []).map((task) => ({ title: task.title, detail: task.detail, role: task.role?.trim() || null, after: (task.after ?? []).map(String), files: task.files }));
@@ -11448,7 +11539,7 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       const tail = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
       const recorded = { title: brief.title.trim(), goal: brief.goal.trim(), requirements: brief.requirements, acceptance: brief.acceptance, constraints: brief.constraints, outOfScope: brief.outOfScope };
-      const pending = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail, ...chat ? { chat } : {} };
+      const pending = { brief: recorded, roles: specs.map((spec) => spec.name), rounds: rounds ?? DEFAULT_TEAM_ROUNDS, reason: reason2?.trim() ?? "", tasks: plan, planApproval: planApproval === true, seq: 0, at: now(), transcript: tail, ...chat ? { chat } : {} };
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await store.setPendingBrief(agent.id, pending);
       return ok([
@@ -11640,8 +11731,8 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
           state = result.run;
           const after = taskOf(state, change.id);
           if (before?.state === "doing" && before.owner && before.ownerTitle && after?.owner !== before.owner) {
-            const reason = change.feedback ? ` (${change.feedback.trim()})` : "";
-            const text2 = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason}. Stop working on it.`;
+            const reason2 = change.feedback ? ` (${change.feedback.trim()})` : "";
+            const text2 = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason2}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text2, to: [before.ownerTitle], files: [] }, now()).run;
           }
         }
@@ -12136,7 +12227,7 @@ async function handleShim(request, caller = null) {
   if (request.command.trim().toLowerCase() === "check-team") {
     const given = String(request.input?.file ?? request.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute2(given) ? given : join7(request.cwd, given);
+    const path = isAbsolute2(given) ? given : join8(request.cwd, given);
     const parsed2 = parseTeam(await readFile4(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
@@ -12511,11 +12602,11 @@ async function leadView(deps, lead) {
 }
 async function runReportFile(lead, runId) {
   const relative3 = `.agents/runs/${runId}.team-run.json`;
-  await mkdir2(join8(lead.path, ".agents", "runs"), { recursive: true });
-  const ignore = join8(lead.path, ".agents", ".gitignore");
-  if (!existsSync3(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  await mkdir2(join9(lead.path, ".agents", "runs"), { recursive: true });
+  const ignore = join9(lead.path, ".agents", ".gitignore");
+  if (!existsSync4(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile2(join8(lead.path, relative3), contents, { flag: "wx" }).catch((error2) => {
+  await writeFile2(join9(lead.path, relative3), contents, { flag: "wx" }).catch((error2) => {
     if (error2.code !== "EEXIST") throw error2;
   });
   return relative3;
@@ -12720,7 +12811,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const run = store2.get(input.runId) ?? await store2.readArchived(input.runId);
     const lead = run ? store2.lead(run.leadAgentId) : void 0;
     if (!run || !lead) return { ok: false, error: "The run was not found." };
-    if (!existsSync3(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
+    if (!existsSync4(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
     const file = await runReportFile(lead, run.id);
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     const ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id) => !!id))];
@@ -12751,7 +12842,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
       let file = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync3(join8(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync4(join9(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -13551,22 +13642,22 @@ ${CLIENT_HELP}`);
 }
 
 // src/worker/client-install.ts
-import { closeSync, fchmodSync, mkdirSync as mkdirSync2, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join9, resolve as resolve2 } from "node:path";
+import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join10, resolve as resolve2 } from "node:path";
 function clientPathsFile(home2) {
-  return join9(dirname2(currentFile(home2)), "client-paths");
+  return join10(dirname2(currentFile(home2)), "client-paths");
 }
 function replaceFile(file, text2, pid, mode) {
   const temp = `${file}.${pid}.tmp`;
   const fd = openSync(temp, "wx", 384);
   try {
     try {
-      writeFileSync(fd, text2);
+      writeFileSync2(fd, text2);
       fchmodSync(fd, mode);
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, file);
+    renameSync2(temp, file);
   } catch (error2) {
     try {
       unlinkSync(temp);
@@ -13576,7 +13667,7 @@ function replaceFile(file, text2, pid, mode) {
   }
 }
 function writeCurrent(home2, info, log = console.warn) {
-  mkdirSync2(conductorStateRoot(home2), { recursive: true, mode: 448 });
+  mkdirSync3(conductorStateRoot(home2), { recursive: true, mode: 448 });
   const { socket, pluginRoot: pluginRoot2, node: node2, pid } = info;
   const launcher = resolve2(pluginRoot2, "bin", CLIENT_BIN);
   const fallback = resolve2(node2);
@@ -13702,16 +13793,16 @@ function clientScript(file) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join9(home2, ".local", "bin");
-  mkdirSync2(dir, { recursive: true });
-  const path = join9(dir, CLIENT_BIN);
+  const dir = join10(home2, ".local", "bin");
+  mkdirSync3(dir, { recursive: true });
+  const path = join10(dir, CLIENT_BIN);
   replaceFile(path, clientScript(resolve2(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
 // src/worker/event-log.ts
 import { mkdir as mkdir4, open as open5, readdir as readdir3, readFile as readFile6 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 
 // src/worker/work-lock.ts
 import { randomUUID } from "node:crypto";
@@ -13933,7 +14024,7 @@ var EventLog = class {
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir4(join10(this.dir, "events"), { recursive: true, mode: 448 });
+        await mkdir4(join11(this.dir, "events"), { recursive: true, mode: 448 });
       }
       const { lines, separator } = await this.lines(month);
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
@@ -13956,7 +14047,7 @@ var EventLog = class {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
     const events = [];
-    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events") ? (await readdir3(join10(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).sort().reverse() : [];
+    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events") ? (await readdir3(join11(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).sort().reverse() : [];
     let pastCursor = before === void 0;
     for (const name2 of months) {
       const month = name2.slice(0, -6);
@@ -13983,7 +14074,7 @@ var EventLog = class {
 };
 
 // src/worker/listen.ts
-import { chmodSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync4, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, sep as sep3 } from "node:path";
@@ -13991,8 +14082,8 @@ function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4())
   if (path.startsWith("\\\\")) return null;
   const dir = dirname3(path);
   try {
-    mkdirSync3(dir, { recursive: true, mode: 448 });
-    const stat = dir.startsWith(home2 + sep3) ? statSync(dir) : lstatSync3(dir);
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    const stat = dir.startsWith(home2 + sep3) ? statSync(dir) : lstatSync4(dir);
     if (!stat.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat.uid !== uid) return `${dir} belongs to another user`;
     if ((stat.mode & 63) !== 0) chmodSync(dir, 448);
@@ -14035,7 +14126,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
     if (path.startsWith("\\\\")) return void server.listen(path);
     let stat;
     try {
-      stat = lstatSync3(path, { throwIfNoEntry: false });
+      stat = lstatSync4(path, { throwIfNoEntry: false });
     } catch (error2) {
       return fail3(error2);
     }
@@ -14057,7 +14148,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
       if (error2.code !== "ECONNREFUSED" && error2.code !== "ENOENT") return fail3(error2);
       if (error2.code === "ECONNREFUSED") {
         try {
-          const current = lstatSync3(path, { throwIfNoEntry: false });
+          const current = lstatSync4(path, { throwIfNoEntry: false });
           if (current?.isSocket() && current.uid === stale.uid && current.dev === stale.dev && current.ino === stale.ino) unlinkSync2(path);
         } catch (error3) {
           if (error3.code !== "ENOENT") return fail3(error3);
@@ -14075,7 +14166,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
 
 // src/worker/work-items.ts
 import { mkdir as mkdir5, readdir as readdir4, readFile as readFile7 } from "node:fs/promises";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 var WorkItems = class {
   constructor(dir, options = {}) {
     this.dir = dir;
@@ -14088,9 +14179,9 @@ var WorkItems = class {
     const { stateRoot } = this.lockOptions;
     if (!validateFactoryPaths(stateRoot, this.dir, "items")) return [];
     const items = [];
-    for (const name2 of await readdir4(join11(this.dir, "items"))) {
+    for (const name2 of await readdir4(join12(this.dir, "items"))) {
       if (!name2.endsWith(".json")) continue;
-      const path = join11(this.dir, "items", name2);
+      const path = join12(this.dir, "items", name2);
       const item = await this.get(name2.slice(0, -5));
       if (item) {
         items.push(item);
@@ -14115,7 +14206,7 @@ var WorkItems = class {
     const claimed = /* @__PURE__ */ new Set();
     let names;
     try {
-      names = await readdir4(join11(this.dir, "items"));
+      names = await readdir4(join12(this.dir, "items"));
     } catch (error2) {
       if (error2.code === "ENOENT") return claimed;
       throw error2;
@@ -14123,9 +14214,9 @@ var WorkItems = class {
     for (const name2 of names) {
       if (!name2.endsWith(".json")) continue;
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
-      const basename = name2.slice(0, -5);
-      if (isWorkItemId(basename)) claimed.add(basename);
-      const raw = await readFile7(join11(this.dir, "items", name2), "utf8");
+      const basename2 = name2.slice(0, -5);
+      if (isWorkItemId(basename2)) claimed.add(basename2);
+      const raw = await readFile7(join12(this.dir, "items", name2), "utf8");
       try {
         const parsed = JSON.parse(raw);
         const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : void 0;
@@ -14163,7 +14254,7 @@ var WorkItems = class {
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
-        await mkdir5(join11(this.dir, "items"), { recursive: true, mode: 448 });
+        await mkdir5(join12(this.dir, "items"), { recursive: true, mode: 448 });
       }
       const claimed = await this.claimed();
       let id;
@@ -14212,17 +14303,18 @@ var WorkItems = class {
 var pluginRoot = (() => {
   const here = dirname4(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join12(here, ".."));
+    return realpathSync2(join13(here, ".."));
   } catch {
-    return join12(here, "..");
+    return join13(here, "..");
   }
 })();
 var debugStatus = false;
 async function activate(orca2, { cliPath } = {}) {
   const home2 = homedir5();
   const root = conductorStateRoot(home2);
-  mkdirSync4(root, { recursive: true, mode: 448 });
+  mkdirSync5(root, { recursive: true, mode: 448 });
   const namespace = dataDir(pluginRoot, process.platform, home2);
+  adoptLegacyState(namespace, legacyDataDirs(pluginRoot, process.platform, home2), (message) => orca2.log(message));
   const validate2 = () => {
     conductorStateRoot(home2);
     validateStorePaths(namespace);
@@ -14283,7 +14375,7 @@ async function activate(orca2, { cliPath } = {}) {
   }
 }
 function attachWorker2(orca2, adapter, store2, workItems, eventLog, ownSocket) {
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join12(pluginRoot, "bin", "agent-team"));
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join13(pluginRoot, "bin", "agent-team"));
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
