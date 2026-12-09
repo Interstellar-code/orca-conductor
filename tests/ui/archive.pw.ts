@@ -121,18 +121,22 @@ test("History follows project focus and shares All projects with Session", async
   await page.getByRole("tab", { name: "History" }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-project-scope.aria.yml" });
+  await expect(rows(page).filter({ hasText: "Other" })).toHaveCount(0);
   await expectLook(page, page.locator("body"), "history-project-scope.png");
   await setFocus(page, "feature");
   await expect(rows(page)).toHaveCount(2);
   await setFocus(page, "other");
   await expect(rows(page)).toHaveCount(1);
   await setFocus(page, "none");
-  await expect(page.getByText("No closed runs yet.")).toBeVisible();
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-no-focused-project.aria.yml" });
+  await expectLook(page, page.locator("body"), "history-no-focused-project.png");
   const before = (await requests(page) as unknown[]).length;
   await page.waitForTimeout(500);
   expect((await requests(page) as unknown[]).length).toBe(before);
   await page.getByRole("checkbox", { name: "All projects" }).check();
   await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).filter({ hasText: "Other" })).toHaveCount(1);
   await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-all-projects.aria.yml" });
   await expectLook(page, page.locator("body"), "history-all-projects.png");
   const globalRequests = (await requests(page) as unknown[]).length;
@@ -175,4 +179,14 @@ test("global History keeps loaded pages when focus moves", async ({ page }) => {
   await setFocus(page, "other");
   await expect(status(page)).toHaveText("100 of 128 closed runs");
   expect((await requests(page) as unknown[]).length).toBe(count);
+});
+
+test("no focused project is distinct from an empty global History", async ({ page }) => {
+  await openSession(page, "none", true, "empty");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByText("No closed runs yet.")).toBeVisible();
+  await setFocus(page, "none");
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(page.getByText("No closed runs yet.")).toBeVisible();
 });

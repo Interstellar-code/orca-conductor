@@ -599,6 +599,7 @@ export const STRINGS = {
     "archive": "History"
    },
    "noSession": "No team session in this workspace yet.",
+   "noFocusedProject": "No project is focused. Focus a project or select All projects.",
    "noOpenSession": "No open team session. {{count}} ended.",
    "otherSessions": "Other sessions",
    "showEnded": "Show ended",

@@ -36,11 +36,11 @@ export async function openArchive(page: Page, scenario: ArchiveScenario = "paged
 export type SessionScenario = "none" | "all-ended" | "scope" | "scope-paged" | "sibling";
 
 /** Opens the panel harness on its Session tab with no open sessions (dev/fake-orca.js, ?session=). */
-export async function openSession(page: Page, scenario: SessionScenario, selectTab = true): Promise<void> {
+export async function openSession(page: Page, scenario: SessionScenario, selectTab = true, archive = scenario === "scope" ? "scope" : ""): Promise<void> {
   if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
   await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
   await page.setViewportSize({ width: 480, height: 1000 });
-  await page.goto(`${pathToFileURL(panelFile).href}?session=${scenario}${scenario === "scope" ? "&archive=scope" : ""}`);
+  await page.goto(`${pathToFileURL(panelFile).href}?session=${scenario}${archive ? `&archive=${archive}` : ""}`);
   if (selectTab) await page.getByRole("tab", { name: "Session" }).click();
 }
 

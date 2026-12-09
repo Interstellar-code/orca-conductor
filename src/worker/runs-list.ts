@@ -15,6 +15,16 @@ export interface LeadLike {
   team: Team;
 }
 
+/** Project IDs for paths owned by exactly one project. */
+export function projectsByPath(workspaces: { path: string; projectId?: string | null }[]): Map<string, string | null> {
+  const projects = new Map<string, string | null>();
+  for (const { path, projectId } of workspaces) {
+    if (!projects.has(path)) projects.set(path, projectId ?? null);
+    else if (projects.get(path) !== projectId) projects.set(path, null);
+  }
+  return projects;
+}
+
 const SCOPES = ["live", "archived", "all"] as const;
 const STATUSES = ["active", "closed"] as const;
 const OUTCOMES = ["done", "partial", "failed", "cancelled", "unknown"] as const;
@@ -46,8 +56,8 @@ export function runEntry(run: Run, lead: LeadLike | undefined): RunListEntry {
   };
 }
 
-/** An archived row retains its checkout and gets its project from the lead. */
-export function archivedEntry(row: ArchivedRunView, lead: LeadLike | undefined): RunListEntry {
+/** An archived row retains its checkout and gets its project from the lead or an unambiguous workspace. */
+export function archivedEntry(row: ArchivedRunView, lead: LeadLike | undefined, projectId: string | null = null): RunListEntry {
   return {
     id: row.id,
     archived: true,
@@ -62,7 +72,7 @@ export function archivedEntry(row: ArchivedRunView, lead: LeadLike | undefined):
     endedAt: row.endedAt,
     leadAgentId: row.leadAgentId,
     team: row.team,
-    projectId: lead?.projectId ?? null,
+    projectId: lead ? lead.projectId : projectId,
     projectPath: row.projectPath,
     projectName: row.projectName,
     tasks: row.tasks,
@@ -91,9 +101,9 @@ export function decodeCursor(text: string): { createdAt: string; id: string } {
 
 /**
  * The runs of every lead, newest first: the live runs and the archived ones, joined under one row shape.
- * `leads` is every lead session; a run without one lists with no team and no project.
+ * A live run without a lead has no project; an orphaned archive can resolve its checkout from workspaces.
  */
-export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads: LeadLike[], query: RunListQuery = {}): RunListPage {
+export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads: LeadLike[], query: RunListQuery = {}, workspaces: { path: string; projectId?: string | null }[] = []): RunListPage {
   const scope = readScope(query.scope);
   const status = readStatus(query.status);
   const outcomes = readOutcomes(query.outcome);
@@ -115,10 +125,12 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   if (scope === "archived" || scope === "all") {
     // A run being archived is briefly in both places: the live one wins, whatever the scope.
     const liveIds = new Set(liveRuns.map((run) => run.id));
+    const pathProjects = projectsByPath(workspaces);
     for (const row of archivedRows) {
       if (liveIds.has(row.id)) continue;
       const lead = leadMap.get(row.leadAgentId);
-      if (!projectId || lead?.projectId === projectId) entries.push(archivedEntry(row, lead));
+      const entry = archivedEntry(row, lead, row.projectPath ? pathProjects.get(row.projectPath) ?? null : null);
+      if (!projectId || entry.projectId === projectId) entries.push(entry);
     }
   }
 

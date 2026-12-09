@@ -14,7 +14,7 @@ import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
 import { advance, resolveModel } from "./collab";
-import { listRuns } from "./runs-list";
+import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { readPresets, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
 import { modelChoices } from "./model-choices";
@@ -125,6 +125,11 @@ function pendingView(lead: LeadSession): PendingBriefView | null {
 
 const sourceText = (lead: LeadSession) => (lead.source.kind === "file" ? lead.source.file : lead.source.kind === "preset" ? "preset" : "inline");
 
+function workspaceProjectId(workspaceId: string | null): string | null {
+  const at = workspaceId?.indexOf("::") ?? -1;
+  return workspaceId && at > 0 ? workspaceId.slice(0, at) : null;
+}
+
 async function leadView(deps: ApiDeps & { live: (terminalId: string) => string | null }, lead: LeadSession): Promise<LeadView> {
   const { team, source } = await teamOfLead(deps.adapter.orca, lead);
   const run = deps.store.leadRun(lead.terminalId, false);
@@ -180,10 +185,10 @@ function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runC
 export function createApi(deps: ApiDeps) {
   function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
     const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
-    const byPath = new Map(workspaces.map((workspace) => [workspace.path, workspace.projectId]));
+    const byPath = projectsByPath(workspaces);
     return leads.map((lead) => lead.projectId != null ? lead : {
       ...lead,
-      projectId: (lead.workspaceId ? byId.get(lead.workspaceId) : byPath.get(lead.path)) ?? null,
+      projectId: workspaceProjectId(lead.workspaceId) ?? (lead.workspaceId ? byId.get(lead.workspaceId) : null) ?? byPath.get(lead.path) ?? null,
     });
   }
 
@@ -447,9 +452,7 @@ export function createApi(deps: ApiDeps) {
    * workspace when it belongs to that project; null otherwise, so a report link never lands in another repo.
    */
   async function reportFallback(lead: LeadSession, workspaces: WorkspaceRow[]): Promise<{ id: string; path: string } | null> {
-    // Leads adopted from a running agent have no projectId: it is the front of the workspace id, "<projectId>::<path>".
-    const at = lead.workspaceId?.indexOf("::") ?? -1;
-    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const projectId = lead.projectId ?? workspaceProjectId(lead.workspaceId);
     const sameProject = (row: WorkspaceRow) => (projectId ? row.projectId === projectId : !!lead.projectName && row.project === lead.projectName);
     const live = (workspaces ?? []).filter((row) => row.path !== lead.path && existsSync(row.path) && sameProject(row));
     const main = live.find((row) => row.isMainWorktree === true) ?? live.find((row) => row.kind === "folder") ?? live.find((row) => row.branch === "main" || row.branch === "master");
@@ -474,6 +477,12 @@ export function createApi(deps: ApiDeps) {
 
   return {
     state,
+    panelScope: async ({ allProjects }: { allProjects?: boolean } = {}): Promise<boolean> => {
+      if (allProjects === undefined) return (await orca.storage.get("panel.allProjects")) === true;
+      if (typeof allProjects !== "boolean") throw new Error("allProjects must be a boolean.");
+      await orca.storage.set("panel.allProjects", allProjects);
+      return allProjects;
+    },
     openTeamFile: async ({ root, file }: { root: string; file: string }) => openFileAt(root, file),
     /** Starts a planner agent that reads the project and writes a team file, opened in the team editor when done. */
     planTeam: async ({ root, goal, name, agent, model }: { root: string; goal: string; name: string; agent?: string; model?: string }) => {
@@ -541,8 +550,9 @@ export function createApi(deps: ApiDeps) {
     runs: async (query: RunListQuery = {}) => {
       await store.load();
       const leads = store.leads();
-      const workspaces = leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces().catch(() => []) : [];
-      return listRuns(store.allRuns(), store.archivedRuns(), resolveProjects(leads, workspaces), query);
+      const workspaces = query.scope === "archived" || query.scope === "all" || leads.some((lead) => lead.projectId == null)
+        ? await adapter.listWorkspaces().catch(() => []) : [];
+      return listRuns(store.allRuns(), store.archivedRuns(), resolveProjects(leads, workspaces), query, workspaces);
     },
     setMode,
     confirmBrief,

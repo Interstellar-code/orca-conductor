@@ -61,7 +61,7 @@ test("Session scopes worktrees to the focused project and clears stale selection
   await setFocus(page, "main");
   await expect(page.locator(".card .h3")).toHaveText("Main team");
   await setFocus(page, "none");
-  await expect(page.getByText("No team session in this workspace yet.")).toBeVisible();
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
   await page.getByRole("checkbox", { name: "All projects" }).check();
   await expect(picker).toContainText("Other team");
   await expect(page.locator("body")).toMatchAriaSnapshot({ name: "session-all-projects.aria.yml" });
@@ -90,4 +90,32 @@ test("foreign selections clear on same-project focus moves and when narrowing sc
   await expect(page.locator(".card .h3")).toHaveText("Worktree team");
   await toggle.check();
   await expect(page.locator(".card .h3")).toHaveText("Worktree team");
+});
+
+test("All projects persists across panel reloads and remains shared by both tabs", async ({ page }) => {
+  await openSession(page, "scope");
+  const toggle = page.getByRole("checkbox", { name: "All projects" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByRole("combobox")).toContainText("Other team");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole("combobox")).not.toContainText("Other team");
+});
+
+test("no focused project is distinct from an empty global Session", async ({ page }) => {
+  await openSession(page, "none");
+  await setFocus(page, "none");
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "session-no-focused-project.aria.yml" });
+  await expectLook(page, page.locator("body"), "session-no-focused-project.png");
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(page.getByText("No team session in this workspace yet.")).toBeVisible();
 });

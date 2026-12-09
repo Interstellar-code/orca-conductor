@@ -1,0 +1,9 @@
+- text: Conductor
+- button "Retry"
+- tablist:
+  - tab "Session"
+  - tab "Start"
+  - tab "Teams"
+  - tab "History" [selected]
+- checkbox "All projects"
+- text: All projects No project is focused. Focus a project or select All projects.

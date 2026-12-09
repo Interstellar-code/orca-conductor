@@ -15,7 +15,7 @@
   - text: ""
   - time: /Dec 8, \d+:\d+ PM/
   - text: ""
-- button /Done Retry flaky e2e specs once Archived Conductor · ended Dec 8, \d+:\d+ PM 3\/3 done/:
+- button /Done Retry flaky e2e specs once Archived Other · ended Dec 8, \d+:\d+ PM 3\/3 done/:
   - text: ""
   - time: /Dec 8, \d+:\d+ PM/
   - text: ""

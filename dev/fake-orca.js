@@ -48,7 +48,7 @@
     return Array.from({ length: total }, (_, index) => {
       const variant = index % outcomes.length;
       const ended = Date.parse("2026-12-08T16:35:00Z") - index * 37 * 60_000;
-      const projectName = index === 3 ? "support" : "Conductor";
+      const projectName = archive === "scope" && index === 2 ? "Other" : index === 3 ? "support" : "Conductor";
       const taskTotal = index % 4 + 1;
       const title = titles[index % titles.length];
       return {
@@ -81,7 +81,7 @@
     });
     const focused = focus === "none" ? null : {
       workspaceId: focus, name: focus, branch: "main", path: focus === "main" ? focusedPath : `/project/${focus}`,
-      projectId: focus === "other" ? "other-project" : "project", projectPath: focusedPath,
+      projectId: focus === "other" ? "other-project" : "project", projectPath: focus === "other" ? "/project/other" : focusedPath,
       projectName: focus === "other" ? "Other" : "Settings", projectKind: "git", agents: [],
     };
     const scopedLeads = [1, 2, 3].map((index) => ({
@@ -138,6 +138,10 @@
     host: { call: async () => ({}), has: () => false },
     plugin: {
       request: async (name, input) => {
+        if (name === "api.panelScope") {
+          if (typeof input.allProjects === "boolean") localStorage.setItem("fake.panelScope", String(input.allProjects));
+          return localStorage.getItem("fake.panelScope") === "true";
+        }
         if (name === "api.runs") return archivePage(input);
         if (name === "api.state" && session) return sessionState();
         await new Promise((resolve) => setTimeout(resolve, 60));

@@ -39,7 +39,7 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
 
 ### What you get in Orca
 
-- **Conductor panel** (right sidebar, robot icon): **Session** and **History** show the focused repository, including all its worktrees. Turn on **All projects** to see sessions and closed runs from every repository.
+- **Conductor panel** (right sidebar, robot icon): **Session** and **History** show the focused repository, including all its worktrees. Turn on **All projects** to see sessions and closed runs from every repository. The panel remembers this choice when you reopen it.
   - **Session**: pick a session and see its mode (switch it, or see it locked), the brief waiting for your **Confirm**, the live members (click to show a member's terminal), and the run's data-flow diagram. Members are named after their role, with the agent CLI's mark and the model's mark in the corner.
   - **Start**: pick a team file of the project or a preset, write the request, choose this workspace or a **new worktree**, and the mode; or make an agent already running here the lead.
   - **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away.

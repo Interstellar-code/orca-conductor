@@ -182,7 +182,7 @@ function RunSection({ lead }: { lead: LeadView }) {
   );
 }
 
-export function SessionTab({ leads, focusedPath, selected, onSelect, onStart, refresh }: { leads: LeadView[]; focusedPath: string | null; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
+export function SessionTab({ leads, focusedPath, noFocusedProject, selected, onSelect, onStart, refresh }: { leads: LeadView[]; focusedPath: string | null; noFocusedProject: boolean; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
   const now = useNow(10_000);
   const [showEnded, setShowEnded] = useState(false);
   const here = leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
@@ -199,7 +199,7 @@ export function SessionTab({ leads, focusedPath, selected, onSelect, onStart, re
     const endedCount = leads.filter((lead) => lead.ended).length;
     return (
       <div className="stack">
-        <Empty icon="users">{endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
+        <Empty icon="users">{noFocusedProject ? t("app.noFocusedProject") : endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
         {endedCount ? showEndedToggle : null}
         <Button variant="primary" icon="play" block onClick={onStart}>{t("app.start.title")}</Button>
       </div>

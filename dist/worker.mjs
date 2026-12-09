@@ -12330,6 +12330,14 @@ ${text2}`;
 }
 
 // src/worker/runs-list.ts
+function projectsByPath(workspaces) {
+  const projects = /* @__PURE__ */ new Map();
+  for (const { path, projectId } of workspaces) {
+    if (!projects.has(path)) projects.set(path, projectId ?? null);
+    else if (projects.get(path) !== projectId) projects.set(path, null);
+  }
+  return projects;
+}
 var SCOPES = ["live", "archived", "all"];
 var STATUSES = ["active", "closed"];
 var OUTCOMES = ["done", "partial", "failed", "cancelled", "unknown"];
@@ -12358,7 +12366,7 @@ function runEntry(run, lead) {
     members: counts.members
   };
 }
-function archivedEntry(row, lead) {
+function archivedEntry(row, lead, projectId = null) {
   return {
     id: row.id,
     archived: true,
@@ -12373,7 +12381,7 @@ function archivedEntry(row, lead) {
     endedAt: row.endedAt,
     leadAgentId: row.leadAgentId,
     team: row.team,
-    projectId: lead?.projectId ?? null,
+    projectId: lead ? lead.projectId : projectId,
     projectPath: row.projectPath,
     projectName: row.projectName,
     tasks: row.tasks,
@@ -12395,7 +12403,7 @@ function decodeCursor(text2) {
   if (typeof createdAt !== "string" || !createdAt || typeof id !== "string" || !id) throw new Error("This cursor is not valid: start from the first page.");
   return { createdAt, id };
 }
-function listRuns(liveRuns, archivedRows, leads, query = {}) {
+function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = []) {
   const scope = readScope(query.scope);
   const status = readStatus(query.status);
   const outcomes = readOutcomes(query.outcome);
@@ -12415,10 +12423,12 @@ function listRuns(liveRuns, archivedRows, leads, query = {}) {
   }
   if (scope === "archived" || scope === "all") {
     const liveIds = new Set(liveRuns.map((run) => run.id));
+    const pathProjects = projectsByPath(workspaces);
     for (const row of archivedRows) {
       if (liveIds.has(row.id)) continue;
       const lead = leadMap.get(row.leadAgentId);
-      if (!projectId || lead?.projectId === projectId) entries.push(archivedEntry(row, lead));
+      const entry = archivedEntry(row, lead, row.projectPath ? pathProjects.get(row.projectPath) ?? null : null);
+      if (!projectId || entry.projectId === projectId) entries.push(entry);
     }
   }
   const matching = entries.filter((entry) => {
@@ -12636,6 +12646,10 @@ function pendingView(lead) {
   };
 }
 var sourceText = (lead) => lead.source.kind === "file" ? lead.source.file : lead.source.kind === "preset" ? "preset" : "inline";
+function workspaceProjectId(workspaceId) {
+  const at = workspaceId?.indexOf("::") ?? -1;
+  return workspaceId && at > 0 ? workspaceId.slice(0, at) : null;
+}
 async function leadView(deps, lead) {
   const { team, source } = await teamOfLead(deps.adapter.orca, lead);
   const run = deps.store.leadRun(lead.terminalId, false);
@@ -12686,10 +12700,10 @@ function itemProgress(item) {
 function createApi(deps) {
   function resolveProjects(leads, workspaces) {
     const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
-    const byPath = new Map(workspaces.map((workspace) => [workspace.path, workspace.projectId]));
+    const byPath = projectsByPath(workspaces);
     return leads.map((lead) => lead.projectId != null ? lead : {
       ...lead,
-      projectId: (lead.workspaceId ? byId.get(lead.workspaceId) : byPath.get(lead.path)) ?? null
+      projectId: workspaceProjectId(lead.workspaceId) ?? (lead.workspaceId ? byId.get(lead.workspaceId) : null) ?? byPath.get(lead.path) ?? null
     });
   }
   const { adapter, store: store2, workItems, eventLog } = deps;
@@ -12919,8 +12933,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     return { ok: false, error: "Orca could not open the run report." };
   }
   async function reportFallback(lead, workspaces) {
-    const at = lead.workspaceId?.indexOf("::") ?? -1;
-    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const projectId = lead.projectId ?? workspaceProjectId(lead.workspaceId);
     const sameProject = (row2) => projectId ? row2.projectId === projectId : !!lead.projectName && row2.project === lead.projectName;
     const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync4(row2.path) && sameProject(row2));
     const main = live.find((row2) => row2.isMainWorktree === true) ?? live.find((row2) => row2.kind === "folder") ?? live.find((row2) => row2.branch === "main" || row2.branch === "master");
@@ -12942,6 +12955,12 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   }
   return {
     state,
+    panelScope: async ({ allProjects } = {}) => {
+      if (allProjects === void 0) return await orca2.storage.get("panel.allProjects") === true;
+      if (typeof allProjects !== "boolean") throw new Error("allProjects must be a boolean.");
+      await orca2.storage.set("panel.allProjects", allProjects);
+      return allProjects;
+    },
     openTeamFile: async ({ root, file }) => openFileAt(root, file),
     /** Starts a planner agent that reads the project and writes a team file, opened in the team editor when done. */
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
@@ -13010,8 +13029,8 @@ ${prompt}`, focus: false });
     runs: async (query = {}) => {
       await store2.load();
       const leads = store2.leads();
-      const workspaces = leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces().catch(() => []) : [];
-      return listRuns(store2.allRuns(), store2.archivedRuns(), resolveProjects(leads, workspaces), query);
+      const workspaces = query.scope === "archived" || query.scope === "all" || leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces().catch(() => []) : [];
+      return listRuns(store2.allRuns(), store2.archivedRuns(), resolveProjects(leads, workspaces), query, workspaces);
     },
     setMode,
     confirmBrief,

@@ -15,7 +15,7 @@ function ArchiveError({ message }: { message: string }) {
 }
 
 export function ArchiveTab({ projectId, allProjects }: { projectId: string | null; allProjects: boolean }) {
-  const [page, setPage] = useState<RunListPage | null>(() => !allProjects && !projectId ? { entries: [], total: 0, nextCursor: null } : null);
+  const [page, setPage] = useState<RunListPage | null>(null);
   const [loading, setLoading] = useState(allProjects || projectId !== null);
   const [listError, setListError] = useState<string | null>(null);
   const [openError, setOpenError] = useState<{ runId: string; message: string } | null>(null);
@@ -40,7 +40,7 @@ export function ArchiveTab({ projectId, allProjects }: { projectId: string | nul
     }
   }, [allProjects, projectId]);
 
-  useEffect(() => { if (allProjects || projectId !== null) void load(); }, [load, allProjects, projectId]);
+  useEffect(() => { void load(); }, [load]);
 
   const openReport = async (runId: string) => {
     if (opening.current) return;
@@ -57,6 +57,7 @@ export function ArchiveTab({ projectId, allProjects }: { projectId: string | nul
   };
 
   if (!page && loading) return <div role="status" className="empty row archive-loading"><Spinner />{t("archive.loading")}</div>;
+  if (!allProjects && projectId === null) return <div className="archive-list"><Empty icon="folder">{t("app.noFocusedProject")}</Empty></div>;
   if (page && !page.entries.length) return <div className="archive-list"><Empty icon="folder">{t("archive.empty")}</Empty></div>;
 
   const cursor = page?.nextCursor ?? undefined;

@@ -66,14 +66,21 @@ function App() {
   const { state, error, refresh } = useAppState();
   const [tab, setTab] = useState<Tab>("session");
   const [selected, setSelected] = useState<string | null>(null);
-  const [allProjects, setAllProjects] = useState(false);
+  const [allProjects, setAllProjects] = useState<boolean | null>(null);
+  const [scopeError, setScopeError] = useState<string | null>(null);
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const loadScope = useCallback(() => {
+    setScopeError(null);
+    void call("panelScope").then(setAllProjects, (error: unknown) => setScopeError(String(error)));
+  }, []);
+  useEffect(() => { loadScope(); }, [loadScope]);
   const projectId = state?.focused?.projectId ?? null;
   const projectLeads = useMemo(() => projectId === null ? [] : state?.leads.filter((lead) => lead.projectId === projectId) ?? [], [state, projectId]);
   const focusKey = `${state?.focused?.workspaceId ?? ""}:${projectId ?? ""}`;
-  const [selectionFocus, setSelectionFocus] = useState(focusKey);
-  if (selectionFocus !== focusKey) {
-    setSelectionFocus(focusKey);
-    if (selected !== null && !projectLeads.some((lead) => lead.terminalId === selected)) setSelected(null);
+  const [selectionScope, setSelectionScope] = useState({ focusKey, allProjects });
+  if (selectionScope.focusKey !== focusKey || selectionScope.allProjects !== allProjects) {
+    setSelectionScope({ focusKey, allProjects });
+    if ((selectionScope.focusKey !== focusKey || allProjects === false) && selected !== null && !projectLeads.some((lead) => lead.terminalId === selected)) setSelected(null);
   }
   const [editingPreset, setEditingPreset] = useState<Preset | null>(null);
   // A project without a session opens on Start.
@@ -84,13 +91,14 @@ function App() {
     if (!projectLeads.length) setTab("start");
   }, [state, projectLeads]);
 
-  if (!state) {
+  if (!state || allProjects === null) {
+    const loadingError = error ?? scopeError;
     return (
       <div className="pad row">
-        {error ? (
+        {loadingError ? (
           <div className="stack">
-            <span className="bad">{t("app.error", { error })}</span>
-            <Button icon="refresh" onClick={refresh}>{t("app.retry")}</Button>
+            <span className="bad">{t("app.error", { error: loadingError })}</span>
+            <Button icon="refresh" onClick={() => { refresh(); loadScope(); }}>{t("app.retry")}</Button>
           </div>
         ) : (
           <>
@@ -134,14 +142,18 @@ function App() {
         />
         {tab === "session" || tab === "archive" ? (
           <label className="row tiny muted" style={{ "--gap": "6px", cursor: "pointer" } as React.CSSProperties}>
-            <input type="checkbox" checked={allProjects} onChange={(event) => {
+            <input type="checkbox" checked={allProjects} disabled={scopeSaving} onChange={(event) => {
               const checked = event.target.checked;
-              setAllProjects(checked);
-              if (!checked && selected !== null && !projectLeads.some((lead) => lead.terminalId === selected)) setSelected(null);
+              setScopeSaving(true);
+              setScopeError(null);
+              void call("panelScope", { allProjects: checked })
+                .then(setAllProjects, (error: unknown) => setScopeError(String(error)))
+                .finally(() => setScopeSaving(false));
             }} />
             {t("app.allProjects")}
           </label>
         ) : null}
+        {scopeError ? <div role="alert" className="bad">{t("app.error", { error: scopeError })}</div> : null}
         {state.pluginReady.problems.length ? (
           <div className="callout small" style={{ "--tone": "var(--bad)" } as React.CSSProperties}>
             <div className="strong">{t("app.problems")}</div>
@@ -150,7 +162,7 @@ function App() {
         ) : null}
       </div>
       <div className="pad">
-        {tab === "session" ? <SessionTab leads={sessionLeads} focusedPath={state.focused?.path ?? null} selected={selected} onSelect={setSelected} onStart={() => setTab("start")} refresh={refresh} /> : null}
+        {tab === "session" ? <SessionTab leads={sessionLeads} focusedPath={state.focused?.path ?? null} noFocusedProject={!allProjects && projectId === null} selected={selected} onSelect={setSelected} onStart={() => setTab("start")} refresh={refresh} /> : null}
         {tab === "start" ? <StartTab state={state} onStarted={(terminalId) => { setSelected(terminalId); setTab("session"); refresh(); }} /> : null}
         {tab === "teams" ? <TeamsTab state={state} refresh={refresh} onEditPreset={setEditingPreset} /> : null}
         {tab === "archive" ? <ArchiveTab key={allProjects ? "all" : `project:${projectId ?? ""}`} projectId={allProjects ? null : projectId} allProjects={allProjects} /> : null}
