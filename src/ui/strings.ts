@@ -473,6 +473,7 @@ export const STRINGS = {
   "archive": {
    "loading": "Loading history…",
    "empty": "No closed runs yet.",
+   "archivedTag": "Archived",
    "more": "Load more",
    "count": "{{count}} of {{total}} closed runs",
    "tasks": "{{done}}/{{total}} done",

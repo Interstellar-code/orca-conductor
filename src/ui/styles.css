@@ -84,6 +84,8 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .archive-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .archive-row .badge, .archive-task-count { flex: none; }
 .archive-task-count { white-space: nowrap; }
+.archive-title { --gap: 6px; min-width: 0; }
+.archive-tag { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; line-height: 1.5; }
 .archive-summary { --gap: 1px; overflow-wrap: anywhere; }
 
 /* Controls */

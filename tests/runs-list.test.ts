@@ -120,6 +120,16 @@ describe("the runs list", () => {
     expect(() => listRuns([one, two], [], leads, { lead: "lead" })).toThrow('"lead" matches 2 leads: lead1, lead2.');
   });
 
+  it("marks rows from the archive folder as archived and live rows as not, in every scope", () => {
+    const live = closedRun(runId(1));
+    const row = archivedRow({ id: runId(2) });
+    const leads = [leadSession()];
+    const all = listRuns([live], [row], leads, { scope: "all" }).entries;
+    expect(Object.fromEntries(all.map((entry) => [entry.id, entry.archived]))).toEqual({ [runId(1)]: false, [runId(2)]: true });
+    expect(listRuns([live], [row], leads, { scope: "live" }).entries.every((entry) => !entry.archived)).toBe(true);
+    expect(listRuns([live], [row], leads, { scope: "archived" }).entries.every((entry) => entry.archived)).toBe(true);
+  });
+
   it("finds a lead by a prefix that only an archived run's lead has", () => {
     const row = archivedRow({ id: runId(2), leadAgentId: "lead-archived" });
 

@@ -18,6 +18,17 @@ test("first page: 50 newest runs, the count, and Load more", async ({ page }) =>
   await expectLook(page, page.locator("body"), "archive-first-page.png");
 });
 
+test("rows whose record moved to the archive folder carry a muted Archived tag next to the outcome badge", async ({ page }) => {
+  await openArchive(page);
+  // The two newest runs are live: no tag. Later ones are archived: the tag shows and the outcome badge stays.
+  await expect(rows(page).first()).not.toContainText("Archived");
+  await expect(rows(page).nth(2)).toContainText("Archived");
+  await expect(rows(page).nth(2)).toContainText("Done");
+  await expect(rows(page).nth(2)).toHaveAccessibleName(/^Done Retry flaky e2e specs once Archived Conductor/);
+  await expectNoSideScroll(page);
+  await expectLook(page, rows(page).nth(2), "archive-row-archived-tag.png");
+});
+
 test("every outcome has its label", async ({ page }) => {
   await openArchive(page);
   for (const label of ["Done", "Partly done", "Cancelled", "Failed", "Unknown"]) {
@@ -100,7 +111,7 @@ test("opening an archived run shows its read-only report", async ({ page }) => {
 test("a run whose workspace is gone says so and stays in the list", async ({ page }) => {
   await openArchive(page, "workspace-missing");
   await expect(status(page)).toHaveText("3 of 3 closed runs");
-  await page.getByRole("button", { name: /^Done Retry flaky e2e specs once Conductor/ }).click();
+  await page.getByRole("button", { name: /^Done Retry flaky e2e specs once Archived Conductor/ }).click();
   await expect(page.getByText("This run's workspace no longer exists.")).toBeVisible();
   await expect(page).toHaveURL(/panel-harness\.html/);
 });
