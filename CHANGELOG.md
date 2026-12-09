@@ -4,6 +4,16 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.3] - 2026-12-09
+### Fixed
+- A `start --plan` brief typed on a lead without a prompt marker (non-Claude agents) is confirmed ([#34](https://github.com/Interstellar-code/orca-conductor/pull/34)).
+- The run report falls back to a workspace inside the lead's project when the lead's folder is gone (#34).
+### Changed
+- The panel's **Archive** tab is renamed **History**; rows whose record moved to the archive folder carry an **Archived** tag (#34).
+- The **Session** and **History** tabs are scoped to the focused project, with a remembered **All projects** switch; sessions from deleted worktrees keep their project ([#35](https://github.com/Interstellar-code/orca-conductor/pull/35)).
+- Ensemble names removed; the upstream fork link is cut and `fork-inventory.json` is frozen ([#33](https://github.com/Interstellar-code/orca-conductor/pull/33)).
+See the [0.8.3 release notes](docs/releases/0.8.3.md).
+
 ## [0.8.2] - 2026-12-09
 ### Fixed
 - The panel's **Archive** tab lists every closed run, live and archived, newest first. Runs reach the on-disk archive only after 80 newer closed runs, so the tab used to stay empty ([#31](https://github.com/Interstellar-code/orca-conductor/pull/31)).
