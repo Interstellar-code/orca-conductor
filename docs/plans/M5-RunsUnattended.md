@@ -77,7 +77,7 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 | Concept | Owner | Needs |
 | --- | --- | --- |
 | "Retry on Opus 5.5" on escalation and rework cards: the next model in the chain for the lead | F16.2 worker, F16.3 label | F10 `retryModel`, F16.2 chain |
-| New escalation reasons: `out-of-credits` (chain exhausted or policy "Ask me") and `stalled` (two nudges, no progress), with their actions | F16.2, F17.2 | F10 `CARD_ACTIONS` entries, F5.6 code list |
+| New escalation reasons, one wording table in D5: `out-of-credits` (chain exhausted or policy "Ask me"; Retry on a free model, Take over), `agent-off` (Retry, Take over) and `stalled` (two nudges, no progress; **Take over only**, no Retry, because the stalled team is still running and a Retry would start a second lead) | F16.2, F17.2 | F10 `CARD_ACTIONS` entries, F5.6 code list |
 | Jev "Switched ui to Sonnet 5.5 instead of waiting" decision row with Undo | Hidden until F22 (M6) | F22 |
 
 ### 3.4 Runs and the run report
@@ -95,7 +95,7 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 | Concept | Owner | Needs |
 | --- | --- | --- |
 | "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5 · #52 · usage limit, resets 15:00 · fallback chain" (kind Conductor) | F16.3 | F16.2 event |
-| "Stall watch nudged bug-fix · #40 · no output for 10 min after the e2e failure" (kind Automations) | F17.2 | F17.2 event |
+| "Stall watch nudged bug-fix · #40 · no output for 15 min after the e2e failure" (kind Automations) | F17.2 | F17.2 event |
 | "Jev: switch ui now, don't wait" (Decisions) | Hidden until F22 | F22 |
 | "Daily digest" row that opens the digest (**new**, decision 7) | F18 | F18 |
 
@@ -122,19 +122,19 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 | Automations › Stall watch row ("every 15 min, after 2 nudges it escalates", last run "6 min ago · 1 nudge") | F17.2 | **Changed** (decision 2): runs in the worker's engine tick, "Conductor · no agent", not as an Orca automation with Claude Haiku |
 | Automations › Daily digest row ("every day at 18:00", On switch) | F18 | **Changed** (decision 2): built by the worker, "Conductor · no agent" |
 | Agents › agent table: Claude, Codex, Gemini, OpenCode, OMP; On switch, models it may use, default effort | F16.3 (UI), F16.2 (worker) | `src/worker/model-choices.ts`, `orca-models.ts`; a stage whose team uses an agent that is off escalates `agent-off` at start (**new**) |
-| Agents › "At once" per agent and the "lowest limit wins" note | F17.1 | Counted across the Mac (decision 3) |
+| Agents › "At once" per agent (0 to 6, 0 means none) and the "lowest limit wins" note | F17.1 | Each admission applies its own project's value to the Mac-wide count, so the stricter project waits sooner; footer "counted across this Mac" (V13) |
 | Agents › Fallback chains (model, up to 2 fallbacks, Used by, Now) | F16.3, F16.2 | `factory.json` `agents.fallbacks` |
-| Agents › "When a member runs out": Switch now, Wait if reset ≤ 30 min else switch, Ask me | F16.2, F16.3 | the `stuck` point's rule; "Ask me" escalates `out-of-credits` |
+| Agents › "When a member runs out": Switch now, Wait if reset ≤ 30 min else switch, Ask me | F16.2, F16.3 | This policy decides first; after Ask me or an exhausted chain, Decisions › stuck (`decisions.stuck.fallback`: Escalate to you or Hold the item for you) decides (V3); "Ask me" escalates `out-of-credits` |
 | Agents › Limit messages per CLI, "+ Add a phrase", "Also counts: failed right after start, twice on the same model" | F16.1 (built-in list from S2), F16.3 (edit) | R4 |
-| Agents › "Jev makes this call first …" | Hidden until F22 | the note reads "This rule applies: Decisions are off" |
-| Capacity and hosts › Items in flight (1 to 12), Development / Support / Docs at once | F17.1 | **Changed**: section is "Capacity"; caps are listed per workstream the project has, not three fixed names (workstreams are generic, M2 decision 1) |
+| Agents › "Jev makes this call first …" | Hidden until F22 | the note reads "This rule applies: Decisions are off" (V3) |
+| Capacity and hosts › Items in flight (1 to 12), Development / Support / Docs at once | F17.1 | **Changed**: section is "Capacity", in the Factory group beside Automations, Intake, Notifications and Archive (Agents and tools holds Agents and Skills); caps (0 to 6) are listed per workstream the project has, not three fixed names (workstreams are generic, M2 decision 1) |
 | Capacity and hosts › Team runs host, Conductor host | Dropped (Mac only) | none |
-| Notifications › A gate waits for me; An item escalates (also comments on the GitHub issue); Something ships (via digest); An agent runs out of credits; During quiet hours | F18 | "Orca notification and a line in the conductor chat" becomes "Orca notification" (decision 6) |
+| Notifications › A gate waits for me; An item escalates (switch "Also comment on the GitHub issue", off by default, `notifications.escalationIssueComment`, V9); Something ships (via digest, no separate switch); An agent runs out of credits; During quiet hours ("Hold until the hours end") | F18 | "Orca notification and a line in the conductor chat" becomes "Orca notification" (decision 6). D5 rewrites the quiet-hours text to "From 22:00 to 07:00 nothing reaches you; it arrives at 07:00, as one summary when several wait" (D5-b); notifications defer on `quietNow(...).active`, also when the factory is paused (V7) |
 | Notifications › item-state icon legend (from F12.1) | F18 | none |
 | Skills › scan ("Mac 2 min ago", Rescan), table: skill or tool, kind, agents that can use it, given to; "How a member gets its skills" | F19 | S1 findings M6 (call shapes), F14.2 `ENFORCEMENT` |
 | Skills › Ubuntu column, "Ubuntu 3 min ago" | Dropped (Mac only) | none |
 | Gates › "Three limits … stall watch after 2 nudges …" | F17.2 | F15.2 Decision 4 |
-| Decisions › "Stuck or out of credits" fallback row | F16.3 | F15.2 shows a point once it has a reader |
+| Decisions › "Stuck or out of credits" fallback row (its own setting `decisions.stuck.fallback`: Escalate to you, Hold the item for you) | F16.3 | F15.2 shows a point once it has a reader; the path stays patchable (V3) |
 | Decisions › modes, thresholds, Jev | Hidden until F22 (M6) | F22 |
 
 ## 4. Work breakdown
@@ -153,7 +153,7 @@ Output: `docs/plans/M5S2-LimitsSpike.findings.md`. Note: S1's finding ids M1 to 
 
 ### D5. Design pass (after D4 merges)
 
-One PR on `Factory.dc.html` and `app.tsx` that restores, from the pre-D4 commit named in D4's `boardHidden` note, exactly the parts section 3 gives to F16 to F19, with this plan's changes: no Ubuntu host or host columns, Stall watch and Daily digest as "Conductor · no agent", Capacity caps per workstream, Notifications without "conductor chat", the quiet-hours banner, the new escalation reasons. It removes those rows from `boardHidden`. Feature plans then add only their new states.
+One PR on `Factory.dc.html` and `app.tsx` that restores, from the pre-D4 commit named in D4's `boardHidden` note, exactly the parts section 3 gives to F16 to F19, with this plan's changes (it restores whole only the sections D4 deleted: Settings › Agents, Capacity, Notifications, Skills and the Limit messages drawer; in sections D4 kept and rewrote it ports the hidden rows into D4's version and checks D4's other edits are unchanged, V4; it also reserves the M5 states row, 5.4 item 7, and draws the GitHub switch and quiet-hours hold switch): no Ubuntu host or host columns, Stall watch and Daily digest as "Conductor · no agent", Capacity caps per workstream, Notifications without "conductor chat", the quiet-hours banner, the three escalation cards with one wording table. It removes those rows from `boardHidden`. Feature plans then add only their new states.
 
 ### F16.1 Limit detection and limit state (worker)
 
@@ -243,17 +243,37 @@ M5 does not edit them. Rohit's EGM rounds on those plans pick these up (decision
 9.  **F9:** one `startHold(projectId, now)` read by the engine and by `factory pending`; M2 returns pause only (Gap 9). And **M4 F12.3** non-goal 2 gives "the Language switch and host choice" to F16 and F17: host is dropped (Mac only), and Language has no owner; list it as a later candidate.
 10. **F6:** the GitHub client exposes issue comments, even if only F18 calls it (Gap 10).
 11. **M2 umbrella 3.8 and S0:** Stall watch and Daily digest run in the worker (decision 2 here), so S0 rows 3 and 5 need no Orca automation.
+12. **F8 (M2-36):** `StageRunner.start(effect, { model?, cause? })`; a run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). Replaces the wording of item 2.
+13. **F5.6 (M2-40):** a reserved "Actions M5 writes" table: kind `conductor` (`limit-hit`, `limit-cleared`, `member-swapped`, `stage-restarted`, `limit-wait`, `limit-resumed`, `slot-wait`, `quiet-started`, `quiet-ended`, `notify-failed`), `automation` (`stall-nudged`, `digest-built`), `github` (`comment-failed`).
+14. **F6, F9 (M2-43):** the `pausedReason` unions add `"quiet-hours"`; M2 never emits it.
+15. **F10 (M2-46):** `AutomationName` adds "Stall watch" and "Daily digest", worker-owned rows enabled from `factory.json`.
+16. **F5.6 (M2-47):** decision 4 names the M5 case: nine optional sections land in one commit with `version: 1`, and saving omits any section equal to its default.
+17. **M3 (M3-10):** F11.2, F11.4 and F11.5 name the M5 plan that flips each hidden-element assertion (F16.3, F17.2, F19).
+18. **M3 F11.2 (M3-11):** the Retry label comes from one `retryLabel(card)` helper; an unknown escalation code renders the generic card.
+19. **M3 F11.3, F11.4 (M3-12):** `factory.pausedReason.*` reserves `quiet-hours`; `header-banner.tsx` draws one banner with a paused or quiet variant from `FactoryStatusView.hold`.
+20. **M3 F11.5 (M3-13):** the member tile keeps `memberTone` as its only tone source and the native title as tooltip, so F16.3 and F19 add one branch or line each.
+21. **M4 F12.1 (M4-3):** `BoardRoute` adds `digest?` to the Activity route; `section` ids include `agents`, `capacity`, `notifications`, `skills`.
+22. **M4 F12.1 (M4-4):** the header chip row renders chip slots (F16.3 adds `limit-chips`); one `inFlightText(summary, capacity?)` gives "N items" until F17.1 passes a view ("N of M slots").
+23. **M4 F12.5 (M4-5):** the action row table is additive; F16.3, F17.2 and F18 each lift or add their rows, and Not in scope names which.
+24. **M4 F12.2 (M4-6):** `OverviewTeamState` is open to `"limited"`; automation sub lines and the Automations tile show a worker-sent string.
+25. **M4 F15.1 (M4-7):** Automations supports worker-owned rows ("Conductor · no agent", a real switch) beside the read-only Orca rows; F17.2 and F18 add theirs.
+26. **M4 F15.2 (M4-8, V3):** the `stuck` row joins Decisions when F16.2 serves its reader, offering Escalate to you and Hold the item for you; `decisions.stuck.fallback` stays patchable.
+27. **M4 F14.2 (M4-9):** `PANEL_SECTIONS` keeps a slot after "Opens as" (F16.3); `CapabilityField` takes an optional `warnings` prop (F19); Q4 is answered by F19 Requirement 14.
+28. **M4 F13.1, F13.2 (M4-10):** the gate panel has a line slot under "Escalate after" (F18), and block tags take a tone (F19).
+29. **M4 F12.3 (M4-11):** the moved `Members` component reads `run.members[]` through one model; F16.3 and F19 add fields, no second tile.
+30. **M4 D4 (M4-12 to M4-15):** `boardHidden` carries the pre-D4 commit in its own `source` field; task 7 notes D5 R16.3h restores `Role.fallback` and lists removed helpers; Decision 14 reserves the M5 row (item 7 of 5.4); S7's Decisions table leaves room for an eighth row, `stuck` (F16.3, M5).
 
 Without 1 to 4 and 8 to 9, the M5 feature plans have to reopen merged M2 code, which is where the date slips.
 
 ### 5.4 Collision points and file ownership
 
 1.  **New files, owned by M5:** `src/shared/limits.ts`, `src/worker/limits.ts`, `src/worker/fallback.ts`, `src/worker/capacity.ts`, `src/worker/stall-watch.ts`, `src/worker/notify.ts`, `src/worker/digest.ts`, `src/worker/skills-scan.ts`, and settings section files under `src/ui/board/settings/sections/` (one each: `agents`, `capacity`, `notifications`, `skills`).
-2.  **`src/worker/collab.ts`:** F16.2's member swap is the only M5 edit, after M4's F13.5, F12.3 and F12.4 edits merge.
+2.  **`src/worker/collab.ts`:** two M5 edits, in this order after M4's F13.5, F12.3 and F12.4 edits merge: F16.2's member swap, then F19 task 6 (`dispatch` records each member's skills), limited to `dispatch` and the note lines (V12).
 3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M5 key (decision 3), first in F16.2.
 4.  **`src/shared/team.ts`:** F16.3 adds `Role.fallback` after F14.2.
 5.  **M4 UI files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states only, after the owning M4 feature merges. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
 6.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
+7.  **M5 canvas row (V10):** D5 reserves a row at y 4000 in `canvas.json`, below F12.3's board (y 1000, h 2600), with x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4 (F17.2 adds `FactoryQuietStallStates.dc.html`, F19 `FactorySkillsStates.dc.html`).
 
 ### 5.5 Order
 
@@ -281,7 +301,7 @@ Three lanes: limits (F16.x), capacity and quiet (F17.x, then F18), skills (F19).
 1.  **Detection is guesswork (R4).** Limit messages differ per CLI and change between versions. S2 fixes the list; the start-failure rule is the fallback signal; owners can add phrases.
 2.  **The member swap** touches the busiest file (`collab.ts`) late. If S2 shows the swap is unreliable, the fallback is: end the member, mark its tasks open, and let the lead reassign them on the next model.
 3.  **Overlap with M4.** The UI half of M5 waits for M4 shells that land Dec 20 to 22. The worker half starts first; if something gives, the slip order is: the digest's Activity view, the role "Fallback model" override, MCP servers in the skills scan.
-4.  **Quiet hours and gates.** Gates keep waiting at night and the 4 h "escalate after" clock keeps running. F17.2 must say whether quiet hours pause that clock (it recommends yes, so nothing escalates at 03:00).
+4.  **Quiet hours and gates.** Gates keep waiting at night and the 4 h "escalate after" clock keeps running. F17.2 must say whether quiet hours pause that clock (F17.2 holds the clocks during quiet hours, with no switch, so nothing escalates at 03:00).
 5.  **Notifications while Orca is closed** may be lost (S2 item 4). The digest and Approvals stay the record.
 6.  **Live check:** harnesses don't prove limits or nights. The exit needs one real overnight run on the Mac.
 
@@ -297,7 +317,7 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 6.  **"A line in the conductor chat":** there is no conductor chat in v1. Notifications are Orca notifications; the item is already in Approvals and Activity. D5 changes the design text in D5.
 7.  **Digest delivery:** an Orca notification at 18:00 with the counts, plus an Activity row that opens the full digest grouped by project. Nothing written into the repo, the same rule as M4 decision 7 (no files in the repo).
 8.  **Mac only:** Settings › "Capacity and hosts" becomes "Capacity", the Skills scan covers the Mac only, all Ubuntu text goes (M2 decision 2).
-9.  **Ask the M2 to M4 plans for the eleven small additions in section 5.3** during their current EGM rounds, rather than M5 reopening merged code. This is the main lever on the Dec 23 date.
+9.  **Ask the M2 to M4 plans for the small additions in section 5.3** during their current EGM rounds, rather than M5 reopening merged code. This is the main lever on the Dec 23 date.
 10. **Date:** Dec 23 stays, with the worker-first start of section 5.1 and the slip order in risk 3.
 
 No questions are open. Each feature plan raises its own.

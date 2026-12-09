@@ -30,7 +30,7 @@ Screens (design boards, read in detail):
 What changes from the design (umbrella 3.4, 3.6, 3.8, decision 8): no Hosts or Ubuntu text; a skill the Mac lacks shows as one dashed "Not installed" pill in the agents cell and in the warning line; the role panel's missing-name line says "this Mac" and covers skills as well as MCP; the "How a member gets its skills" sentence is rewritten from `ENFORCEMENT`, because "path to each SKILL.md" and "Claude and OMP also load them at launch" are not true of M4's launch (F14.2 Decision 5). One row is new: "When a stage's skill is missing" (Requirement 11). D5 updates the canvas.
 
 ## Requirements
-1. Scan. `src/worker/skills-scan.ts` runs, for each agent in `adapter.installedAgents()`, the Orca skills list (`orca skills installed`, with the agent argument the call shape needs) and once `orca mcp list`, through the adapter's `runCli` (from M4F14.2 `adapter.skillsFound(agent)` and `adapter.mcpServers()`, called with a `fresh` option that skips their one-minute cache). The call shapes are S1 finding M6 and S2 item 5; the parser accepts the recorded shape and anything else becomes `unreadable` with the first 200 characters of the output, never a thrown error and never an empty list.
+1. Scan. `src/worker/skills-scan.ts` runs, for each agent in `adapter.installedAgents()`, the Orca skills list (`orca skills installed`, with the agent argument the call shape needs) and once `orca mcp list`, through the adapter's `runCli` (from M4F14.2 `adapter.skillsFound(agent)` and `adapter.mcpServers()`, called with a `fresh` option that skips their one-minute cache). The call shapes are S1 finding M6 and S2 findings P1 to P6; the parser accepts the recorded shape and anything else becomes `unreadable` with the first 200 characters of the output, never a thrown error and never an empty list.
 2. Result and cache. One `SkillsScan` object: `scannedAt` (ISO, null before the first scan), `scanning`, `cli` ("ok" or "missing" when the orca CLI is not found), per agent `skills` ("ok", "unreadable" or "unsupported" when Orca has no list for that agent) with an error text, `mcp` ("ok", "unreadable" or "off" when MCP scanning is dropped, Decision 4), and `entries[]` of `{ name, kind: "skill" | "plugin-skill" | "mcp", source, agents[] }`. It is held in memory and written to `~/.orca-conductor/skills-scan.json` (machine-wide: what is installed belongs to the Mac, not to a project), read on worker start so the first screen has a time. One scan runs at a time (a second call returns the first's promise), each Orca call times out at 20 s, and a failed part keeps its previous entries and records its error, so a flaky call never blanks the table.
 3. Names and labels only. Entries carry names, kind, Orca's own source label and agent ids. SKILL.md contents, MCP commands, URLs, environment and sign-ins never leave the scan; the cache file has none (the same rule as F14.2 Requirement 8).
 4. Present, missing, unknown. For an agent and a name, the answer is `found` when that agent's list is `ok` and holds the name, `missing` when it is `ok` and does not, and `unknown` when it is `unreadable`, `unsupported`, `cli` missing or never scanned. Names match case-insensitively and a plugin prefix ("egm:egm-review") matches its bare name. Only `missing` ever produces a warning or a stop; `unknown` produces one quiet line ("Skills have not been scanned on this Mac" or the error) and nothing else. This is `skillStatus(scan, agent, name)` in `src/shared/skills.ts`, the one function every screen and the stage check call.
@@ -41,36 +41,36 @@ What changes from the design (umbrella 3.4, 3.6, 3.8, decision 8): no Hosts or U
 9. Role panel warning. In F14.2's Skills and MCP fields, a name with status `missing` for the role's agent gets a line under the field, in the amber `cap-warn` style: "⚠ {names} is not installed on this Mac. A member started with this role runs without it." It is separate from F14.2's red chip (the agent cannot use the name at all) and never blocks Save; it follows the agent selector live. `unknown` shows nothing in the panel. The same sentences are the Review step's warnings (F14.2 Requirement 11), so both read `skillStatus`.
 10. Stage block warning. A team block whose `skills` hold a `missing` name shows that tag in the warning tone with the title "Not installed on this Mac", and its inspector panel says which agents of the team lack it. Display and edit mode both show it, and it never blocks saving a flow. "Missing" for a block is per Requirement 11's definition of "nobody": a skill missing for only some of the team's agents is a quieter amber tag.
 11. Stage start. `StageRunner.start` (from M2F8) calls `stageSkillProblems(scan, block, team, settings)` before it launches.
-    - It **stops the item** (escalation code `flow-problems` with the reason "Stage {title}: skill {name} is not installed on this Mac for any agent in team {team}. Install it and Rescan, then retry.") only when all hold: `skills.stageCheck` is "block" (the default), the scan is `ok` for every agent the team uses, and `missing` is true for the lead and for every fixed role's agent. The item waits on the Approvals card with F10's Retry; Retry runs the check again.
+    - It **stops the item** (escalation code `flow-problems` with the reason "Stage {title}: skill {name} is not installed on this Mac for any agent in team {team}. Install it and Rescan, then retry.") only when all hold: `skills.stageCheck` is "escalate" (the default), the scan is `ok` for every agent the team uses, and `missing` is true for the lead and for every fixed role's agent. The item waits on the Approvals card with F10's Retry; Retry runs the check again.
     - It **only warns** in every other case: the name is missing for some agents but not all, a role's own `skills` or `mcp` names are missing (Requirement 9), an MCP server is missing, the scan is `unknown` or stale, or `skills.stageCheck` is "warn". The stage starts, the stage-start event carries `data.skillWarnings`, and Activity shows one line "Started Build with skills not installed on this Mac: codegraph".
     - Role-level skills and MCP names never stop anything (F14.2 Decision 6 and Q5: the scan can miss plugin skills, and the file is shared between machines).
-    - The row "When a stage's skill is missing" in Settings › Skills edits `skills.stageCheck`: "Stop the item (recommended)" or "Start anyway and warn". It lives in `factory.json` section `skills`, added by F16.2's schema commit.
+    - The row "When a stage's skill is missing" in Settings › Skills edits `skills.stageCheck` (`"escalate" | "warn"`, default `"escalate"`; labels "Stop the item (recommended)" and "Start anyway and warn"). It lives in `factory.json` section `skills`, added by F16.2's schema commit, which holds `stageCheck` only (no `rescanMinutes`; the 30-minute age is fixed here).
 12. Member launch. When `dispatch` (`src/worker/collab.ts:263`) starts a member from a fixed role, the member record keeps `skills: string[]` (the role's names, plus the stage's when the member is the lead) and `skillsMissing: string[]` (names with status `missing` for that agent at that moment, not recomputed later). The launch note to the lead gains "{role}: {names} not installed on this Mac; it was told to use them anyway." The names stay in the brief: the scan can be wrong, and telling the member is harmless. A role without skills adds nothing.
 13. Run report. The member tile carries a teal "Skills: a, b" line from `members[].skills`; a name in `skillsMissing` reads "codegraph (not installed)" in the warning tone. A member without skills shows no line and leaves no gap. The line is on the retired member and on a replacement member alike; a replacement inherits the original's `skills` (F16.2 copies the member record; if it does not, F16.3's gap list takes it). Until a styled tooltip exists on the tile, the line goes into the tile's native title as well, so it is reachable by keyboard.
 14. Lead and candidates (F14.2 Q4). The lead's and candidates' panels keep no Skills or MCP switch.  The lead's panel gets one read-only line: "The lead uses whatever {Agent} has installed on this Mac. Stage skills reach it through its brief."
 15. Hidden, not faked: Ubuntu or host text, the Hosts column, a skill installer button, Jev's skill row, SKILL.md paths or contents. A name the scan never listed appears as a row only when it is given to a role or stage, marked "Not installed".
 16. Failures stay distinct: Orca CLI missing, a failing call, a timeout, unreadable output and the worker not answering each have their own sentence under `skills.*` in `src/ui/strings.ts`, in a `Banner` with Retry. All text is in `strings.ts`; styling uses kit tokens only.
-17. Every new state has a harness scenario and a Playwright test (AGENTS.md "Rule for new UI"), at F12.1's narrow and wide widths, light and dark, with a no-side-scroll check.
+17. Every new state has a harness scenario and a Playwright test (AGENTS.md "Rule for new UI"), at F12.1's three widths (1400, 1100, 800 px), light and dark, with a no-side-scroll check.
 
 ## Decisions
-1. One scan module, one cache. F14.2's `api.capabilityCatalog` reads `skillsScan.snapshot()` instead of calling Orca itself, so Settings, the picker and the stage check agree; if F14.2 merged its own adapter calls, they stay the callers and only `capability-catalog.ts` changes. (applies to: 1, 2, 6)
+1. One scan module, one cache. F14.2's `api.capabilityCatalog` reads `skillsScan.snapshot()` instead of calling Orca itself, so Settings, the picker and the stage check agree; if F14.2 merged its own adapter calls, they stay the callers and only `capability-catalog.ts` changes. (applies to: 2, 3)
 2. The scan covers the Mac only (umbrella decision 8); `skills-scan.json` sits beside `limits.json` under `~/.orca-conductor/` because it describes the machine. (applies to: 2)
-3. What blocks and what warns (Requirement 11). A stop is rare on purpose: a trusted scan and no agent on the team able to follow the stage. Everything the scan could have wrong, and everything per role, warns. The default is "block" because a stage that runs overnight without the skill the owner named is worse than a card in Approvals; one setting turns it to warn. The stop reuses `flow-problems` (M2F8 Q4 precedent), so no new escalation code is needed. (applies to: 11)
-4. MCP servers are their own task so umbrella risk 3 can drop them: without task 4 the scan reports `mcp: "off"` and the table and warnings show skills only. (applies to: 1, 2, 9)
-5. Warnings, not errors, in the role panel and on blocks (F14.2 Q5); the names stay in the member's brief. (applies to: 9, 10, 12)
+3. What blocks and what warns (Requirement 11). A stop is rare on purpose: a trusted scan and no agent on the team able to follow the stage. Everything the scan could have wrong, and everything per role, warns. The default is "escalate" because a stage that runs overnight without the skill the owner named is worse than a card in Approvals; one setting turns it to warn. The stop reuses `flow-problems` (M2F8 Q4 precedent), so no new escalation code is needed. (applies to: 1, 5)
+4. MCP servers are their own task so umbrella risk 3 can drop them: without task 4 the scan reports `mcp: "off"` and the table and warnings show skills only. (applies to: 4)
+5. Warnings, not errors, in the role panel and on blocks (F14.2 Q5); the names stay in the member's brief. (applies to: 6, 9, 10)
 6. The "How a member gets its skills" text is built from `ENFORCEMENT` and `capabilityPlan`, so it cannot drift from the launch. F19 adds no enforcement; F14.2 owns what is held. (applies to: 8)
-7. The lead and candidates keep no switches (Requirement 14, Q1). (applies to: 14)
+7. The lead and candidates keep no switches (Requirement 14, Q1). (applies to: 9)
 
 ## Design
-### Scan module (applies to: 1, 2, 4, 5)
+### Scan module (applies to: 1, 2, 4)
 
 `createSkillsScan({ adapter, now, file })` returns `{ snapshot(), scan({ force }), ensureFresh(maxAgeMs, budgetMs) }`; `adapter` is the F14.2 seam so tests inject fakes. A failed part merges with the old result, the cache is written through `atomic-write.ts`, and `changed` is posted. `src/shared/skills.ts` is pure: types, `skillStatus`, `stageSkillProblems`, `roleSkillWarnings`, the given-to builder.
 
-### API, CLI, catalogue (applies to: 6, 7)
+### API, CLI, catalogue (applies to: 3)
 
-`api.skills` joins the cache, the project's team files (`src/worker/teams.ts`), its flows (`blocks[].skills`) and `skillStatus`, through the handler module F14.1 uses; view types go in `src/shared/views.ts`. The CLI verb follows `src/shared/ipc.ts`, one verb and its reply.
+`api.skills` joins the cache, the project's team files (`src/worker/teams.ts`), its flows (`blocks[].skills`) and `skillStatus`, through the handler module F14.1 uses; view types go in `src/shared/views.ts`. The CLI verbs are `case` lines in `src/worker/client.ts`; `src/shared/ipc.ts` is not edited.
 
-### Stage check (applies to: 11)
+### Stage check (applies to: 5)
 
 `stageSkillProblems` returns `{ stop: string | null, warnings: string[] }`. `StageRunner.start` runs `ensureFresh(30 min, 15 s)` first; on a stop it records one `conductor/escalated` event (code `flow-problems`) and launches nothing, otherwise it launches and puts `warnings` on the stage-start event data. After a Rescan the worker calls M2F8's `reevaluateFlowProblems(projectId)`; if that only re-reads flow validity, Retry covers it.
 
@@ -78,24 +78,24 @@ What changes from the design (umbrella 3.4, 3.6, 3.8, decision 8): no Hosts or U
 
 `src/ui/board/settings/sections/skills.tsx` plus `skills-table.tsx`. Reads `api.skills` through F15.1's data hook and `changed`; Rescan calls `api.skillsRescan` and shows "Scanning…" then the new time ("Mac just now"). Filter state is frame state. The stageCheck row uses F15.1's `patch("skills.stageCheck", value)` and the registered path. Strings under `skills.*`.
 
-### Role panel, block, run report (applies to: 9, 10, 13)
+### Role panel, block, run report (applies to: 9, 10, 11)
 
 F14.2's `CapabilityField` takes an optional `warnings` prop fed by `roleSkillWarnings`; `nodes.tsx` (F13.1) tags blocks from the same `problems`; the report member tile reads `members[].skills` and `skillsMissing` and uses the existing tone helpers (`memberTone`, `src/ui/run/common.tsx:167`).
 
-### Fixtures and harness scenarios (applies to: 1)
+### Fixtures and harness scenarios (applies to: 7)
 
-`SKILLS_FIXTURES` in `dev/make-fixtures.ts` (fixed clock), served by `dev/fake-orca.js`, chosen by `?skills=<name>`: `board` (the design's ten rows, Mac only, two given-to names not installed), `never-scanned`, `scanning`, `rescan-failed-after-good`, `cli-missing`, `agent-unreadable`, `mcp-off`, `filtered-claude`, `empty-given-to`, `long-given-to`, `on-missing-warn`. Role panel states join F14.2's `scenario=` list: `role-skill-missing`, `role-mcp-missing`, `role-agent-changed-missing`, `role-unknown-scan`. Block: `ws-block-skill-missing`, `ws-block-skill-partial`. Report: `run-skills`, `run-skills-missing`, `run-skills-none`, `run-skills-replacement`. Openers are F12.1's `openBoardPage`, F14.2's `scenario=` and `openRun`; no new opener.
+`SKILLS_FIXTURES` in `dev/make-fixtures.ts` (fixed clock), served by `dev/fake-orca.js`, chosen by the board harness `?tab=settings&scenario=skills-<name>`: `board` (the design's ten rows, Mac only, two given-to names not installed), `never-scanned`, `scanning`, `rescan-failed-after-good`, `cli-missing`, `agent-unreadable`, `mcp-off`, `filtered-claude`, `empty-given-to`, `long-given-to`, `on-missing-warn`. Role panel states (`?tab=teams&scenario=`) join F14.2's list: `role-skill-missing`, `role-mcp-missing`, `role-agent-changed-missing`, `role-unknown-scan`. Block (`?tab=workstreams&scenario=`): `ws-block-skill-missing`, `ws-block-skill-partial`. Report: `run-skills`, `run-skills-missing`, `run-skills-none`, `run-skills-replacement`. Board states use F12.1's one opener `openBoardPage`; report states keep `openRun`; no new opener and no `harness.ts` change.
 
 ## Constraints
 1. Follow AGENTS.md: two-space indentation, double quotes, named exports, `Store.mutate` for run changes, typed `call` in frames, explicit error handling at async boundaries, strings in `src/ui/strings.ts`, distinct transport, worker and host failures, and the design system (`src/ui/styles.css`, `kit.tsx`).
-2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/collab.ts` (the `dispatch` record only, after F16.2's swap merges or in a separate commit rebased on it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
-3. M4 UI files (`src/ui/board/`, `src/ui/team/`, `src/ui/run/`) get states only, after the owning M4 feature merges (umbrella 5.4 item 5). The canvas files (`Factory.dc.html`, `app.tsx`) are D5's. Not touched: `docs/designs/`, the other plans, `fork-inventory.json`.
+2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `src/worker/collab.ts` (the second M5 edit there, task 6: the `dispatch` record and note lines only, after F16.2's swap merges; umbrella 5.4 item 2 and F16.2 Constraint 3 name it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
+3. M4 UI files (`src/ui/board/`, `src/ui/team/`, `src/ui/run/`) get states only, after the owning M4 feature merges (umbrella 5.4 item 5). The canvas files (`Factory.dc.html`, `app.tsx`) are D5's. F19 adds one new file, `docs/designs/project/FactorySkillsStates.dc.html`, in D5's reserved M5 slot 4 (x 5920, y 4000); no other design file is edited. Not touched: the other plans, `fork-inventory.json`.
 4. Builders do not run Orca or touch GitHub: the scan is tested against recorded and invented outputs; the live scan is the owner's gate.
 5. Generated harness files are not committed; `dist/` is rebuilt, not hand-edited. `.conductor/` paths only.
 6. Mac only: no Ubuntu, host or remote text in code, tests, fixtures or strings.
 
 ## Risks
-K1 — the `orca skills installed` and `orca mcp list` shapes differ from the parser, or S1 M6 and S2 item 5 are not recorded in time, and the table is wrong or empty — level 3 — guard: tolerant parser, `unreadable` instead of empty, fixtures from the recorded output; task 2 reports the real shape — task 2
+K1 — the `orca skills installed` and `orca mcp list` shapes differ from the parser, or S1 M6 and the S2 findings are not recorded in time, and the table is wrong or empty — level 3 — guard: tolerant parser, `unreadable` instead of empty, fixtures from the recorded output; task 2 reports the real shape — task 2
 K2 — the scan misses a skill the agent has (plugin or project skills) and a stage stops for nothing — level 3 — guard: a stop needs a trusted scan and `missing` for every agent, `skills.stageCheck: "warn"` is one switch, prefix matching — task 5
 K3 — a stale or never-run scan is read as "nothing installed" and floods roles with warnings — level 4 — guard: `unknown` shows no warning, `skillStatus` is the only reader, a test per unknown source — task 1
 K4 — the scan slows a stage start or hangs on Orca — level 3 — guard: 20 s per call, 15 s check budget, background scan, one scan in flight — task 2
@@ -105,7 +105,7 @@ K7 — edits collide with F16.2 (`collab.ts`), F14.2 (`capability-catalog.ts`) o
 K8 — a replacement member after a limit swap loses its skills line, or the report tile has no tooltip yet — level 2 — guard: Requirement 13 (copy the record, native title fallback) and the `run-skills-replacement` state — task 6
 ## Open Questions
 Q1 — Should the lead and candidates get the Skills switch as advice (F14.2 Q4)? — blocks: none — pick: no; the lead gets a read-only line and stage skills, candidates are formed per session, and neither has an enforcement path, so a switch would promise more than it does
-Q2 — Should the stage stop be the default ("block") or should it warn (Requirement 11)? — blocks: none — pick: block, limited to the case where no agent on the team can use the skill and the scan is trusted; one setting turns it to warn
+Q2 — Should the stage stop be the default ("escalate") or should it warn (Requirement 11)? — blocks: none — pick: escalate, limited to the case where no agent on the team can use the skill and the scan is trusted; one setting turns it to warn
 Q3 — Should the missing names stay in the member's brief (Requirement 12)? — blocks: none — pick: yes; the scan can be wrong, so the member is still told and the lead's note says the name was not found
 Q4 — How does a plugin skill appear in Orca's list (prefix, separate field)? — blocks: none — pick: match the bare name and the prefixed name; task 2 records the real shape and the Source label from S1 M6
 Q5 — Does `orca skills installed` take an agent argument, or list all agents at once? — blocks: none — pick: build the adapter so either works (one call per agent, or one call grouped by agent); S1 M6 decides, and the design's tip "orca skills install --agent codex" suggests an agent argument
@@ -128,9 +128,9 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 ### 3. API, CLI and catalogue wiring
 - Role: builder-core
 - After: 2
-- Files: `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/capability-catalog.ts`, `src/shared/views.ts`, `src/shared/ipc.ts`, `src/cli/`, `tests/worker.test.ts`, `tests/capability-catalog.test.ts`
+- Files: `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/capability-catalog.ts`, `src/worker/client.ts`, `src/shared/views.ts`, `tests/worker.test.ts`, `tests/capability-catalog.test.ts`
 - Done when: `api.skills` and `api.skillsRescan` answer with a fake Orca (cache view, given-to for a role and a stage, problems; a rejected rescan is an error); `orca-conductor skills` and `skills rescan` print the view (a test beside `tests/client.test.ts` or `tests/socket.test.ts`); the background scan starts after activation without delaying it; `api.capabilityCatalog` returns the same lists as `api.skills` from one cache; `changed` is posted after a scan.
-- Detail: Decision 1. Views go in `views.ts` in this commit first (the umbrella's types-first rule).
+- Detail: Decision 1. CLI verbs are `case` lines in `src/worker/client.ts`; `ipc.ts` and `src/cli/` stay unchanged. Views go in `views.ts` in this commit first (the umbrella's types-first rule).
 
 ### 4. MCP servers in the scan (slip-able)
 - Role: builder-core
@@ -156,9 +156,10 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 ### 7. Fixtures and harness scenarios
 - Role: builder-tests-docs
 - After: 3
-- Files: `dev/make-fixtures.ts`, `dev/fake-orca.js`, `dev/fake-team-orca.js`, `tests/ui/harness.ts`
-- Done when: `node dev/build-board-harness.mjs` (F14.2) opens every scenario named in Design "Fixtures and harness scenarios" with no "fake orca: no handler" console error; fixtures use the fixed clock and contain no real paths or tokens.
-- Detail: Fixture rows are the design's ten (codegraph to orca-conductor) without Ubuntu flags. Extend the existing openers.
+- Files: `dev/make-fixtures.ts`, `dev/fake-orca.js`, `dev/fake-team-orca.js`, `docs/designs/project/FactorySkillsStates.dc.html`
+- Done when: `node dev/build-board-harness.mjs` (F14.2) opens every scenario named in Design "Fixtures and harness scenarios" with no "fake orca: no handler" console error; fixtures use the fixed clock and contain no real paths or tokens; `FactorySkillsStates.dc.html` is a new states board in D5's reserved M5 slot 4 (x 5920, y 4000 in `canvas.json`) showing the Skills scenarios, Mac only.
+- Screens: states board, never-scanned, scanning, rescan-failed-after-good, cli-missing, agent-unreadable, mcp-off, filtered-claude, empty-given-to, long-given-to, on-missing-warn; board Factory.dc.html Settings › Skills
+- Detail: Fixture rows are the design's ten (codegraph to orca-conductor) without Ubuntu flags. Use `openBoardPage`; add no opener.
 
 ### 8. Strings and Settings › Skills section
 - Role: builder-ui
@@ -196,14 +197,14 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 - Role: builder-tests-docs
 - After: 8, 9, 10, 11
 - Files: `tests/ui/skills.pw.ts`, `tests/ui/teams.pw.ts`, `tests/ui/workstreams.pw.ts`, `tests/ui/run-report.pw.ts`
-- Done when: `npm run test:ui -- tests/ui/skills.pw.ts tests/ui/teams.pw.ts tests/ui/workstreams.pw.ts tests/ui/run-report.pw.ts` passes: each scenario of Design has a test that checks text, `toMatchAriaSnapshot`, `expectLook` (macOS only) and no-side-scroll at F12.1's two widths; assertions include that no page contains "Ubuntu" and that `never-scanned` offers Rescan; the references are in `tests/ui/__snapshots__/` and new PNGs are listed for the owner to review on the Mac.
+- Done when: `npm run test:ui -- tests/ui/skills.pw.ts tests/ui/teams.pw.ts tests/ui/workstreams.pw.ts tests/ui/run-report.pw.ts` passes: each scenario of Design has a test that checks text, `toMatchAriaSnapshot`, `expectLook` (macOS only) and no-side-scroll at F12.1's three widths; assertions include that no page contains "Ubuntu" and that `never-scanned` offers Rescan; the references are in `tests/ui/__snapshots__/` and new PNGs are listed for the owner to review on the Mac.
 - Detail: Rescan tests click the button and assert "Scanning…" then the fixture's new time; the `rescan-failed-after-good` test asserts the old rows stay.
 
 ### 13. README and closing check
 - Role: builder-tests-docs
 - After: 12
 - Files: `README.md`
-- Done when: the README has a "Skills scan" section (what is scanned and cached, where, Rescan, the `orca-conductor skills` verbs, what blocks and what warns, `skills.stageCheck`, MCP names only) and `rg -n "skills.stageCheck" README.md` matches; `npm test`, `npm run typecheck` and `npm run build` pass; `git diff --stat -- docs/designs` is empty.
+- Done when: the README has a "Skills scan" section (what is scanned and cached, where, Rescan, the `orca-conductor skills` verbs, what blocks and what warns, `skills.stageCheck`, MCP names only) and `rg -n "skills.stageCheck" README.md` matches; `npm test`, `npm run typecheck` and `npm run build` pass; `git diff --stat -- docs/designs` lists only `FactorySkillsStates.dc.html` (and its `canvas.json` entry).
 - Detail: Do not edit AGENTS.md, other plans or the canvas.
 
 ### 14. Review against the design
