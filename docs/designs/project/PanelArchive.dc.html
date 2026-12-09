@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Conductor panel, Archive tab</title>
+<title>Conductor panel, History tab</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -19,14 +19,14 @@ button{font:inherit;color:inherit}
 <div style="width:400px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6">
 
 <div style="padding:20px 12px 4px;display:flex;flex-direction:column;gap:6px">
-<h1 style="margin:0;font-size:15px;font-weight:700">Archive tab</h1>
+<h1 style="margin:0;font-size:15px;font-weight:700">History tab</h1>
 <p style="margin:0;font-size:11.5px;line-height:1.55;color:#9aa3ad">Recreated from <span class="mono">src/ui/panel.tsx</span> and <span class="mono">src/ui/panel/archive.tsx</span> (dark theme, Orca fallback tokens). The tab sits beside Session, Start and Teams. Rows come from the worker's cursor API, 50 at a time; each row shows the outcome, the title, the project, the end time and the tasks done. <br><span style="color:#9aa3ad">Outcome colours come from the existing status tokens, no new colour: <span class="mono">Done</span> --ok, <span class="mono">Partly done</span> --warn, <span class="mono">Failed</span> --bad, <span class="mono">Cancelled</span> and <span class="mono">Unknown</span> --muted-fg.</span></p>
 </div>
 
 <!-- The panel chrome, shared by every state -->
 <div id="chrome" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
 <span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">Panel chrome</span>
-<span style="font-size:11.5px;color:#9aa3ad">Archive is the fourth tab.</span>
+<span style="font-size:11.5px;color:#9aa3ad">History is the fourth tab.</span>
 </div>
 
 <div style="padding:12px 12px 8px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid #2a2f37;background:#0f1115">

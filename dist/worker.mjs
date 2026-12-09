@@ -8888,7 +8888,7 @@ var boards = {
   "PanelArchive.dc.html": {
     h: 9893,
     page: "panel",
-    title: "Panel · Archive tab: archived runs",
+    title: "Panel · History tab: closed runs",
     w: 400,
     x: 2280,
     y: 0

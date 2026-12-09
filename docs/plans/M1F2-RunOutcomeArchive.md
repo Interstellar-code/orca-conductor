@@ -69,7 +69,7 @@ The four outcome names match the design mock's `Outcome` type (`docs/designs/src
 
 ## Non-Goals
 
-1.  The factory board's Archive tab (search, outcome chips, Journey, Brief against result, Export, cost): roadmap F12 (M4) builds it on F2's data and replaces F2's panel Archive tab.
+1.  The factory board's Archive tab (search, outcome chips, Journey, Brief against result, Export, cost): roadmap F12 (M4) builds it on F2's data and replaces F2's panel History tab (now the name of the panel tab; see README).
 2.  Importing runs from `~/.orca-ensemble`: F1 starts Conductor's state fresh and does not migrate Ensemble data.
 3.  Checking the brief's acceptance criteria automatically: the lead's override covers it.
 4.  Work items, stage history and the factory event log: F5.
@@ -107,7 +107,7 @@ The four outcome names match the design mock's `Outcome` type (`docs/designs/src
 
 *   **Given**: more than 80 closed runs.
 *   **When**: the liveness pass runs.
-*   **Then**: the oldest closed runs past the newest 80 move to the archive and leave the in-memory run list; the panel's Archive tab still shows them, and opening one shows the full run report, read-only.
+*   **Then**: the oldest closed runs past the newest 80 move to the archive and leave the in-memory run list; the panel's History tab still shows them (with an Archived tag), and opening one shows the full run report, read-only.
 
 ## Technical Plan (Architecture)
 
@@ -200,7 +200,7 @@ flowchart LR
   E --> R[runs/id.json]
   R -->|past newest 80| A[archive/id.json]
   A --> I[archive/index.json]
-  I --> P[Panel Archive tab]
+  I --> P[Panel History tab]
   A --> V[Run report]
 ```
 
@@ -322,7 +322,7 @@ flowchart LR
 #### 8. `src/ui/panel.tsx`, `src/ui/panel/session.tsx`, `src/ui/panel/archive.tsx` (Modify, Modify, Create)
 
 *   **Type / Scope**: panel UI.
-*   **Proposed Changes**: add `"archive"` to `Tab` and `Segmented`; show closed-run metadata in Session; use `runs` and `openReport` in Archive as in Technical Plan §4–5.
+*   **Proposed Changes**: add `"archive"` to `Tab` and `Segmented`; show closed-run metadata in Session; use `runs` and `openReport` in History as in Technical Plan §4–5.
 *   **Why**: Goal 5.
 
 #### 9. `src/ui/run-report.tsx`, `src/ui/run/run-end.tsx` (Modify, Create)
@@ -334,7 +334,7 @@ flowchart LR
 #### 10. `src/ui/strings.ts`, `src/ui/styles.css` (Modify)
 
 *   **Type / Scope**: UI copy and tokens.
-*   **Proposed Changes**: outcome labels (Done, Partly done, Failed, Cancelled, Unknown), end reasons, the Archive tab label and list copy; outcome chip colours from existing status tokens (no new colours).
+*   **Proposed Changes**: outcome labels (Done, Partly done, Failed, Cancelled, Unknown), end reasons, the History tab label and list copy; outcome chip colours from existing status tokens (no new colours).
 *   **Why**: AGENTS.md: UI copy lives in `strings.ts`; reuse the design system.
 
 #### 11. `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs`, `dev/teams-harness.tsx`, `dev/fake-orca.js` (Modify)
