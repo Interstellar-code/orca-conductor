@@ -24,10 +24,13 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
+    if (id.startsWith("outcome-") && run.status === "closed") continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
-  const runId = params.get("run") || Object.keys(fixtures)[0];
+  const runId = params.get("run") || document.currentScript?.dataset.run || Object.keys(fixtures)[0];
+  let stateOf;
+  window.__setPanelRun = (project) => { stateOf = project; };
   window.__focused = [];
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
@@ -36,6 +39,7 @@
     plugin: {
       request: async (name, input) => {
         await new Promise((resolve) => setTimeout(resolve, 60));
+        if (name === "api.state" && stateOf) return stateOf(fixtures[runId]);
         if (name === "api.runDetail") return fixtures[input.runId] ? JSON.parse(JSON.stringify(fixtures[input.runId])) : null;
         if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
         throw new Error(`fake orca: no handler for ${name}`);

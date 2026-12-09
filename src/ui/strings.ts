@@ -451,6 +451,25 @@ export const STRINGS = {
     "none": "No brief yet: the orchestrator agrees one with you before a team run starts."
    }
   },
+  "runEnd": {
+   "outcome": {
+    "done": "Done",
+    "partial": "Partly done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "unknown": "Unknown"
+   },
+   "ended": "Ended",
+   "reasonLabel": "End reason",
+   "reason": {
+    "lead-closed": "Closed by the lead",
+    "lead-gone": "The lead is gone",
+    "replaced": "Replaced by a new run"
+   },
+   "override": "(set by the lead)",
+   "noteLabel": "Note from the lead",
+   "derived": "Derived from the board: {{outcome}}"
+  },
   "report": {
    "title": "Run report",
    "loading": "Loading the run…",
@@ -461,6 +480,7 @@ export const STRINGS = {
    "refreshed": "Updated {{ago}}",
    "active": "Active",
    "closed": "Closed",
+   "archivedReadOnly": "This run is in the archive. It is read only: it cannot be reopened or changed.",
    "modeTag": {
     "team": "Team · MA-08",
     "delegation": "Delegation · MA-04"

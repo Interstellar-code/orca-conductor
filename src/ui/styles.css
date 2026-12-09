@@ -106,6 +106,13 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .chip.on { border-color: var(--chip, var(--primary)); background: color-mix(in srgb, var(--chip, var(--primary)) 16%, transparent); font-weight: 600; }
 .chip:disabled { cursor: default; opacity: .55; }
 .badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--tone, var(--muted-fg)) 16%, transparent); color: var(--tone, var(--muted-fg)); white-space: nowrap; }
+.run-end-override { border: 0; background: transparent; padding: 1px 6px; border-radius: calc(var(--radius) - 3px); cursor: pointer; }
+.run-end-override:hover, .run-end-override:focus-visible { background: var(--muted); color: var(--fg); }
+.run-end-override:focus-visible { outline: 2px solid var(--ring); }
+.run-end-note { overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 340px) {
+  .run-end-meta { display: grid; grid-template-columns: max-content 1fr; justify-items: start; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--muted-fg)); flex: none; }
 .dot.live { animation: pulse 1.3s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
