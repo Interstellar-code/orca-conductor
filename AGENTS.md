@@ -9,7 +9,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - **Orca → worker:** `src/worker/main.ts` composes `OrcaAdapter`, `Store`, and `createApi`, then registers launch/prompt hooks and status listeners. `src/worker/collab.ts` drives sessions, dispatch, and turn handling; `src/worker/orchestra.ts` integrates with Orca's native orchestration. Use the adapter for live host state and operations.
 - **CLI → worker:** the launch hook puts `agent-team` on new agents' `PATH`; `orca-conductor` is the external control CLI. Both speak newline-delimited JSON over a local Unix socket or Windows named pipe. Keep socket ownership checks and `src/shared/ipc.ts` compatible with both clients. The `agent-team` protocol can run Orca commands in the caller's shell so native handoffs retain caller identity. Existing Ensemble agent sessions are not retargeted; use a separate Conductor install or checkout and start new sessions.
 - **Frames → worker:** the panel, team editor, and run report are sandboxed React frames. `src/ui/orca.ts` calls typed `api.*` handlers via `window.orca`, strips non-JSON values, and subscribes to worker `changed` events. Frames keep drafts and view state; the worker owns persisted sessions and runs.
-- **State:** the store persists runs and a session index under `~/.orca-conductor/`, isolated from Ensemble. The `conductor` plugin ID starts with fresh Orca settings and presets. Project team definitions are still `.agents/teams/*.team.json`; `.agents/runs/*.team-run.json` are local report links, not run records. Existing Ensemble links stay on disk but cannot open Ensemble runs in Conductor.
+- **State:** the store persists runs and a session index under `~/.orca-conductor/`. The `conductor` plugin ID has its own Orca settings and presets. Project team definitions are `.agents/teams/*.team.json`; `.agents/runs/*.team-run.json` are local report links, not run records.
 
 ## Key Directories
 
@@ -70,15 +70,10 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - **Rule for new UI.** Every new screen or state (including the Software Factory board and sidebar tabs) ships with its harness state, the sample data and any new fake `window.orca` calls it needs, and Playwright tests for each state in `tests/ui/*.pw.ts`. Playwright output goes to `tests/ui/.output/` (gitignored); references to `tests/ui/__snapshots__/`.
 - **Covered so far.** The run report (`tests/ui/run-report.pw.ts`, `openRun`) and the panel's Archive tab (`tests/ui/archive.pw.ts`, `openArchive`, scenarios chosen with `?archive=` in `dev/fake-orca.js`). Not covered yet: the sidebar, the panel's Session and Start tabs, the Teams tab and the team editor; add tests when touching them.
 
-## Fork & Upstream
+## Origin
 
-- This repo is `Interstellar-code/orca-conductor`, a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble). Remotes: `origin` is the fork; `upstream` is DueGin's repo, fetch only (its push URL is disabled). Never push to `upstream`.
-- Direction: this fork now diverges from upstream on purpose. We no longer rebase `main` on `upstream/main`; we take upstream changes selectively by cherry-picking them, and offer fixes that fit upstream back as PRs.
-- `upstream-fork` is a branch on `origin` that mirrors `upstream/main` exactly. Only fast-forward it (`git fetch upstream`, then `git push origin upstream/main:upstream-fork`); never merge or cherry-pick our `main` into it, and never commit to it directly.
-- Work for upstream (fixing an upstream issue, or anything we offer DueGin): cut a short branch from a freshly fast-forwarded `upstream-fork`, named `upstream/<topic>` (for example `upstream/fix-bot-chat-mail`), one topic per branch, and open its PR with `gh pr create --repo DueGin/orca-ensemble --base main --head Interstellar-code:upstream/<topic>`. Commit messages and PR bodies there use DueGin's issue numbers, never the fork's. Delete the branch once DueGin merges or closes the PR.
-- To have such a fix on our `main` as well, cherry-pick its commits onto a normal fork branch from `main` and merge it through a fork PR. Fork issue copies reference the fork commits; the upstream issue references the upstream PR.
-- Work that comes from upstream: fast-forward `upstream-fork` first, then cherry-pick what we want onto a fork branch from `main`; read `fork-inventory.json` first to see which fork changes touch the same files.
-- The fork exists to tailor Conductor to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
+- Conductor began as a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) (MIT; keep its copyright notice in `LICENSE`). Since 0.8.2 it is an independent project: no `upstream` remote, no mirror branch, no PRs to DueGin's repo. Ideas from there or from other plugins are rebuilt here by hand when a plan in `docs/plans/` picks them up.
+- Conductor is tailored to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
 
 ## Code Navigation (CodeGraph)
 
@@ -86,17 +81,14 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - Run `codegraph impact <symbol>` before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`), and `codegraph cycles` before opening a PR.
 - CodeGraph can stop at the socket and IPC boundary or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there.
 
-## Fork Inventory
+## Fork Inventory (frozen)
 
-- `fork-inventory.json` (repo root) lists every way this fork differs from upstream: each change has an id, files with status (`added`, `modified`, `deleted`) and rebase risk, commits and notes. `upstream.syncedTo` records the upstream commit the fork is based on.
-- Any change that adds, edits or deletes a file relative to upstream updates the inventory in the same commit: add a new `F###` entry or extend an existing one, and fill in `commits` once committed. Edits to upstream files (`modified`) need a `change` line saying what was changed, since those are the rebase conflict surface.
-- Run `node scripts/fork-inventory-check.mjs` before committing; it fails when git and the inventory disagree. The inventory now records how far the fork has drifted from `upstream.syncedTo` rather than a rebase set; update `upstream.syncedTo` only if `main` is ever rebased or merged onto a newer upstream commit.
-- Before cherry-picking anything from upstream, read the inventory to see which fork changes touch the same files.
+- `fork-inventory.json` records how this repo diverged from DueGin/orca-ensemble while it was a fork, up to 0.8.2 (entries F001 to F041). It is frozen history: don't add entries or update it, and don't consult it for new work.
 
 ## Branches and pull requests
 
 - Work done directly on `main` (in this checkout, on the `main` branch) is committed and pushed to `origin/main`; it needs no PR.
-- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
+- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes cited in plans, release notes and the frozen `fork-inventory.json` stay valid.
 - After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-conductor --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
 
 ## Decisions and options

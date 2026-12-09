@@ -10,7 +10,7 @@ Pod is a small Orca plugin that queues single tasks for Claude or Codex agents, 
 
 1. Read the README, `orca-plugin.json`, `src/protocol.ts` (panel-to-worker contract) and `src/telegram.ts`, and skimmed `src/worker.ts`.
 2. `orca plugin validate .` passed. `orca plugin test .` passed all 41 tests.
-3. Not done: installing it in Orca or running it next to an Ensemble team.
+3. Not done: installing it in Orca or running it next to a Conductor team.
 
 ## What it does
 
@@ -46,7 +46,7 @@ Pod is a small Orca plugin that queues single tasks for Claude or Codex agents, 
 
 ## Candidate features for this fork
 
-1. Telegram answer loop for Ensemble. When a lead or member waits on a question, a permission or a brief confirmation, alert on Telegram and let the answer go back through the lead (`orca-ensemble say` / `confirm`) instead of typing into a member's terminal. Source to study: `src/telegram.ts` (85 lines) and the answer flow in `src/worker.ts`.
+1. Telegram answer loop for Conductor. When a lead or member waits on a question, a permission or a brief confirmation, alert on Telegram and let the answer go back through the lead (`orca-ensemble say` / `confirm`) instead of typing into a member's terminal. Source to study: `src/telegram.ts` (85 lines) and the answer flow in `src/worker.ts`.
 2. Same-question check before answering, so a stale answer is never typed into a newer prompt.
 3. Usage-limit detection with a reset time, so a member stopped by its limit is shown as waiting, not finished or lost.
 4. Live current action and sub-agent counts on member cards, read from Claude transcripts.
@@ -54,5 +54,5 @@ Pod is a small Orca plugin that queues single tasks for Claude or Codex agents, 
 
 ## Open questions
 
-1. Run Pod next to Ensemble as a separate plugin, or port its features into the fork? Running both first shows whether Pod picks up Ensemble's lead and members as `ORCA` cards (untested).
+1. Run Pod next to Conductor as a separate plugin, or port its features into Conductor? Running both first shows whether Pod picks up Ensemble's lead and members as `ORCA` cards (untested).
 2. How should Telegram confirmations respect the conductor's gates? A brief confirmation or a push or PR approval from a phone needs the same checks the conductor applies.

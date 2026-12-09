@@ -96,7 +96,7 @@ function cases(): Array<[string, string]> {
     call("modeChangedPrompt (override)", en.modeChangedPrompt, "team", "auto"),
     call("modeChangedPrompt (team's mode)", en.modeChangedPrompt, null, "delegation"),
     call("memberStartPrompt", en.memberStartPrompt, team, role, "First work."),
-    call("chatNote", en.chatNote, "/plugins/ensemble/bin/agent-team"),
+    call("chatNote", en.chatNote, "/plugins/conductor/bin/agent-team"),
   ];
 }
 

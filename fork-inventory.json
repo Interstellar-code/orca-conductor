@@ -1,5 +1,5 @@
 {
-  "$comment": "Fork inventory: every way this fork differs from upstream. Update it in the same commit as any fork change. Check it with: node scripts/fork-inventory-check.mjs",
+  "$comment": "Frozen on 2026-12-09 at release 0.8.2: history of how this repo diverged from DueGin/orca-ensemble while it was a fork. The project has left the fork network and no longer tracks upstream; do not add entries or update this file.",
   "schemaVersion": 1,
   "fork": {
     "repo": "Interstellar-code/orca-conductor",

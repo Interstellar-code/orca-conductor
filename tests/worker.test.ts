@@ -177,7 +177,7 @@ beforeEach(async () => {
   fake = new FakeOrca();
   store = new Store(join(root, ".data"));
   await store.load();
-  initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
+  initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
 });
 
 it("opens an existing report link without changing its bytes", async () => {
@@ -372,7 +372,7 @@ describe("delegation through agent-team", () => {
     const launch = fake.launched[0]!;
     expect(launch.surface).toBe("chat");
     expect(launch.prompt).not.toMatch(/\[(?:conductor|ensemble):L[0-9A-F]{8}\]/);
-    expect(launch.prompt).toContain("'/plugins/ensemble/bin/agent-team' status");
+    expect(launch.prompt).toContain("'/plugins/conductor/bin/agent-team' status");
     expect(delegated.text).toContain("- writer (codex/gpt-5.5): started");
     expect(store.member(launch.terminalId)?.surface).toBe("chat");
     expect(launch.prompt).toContain("Write notes/a.txt");
@@ -558,7 +558,7 @@ describe("members that ride Orca's orchestration", () => {
     root = mkdtempSync(join(tmpdir(), "oat-"));
     store = new Store(join(root, ".data"));
     await store.load();
-    initCollaboration(on, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
+    initCollaboration(on, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
   });
 
   afterEach(() => {
@@ -635,7 +635,7 @@ describe("members that ride Orca's orchestration", () => {
     const run = await memberRun("term_d7", "ctx_none");
     const older = new PlainOrca();
     // Detection is one probe per plugin run: settle it before anything asks whether orchestration is on.
-    initCollaboration(older, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
+    initCollaboration(older, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
     expect(await detectOrchestration(older)).toBe(false);
     const closed = vi.spyOn(older, "closeTerminal");
     await store.mutate(run.id, (current) => finishMember(current, "term_d7", "completed", "done", new Date().toISOString()));
@@ -771,7 +771,7 @@ describe("members that ride Orca's orchestration", () => {
 
   it("runs a delegation end to end when every orca CLI call rejects", async () => {
     const offline = new OfflineOrca();
-    initCollaboration(offline, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
+    initCollaboration(offline, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
     expect(await detectOrchestration(offline)).toBe(false);
     await store.setLead(lead("delegation"));
     const delegated = await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes/a.txt" }], title: "Docs" });

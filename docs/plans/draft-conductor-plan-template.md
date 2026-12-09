@@ -20,7 +20,7 @@ Checked in the source on 2026-12-08.
    1. `brief`: `title`, `goal`, `requirements[]`, `acceptance[]`, `constraints[]`, `outOfScope[]` (`Brief` in `src/shared/collab.ts`).
    2. `tasks` (at most 30): `title`, `detail`, `role` (or `candidate` for a new job name), `after` (tasks it waits for, by id or 1-based position), `files`.
    3. `roles`, `rounds` (1 = work only, 2 adds a review round, at most 3), `planApproval` (members submit a plan per task), `reason` (auto mode).
-2. The brief and tasks are stored as a pending brief under `~/.orca-ensemble/`, not as a file in the repo.
+2. The brief and tasks are stored as a pending brief under `~/.orca-conductor/`, not as a file in the repo.
 3. `agent-team kickoff` starts the run only when its `userConfirmation` quotes words the owner sent after the brief was recorded (`userConfirmed`), or the owner pressed Confirm in the panel.
 4. `addTasks` numbers the tasks `T1`, `T2`, … and turns `after` into dependencies; a task may only wait for an earlier one, so the board has no cycles. With no tasks, kickoff makes one generic task per role ("its part of the brief").
 5. The plugin hands ready tasks to idle members of the matching role (`dispatchPlan`), starts members for roles with work (`unstaffedRoles`), and runs a review round in which members send back tasks that miss the brief.
@@ -97,7 +97,7 @@ Rules for writers (owner, conductor or lead):
 ## 5. Path A: a plan already exists
 
 1. Now (prompt only): the conductor's request names the plan file, and the lead copies its sections into `agent-team brief` field for field, inventing nothing. The owner's approval of the plan is quoted as the confirmation.
-2. Later (code): `orca-ensemble start --plan docs/plans/<name>.md` parses the file into the pending brief, like `dart.py plan import` does for Dart (`stellar-dart` skill, `references/plan-import.md`). It refuses placeholders, unknown roles and bad `After` references before anything starts. The lead only checks the plan against the code and reports gaps.
+2. Later (code): `orca-conductor start --plan docs/plans/<name>.md` parses the file into the pending brief, like `dart.py plan import` does for Dart (`stellar-dart` skill, `references/plan-import.md`). It refuses placeholders, unknown roles and bad `After` references before anything starts. The lead only checks the plan against the code and reports gaps.
 3. A plan marked `Status: approved` can start without a chat confirmation: the pre-approved brief path from `draft-software-factory-concept.md` §6.1.
 
 ## 6. Path B: no plan, so the lead makes one
@@ -141,7 +141,7 @@ Caveat: `teamRules()` is compiled into the plugin, so prompt changes need a buil
 1. Template file in the repo, and the writer rules (§4).
 2. `teamRules()`: fill the brief from the template; in Path B write the plan file first.
 3. Run state: record the template version and the signals in §7; show them in the run report.
-4. `orca-ensemble start --plan`: parse and validate a plan into the pending brief.
+4. `orca-conductor start --plan`: parse and validate a plan into the pending brief.
 5. Pre-approved start for plans marked approved (shared with the factory, F8 and F9).
 
 ## 9. Open questions
