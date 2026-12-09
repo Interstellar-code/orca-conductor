@@ -1889,6 +1889,58 @@
         {"path": "src/ui/styles.css", "status": "modified", "risk": "low", "change": "adds token-based layout and focus styles for run end metadata and Archive"}
       ],
       "notes": "Completes the approved UI pass in the existing panel and standalone report. Archive uses only the shipped F3 cursor API; worker persistence and the shipped README are unchanged. The plan is the exact owner-approved snapshot."
+    },
+    {
+      "id": "F029",
+      "title": "Release 0.7.5 (F3, F5, F2 UI)",
+      "kind": "release",
+      "added": "2026-12-09",
+      "commits": ["b3826be"],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/releases/0.7.5.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "status": "added",
+          "risk": "low",
+          "change": "added the [0.7.5] section"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "documented the Archive tab in the Conductor panel"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "dist/team-editor.html",
+          "status": "modified",
+          "risk": "medium",
+          "change": "rebuilt to inline PR #24 styles.css and strings.ts updates"
+        }
+      ],
+      "notes": "Version bump, changelog and release notes for v0.7.5 (PRs #22, #23, #24)."
     }
   ]
 }
