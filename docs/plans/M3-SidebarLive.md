@@ -15,7 +15,7 @@ M2 builds the worker side of the factory and serves everything the screens read,
 
 **Success criterion (same as M2):** the design is the judge. M3 is done when every element on the four sidebar boards is drawn from live worker data, and every button on them does what it says, in Orca, on this repo. Elements that belong to a later feature (Jev, UI check evidence, the full board) are hidden, not faked (section 3 says which).
 
-**M3 exit:** Rohit runs one Support item and one Development item through the factory from the sidebar alone. He adds the request in Inbox, sends a GitHub issue to the factory, watches it on Overview, approves the Plan gate and the Release gate in Approvals (and undoes one approval), and pauses and resumes the factory. No `orca-conductor` command is needed for any of it.
+**M3 exit:** Rohit runs one Support item and one Development item through the factory from the sidebar alone. He adds the request in Inbox, sends a GitHub issue to the factory, watches it on Overview, approves the Release gate in Approvals, and pauses and resumes the factory. To prove Undo he pauses the factory, approves the Plan gate, undoes it, approves again and resumes: while paused the Build start is held, so Undo stays open (a live Plan approval starts Build within one tick). No `orca-conductor` command is needed for any of it.
 
 ## 2. What M2 hands to M3
 
@@ -28,12 +28,12 @@ These items are named "F11" or "M3" in the M2 plans. M3 owns them.
 | F10 Q7 | After Take over, offer "Open worktree" with the existing adapter call. |
 | F10 (EndReason) | Add a UI label for the new `taken-over` end reason in `src/ui/strings.ts`. |
 | F10 Coming up and Undo | M2 kept both in F10. If F10 drops either to make Dec 16, the worker half moves here as task 1 of F11.2 (M2 risk 1). |
-| F7.5 task 15 | The grant UI ("Approve plan", granted chip with Undo, and the terminal-request card that shows the six-digit code) is built in today's Session tab. M3 folds Session into Runs, so these move with it. The code card must stay visible somewhere in the sidebar, or `orca-conductor approve` stops working. |
+| F7.5 task 8 | The grant UI ("Approve plan", granted chip with Undo, and the terminal-request card that shows the six-digit code) is built in today's Session tab. M3 folds Session into Runs, so these move with it. The code card must stay visible somewhere in the sidebar, or `orca-conductor approve` stops working. |
 | F6 Decision 9, F5.6 | The sidebar says "every 15 min". The sweep runs every 5 min (`intake.sweepMinutes`). Fix the design. |
 | F6 Decision 10 | Paused reason codes (`paused`, `intake-off`, `busy`) get their sentences in `src/ui/strings.ts`. |
 | F6 G6, F7 | The Inbox UI calls `api.intake*`, `api.factoryPending` and the routing reads. No new worker work is expected. |
 | M2 decision 7 | Kinds are Feature, Bug, Chore. The sidebar design shows Feature, Bug, Docs, Support. Fix the design. |
-| F8 task 14, X15; M2 errata 9 | Draw the run's factory line ("Work item #46", "Where: Support › QA", "Round 2 of 2", "waiting on checks") from `RunView.factory`. |
+| F8 task 19, X15; M2 errata 9 | Draw the run's factory line ("Work item #46", "Where: Support › QA", "Round 2 of 2", "waiting on checks") from `RunView.factory`. |
 | F10 `factorySummary` (X14) | The Overview status strip reads it. |
 
 These go to M4, not M3: workstream rename and delete (F5.6 K9, F13), "Return to factory" after Take over (F10 Q6, F13), "Escalate after" copy in the gate block (F5.6 Q7, F13), and the GitHub duplicate check and "Routed by Jev" chips (F22, M6).
@@ -74,7 +74,7 @@ Owner column: the M3 feature that builds it, or the later feature and milestone.
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Add a request: title, details, kind, workstream ("Auto · intake rules decide" or a workstream stage), "Send to factory" | F11.3 | F6 `intake add`, F7 routing, F8 `api.workstreams` for the target list |
+| Add a request: title, details, kind, workstream ("Auto · intake rules decide" or a workstream stage), "Send to factory" | F11.3 | F6 `intake add`, F7 routing, F7 `routeTargets` for the target list |
 | Kind chips. Design: Feature, Bug, Docs, Support. Decided: Feature, Bug, Chore | F11.3 plus a design fix | M2 decision 7 |
 | "Also open a GitHub issue" (on the Factory board's Inbox, missing on the sidebar) | F11.3 (**new** on the sidebar) | F6 `--open-issue` |
 | "Import GitHub issues": the repository name, issue rows with number and label, search ("Search open issues"), multi-select, "2 selected · Send 2 to factory" | F11.3 | F6 `intake issues`, `intake send` |
@@ -175,13 +175,13 @@ Each feature updates its sidebar board in the same PR (AGENTS.md rule): the wide
 | --- | --- | --- |
 | F11.1 | none (M1 only). Factory fields on rows: F8 | Yes, fully |
 | F11.2 | F10 (queue, actions, Coming up, Undo), F7.5 (panel-only grants, code card), F9 (gates, limit text) | Yes, on `APPROVALS_FIXTURES` |
-| F11.3 | F6 (intake), F7 (routing), F8 `api.workstreams` (target list), F9 (paused reason) | Yes, on fixtures to be added for intake |
+| F11.3 | F6 (intake), F7 (routing), F7 `routeTargets` (target list), F9 (paused reason) | Yes, on fixtures to be added for intake |
 | F11.4 | F10 `factorySummary` and counts, F8 `api.workstreams`, F9 pause, F5 events (exists) | Yes, on fixtures |
 | F11.5 | F8 `RunView.factory`, F10 `taken-over` | Yes, on fixtures |
 
 ### Collision points to manage
 
-1.  **F7.5 task 15 edits `src/ui/panel/session.tsx`**, the file F11.1 folds into Runs. Build the grant UI as its own component (for example `src/ui/panel/grant-card.tsx`) so F11.1 only moves it.
+1.  **F7.5 task 8 edits `src/ui/panel/session.tsx`**, the file F11.1 folds into Runs. Build the grant UI as its own component (for example `src/ui/panel/grant-card.tsx`) so F11.1 only moves it.
 2.  **Shared view types** in `src/shared/views.ts`. The M2 features own them. Asking each M2 builder to land its types and fixtures as its first commit lets the M3 UI start on real types (decision 4).
 3.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
