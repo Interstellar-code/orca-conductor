@@ -12,6 +12,7 @@ import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, me
 import { useRunDetail } from "./run/data";
 import { FlowDiagram } from "./run/diagram";
 import { ComponentBody } from "./run/pages";
+import { RunEndTime, RunOutcomeBadge, RunOverride } from "./run/run-end";
 
 /** The run id a report file names; null when the file names none. */
 function runIdOf(text: string): string | null {
@@ -97,6 +98,7 @@ function Report({ runId }: { runId: string }) {
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}`}>
       <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} />
+      {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
       <section className="r-panel r-diagram-panel">
         <FlowDiagram
@@ -137,8 +139,8 @@ function Report({ runId }: { runId: string }) {
 
 function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void }) {
   const active = run.status === "active";
-  const end = active ? now : Date.parse(run.updatedAt);
-  return (
+  const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
+  return <RunOverride run={run} labelNote>{(trigger, details) => (
     <header className="r-head">
       <div className="r-head-main">
         <span className="r-head-icon" style={tint(run.mode === "team" ? "var(--c-tasks)" : "var(--c-split)")}><Icon name={run.mode === "team" ? "users" : "split"} size={20} /></span>
@@ -152,6 +154,9 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
             </span>
             <Badge>{run.mode === "team" ? t("session.round", { round: run.round, rounds: run.rounds }) : t("session.batch", { round: run.round })}</Badge>
             {run.planApproval ? <Badge tone="var(--c-plans)"><Icon name="clipboard" size={11} />{t("session.planApprovalOn")}</Badge> : null}
+            {active ? null : <RunOutcomeBadge outcome={run.outcome} />}
+            {run.archived ? <Badge>{t("report.archivedBadge")}</Badge> : null}
+            {trigger}
           </div>
         </div>
         <div className="r-head-actions">
@@ -163,12 +168,18 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
-        <div><dt>{t("report.updated")}</dt><dd title={new Date(run.updatedAt).toLocaleString()}>{agoText(run.updatedAt, now)}</dd></div>
+        {!active && run.endedAt ? (
+          <div><dt>{t("runEnd.ended")}</dt><dd><RunEndTime endedAt={run.endedAt} /></dd></div>
+        ) : (
+          <div><dt>{t("report.updated")}</dt><dd title={new Date(run.updatedAt).toLocaleString()}>{agoText(run.updatedAt, now)}</dd></div>
+        )}
+        {!active && run.endReason ? <div><dt>{t("runEnd.reasonLabel")}</dt><dd>{t(`runEnd.reason.${run.endReason}`)}</dd></div> : null}
         <div><dt>{active ? t("report.runningFor") : t("report.lasted")}</dt><dd>{durationText(end - Date.parse(run.createdAt))}</dd></div>
       </dl>
+      {details}
       {run.reason ? <div className="r-reason"><span className="r-field-label">{t("report.reason")}</span> <span>{run.reason}</span></div> : null}
     </header>
-  );
+  )}</RunOverride>;
 }
 
 function Members({ run }: { run: RunDetail }) {

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor panel, Session tab: run outcome and end time</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#0f1115}
+*{box-sizing:border-box}
+a{color:#6d8cff}a:hover{color:#8fa6ff}
+button{font:inherit;color:inherit}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+</style>
+</helmet>
+<div style="width:400px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6">
+
+<div style="padding:20px 12px 4px;display:flex;flex-direction:column;gap:6px">
+<h1 style="margin:0;font-size:15px;font-weight:700">Session tab · run outcome</h1>
+<p style="margin:0;font-size:11.5px;line-height:1.55;color:#9aa3ad">Recreated from <span class="mono">src/ui/panel/session.tsx</span> and <span class="mono">src/ui/run/run-end.tsx</span> (dark theme, Orca fallback tokens). The run outcome sits at the top of the run card, above the data flow: an outcome badge and the actual end time of a closed run. An active run shows neither. A legacy closed run without an end time shows the badge but no time. <br><span style="color:#9aa3ad">Outcome colours come from the existing status tokens, no new colour: <span class="mono">Done</span> --ok, <span class="mono">Partly done</span> --warn, <span class="mono">Failed</span> --bad, <span class="mono">Cancelled</span> and <span class="mono">Unknown</span> --muted-fg.</span></p>
+</div>
+
+<!-- State 1 · the whole tab with an active run -->
+<div id="state-1" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 1 · active run</span>
+<span style="font-size:11.5px;color:#9aa3ad">The panel as it is today, with the Archive tab added. The run is live: no outcome badge, no end time.</span>
+</div>
+
+<div style="padding:12px 12px 8px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid #2a2f37;background:#0f1115">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+<div style="display:flex;align-items:center;gap:8px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #6d8cff 18%, transparent);color:#6d8cff"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a2 2 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><div style="display:flex;flex-direction:column"><h1 style="margin:0;font-size:15px;font-weight:650">Conductor Software Factory</h1><span style="font-size:11px;color:#9aa3ad">web · main · main</span></div></div>
+<button type="button" aria-label="Refresh" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:26px;width:28px;padding:0;border-radius:6px;border:1px solid transparent;background:transparent;color:#e6e6e6;font-size:12px;font-weight:550;white-space:nowrap;cursor:pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
+</div>
+<div style="display:flex;padding:2px;gap:2px;border-radius:8px;background:#1d222a;border:1px solid #2a2f37"><button type="button" style="flex:1;border:0;padding:4px 10px;border-radius:5px;font-weight:550;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:#161a20;color:#e6e6e6;box-shadow:0 1px 2px rgb(0 0 0 / .18)">Session</button><button type="button" style="flex:1;border:0;padding:4px 10px;border-radius:5px;font-weight:550;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;color:#9aa3ad">Start</button><button type="button" style="flex:1;border:0;padding:4px 10px;border-radius:5px;font-weight:550;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;color:#9aa3ad">Teams</button><button type="button" style="flex:1;border:0;padding:4px 10px;border-radius:5px;font-weight:550;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;color:#9aa3ad">Archive</button></div>
+</div>
+<div style="padding:12px;display:flex;flex-direction:column;gap:14px">
+<div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px;"><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;gap:8px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #f5a524 18%, transparent);color:#f5a524"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z"/><path d="M5 20h14"/></svg></span><span style="font-weight:650;flex:1">web</span><span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap"><span style="width:8px;height:8px;border-radius:50%;background:#e5a50a;flex:none"></span>working</span></div>
+<span class="mono" style="font-size:11px;color:#9aa3ad">Lead · claude/opus · .agents/teams/web.team.json</span>
+</div></div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad;">Data flow</span>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid #6d8cff;background:color-mix(in srgb, #6d8cff 16%, transparent);font-size:12px;font-weight:600;cursor:pointer"><span style="width:8px;height:8px;border-radius:50%;background:#6d8cff;flex:none"></span>Orchestrator</button><button type="button" style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid #2a2f37;background:#161a20;font-size:12px;cursor:pointer"><span style="width:8px;height:8px;border-radius:50%;background:#e5a50a;flex:none"></span>api#7C20</button></div>
+<a href="#" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;background:#161a20;border:1px solid #2a2f37;border-left:3px solid #60a5fa;border-radius:8px;padding:10px 12px">
+<div style="display:flex;align-items:center;gap:8px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #60a5fa 18%, transparent);color:#60a5fa"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M3 3h18v18H3z"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg></span><span style="font-weight:650;flex:1">Task board</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<span style="font-size:12px;color:#9aa3ad">2 in progress · 1 to do · 2 done</span>
+<div style="height:4px;border-radius:4px;background:#1d222a;overflow:hidden"><div style="height:100%;width:40%;background:#60a5fa"></div></div>
+</a>
+<button type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 12px;width:100%;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:13px;font-weight:550;white-space:nowrap;cursor:pointer"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open full report</button>
+</div>
+</div>
+<div style="height:1px;background:#2a2f37;margin:4px 0"></div>
+<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px"><span style="color:#9aa3ad">Show ended</span><span style="color:#9aa3ad">Forget session</span></div>
+
+<!-- State 2 · outcome done -->
+<div id="state-2" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 2 · outcome done</span>
+<span style="font-size:11.5px;color:#9aa3ad">Closed run, plugin-derived outcome. Badge <span class="mono">Done</span> in the ok colour, the actual end time beside it.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #30a46c 16%, transparent);color:#30a46c;white-space:nowrap">Done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad;">Data flow</span>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid #6d8cff;background:color-mix(in srgb, #6d8cff 16%, transparent);font-size:12px;font-weight:600;cursor:pointer"><span style="width:8px;height:8px;border-radius:50%;background:#6d8cff;flex:none"></span>Orchestrator</button><button type="button" style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid #2a2f37;background:#161a20;font-size:12px;cursor:pointer"><span style="width:8px;height:8px;border-radius:50%;background:#e5a50a;flex:none"></span>api#7C20</button></div>
+<a href="#" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:6px;background:#161a20;border:1px solid #2a2f37;border-left:3px solid #34d399;border-radius:8px;padding:10px 12px">
+<div style="display:flex;align-items:center;gap:8px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #34d399 18%, transparent);color:#34d399"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg></span><span style="font-weight:650;flex:1">Team board</span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m9 18 6-6-6-6"/></svg></div>
+<span style="font-size:12px;color:#9aa3ad">7 posts</span>
+</a>
+</div>
+</div>
+
+<!-- State 3 · outcome partly done -->
+<div id="state-3" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 3 · outcome partly done</span>
+<span style="font-size:11.5px;color:#9aa3ad">Badge <span class="mono">Partly done</span> in the warn colour. Same row, same end time.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap">Partly done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+</div>
+</div>
+
+<!-- State 4 · outcome failed -->
+<div id="state-4" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 4 · outcome failed</span>
+<span style="font-size:11.5px;color:#9aa3ad">Badge <span class="mono">Failed</span> in the bad colour.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5484d 16%, transparent);color:#e5484d;white-space:nowrap">Failed</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+</div>
+</div>
+
+<!-- State 5 · outcome cancelled -->
+<div id="state-5" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 5 · outcome cancelled</span>
+<span style="font-size:11.5px;color:#9aa3ad">Badge <span class="mono">Cancelled</span> in the muted colour. No new colour is introduced for outcomes.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #9aa3ad 16%, transparent);color:#9aa3ad;white-space:nowrap">Cancelled</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+</div>
+</div>
+
+<!-- State 6 · legacy run, outcome unknown -->
+<div id="state-6" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 6 · legacy run without an end time</span>
+<span style="font-size:11.5px;color:#9aa3ad">A closed run written before the outcome fields existed. Badge <span class="mono">Unknown</span>, and no end time: the last change time is never shown as an end time.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #9aa3ad 16%, transparent);color:#9aa3ad;white-space:nowrap">Unknown</span>
+</div>
+</div>
+
+<!-- State 7 · lead override, rest -->
+<div id="state-7" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 7 · lead override · rest</span>
+<span style="font-size:11.5px;color:#9aa3ad">The lead set the outcome. The badge says <span class="mono">Partly done</span>, the button says <span class="mono">set by the lead</span>, and the lead's note sits under the row. The derived outcome is not shown yet.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap">Partly done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+<button type="button" style="font-size:11px;font-weight:600;color:#9aa3ad;background:transparent;border:0;padding:1px 6px;border-radius:5px;cursor:pointer">(set by the lead)</button>
+</div>
+<div style="font-size:12px;color:#e6e6e6">Export to PDF still missing</div>
+</div>
+
+<!-- State 8 · lead override, hover -->
+<div id="state-8" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 8 · lead override · pointer on the button</span>
+<span style="font-size:11.5px;color:#9aa3ad">Pointing at <span class="mono">set by the lead</span> reveals the outcome the plugin derived from the board, so the disagreement stays visible.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap">Partly done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+<button type="button" style="font-size:11px;font-weight:600;color:#e6e6e6;background:#1d222a;border:0;padding:1px 6px;border-radius:5px;cursor:pointer">(set by the lead)</button>
+</div>
+<div style="font-size:12px;color:#e6e6e6">Export to PDF still missing</div>
+<div style="font-size:11.5px;color:#9aa3ad">Derived from the board: Done</div>
+</div>
+
+<!-- State 9 · lead override, keyboard focus -->
+<div id="state-9" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 9 · lead override · keyboard focus</span>
+<span style="font-size:11.5px;color:#9aa3ad">The same disclosure on keyboard focus: the button takes the focus ring and the derived outcome appears.</span>
+</div>
+<div style="padding:0 12px 14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap">Partly done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+<button type="button" style="font-size:11px;font-weight:600;color:#e6e6e6;background:#1d222a;border:0;padding:1px 6px;border-radius:5px;cursor:pointer;outline:2px solid #6d8cff;outline-offset:2px">(set by the lead)</button>
+</div>
+<div style="font-size:12px;color:#e6e6e6">Export to PDF still missing</div>
+<div style="font-size:11.5px;color:#9aa3ad">Derived from the board: Done</div>
+</div>
+
+<!-- State 10 · narrow Session with a long note -->
+<div id="state-10" style="padding:16px 12px 6px;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 10 · narrow sidebar with a long note</span>
+<span style="font-size:11.5px;color:#9aa3ad">At 320 px the row wraps: the badge and the end time stay on the first line, the button moves to the next, and the note fills the width without clipping.</span>
+</div>
+<div style="padding:0 12px 18px">
+<div style="width:320px;border:1px dashed #2a2f37;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px;background:#0f1115">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #e5a50a 16%, transparent);color:#e5a50a;white-space:nowrap">Partly done</span>
+<span style="font-size:12px;color:#9aa3ad">ended 14:32</span>
+</div>
+<button type="button" style="align-self:flex-start;font-size:11px;font-weight:600;color:#9aa3ad;background:transparent;border:0;padding:1px 6px;border-radius:5px;cursor:pointer">(set by the lead)</button>
+<div style="font-size:12px;color:#e6e6e6;line-height:1.5">Export to PDF still missing: the acceptance criteria said the report could be saved as a PDF file, and the run only wrote a Markdown summary next to it, so the last task was sent back and the run ended with one task unfinished.</div>
+</div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":2102}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

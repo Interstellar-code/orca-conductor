@@ -26,7 +26,7 @@ declare global {
 export const orca = (): OrcaFrame => window.orca;
 
 type Handlers = Api;
-type Input<K extends keyof Handlers> = Parameters<Handlers[K]> extends [infer I, ...unknown[]] ? I : Record<string, never>;
+type Input<K extends keyof Handlers> = Parameters<Handlers[K]> extends [] ? Record<string, never> : Parameters<Handlers[K]>[0];
 type Output<K extends keyof Handlers> = Awaited<ReturnType<Handlers[K]>>;
 
 /** Calls the plugin's worker; starts it if needed. */

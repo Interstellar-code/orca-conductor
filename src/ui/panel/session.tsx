@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Dot, Empty, Icon, Segmented, stateTone, useNow } from "../kit";
 import { call } from "../orca";
 import { ComponentDetail, RunOverview, type ComponentPage } from "../run";
+import { RunEndTime, RunOutcomeBadge, RunOverride } from "../run/run-end";
 
 const tone = (value: string) => ({ "--tone": value }) as CSSProperties;
 
@@ -159,6 +160,20 @@ function RunSection({ lead }: { lead: LeadView }) {
   }
   return (
     <div className="stack" style={{ "--gap": "8px" } as CSSProperties}>
+      {run.status === "closed" ? (
+        <RunOverride key={run.id} run={run}>
+          {(trigger, details) => (
+            <div className="stack">
+              <div className="row wrap run-end-meta">
+                <RunOutcomeBadge outcome={run.outcome} />
+                {run.endedAt ? <span className="small muted">{t("runEnd.ended")} <RunEndTime endedAt={run.endedAt} /></span> : null}
+                {trigger}
+              </div>
+              {details}
+            </div>
+          )}
+        </RunOverride>
+      ) : null}
       <RunOverview run={run} pending={lead.pendingBrief} onOpen={setPage} onFocusAgent={(terminalId) => void call("focus", { terminalId })} />
       <div className="row between">
         <Button icon="external" size="sm" onClick={() => void call("openReport", { runId: run.id })}>{t("app.openReport")}</Button>
