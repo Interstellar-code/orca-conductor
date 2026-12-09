@@ -9,6 +9,7 @@ export interface LeadLike {
   terminalId: string;
   /** The lead's checkout. */
   path: string;
+  projectId: string | null;
   projectName: string;
   source: { kind: "file"; file: string } | { kind: "preset"; presetId: string } | { kind: "inline" };
   team: Team;
@@ -37,6 +38,7 @@ export function runEntry(run: Run, lead: LeadLike | undefined): RunListEntry {
     endedAt: run.endedAt,
     leadAgentId: run.leadAgentId,
     team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined) : null,
+    projectId: lead?.projectId ?? null,
     projectPath: lead?.path ?? null,
     projectName: lead?.projectName ?? null,
     tasks: counts.tasks,
@@ -44,8 +46,8 @@ export function runEntry(run: Run, lead: LeadLike | undefined): RunListEntry {
   };
 }
 
-/** An archived run as a list row: the archive already holds everything the row needs. */
-export function archivedEntry(row: ArchivedRunView): RunListEntry {
+/** An archived row retains its checkout and gets its project from the lead. */
+export function archivedEntry(row: ArchivedRunView, lead: LeadLike | undefined): RunListEntry {
   return {
     id: row.id,
     archived: true,
@@ -60,6 +62,7 @@ export function archivedEntry(row: ArchivedRunView): RunListEntry {
     endedAt: row.endedAt,
     leadAgentId: row.leadAgentId,
     team: row.team,
+    projectId: lead?.projectId ?? null,
     projectPath: row.projectPath,
     projectName: row.projectName,
     tasks: row.tasks,
@@ -96,6 +99,7 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   const outcomes = readOutcomes(query.outcome);
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
+  const projectId = readText(query.projectId, "projectId");
   const limit = readLimit(query.limit);
   const cursor = query.cursor === undefined ? null : decodeCursor(readText(query.cursor, "cursor"));
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
@@ -103,14 +107,18 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
   const entries: RunListEntry[] = [];
   if (scope === "live" || scope === "all") {
-    for (const run of liveRuns) entries.push(runEntry(run, leadMap.get(run.leadAgentId)));
+    for (const run of liveRuns) {
+      const lead = leadMap.get(run.leadAgentId);
+      if (!projectId || lead?.projectId === projectId) entries.push(runEntry(run, lead));
+    }
   }
   if (scope === "archived" || scope === "all") {
     // A run being archived is briefly in both places: the live one wins, whatever the scope.
     const liveIds = new Set(liveRuns.map((run) => run.id));
     for (const row of archivedRows) {
       if (liveIds.has(row.id)) continue;
-      entries.push(archivedEntry(row));
+      const lead = leadMap.get(row.leadAgentId);
+      if (!projectId || lead?.projectId === projectId) entries.push(archivedEntry(row, lead));
     }
   }
 

@@ -1,9 +1,10 @@
-- text: Conductor Settings · settings · main
+- text: Conductor Settings · main · main
 - button "Retry"
 - tablist:
   - tab "Session" [selected]
   - tab "Start"
   - tab "Teams"
   - tab "History"
-- text: No team session in this workspace yet.
+- checkbox "All projects"
+- text: All projects No team session in this workspace yet.
 - button "Start a team session"

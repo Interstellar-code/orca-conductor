@@ -133,6 +133,7 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
   return {
     terminalId: lead.terminalId,
     workspaceId: lead.workspaceId,
+    projectId: lead.projectId,
     workspaceName: name,
     path: lead.path,
     teamTitle: teamTitle(team, source),
@@ -177,6 +178,15 @@ function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runC
 }
 
 export function createApi(deps: ApiDeps) {
+  function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
+    const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
+    const byPath = new Map(workspaces.map((workspace) => [workspace.path, workspace.projectId]));
+    return leads.map((lead) => lead.projectId != null ? lead : {
+      ...lead,
+      projectId: (lead.workspaceId ? byId.get(lead.workspaceId) : byPath.get(lead.path)) ?? null,
+    });
+  }
+
   const { adapter, store, workItems, eventLog } = deps;
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -238,7 +248,12 @@ export function createApi(deps: ApiDeps) {
     const focusedProject = projectList.find((project) => project.id === focusedRow?.projectId) ?? projectList.find((project) => focusedPath === project.path);
     const agents = focusedId ? await adapter.listAgents(focusedId) : [];
     for (const row of agents) if (row.terminalId && !adapter.agents.has(row.terminalId)) adapter.agents.set(row.terminalId, { ...row, terminalId: row.terminalId, workspaceId: focusedId, at: Date.now() });
-    const leads = await Promise.all(store.leads().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 40).map((lead) => leadView({ ...deps, live: liveState }, lead)));
+    const focusedProjectId = focusedRow?.projectId ?? focusedProject?.id ?? null;
+    const resolved = resolveProjects(store.leads(), workspaces).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const recent = resolved.slice(0, 40);
+    const recentIds = new Set(recent.map((lead) => lead.terminalId));
+    const focusedLeads = focusedProjectId ? resolved.filter((lead) => lead.projectId === focusedProjectId && !recentIds.has(lead.terminalId)).slice(0, 40) : [];
+    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead)));
     const inFocus = (lead: LeadView) => (focusedPath ? lead.path === focusedPath : false);
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
     return {
@@ -247,7 +262,7 @@ export function createApi(deps: ApiDeps) {
         name: context.displayName,
         branch: context.branch,
         path: focusedPath,
-        projectId: focusedProject?.id ?? null,
+        projectId: focusedProjectId,
         projectPath: focusedProject?.path ?? null,
         projectName: focusedProject?.name ?? null,
         projectKind: focusedProject?.kind ?? null,
@@ -311,7 +326,14 @@ export function createApi(deps: ApiDeps) {
     const prompt = P.leadStartPrompt(team, sourceLabel, input.request, input.brief);
     const systemPrompt = P.orchestratorPrompt(team, sourceLabel);
     const chatMarked = `${P.chatNote(adapter.teamBin)}\n\n${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
+    const projectPath = input.newWorkspace ? input.projectPath : (input.workspacePath ?? input.projectPath);
+    let projectId = workspaces.find((row) => row.path === projectPath)?.projectId ?? null;
+    if (!projectId && input.newWorkspace && input.projectPath) {
+      const projects = await orca.host.call<{ projects: { id: string; path: string; hostId: string }[] }>("project.list", {}).catch(() => ({ projects: [] }));
+      projectId = projects.projects?.find((project) => project.hostId === "local" && project.path === input.projectPath)?.id ?? null;
+    }
+    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
@@ -325,7 +347,7 @@ export function createApi(deps: ApiDeps) {
       await noteLaunchAdjustment(team.lead.agent, made.note);
       await store.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
-        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectName: baseName(input.projectPath!) } as LeadSession;
+        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!) } as LeadSession;
       });
       return { terminalId: made.terminalId, workspaceId: made.workspaceId, path: made.path };
     }
@@ -335,7 +357,7 @@ export function createApi(deps: ApiDeps) {
     const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
     await store.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectName: baseName(path) } as LeadSession;
+      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path) } as LeadSession;
     });
     return { terminalId, workspaceId: store.lead(terminalId)?.workspaceId ?? null, path };
   }
@@ -346,7 +368,9 @@ export function createApi(deps: ApiDeps) {
     const picked = await resolveTeam(input.team);
     const team = picked.team;
     const override = input.mode && input.mode !== team.mode ? input.mode : null;
-    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
+    const workspace = input.workspaceId ? workspaces.find((row) => row.id === input.workspaceId) : workspaces.find((row) => row.path === input.path);
+    await store.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: workspace?.projectId ?? null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
     const sent = await adapter.sendIfIdle(input.terminalId, P.leadStartPrompt(team, label, ""));
     if (!sent) await adapter.send(input.terminalId, P.leadStartPrompt(team, label, ""));
@@ -466,7 +490,9 @@ export function createApi(deps: ApiDeps) {
     },
     session: async ({ terminalId }: { terminalId: string }) => {
       const lead = store.lead(terminalId);
-      return lead ? leadView({ ...deps, live: liveState }, lead) : null;
+      if (!lead) return null;
+      const workspaces = lead.projectId == null ? await adapter.listWorkspaces().catch(() => []) : [];
+      return leadView({ ...deps, live: liveState }, resolveProjects([lead], workspaces)[0]);
     },
     runDetail: async ({ runId }: { runId: string }) => {
       await store.load();
@@ -508,7 +534,9 @@ export function createApi(deps: ApiDeps) {
     },
     runs: async (query: RunListQuery = {}) => {
       await store.load();
-      return listRuns(store.allRuns(), store.archivedRuns(), store.leads(), query);
+      const leads = store.leads();
+      const workspaces = leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces().catch(() => []) : [];
+      return listRuns(store.allRuns(), store.archivedRuns(), resolveProjects(leads, workspaces), query);
     },
     setMode,
     confirmBrief,

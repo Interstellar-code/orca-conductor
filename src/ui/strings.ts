@@ -602,6 +602,7 @@ export const STRINGS = {
    "noOpenSession": "No open team session. {{count}} ended.",
    "otherSessions": "Other sessions",
    "showEnded": "Show ended",
+   "allProjects": "All projects",
    "ended": "ended",
    "lead": "Lead",
    "members": "Members",

@@ -129,6 +129,8 @@ export interface RunListQuery {
   outcome?: (RunOutcome | "unknown")[];
   /** A lead id, or a unique prefix of one. */
   lead?: string;
+  /** The Orca project id, shared by all worktrees of the repository. */
+  projectId?: string;
   /** The lead's checkout path, matched exactly. */
   projectPath?: string;
   /** How many entries a page holds, 1 to 200. */
@@ -153,6 +155,8 @@ export interface RunListEntry {
   leadAgentId: string;
   /** The team's title, from the lead session. */
   team: string | null;
+  /** The Orca project id, if known. */
+  projectId: string | null;
   /** The lead's checkout. */
   projectPath: string | null;
   projectName: string | null;
@@ -182,6 +186,8 @@ export interface PendingBriefView {
 export interface LeadView {
   terminalId: string;
   workspaceId: string | null;
+  /** The Orca project id, if known. */
+  projectId: string | null;
   workspaceName: string;
   path: string;
   teamTitle: string;

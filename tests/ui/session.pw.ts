@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectLook, openSession } from "./harness";
+import { expectLook, openSession, setFocus } from "./harness";
 
 // Browser checks of the panel's Session tab when no session is open (dev/fake-orca.js ?session=none|all-ended).
 
@@ -42,4 +42,52 @@ test("an ended session picked from the list goes away again when Show ended is u
   await expect(page.getByText("No open team session. 2 ended.")).toBeVisible();
   await expect(page.locator(".card .h3")).toHaveCount(0);
   await expect(page.getByRole("combobox")).toHaveCount(0);
+});
+
+test("Session scopes worktrees to the focused project and clears stale selections", async ({ page }) => {
+  await openSession(page, "scope");
+  const picker = page.getByRole("combobox");
+  await expect(picker).toContainText("Main team");
+  await expect(picker).toContainText("Worktree team");
+  await expect(picker).not.toContainText("Other team");
+  await expect(page.locator(".card .h3")).toHaveText("Main team");
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "session-project-scope.aria.yml" });
+  await expectLook(page, page.locator("body"), "session-project-scope.png");
+  await setFocus(page, "feature");
+  await expect(page.locator(".card .h3")).toHaveText("Worktree team");
+  await picker.selectOption("lead-1");
+  await setFocus(page, "other");
+  await expect(page.locator(".card .h3")).toHaveText("Other team");
+  await setFocus(page, "main");
+  await expect(page.locator(".card .h3")).toHaveText("Main team");
+  await setFocus(page, "none");
+  await expect(page.getByText("No team session in this workspace yet.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(picker).toContainText("Other team");
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "session-all-projects.aria.yml" });
+  await expectLook(page, page.locator("body"), "session-all-projects.png");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByRole("checkbox", { name: "All projects" })).toBeChecked();
+  await expect(page.getByRole("button", { name: /^(Done|Partly done|Cancelled|Failed|Unknown) / })).toHaveCount(3);
+});
+
+test("a sibling worktree session opens Session on first load", async ({ page }) => {
+  await openSession(page, "sibling", false);
+  await expect(page.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".card .h3")).toHaveText("Worktree team");
+});
+
+test("foreign selections clear on same-project focus moves and when narrowing scope", async ({ page }) => {
+  await openSession(page, "scope");
+  const picker = page.getByRole("combobox");
+  const toggle = page.getByRole("checkbox", { name: "All projects" });
+  await toggle.check();
+  await picker.selectOption("lead-3");
+  await setFocus(page, "feature");
+  await expect(page.locator(".card .h3")).toHaveText("Worktree team");
+  await picker.selectOption("lead-3");
+  await toggle.uncheck();
+  await expect(page.locator(".card .h3")).toHaveText("Worktree team");
+  await toggle.check();
+  await expect(page.locator(".card .h3")).toHaveText("Worktree team");
 });

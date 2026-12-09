@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
@@ -37,6 +37,9 @@ class FakeOrca extends OrcaAdapter {
   private next = 1;
   constructor() {
     super(worker);
+  }
+  override async listWorkspaces(): Promise<WorkspaceRow[]> {
+    return [];
   }
   override async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; surface?: "chat" | "terminal" }) {
     const terminalId = `term_m${this.next++}`;
@@ -171,6 +174,70 @@ function factoryApi(runStore = store) {
   const api = createApi({ adapter: fake, store: runStore, workItems, eventLog, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   return { api, workItems, eventLog };
 }
+
+it("projects repository identity for state and live and archived runs without changing checkout filters", async () => {
+  const rows = [
+    { id: "w-main", kind: "folder" as const, name: "main", project: "a", projectId: "project-a", path: "/repo/main", branch: null, hostId: null },
+    { id: "w-tree", kind: "worktree" as const, name: "tree", project: "a", projectId: "project-a", path: "/repo/tree", branch: null, hostId: null },
+    { id: "w-other", kind: "worktree" as const, name: "other", project: "b", projectId: "project-b", path: "/repo/other", branch: null, hostId: null },
+    { id: "w-reused", kind: "worktree" as const, name: "reused", project: "b", projectId: "project-b", path: "/repo/gone", branch: null, hostId: null },
+  ];
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue(rows);
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [] }) as T);
+  vi.spyOn(fake, "focusedWorkspace").mockResolvedValue(null);
+  const sessions = [
+    { ...lead("team"), terminalId: "main", workspaceId: "w-main", path: "/repo/main" },
+    { ...lead("team"), terminalId: "tree", workspaceId: "w-tree", path: "/repo/tree" },
+    { ...lead("team"), terminalId: "other", workspaceId: "w-other", path: "/repo/other" },
+    { ...lead("team"), terminalId: "gone", workspaceId: "missing", path: "/repo/gone", projectId: "project-a" },
+    { ...lead("team"), terminalId: "unknown", workspaceId: "missing", path: "/repo/tree" },
+    { ...lead("team"), terminalId: "legacy", workspaceId: null, path: "/repo/tree" },
+  ];
+  for (const [index, session] of sessions.entries()) {
+    await store.setLead(session);
+    let run = createRun({ id: `R${String(index + 1).padStart(8, "0")}`, leadAgentId: session.terminalId, workspaceId: session.workspaceId ?? "legacy", mode: "team", title: session.terminalId, now: "2026-01-01T00:00:00Z" });
+    if (session.terminalId === "gone") run = endRun(run, { endReason: "lead-closed", now: "2026-01-02T00:00:00Z" });
+    await store.create(run);
+    if (session.terminalId === "gone") await store.archiveRun(run.id);
+  }
+  const { api } = factoryApi();
+  const state = await api.state();
+  expect(Object.fromEntries(state.leads.map((session) => [session.terminalId, session.projectId]))).toEqual({
+    main: "project-a", tree: "project-a", other: "project-b", gone: "project-a", unknown: null, legacy: "project-a",
+  });
+  const page = await api.runs({ scope: "all", projectId: "project-a" });
+  expect(page.entries.map((entry) => entry.leadAgentId).sort()).toEqual(["gone", "legacy", "main", "tree"]);
+  expect(page.entries.find((entry) => entry.leadAgentId === "gone")).toMatchObject({ archived: true, projectId: "project-a" });
+  expect((await api.runs({ scope: "all", projectPath: "/repo/tree" })).entries.map((entry) => entry.leadAgentId).sort()).toEqual(["legacy", "tree", "unknown"]);
+});
+
+it("persists known project identity when starting and adopting leads", async () => {
+  const row: WorkspaceRow = { id: "w-main", kind: "folder", name: "main", project: "a", projectId: "project-a", path: "/repo/main", branch: null, hostId: null };
+  const workspaces = vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row]);
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [{ id: "project-a", path: row.path, hostId: "local" }] }) as T);
+  vi.spyOn(fake, "sendIfIdle").mockResolvedValue(true);
+  vi.spyOn(fake, "createWorkspace").mockResolvedValue({ terminalId: "new-tree", workspaceId: "w-tree", path: "/repo/tree", surface: "terminal", note: null });
+  const { api } = factoryApi();
+  const choice = { kind: "inline" as const, team: team("team") };
+  const started = await api.start({ workspacePath: row.path, team: choice, request: "" });
+  await api.adopt({ terminalId: "adopted", workspaceId: row.id, path: row.path, team: choice });
+  workspaces.mockResolvedValue([]);
+  await api.start({ projectPath: row.path, newWorkspace: { name: "tree" }, team: choice, request: "" });
+  expect([store.lead(started.terminalId)?.projectId, store.lead("adopted")?.projectId, store.lead("new-tree")?.projectId]).toEqual(["project-a", "project-a", "project-a"]);
+  expect((await api.state()).leads.map((entry) => entry.projectId)).toEqual(["project-a", "project-a", "project-a"]);
+});
+
+it("includes bounded focused-project sessions beyond the global recent limit", async () => {
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w-focus", kind: "folder", name: "focus", project: "a", projectId: "project-a", path: "/repo/a", branch: null, hostId: null }]);
+  vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-focus", branch: "main", displayName: "focus", terminals: [] });
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [] }) as T);
+  for (let index = 0; index < 85; index++) {
+    await store.setLead({ ...lead("team"), terminalId: `lead-${index}`, path: index < 45 ? "/repo/a" : "/repo/b", projectId: index < 45 ? "project-a" : "project-b", createdAt: new Date(2026, 0, 1, 0, 0, index).toISOString() });
+  }
+  const state = await factoryApi().api.state();
+  expect(state.leads.filter((entry) => entry.projectId === "project-a")).toHaveLength(40);
+  expect(state.leads.filter((entry) => entry.projectId === "project-b")).toHaveLength(40);
+});
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "oat-"));

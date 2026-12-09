@@ -32,6 +32,9 @@
   let stateOf;
   window.__setPanelRun = (project) => { stateOf = project; };
   window.__focused = [];
+  let focus = "main";
+  let focusChanged = () => {};
+  window.__setFocus = (value) => { focus = value; focusChanged(); };
 
   // Open the panel harness and choose History. Fail-once scenarios recover through its real Retry button.
   const archive = params.get("archive") || "paged";
@@ -41,7 +44,7 @@
     const titles = ["Rebrand Ensemble to Conductor", "Dark mode for the settings page", "Retry flaky e2e specs once", "Export the run report as PDF", "Collect evidence from the nightly runs"];
     const outcomes = ["done", "partial", "done", "cancelled", "failed", null];
     const reasons = ["lead-closed", "lead-closed", "lead-closed", "replaced", "lead-gone", null];
-    const total = archive === "empty" ? 0 : archive === "workspace-missing" ? 3 : 128;
+    const total = archive === "empty" ? 0 : archive === "workspace-missing" ? 3 : archive === "scope" ? 3 : 128;
     return Array.from({ length: total }, (_, index) => {
       const variant = index % outcomes.length;
       const ended = Date.parse("2026-12-08T16:35:00Z") - index * 37 * 60_000;
@@ -55,6 +58,7 @@
         outcome: outcomes[variant], outcomeBy: reasons[variant] ? "plugin" : null, endReason: reasons[variant],
         createdAt: new Date(ended - 25 * 60_000).toISOString(),
         updatedAt: new Date(ended).toISOString(), endedAt: reasons[variant] ? new Date(ended).toISOString() : null,
+        projectId: archive === "scope" && index === 2 ? "other-project" : "project",
         leadAgentId: "archive-lead", projectName, projectPath: `/project/${projectName.toLowerCase()}`, team: "Settings team",
         tasks: { done: variant === 0 || variant === 2 ? taskTotal : variant === 1 ? 1 : 0, total: taskTotal },
         members: { total: 4, working: 0, attention: 0, failed: 0 },
@@ -70,13 +74,26 @@
     const team = { version: 1, name: "Settings team", goal: "", mode: "team", lead: { agent: "claude" }, roles: [], candidates: [] };
     const ended = (index) => ({
       terminalId: `ended-lead-${index}`, workspaceId: `other-${index}`, workspaceName: index === 1 ? "feature-login" : "feature-export", path: `/project/other-${index}`,
+      projectId: "project",
       teamTitle: index === 1 ? "Login team" : "Export team", source: "inline", team, configured: "team", override: null, locked: "team", effective: "team",
       state: "done", ended: true, createdAt: new Date(Date.parse("2026-12-08T10:00:00Z") + index * 3_600_000).toISOString(), roles: [], members: [],
       pendingBrief: null, run: null, runCount: 0,
     });
+    const focused = focus === "none" ? null : {
+      workspaceId: focus, name: focus, branch: "main", path: focus === "main" ? focusedPath : `/project/${focus}`,
+      projectId: focus === "other" ? "other-project" : "project", projectPath: focusedPath,
+      projectName: focus === "other" ? "Other" : "Settings", projectKind: "git", agents: [],
+    };
+    const scopedLeads = [1, 2, 3].map((index) => ({
+      ...ended(index), terminalId: `lead-${index}`, ended: false, state: "working",
+      teamTitle: ["Main team", "Worktree team", "Other team"][index - 1],
+      path: [focusedPath, "/project/feature", "/project/other"][index - 1],
+      workspaceName: ["main", "feature", "other"][index - 1],
+      projectId: index === 3 ? "other-project" : "project",
+    }));
     return {
-      focused: { workspaceId: "workspace", name: "settings", branch: "main", path: focusedPath, projectId: "project", projectPath: focusedPath, projectName: "Settings", projectKind: "git", agents: [] },
-      leads: session === "all-ended" ? [ended(1), ended(2)] : [],
+      focused,
+      leads: session === "all-ended" ? [ended(1), ended(2)] : session === "scope" || session === "scope-paged" ? scopedLeads : session === "sibling" ? [scopedLeads[1]] : [],
       planners: [], projects: [], presets: [], settings: { directive: false, defaultTeam: "" },
       pluginReady: { cli: true, problems: [] },
     };
@@ -88,7 +105,7 @@
     const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
     if (scope !== "all" || status !== "closed" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid History page request");
     if (archive === "loading") return new Promise(() => {});
-    if (archive === "hold-next" && offset === 50) {
+    if ((archive === "hold-next" || archive === "hold-error") && offset === 50) {
       // Real keyboard input releases the pending page after the verifier captures Load more disabled.
       await new Promise((resolve) => {
         const release = (event) => {
@@ -100,11 +117,12 @@
       });
     }
     await new Promise((resolve) => setTimeout(resolve, 300));
+    if (archive === "hold-error" && offset === 50) throw new Error("the old page failed");
     if (archive === "initial-error" && archiveRequests.length === 1) throw new Error("the worker did not answer.");
     if (archive === "next-error" && offset === 50 && archiveRequests.filter((request) => request.cursor === cursor).length === 1) {
       throw new Error("the next page did not answer.");
     }
-    const entries = archiveRows();
+    const entries = archiveRows().filter((entry) => !input.projectId || entry.projectId === input.projectId);
     return { entries: entries.slice(offset, offset + limit), total: entries.length, nextCursor: offset + limit < entries.length ? offset === 0 ? "fixture-middle" : "fixture-tail" : null };
   };
 
@@ -123,7 +141,10 @@
         if (name === "api.runs") return archivePage(input);
         if (name === "api.state" && session) return sessionState();
         await new Promise((resolve) => setTimeout(resolve, 60));
-        if (name === "api.state" && stateOf) return stateOf(fixtures[runId]);
+        if (name === "api.state" && stateOf) {
+          const state = stateOf(fixtures[runId]);
+          return { ...state, leads: state.leads.map((lead) => ({ projectId: state.focused?.projectId ?? null, ...lead })) };
+        }
         if (name === "api.runDetail") {
           if (input.runId.startsWith("RARC")) return archiveDetail(input.runId);
           return fixtures[input.runId] ? JSON.parse(JSON.stringify(fixtures[input.runId])) : null;
@@ -142,7 +163,10 @@
       },
       on: () => ({ dispose() {} }),
     },
-    on: () => ({ dispose() {} }),
+    on: (event, callback) => {
+      if (event === "workspace.changed") focusChanged = callback;
+      return { dispose() {} };
+    },
     document: {
       get: async () => ({ version: 1, readOnly: false, content: { kind: "text", text: params.get("doc") ?? JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report." }) } }),
       onDidChange: () => ({ dispose() {} }),

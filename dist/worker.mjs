@@ -1914,7 +1914,7 @@ function confirmsBrief(conversation, after, quote) {
   });
 }
 
-// ../../../node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -2770,7 +2770,7 @@ function constantCatch(value) {
   return fn;
 }
 
-// ../../../node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var _a;
 var _zodDesc = { value: void 0, enumerable: false };
 var _E = "captureStackTrace" in Error ? Error : null;
@@ -2888,7 +2888,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../../node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -3003,7 +3003,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 
-// ../../../node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -3151,7 +3151,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// ../../../node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
@@ -3209,7 +3209,7 @@ var boolean = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// ../../../node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -3529,7 +3529,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../../node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = [], closed = {}) {
     this.content = [];
@@ -3570,14 +3570,14 @@ ${content.join("\n")}
   }
 };
 
-// ../../../node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 6,
   patch: 7
 };
 
-// ../../../node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -4989,7 +4989,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../../node_modules/zod/v4/core/memoizer.js
+// node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
   constructor() {
     super(`Cannot parse a reference cycle that closes through a transform`);
@@ -5263,7 +5263,7 @@ function isBackEdge(ctx, value) {
   return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// ../../../node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 var error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -5388,7 +5388,7 @@ function en_default() {
   };
 }
 
-// ../../../node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var _a2;
 var $ZodRegistry = class {
   constructor() {
@@ -5436,7 +5436,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../../node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -5944,7 +5944,7 @@ function _check(fn, params) {
   return ch;
 }
 
-// ../../../node_modules/zod/v4/core/to-json-schema.js
+// node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
     for (const key2 of Reflect.ownKeys(source)) {
@@ -6474,7 +6474,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../../../node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/zod/v4/core/json-schema-processors.js
 var narrowMin = (agg, key2, value) => {
   if (agg[key2] === void 0 || value > agg[key2])
     agg[key2] = value;
@@ -7222,7 +7222,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../../../node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key2, make) {
   Object.defineProperty(proto, key2, {
@@ -7267,7 +7267,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
   Parent: Error
 });
 
-// ../../../node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -7281,7 +7281,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../../node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
   if (!globalConfig.localeError)
     config(en_default());
@@ -12335,13 +12335,14 @@ function runEntry(run, lead) {
     endedAt: run.endedAt,
     leadAgentId: run.leadAgentId,
     team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null,
+    projectId: lead?.projectId ?? null,
     projectPath: lead?.path ?? null,
     projectName: lead?.projectName ?? null,
     tasks: counts.tasks,
     members: counts.members
   };
 }
-function archivedEntry(row) {
+function archivedEntry(row, lead) {
   return {
     id: row.id,
     archived: true,
@@ -12356,6 +12357,7 @@ function archivedEntry(row) {
     endedAt: row.endedAt,
     leadAgentId: row.leadAgentId,
     team: row.team,
+    projectId: lead?.projectId ?? null,
     projectPath: row.projectPath,
     projectName: row.projectName,
     tasks: row.tasks,
@@ -12383,19 +12385,24 @@ function listRuns(liveRuns, archivedRows, leads, query = {}) {
   const outcomes = readOutcomes(query.outcome);
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
+  const projectId = readText(query.projectId, "projectId");
   const limit = readLimit(query.limit);
   const cursor = query.cursor === void 0 ? null : decodeCursor(readText(query.cursor, "cursor"));
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
   const entries = [];
   if (scope === "live" || scope === "all") {
-    for (const run of liveRuns) entries.push(runEntry(run, leadMap.get(run.leadAgentId)));
+    for (const run of liveRuns) {
+      const lead = leadMap.get(run.leadAgentId);
+      if (!projectId || lead?.projectId === projectId) entries.push(runEntry(run, lead));
+    }
   }
   if (scope === "archived" || scope === "all") {
     const liveIds = new Set(liveRuns.map((run) => run.id));
     for (const row of archivedRows) {
       if (liveIds.has(row.id)) continue;
-      entries.push(archivedEntry(row));
+      const lead = leadMap.get(row.leadAgentId);
+      if (!projectId || lead?.projectId === projectId) entries.push(archivedEntry(row, lead));
     }
   }
   const matching = entries.filter((entry) => {
@@ -12621,6 +12628,7 @@ async function leadView(deps, lead) {
   return {
     terminalId: lead.terminalId,
     workspaceId: lead.workspaceId,
+    projectId: lead.projectId,
     workspaceName: name2,
     path: lead.path,
     teamTitle: teamTitle(team, source),
@@ -12660,6 +12668,14 @@ function itemProgress(item) {
   return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
 }
 function createApi(deps) {
+  function resolveProjects(leads, workspaces) {
+    const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
+    const byPath = new Map(workspaces.map((workspace) => [workspace.path, workspace.projectId]));
+    return leads.map((lead) => lead.projectId != null ? lead : {
+      ...lead,
+      projectId: (lead.workspaceId ? byId.get(lead.workspaceId) : byPath.get(lead.path)) ?? null
+    });
+  }
   const { adapter, store: store2, workItems, eventLog } = deps;
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -12714,7 +12730,12 @@ function createApi(deps) {
     const focusedProject = projectList.find((project) => project.id === focusedRow?.projectId) ?? projectList.find((project) => focusedPath === project.path);
     const agents = focusedId ? await adapter.listAgents(focusedId) : [];
     for (const row of agents) if (row.terminalId && !adapter.agents.has(row.terminalId)) adapter.agents.set(row.terminalId, { ...row, terminalId: row.terminalId, workspaceId: focusedId, at: Date.now() });
-    const leads = await Promise.all(store2.leads().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 40).map((lead) => leadView({ ...deps, live: liveState }, lead)));
+    const focusedProjectId = focusedRow?.projectId ?? focusedProject?.id ?? null;
+    const resolved = resolveProjects(store2.leads(), workspaces).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const recent = resolved.slice(0, 40);
+    const recentIds = new Set(recent.map((lead) => lead.terminalId));
+    const focusedLeads = focusedProjectId ? resolved.filter((lead) => lead.projectId === focusedProjectId && !recentIds.has(lead.terminalId)).slice(0, 40) : [];
+    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead)));
     const inFocus = (lead) => focusedPath ? lead.path === focusedPath : false;
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
     return {
@@ -12723,7 +12744,7 @@ function createApi(deps) {
         name: context.displayName,
         branch: context.branch,
         path: focusedPath,
-        projectId: focusedProject?.id ?? null,
+        projectId: focusedProjectId,
         projectPath: focusedProject?.path ?? null,
         projectName: focusedProject?.name ?? null,
         projectKind: focusedProject?.kind ?? null,
@@ -12773,7 +12794,14 @@ function createApi(deps) {
     const chatMarked = `${chatNote(adapter.teamBin)}
 
 ${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
+    const projectPath = input.newWorkspace ? input.projectPath : input.workspacePath ?? input.projectPath;
+    let projectId = workspaces.find((row) => row.path === projectPath)?.projectId ?? null;
+    if (!projectId && input.newWorkspace && input.projectPath) {
+      const projects2 = await orca2.host.call("project.list", {}).catch(() => ({ projects: [] }));
+      projectId = projects2.projects?.find((project) => project.hostId === "local" && project.path === input.projectPath)?.id ?? null;
+    }
+    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const terminalPrompt = `[conductor:${launchId}]
@@ -12789,7 +12817,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       await noteLaunchAdjustment(team.lead.agent, made.note);
       await store2.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
-        index.leads[made.terminalId] = { ...lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectName: baseName(input.projectPath) };
+        index.leads[made.terminalId] = { ...lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath) };
       });
       return { terminalId: made.terminalId, workspaceId: made.workspaceId, path: made.path };
     }
@@ -12799,7 +12827,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...input.brief ? { terminalFallbackPrompt: terminalPrompt } : {} });
     await store2.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      index.leads[terminalId] = { ...lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, path, projectName: baseName(path) };
+      index.leads[terminalId] = { ...lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, path, projectId: lead?.projectId ?? projectId, projectName: baseName(path) };
     });
     return { terminalId, workspaceId: store2.lead(terminalId)?.workspaceId ?? null, path };
   }
@@ -12808,7 +12836,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const picked = await resolveTeam(input.team);
     const team = picked.team;
     const override = input.mode && input.mode !== team.mode ? input.mode : null;
-    await store2.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
+    const workspace = input.workspaceId ? workspaces.find((row) => row.id === input.workspaceId) : workspaces.find((row) => row.path === input.path);
+    await store2.setLead({ terminalId: input.terminalId, workspaceId: input.workspaceId, path: input.path, projectId: workspace?.projectId ?? null, projectName: baseName(input.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
     const sent = await adapter.sendIfIdle(input.terminalId, leadStartPrompt(team, label, ""));
     if (!sent) await adapter.send(input.terminalId, leadStartPrompt(team, label, ""));
@@ -12917,7 +12947,9 @@ ${prompt}`, focus: false });
     },
     session: async ({ terminalId }) => {
       const lead = store2.lead(terminalId);
-      return lead ? leadView({ ...deps, live: liveState }, lead) : null;
+      if (!lead) return null;
+      const workspaces = lead.projectId == null ? await adapter.listWorkspaces().catch(() => []) : [];
+      return leadView({ ...deps, live: liveState }, resolveProjects([lead], workspaces)[0]);
     },
     runDetail: async ({ runId }) => {
       await store2.load();
@@ -12959,7 +12991,9 @@ ${prompt}`, focus: false });
     },
     runs: async (query = {}) => {
       await store2.load();
-      return listRuns(store2.allRuns(), store2.archivedRuns(), store2.leads(), query);
+      const leads = store2.leads();
+      const workspaces = leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces().catch(() => []) : [];
+      return listRuns(store2.allRuns(), store2.archivedRuns(), resolveProjects(leads, workspaces), query);
     },
     setMode,
     confirmBrief,
