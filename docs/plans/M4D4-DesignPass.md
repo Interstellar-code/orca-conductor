@@ -50,11 +50,11 @@ Today the board is one 482 KB file (`docs/designs/project/Factory.dc.html`, 2070
 7. Settings › Skills, Commands, UI testing, Agents, Capacity and hosts, Notifications and the Jev API sheet are removed from the board with their section bodies, scripts and the links that pointed at them. Embedded React roots for Commands and UI testing leave `app.tsx`; the `Cmds` list stays as the data behind the pickers. (applies to: 5, 8)
 8. Nothing is renumbered or re-told: item numbers, run ids, times and names in the sample data stay as they are, except where a row exists only to show a hidden item (Jev, credits, stall watch), which is deleted. (applies to: 3, 4)
 9. D4 does not touch the four sidebar boards, `DesignSystem.dc.html` (it keeps the Jev colour token for M6), `RoadmapFeatures.dc.html` or the run report components. (applies to: 10)
-10. Verification is by text scans, the test pages and the artifact emulator; the owner publishes to the canvas (`9dydTmQvnSth7KsutUMV93`, `publish_files` mode "patch" with `project/Factory.dc.html`, `project/WorkstreamFlow.js` and `project/canvas.json`) after the PR is reviewed. (applies to: 11)
+10. Verification is by text scans, the test pages and the artifact emulator; the owner publishes the complete milestone canvas bundle after review as specified in Gate 7. (applies to: 11)
 11. Live-state tones are the Factory board's: working green, waiting blue, needs you amber, escalated red, idle grey. M3F11.4's sidebar chips (working amber, idle green) follow when that plan is next edited. D4 changes no tone; this records the call (Checklist F18). (applies to: 1)
 12. The decision diamond takes `C.primary` blue (Q6); F13.1 Q3's violet is dropped and F13.1 follows. (applies to: 6)
 13. The Inbox select reads F11.3's "Auto · intake rules decide" (F12.6 Decision 8), not the umbrella's "Conductor decides"; the other Inbox words are F11.3's too (Checklist I, F6). (applies to: 3)
-14. D4 reserves one slot per tab for the feature plans' states boards: a row under Factory at y 1000, x = 1480 times the tab's index in board order (Overview 0, Inbox and Approvals 1, Workstreams 2, Teams 3, Runs 4, Archive 5, Activity 6, Settings 7, header and shell 8). `boardHidden` sits left of Factory at x -560. Each feature plan draws its states on its own board in its slot and edits no D4 file (F13.2 included: `FactoryWorkstreamsEditStates.dc.html`). (applies to: 10)
+14. Reserve states-board slots on page `factory` at y 1000 and x = 1480 times the tab index (Overview 0, Inbox and Approvals 1, Workstreams 2, Teams 3, Runs 4, Archive 5, Activity 6, Settings 7, header and shell 8). Workstreams display is x 2960, y 1000, 1400 × 1500; edit is x 2960, y 2600, 1400 × 2500. Settings base is x 10360, y 1000, 1400 × 2500 at most; safety is x 10360, y 3600, 1400 × 2500. `boardHidden` sits at x −560. D4 owns shared canvas files and `boardHidden`; features draw their own states and register only their own manifest entries. Check the merged manifest and rendered layout for overlap. (applies to: 10)
 
 ## Design
 
@@ -66,7 +66,7 @@ Each row: id, where, what is removed or changed, to what. "Keep" rows are checke
 | --- | --- | --- |
 | B1 | `:557` chip "Haiku 5.5 limited · resets 15:00 →" and `goHaiku` in `nav()` (`:1838`) | Remove (F16). Keep "6 in flight". |
 | B2 | `:568` strip tile In flight "6 of 6 slots" | "6 items" (slots are F17). |
-| B3 | `autoStrip` in `overview()` ("2 on · last check 1 min ago", `:2036`) | "3 on · last check 1 min ago" (Intake sweep, GitHub label trigger, Stage hand-off). |
+| B3 | `autoStrip` in `overview()` ("2 on · last check 1 min ago", `:2036`) | Derive the on count from the same supported installed automation set as Settings: Intake sweep and GitHub label trigger, plus Stage hand-off only on the S0-supported branch when F8 reports it installed. Verify both supported and unsupported branches; never hard-code three. |
 | B4 | Pause toggle, paused strip, "Waiting on you · N", Refresh, status text, error label, nine tabs | Keep. `waitCount` stays 3 while the UI check card stays (Q2). |
 
 ### Checklist O, Overview (applies to: 2)
@@ -128,7 +128,7 @@ Each row: id, where, what is removed or changed, to what. "Keep" rows are checke
 | S1 | Intro `:984` "which agents it may use" | "what runs on a schedule, where work comes from, and where it stops for you." Keep "Changes apply at once", "Open factory.json". |
 | S2 | Section list `:986`, `ids` (`:1204`), `sections()` | Groups: Factory (Automations, Intake, Archive) and Safety (Gates and guardrails, Decisions). The group "Agents and tools" and its four entries, "Capacity and hosts" and "Notifications" go. |
 | S3 | Section bodies Agents (`:997-1016`, with Fallback chains and Limit messages, `fallbackUi` `:1490`), Skills (`:1040-1047`, `skCore`, `skillsUi`), Commands (`:1025`), UI testing (`:1035`), Capacity (`:1099-1101`), Notifications (`:1106-1108`); helpers `agentTable`, `enabledModels`, `goCapacitySettings`, `goAgentsSettings` | Remove with their script. |
-| S4 | Automations (`:989-996`): "Quiet hours" block (`:990`); rows Stall watch (`tgA3`) and Daily digest (`tgA5`, `digestOff`, `shipNote`) | Remove (F17, F18). Keep Intake sweep, GitHub label trigger, Stage hand-off and the note naming `orca-conductor factory pending`. |
+| S4 | Automations (`:989-996`): "Quiet hours" block (`:990`); rows Stall watch (`tgA3`) and Daily digest (`tgA5`, `digestOff`, `shipNote`) | Remove (F17, F18). Keep Intake sweep, GitHub label trigger and the note naming `orca-conductor factory pending`. Show Stage hand-off only when S0 proves its trigger and F8 reports an installed supported automation; otherwise hide it and record its owner in `boardHidden`. Its status and projected `handoff-fired` last run come from F8; the strip count uses the same installed rows. |
 | S5 | Intake (`:1018-1020`) | Keep. |
 | S6 | Gates (`:1092-1094`), `gEscOrder` (`:1694`) | Five rows, counted once with F15.2: Plan approval, Merge and release "Always on", Rework limit per stage 1 to 5, Escalate after, One item per worktree "Always on"; if the board draws four, add the missing row. Note becomes "Two limits can send an item to you, and the first one reached wins: the rework limit after N rounds, or 4 h in one stage." (stall watch is F17). |
 | S7 | Decisions (`:1050-1085`) | Keep the "Decisions are off" card, reworded: "Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked." Remove the "Set up the API" button, the Jev API modal (`jevModal`, `jevTested`, `jevDraftOn`, its Esc branch `:2057`), "Default model" (`dm*`), the Advice-only table, "Later", "Never decides alone", "Every answer is logged", "You can undo", `jevPill`, `thr()` and `under()`. One table: "Decision point | Asked when | Otherwise" for the seven points that have a reader (route, plancheck, exit, cmdcheck, uicheck, docscheck, rolestart; F15.2), the Otherwise picker kept. Drop `inject`, `dupe`, `stuck` (F22, F22, F16/F17; `boardHidden`) and `plan`, `review`, `order` (advisory, no fallback key). |
@@ -172,7 +172,7 @@ Each row: id, where, what is removed or changed, to what. "Keep" rows are checke
 | X3 | Export menu (`:1491`), `evWhy`, `hasShots`, `gone` (`:1409, 1472`) | Items "Markdown summary" and "JSON (whole run)" only; no "Evidence (zip of screenshots)". |
 | X4 | "Brief against result" (`:1500`, `acc`, `:1338, 1378, 1386`) | A tick only where `ok` is true and the lead recorded it: evidence text "lead verified"; one criterion with `ok: null` drawn as a muted dot "No verdict recorded" in at least one run. Remove "UI check · N screenshots" evidence. |
 | X5 | Summaries, journey and timeline text naming Jev (`:1337, 1343, 1351, 1366, 1371, 1383, 1390`) | Rewrite with the lead or "you" as the actor, same facts and times. |
-| X6 | `ArchiveSettings` (`:1551-1565`): Evidence box (`:1562`), `ArSet.rec`, `ArSet.where`, `archiveImpact` evidence terms (`:1541`), "A Markdown summary of each ended run also goes to … in the repo" | Keep "Keep ended runs", "Always keep at least", "Runs linked to an open item or a pinned run are never removed" and the impact line (runs only). "Where it is kept": "Run files stay under ~/.orca-conductor/ on this Mac. Export in Archive gives a Markdown summary or JSON on demand." |
+| X6 | `ArchiveSettings` (`:1551-1565`): Evidence box (`:1562`), `ArSet.rec`, `ArSet.where`, `archiveImpact` evidence terms (`:1541`), "A Markdown summary of each ended run also goes to … in the repo" | Keep "Keep ended runs", "Always keep at least", "Runs linked to an open item are never removed." and the impact line (runs only). "Where it is kept": "Run files stay under ~/.orca-conductor/ on this Mac. Export in Archive gives a Markdown summary or JSON on demand." No pin protection is promised in M4. |
 | X7 | Search, workstream and team filters, outcome chips, date range, sort Newest and Oldest, Group by work item, Load older runs, Open full report, Follow-up run, Reopen item, What happened, Journey, tabs Members, Tasks, Decisions and checks, Changes, Timeline | Keep. |
 
 ### Checklist M, app.tsx plumbing (applies to: 8)
@@ -286,6 +286,8 @@ Q8 — Hide tokens along with cost? — blocks: none — pick: yes; the archive 
 Q9 — Re-capture the three README images in this PR? — blocks: none — pick: yes when the board renders in the emulator, otherwise list them as stale; the other `assets/images/factory-*.png` are not linked from the README and stay
 
 ## Tasks
+
+
 
 ### 1. Pre-flight and baseline
 - Role: ui-verifier
@@ -411,7 +413,7 @@ Q9 — Re-capture the three README images in this PR? — blocks: none — pick:
 4. After task 9: every test page ends with `err:[]`. (proves: G3, G4, G6)
 5. After tasks 10 and 11: `canvas.json` parses, the verifier lists only intended differences, and the three README images are re-captured or marked stale. (proves: G1, G7)
 6. Before the PR: the lead runs the scans, `node build.mjs` once more and `git diff --stat` against Acceptance 11; `npm run typecheck`, `npm test` and `npm run build` are not affected (no `src/` change) but the lead runs `npm run typecheck` to prove it. No push, PR or canvas publish by the team. (proves: G7)
-7. Owner check on the canvas, not run by the team: Rohit publishes (`publish_files`, mode "patch", `project/Factory.dc.html`, `project/WorkstreamFlow.js`, `project/canvas.json`, base version from `get_artifact`) and walks the nine tabs: nothing drawn that M4 does not build, every "Settings ›" link lands on a section. (proves: G1, G2, G5)
+7. Owner check on the canvas, not run by the team: at milestone exit Rohit publishes in patch mode every new or changed canvas file together with `project/canvas.json` and all of its new or changed manifest references, using the base version from `get_artifact`; open every new reference on the live canvas and walk the nine tabs. Check the reserved rectangles do not overlap, no unsupported Stage hand-off row or count appears, Archive promises no pin protection, and every "Settings ›" link lands on a section. (proves: G1, G2, G5)
 
 ## Not in scope
 

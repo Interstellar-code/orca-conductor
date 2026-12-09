@@ -1,0 +1,44 @@
+{
+  "crosscheck": {
+    "date": "2026-12-10",
+    "main": "9975a16",
+    "plans": [
+      "M3-SidebarLive",
+      "M3F11.1-SidebarShellRuns",
+      "M3F11.2-ApprovalsTab",
+      "M3F11.3-InboxTab",
+      "M3F11.4-OverviewTabPause",
+      "M3F11.5-RunReportFactoryLine"
+    ],
+    "neighbours": [
+      "M2",
+      "M4"
+    ],
+    "design_mapping": "umbrella",
+    "subagents": {
+      "CheckShell": "completed",
+      "CheckApprovals": "completed",
+      "CheckInbox": "completed",
+      "CheckOverview": "completed",
+      "CheckReport": "completed",
+      "CheckDesign": "completed",
+      "CheckHandoffs": "completed",
+      "CheckContracts": "completed"
+    },
+    "counts": {
+      "critical": 4,
+      "high": 9,
+      "medium": 10,
+      "low": 0
+    },
+    "drops": 5,
+    "contract_sheet": {
+      "F11.1": "PanelScope.ready, selectorOf, TabProps and hint acknowledgements, refresh epoch/usePolled, shell slots, Runs/endedAfter, kit and harness.",
+      "F11.2": "Shared approvals cards/actions, verified terminal grant read/card/badge, and fake resolver.",
+      "F11.3": "Inbox coalescer and scoped Add/Send recovery; F6 owns durable outcome contracts; F7 owns route targets.",
+      "F11.4": "Confirmed header state/actions, Overview assembly, recent activity and teams.",
+      "F11.5": "Factory line and checks-filter consumer; F8 owns typed run projections, live filter, and settlement.",
+      "F10 + F7.5": "Scoped approvals, counts, targeted read and continuations; F7.5 owns verified action registry and memory-only challenges."
+    }
+  }
+}

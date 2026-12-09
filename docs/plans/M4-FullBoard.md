@@ -17,11 +17,13 @@ M2 builds the worker side of the factory. M3 puts the four sidebar tabs on top o
 
 **M4 exit:** Rohit opens the factory from the sidebar and, from the board alone:
 
-1.  Edits the Support workstream on the canvas (adds a command check after QA, saves, sees the problem list clear), and watches a live item glow on its block in display mode.
+1.  With the React Flow go verdict, edits the Support workstream on the canvas (adds a command check after QA, saves, sees the problem list clear). On the SVG fallback, edit controls are absent. On either renderer, watches a live item glow on its block in display mode.
 2.  Creates a team with the wizard from a preset, gives one role a "Starts when: after builder is Done" condition, picks it for a stage, and sees the role start only after the builder reports done in the next run.
-3.  Changes the rework limit and the routing rules in Settings, and sees the next item follow them.
+3.  With a proven and approved board principal, changes the rework limit and routing rules in Settings and sees the next item follow them. Otherwise verifies read-only Settings and that editor writes are unavailable.
 4.  Finds yesterday's run in Archive by searching, opens its report, starts a follow-up run from it, and exports its Markdown summary.
 5.  Reads the day's factory events in Activity, filtered to one item.
+
+The exit requires S1's custom-editor go verdict. If S1 rules out the editor, do not claim this exit from another surface without an approved replacement plan.
 
 The sidebar then has no More menu: Teams and History are gone from it, and "Open factory" and the full-board links are live.
 
@@ -31,7 +33,7 @@ Items the M2 and M3 plans name for "M4", "F12" to "F15". M4 owns them.
 
 | From | What M4 does | Feature |
 | --- | --- | --- |
-| M3 decision 3; F11.1, F11.2, F11.4 | Show "Open factory" in the sidebar header, and the "Activity", "See all" and full-board links on the sidebar tabs | F12.1 |
+| M3 decision 3; F11.1, F11.2, F11.4 | Show "Open factory" after the first real tab registers; enable sidebar Activity, Approvals See all and Workstreams links only when their own targets are ready | F12.1, F12.5, F12.6, F13.1 |
 | M3 decision 2; F11.1 non-goal 4 | Remove Teams and History from the sidebar's More menu once the board's Teams tab and Archive tab ship, then remove the More menu | F12.4, F14.1 |
 | F11.4 Q4 | Pause and resume every project at once (pause-all), from the board header under All projects | F12.1 |
 | F11.4 G4, F11.2 | "Workstreams" link on sidebar Overview only; no link on approval cards | F13.1 |
@@ -44,7 +46,7 @@ Items the M2 and M3 plans name for "M4", "F12" to "F15". M4 owns them.
 | M3 3.5, F5.6 non-goal 4 | Archive retention | F15.2 |
 | F10 Q6, M3 section 2 | "Return to factory" after Take over: the item goes back to the block it left | F12.6 (moved from F13: it is an item action on Approvals and Runs, not a canvas edit) |
 | F10 Q4 | A `flow-problems` escalation gets "Open in Workstreams", which opens the flow with its problem list | F13.2 |
-| F5.6 K9, non-goal 5 | Rename and delete a workstream, with a migration of `flow.workstream`, `goesTo` and item visits | F13.2 |
+| F5.6 K9, non-goal 5 | Rename the workstream display name and delete to Inbox; ID/file migration stays deferred | F13.2 |
 | F5.6 Q7, M3 section 2 | The gate block says "Escalate after", not "Remind you after" (M2 decision 6) | D4, F13.2 |
 | F5.7 Q5 | Skills become a real role field (not only a sentence in instructions) | F14.2 |
 | F6, F7, S0 non-goal 1 | Settings › Intake (GitHub and Manual switches, label, repository, routing rules table) and Settings › Automations | F15.1 |
@@ -131,7 +133,7 @@ The sidebar Inbox (F11.3) and the board Inbox draw the same data. The board show
 | Start panel: "Where items come from", "Set in Settings › Intake →" | F13.2 | F15.1 |
 | Problem list: "nothing leads here", "it leads nowhere", "pick a team", "pick a decision point", "pick a command", no path to an End; save blocked until clear | F13.2 | F5.6 validator |
 | Remove block: its items go back to the Inbox, with a confirm that names them | F13.2 | F8 rule |
-| Save, discard, clone a workstream, rename and delete with migration (F5.6 K9) | F13.2 | F5.6 writer, new rename and delete API |
+| Save, discard, clone, rename the display name, and delete (items to Inbox; no ID/file migration) | F13.2 | F5.6 writer, new rename and delete API |
 | Cross-workstream links (Triage to Development › Planning) | F13.2 | F5.6 `<workstream>/<block>` targets |
 
 ### 3.6 Teams
@@ -148,7 +150,7 @@ The sidebar Inbox (F11.3) and the board Inbox draw the same data. The board show
 | Wizard step "UI testing" (only when a role has UI testing on) | Hidden until F21 (M6) | F21 |
 | "Enhance with AI" on Goal and instructions (Use this, Try again, Keep mine) | Hidden in M4 (decision 5) | none |
 | Role panel: name, agent, model, effort, opens as (Chat or Terminal), folders, instructions; Duplicate, Remove, Apply, Discard | F14.1 | existing schema |
-| Role panel: Skills switch (Own setup, Add to its own, Only these), MCP servers switch (same three, warnings for agents that can't use a server) | F14.2 (**new** fields on `Role`) | S1 answers R2 and R3: "Only these" is enforced only where the spike proves it, otherwise labelled advice |
+| Role panel: Skills switch (Own setup, Add to its own, Only these), MCP servers switch (same three, warnings for agents that can't use a server) | F14.2 (**new** fields on `Role`) | "Only these" is enforced only where S1 proves it and F14.2 ships the matching launch implementation; otherwise labelled advice |
 | Role panel: Starts when (the lead needs it, after another role is Done or Passed, a condition holds) with start problems ("roles wait on each other") | F14.2 draws it | F13.5 schema and worker |
 | Role panel: fallback model | Hidden until F16 (M5) | F16 |
 | Role panel: UI testing switch | Hidden until F21 (M6) | F21 |
@@ -240,13 +242,17 @@ One spike, one design pass and fourteen features. Each feature gets its own plan
 
 Output: `docs/plans/M4S1-BoardSpike.findings.md`.
 
+The completed findings must give a go/no-go for the custom editor before production editor implementation starts. Independent fixture, design and worker work may proceed. On no-go, stop editor-dependent merges pending an approved replacement surface and acceptance plan. The independent React Flow verdict selects React Flow or SVG display-only; SVG defers F13.2.
+
 ### D4. Design pass (after M3's canvas edits merge)
 
 One PR on `Factory.dc.html` and `docs/designs/src/wsflow/app.tsx` (then `WorkstreamFlow.js` rebuilt) that brings the board in line with what M4 ships: hidden later-feature items removed and listed in a `boardHidden` canvas note (as M3's `sfHidden`), Mac-only Where, "Escalate after" on gates, kinds Feature/Bug/Chore, "Conductor decides" without Jev, no Ubuntu host, no Telegram node, no cost. Feature plans then add only their new states.
 
+D4 owns shared canvas changes and `boardHidden`; features add only their reserved state boards and manifest entries. At M4 exit, publish every new or changed canvas file with its manifest entry, then open each new reference on the live canvas.
+
 ### F12.1 Board shell
 
-The editor tab and its link file, header, status strip, tab bar, board router with back chip, project scope and All projects, pause and pause-all, the "Waiting on you" button, error label. The `dist/factory-board.html` frame (build target, manifest entry), its harness and fake `window.orca`, and Playwright tests. In the sidebar: "Open factory" and the full-board links.
+The initial shell ships the editor, palette command, shared `openFactory` helper, header, status strip, tab registry, router, scope and pause state, plus its frame, manifest, harness and tests. A real tab registers next (F12.2 or F12.6). Only then does the late change expose the sidebar header opener; each tab-specific link also waits for its destination to be ready.
 
 ### F12.2 Overview tab
 
@@ -270,11 +276,11 @@ The two tabs at board width, built from F11.2's and F11.3's components, plus the
 
 ### F13.1 Workstreams: display mode
 
-Tabs, live canvas from `api.workstreams`, stage numbers, glow and live chips, Running now, summary line, read-only block panels with Items here now, team summary modal, project picker under All projects. Adds React Flow to the build (S1).
+Tabs, live canvas from `api.workstreams`, stage numbers, glow and live chips, Running now, summary line, read-only block panels with Items here now, team summary modal, project picker under All projects. Wait for S1's renderer verdict: add React Flow on go, otherwise ship SVG display without React Flow.
 
 ### F13.2 Workstreams: edit mode
 
-Palette, linking, the inspector for each block type, problem list, save through the F5.6 writer, remove block (items to Inbox), new, clone, rename and delete with migration, "Open in Workstreams" on `flow-problems` escalations.
+On the React Flow go branch: palette, linking, inspectors, problem list, save through the F5.6 writer, remove block (items to Inbox), new, clone, display-name rename, delete to Inbox, and "Open in Workstreams" on `flow-problems` escalations. On the SVG branch, defer edit mode.
 
 ### F13.5 Role start conditions and tab cleanup
 
@@ -286,11 +292,11 @@ List with usage and presets, read-only team page with problems, Save as preset, 
 
 ### F14.2 Teams: role panel capabilities
 
-Skills and MCP server switches with their three modes (new `Role` fields, enforced where S1 proved it), agent change notes, and the Starts when field from F13.5 with its problems.
+Skills and MCP server switches with their three modes (new `Role` fields), agent change notes, and the Starts when field from F13.5 with its problems. Each capability is enforced only if S1 proves it and the matching launch implementation ships; the advice-only release is valid.
 
 ### F15.1 Settings: shell, Automations, Intake
 
-The section list, change-at-once saving with validation errors shown in place, Open factory.json, Automations table, Intake section with the routing rules table.
+The section list, Open factory.json, Automations table, Intake section and its routing rules table. Stage hand-off appears only when the supported F8 producer reports it, with its last run projected from `handoff-fired`. Change-at-once saving with validation errors requires the verified owner channel; otherwise the sections are read-only.
 
 ### F15.2 Settings: Gates, Decisions, Archive
 
@@ -298,7 +304,7 @@ Gates and guardrails, the Decisions section in its "off" state with fallbacks pe
 
 ### M4 exit (Dec 22)
 
-Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
+Section 1's five steps on this repo on the applicable S1 and authorization branches, with Rohit's live Orca check. Publish the added state boards with their canvas manifest entries and open each new reference on the live canvas.
 
 ## 5. Running alongside M2 and M3
 
@@ -324,9 +330,9 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 | F12.5 | F5 events (exists); M2 writers for content | Yes |
 | F12.6 | F11.2 and F11.3 components, F10, F6 | No: starts after F11.2 and F11.3 merge |
 | F13.1 | F5.6 schema, F8 live counts | Yes, on fixtures |
-| F13.2 | F5.6 writer and validator; rename and delete API is new here | Editor UI yes; saving waits for F5.6 |
+| F13.2 | React Flow go, F5.6 writer and validator; display-name rename and delete API is new here | Editor UI can start after the React Flow go verdict; saving waits for F5.6 |
 | F13.5 | F5.7 (team schema), F8 (stage runs), and M2's edits to `src/worker/collab.ts` settled | No: starts after F8 merges |
-| F14.1 | F5.7 preset pack (team schema) | Yes; schema edits wait for F5.7 |
+| F14.1 | F5.7 preset pack; F12.3 task 8 supplies `StartRunModal`, with integration accepted after F12.3 Gate 5 | Yes; schema edits wait for F5.7 |
 | F14.2 | F13.5 schema, S1 | No: after F13.5's schema commit |
 | F15.1 | F5.6, F6, F7, S0 findings | Yes, on fixtures |
 | F15.2 | F5.6, F8 fallbacks, F9 | Yes, on fixtures |
@@ -334,11 +340,11 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 ### Collision points and file ownership
 
 1.  **New folders, owned by M4 only:** `src/ui/board/` (shell and tabs, one subfolder per tab), `src/ui/board/workstreams/` (F13), `src/ui/board/settings/` (F15), `src/ui/factory-board.tsx`, `dev/board-fixtures.ts`, `dev/fake-board-orca.js`, `dev/build-board-harness.mjs`, `tests/ui/board-*.pw.ts`. No M2 or M3 plan names these paths.
-2.  **`src/ui/panel/` belongs to M3.** M4 edits it only after the owning M3 feature merges: F12.1 fills `open-factory.tsx` only after its shell and a real ready tab have merged; F12.3 adds `start-form.ts` and repoints pinned End; F12.5 adds the Activity link; F12.6 uses the F11.2/F11.3 exports with at most one-line fills; F13.1 adds Workstreams links; F12.4 removes History from More and F14.1 removes Teams. Either retirement may land first: the first keeps More for the remaining entry and the second removes More. Test both orders. `panel.tsx` is not edited by F12.1.
+2.  **`src/ui/panel/` belongs to M3.** M4 edits it only after the owning M3 feature merges: F12.1 lands the shared board link helper early and fills `open-factory.tsx` only after a real ready tab merges; F12.3 extracts `start-form.ts` from the merged `start-card.tsx` and repoints pinned End; F12.5 adds the Activity link; F12.6 extends only the shared action-policy seam it needs and enables its See all link after Approvals registration; F13.1 adds Workstreams links; F12.4 removes History from More and F14.1 removes Teams. Either retirement may land first: the first keeps More for the remaining entry and the second removes More. Test both orders. `panel.tsx` is not edited by F12.1.
 3.  **`src/ui/team/` belongs to F14.** No M2 or M3 plan touches it. `src/shared/team.ts` is edited by F5.7 first, then F13.5, then F14.2, in that order.
-4.  **Shared hot files** (`src/shared/views.ts`, `src/worker/api.ts`, `src/ui/orca.ts`, `src/ui/strings.ts`, `dev/fake-orca.js`, `dev/make-fixtures.ts`, `build.mjs`, `orca-plugin.json`, `src/ui/kit.tsx`): M4 puts its view types in `src/shared/board-views.ts`, its handlers in `src/worker/board-api.ts` joined into `createApi` with one line, its strings under a `board` key appended at the end of `strings.ts`, and its fakes in its own files. Only F12.1 edits `build.mjs` and `orca-plugin.json`. New kit pieces wait until M3's kit additions merge.
+4.  **Shared hot files** (`src/shared/views.ts`, `src/worker/api.ts`, `src/ui/orca.ts`, `src/ui/strings.ts`, `dev/fake-orca.js`, `dev/make-fixtures.ts`, `build.mjs`, `orca-plugin.json`, `src/ui/kit.tsx`): M4 puts board view types in `src/shared/board-views.ts`, generic handlers in `src/worker/board-api.ts` joined into `createApi` with one line, strings under `board`, and fakes in its own files. Owner-only writes do not enter `createApi`: Settings is read-only unless S1 proves the board principal and the owner explicitly approves its use of the verified registry. Authorized Settings writes reuse F7's per-root transaction and revision guard. Only F12.1 edits `build.mjs` and `orca-plugin.json`. New kit pieces wait until M3's kit additions merge.
 5.  **`Factory.dc.html` and `app.tsx`:** M3 makes small fixes there (F11.2, F11.3, F11.5). M4 makes its changes in D4, after those merge, and feature plans add states only.
-6.  **`src/worker/collab.ts`** is edited by F7.5, F8 and F10. Only F13.5, F12.3 (Stop) and F12.4 (the close tool's closing note and `criteria`, and kickoff's copy of `followUpOf`) touch it in M4, after F8 and F10 merge.
+6.  **`src/worker/collab.ts`** is edited by F7.5, F8 and F10. In M4, F13.5, F12.3 (Stop) and F12.4 (close note, `criteria` and `followUpOf`) edit it after F8 and F10; F14.2 edits it after those M4 changes to persist the confirmed launch capability outcome in the lead and member records.
 7.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
 ### Order
@@ -350,17 +356,20 @@ flowchart LR
   S1 --> F142
   M3[M3 canvas edits] --> D4[D4 design pass]
   F121 --> F122[F12.2 Overview]
-  F122 --> Opener[F12.1 late opener enablement]
+  Ready[F12.2 or F12.6 ready] --> Opener[F12.1 late opener enablement]
   F121 --> F123[F12.3 Runs]
   F121 --> F124[F12.4 Archive]
   F121 --> F125[F12.5 Activity]
   F121 --> F126[F12.6 Inbox, Approvals]
   M3b[F11.2, F11.3] --> F126
+  F122 -. can supply .-> Ready
+  F126 -. can supply .-> Ready
   F121 --> F151[F15.1 Settings shell]
   F151 --> F152[F15.2 Gates, Decisions, Archive]
-  F131 --> F132[F13.2 edit mode]
+  F131 -- React Flow go only --> F132[F13.2 edit mode]
   F8[M2 F8] --> F135[F13.5 start conditions]
   F57[M2 F5.7] --> F141[F14.1 Teams]
+  F123 -- shared Start modal --> F141
   F135 --> F142[F14.2 role panel]
   F141 --> F142
 ```
@@ -370,7 +379,7 @@ Four lanes: board tabs (F12.x), Workstreams (F13.x), Teams (F13.5, F14.x), Setti
 ## 6. Risks
 
 1.  **Scope.** Five cards became fourteen features in six days (Dec 16 to 22). Most UI can start on fixtures now, which is what makes the date. If something gives, the first to move are clone and rename in F13.2, MCP "Only these" in F14.2, and Export JSON in F12.4.
-2.  **The editor tab** may behave unlike the run report (one tab per file, reload on change). S1 answers it before F12.1 is reviewed.
+2.  **The editor tab** may behave unlike the run report. F12.1's editor implementation needs S1's completed go verdict. If S1 returns no-go, do not claim readiness from a sidebar prototype; stop editor-dependent merges pending an approved fallback.
 3.  **React Flow in a plugin frame** adds a dependency and bundle size to `dist/`. S1 measures it; the fallback is a static SVG canvas for display mode only, with editing deferred.
 4.  **Two copies of Inbox and Approvals.** If F12.6 forks F11.2's and F11.3's components, fixes land twice. F12.6 must import them and only lay them out.
 5.  **Flow edits while items are in flight.** Saving a flow that removes or renames a block moves live items. F13.2 must show which items move before save, and F8's rule (to the Inbox) applies.

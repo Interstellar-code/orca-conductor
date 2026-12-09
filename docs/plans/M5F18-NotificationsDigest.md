@@ -57,7 +57,7 @@ Departures (umbrella section 3): the first row says "Orca notification." (decisi
 17. The legend renders `ITEM_STATE_ICONS` (F12.1) under the rows with the five labels of Screens 1; F12.1 does not draw it.
 18. Automations › "Daily digest": columns as F15.1 Requirement 9 (name and sub line "What shipped and what waits for you", trigger "Every day at 18:00" with a 26 px time field editing `digest.at`, runs as "Conductor · no agent", last run from `api.digestRows`: "Yesterday, 18:00 · 3 shipped" or "Never", state a switch on `digest.enabled`). The switch is real because the worker owns the schedule (unlike F15.1's Orca-owned rows, F15.1 Decision 6). `digest.at` is validated by the shared validator (`HH:MM`, 00:00 to 23:59) in frame and worker.
 19. The digest view is the route `{ tab: "activity", digest: <id> }` (additive; Q4), the Activity row's worker-resolved `target` (F12.5 Requirement 5), back chip "← Back to Activity". It shows "Daily digest · Dec 8, 18:00" (plus "sent late"), the sub line "What shipped and what waits for you", then one group per project in name order (name, counts) with "Shipped", "Waiting for you" and "Needs a look" lists and, when non-zero, "Moved to a fallback model N times · Stall watch nudged N times". A shipped row opens its run (Archive) or item, a waiting row its Approvals card, through `go(route, { from: "activity" })`. A gone digest shows "This digest is no longer kept."; a read failure shows its own message.
-20. The gate panel (F13.1 read-only, F13.2 edit) gets one sentence under the "Escalate after" helper text: "You get an Orca notification when it waits. Settings › Notifications →" (link only when `isRegistered("notifications")`; no link and no sentence while the section is hidden). It replaces the board's "Remind you after" wording only through this sentence; F13.2's helper text stays.
+20. The gate panel (F13.1 read-only, and F13.2 edit only if editing ships) gets one sentence under the "Escalate after" helper text: "You get an Orca notification when it waits. Settings › Notifications →" (link only when `isRegistered("notifications")`; no link and no sentence while the section is hidden). It replaces the board's "Remind you after" wording only through this sentence; F13.2's helper text stays.
 21. UI copy lives in `src/ui/strings.ts` (`board.settings.notifications.*`, `board.activity.digest.*`, `board.workstreams.gateNotify`), worker sentences in `src/shared/notify.ts`; tokens and kit pieces only, no raw hex in `.tsx`.
 22. No sideways scroll or clipped control at 1400, 1100 and 800 px; long names wrap or ellipsise with the full text in `title`. Each state is a harness scenario with a Playwright test.
 
@@ -100,7 +100,7 @@ Fixed clock `2026-12-08T17:00:00Z`; `dev/board-notify-fixtures.ts` and `dev/fake
 1. Follow AGENTS.md (style, Node and npm, no new dependency, `dist/` regenerated). Host and storage dependencies go through `createNotifier` and `createDigester`; shared text and the builder make no Orca or filesystem calls; async hook and listener boundaries handle errors explicitly.
 2. `factory.json` writes go only through F15.1's `settingsPatch`; the schema keys `notifications` (with `escalationIssueComment` and `duringQuietHours`) and `digest` are F16.2's single schema commit, consumed here. If it has not merged, tests use a local schema fixture marked "replace with F16.2's".
 3. Nothing is written into a repository (decision 7); outbox, cursor and digests are 0600 files under `~/.orca-conductor/`, written atomically. Shell-outs use an argument array through the injected `gh` runner.
-4. Only F12.1 edits `build.mjs` and `orca-plugin.json`. Shared files change in small additive commits; M4 UI files get states only, after their feature has merged (umbrella 5.4).
+4. Only F12.1 edits `build.mjs` and `orca-plugin.json`. Shared files change in small additive commits; M4 UI files get states and necessary integration edits after their feature has merged (umbrella 5.4).
 5. Distinct failures stay distinct: invalid value, unusable file, delivery, GitHub, worker error. Mac only. The team makes no GitHub and no live Orca action; fakes stand in.
 
 ## Risks
@@ -183,25 +183,25 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 ### 9. Digest view, Activity row and route
 - Role: builder-ui
 - After: 5, 6
-- Files: `src/ui/board/activity/digest-view.tsx`, `src/shared/board-views.ts`, `src/worker/board-activity-api.ts`, `src/shared/board-activity.ts`
-- Done when: `npm test -- tests/board-activity.test.ts` and `npm run typecheck` pass with the new action row (the table-driven test fails without it); `digest-open` shows two project groups with counts and lists, rows open Archive, Approvals or the item with "← Back to Activity"; `digest-late`, `digest-one-project`, `digest-empty-group-omitted`, `digest-gone`, `digest-error` and `activity-digest-row` match Requirement 19.
-- Detail: edit F12.5's files after it has merged, one additive row and target; `BoardRoute` gets `digest?` (Q4).
+- Files: `src/ui/board/activity/digest-view.tsx`, `src/ui/board/activity/activity.tsx`, `src/ui/board/router.ts`, `src/shared/board-views.ts`, `src/worker/board-activity-api.ts`, `src/shared/board-activity.ts`, `tests/board-activity.test.ts`, `tests/board-link.test.ts`, `tests/board-router.test.ts`
+- Done when: `npm test -- tests/board-activity.test.ts tests/board-link.test.ts tests/board-router.test.ts` and `npm run typecheck` pass with the new action row (the table-driven test fails without it), digest route decoding and distinct route keys; `digest-open` shows two project groups with counts and lists, rows open Archive, Approvals or the item with "← Back to Activity"; `digest-late`, `digest-one-project`, `digest-empty-group-omitted`, `digest-gone`, `digest-error` and `activity-digest-row` match Requirement 19.
+- Detail: after F12.1 and F12.5 merge, this task solely owns the additive `BoardRoute` Activity `digest?` variant, link decoding, `routeKey` and router handling, Activity row and target, and mounting `digest-view` in Activity. Preserve the feed's view state when opening a digest and restore it on Back; do not create a second route convention.
 - Screens: states digest-open, late, one-project, empty-group-omitted, gone, error, activity-digest-row; board Factory.dc.html (the digest view itself is drawn on the new FactoryNotifyStates.dc.html in task 12)
 
 ### 10. Gate panel sentence
 - Role: builder-ui
 - After: 6
-- Files: `src/ui/board/workstreams/block-panel.tsx`, `src/ui/board/workstreams/inspector-gate.tsx`
-- Done when: `npm run typecheck` and `npm run build` pass; `block-gate-notify` shows "You get an Orca notification when it waits." with the link when `isRegistered("notifications")`; `block-gate-notify-hidden` shows neither; "Remind you after" and "Jev" are unreachable.
-- Detail: one added line in each file after F13.1 and F13.2 merge; helper text of F13.2 unchanged (Requirement 20).
+- Files: `src/ui/board/workstreams/block-panel.tsx`, `src/ui/board/workstreams/inspector-gate.tsx` (only if editing ships)
+- Done when: `npm run typecheck` and `npm run build` pass; `block-gate-notify` shows "You get an Orca notification when it waits." with the link when `isRegistered("notifications")`; `block-gate-notify-hidden` shows neither; "Remind you after" and "Jev" are unreachable. If editing ships, the edit inspector shows the same conditional sentence.
+- Detail: add the read-only line after F13.1 merges, including on the SVG no-edit path; only if editing ships, add the edit line after F13.2 merges, leaving its helper text unchanged (Requirement 20).
 - Screens: states block-gate-notify, block-gate-notify-hidden; board Factory.dc.html (Workstreams, gate panel) and FactoryNotifyStates.dc.html
 
 ### 11. Playwright tests
 - Role: builder-tests-docs
 - After: 7, 8, 9, 10
 - Files: `tests/ui/board-notify.pw.ts`
-- Done when: `npm run test:ui -- tests/ui/board-notify.pw.ts` passes (text, ARIA, no side scroll for every scenario at 1400, 1100 and 800 px; macOS screenshots after `--update-snapshots=changed`); an invalid time sends nothing; no page contains "conductor chat" or "Jev".
-- Detail: use `openBoardPage`; do not edit `tests/ui/harness.ts`.
+- Done when: `npm run test:ui -- tests/ui/board-notify.pw.ts` passes (text, ARIA, no side scroll for every scenario at 1400, 1100 and 800 px; macOS screenshots after `--update-snapshots=changed`); a feed row click opens the digest and Back restores the Activity feed's prior view state; an invalid time sends nothing; no page contains "conductor chat" or "Jev".
+- Detail: use `openBoardPage`; do not edit `tests/ui/harness.ts`. Prove the read-only sentence and digest feed click and Back on the SVG no-edit path without waiting for F13.2; prove the edit-inspector sentence only if editing ships and after F13.2 merges.
 
 ### 12. Design canvas states board
 - Role: builder-tests-docs
@@ -238,7 +238,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 3. An escalated GitHub item gets one templated comment, not twice, none for manual items or with `escalationIssueComment` off (default); a failed comment keeps the notification; no issue text is copied (`tests/notify-github.test.ts`).
 4. The builder is deterministic and grouped by project; the timer fires once per slot across DST, late starts and a disabled digest, saves under `~/.orca-conductor/`, writes one event per project and one notification; `orca-conductor digest --send` delivers one (`tests/digest.test.ts`, `tests/digest-timer.test.ts`).
 5. Settings › Notifications and the Daily digest row show their text, real switches that flip after the answer, the legend, the live hours line and distinct failures; the time is validated (`tests/ui/board-notify.pw.ts`: `notifications*`, `digest-row-*`).
-6. The Activity row opens the digest view with groups, counts, working links and the back chip; gone and error differ; the gate sentence and link appear only when the section exists (`digest-*`, `activity-digest-row`, `block-gate-notify*`).
+6. The Activity row opens the mounted digest view with groups, counts and working links; Back restores the prior feed view state; route decoding and keys preserve the digest target; gone and error differ; the gate sentence and link appear only when the section exists (`digest-*`, `activity-digest-row`, router and link tests, `block-gate-notify*`).
 7. Every scenario passes at three widths with no "conductor chat" or "Jev" text, and `FactoryNotifyStates.dc.html` is in `canvas.json` with `notifyDelta` (`npm run test:ui`; JSON parse).
 8. `npm test`, `npm run typecheck` and `npm run build` pass, `dist/` is regenerated, and `git diff --stat` shows `build.mjs`, `orca-plugin.json` and `Factory.dc.html` unchanged.
 
@@ -246,7 +246,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 
 1. Before Task 2: S2 findings T1 and T2 are recorded (click behaviour and closed-app loss), and the plans of F16.2 (event names, schema keys), F17.2 (`quietNow` shape) and M2F6 (`commentOnIssue`, item issue reference) are read and Q2 is filled; any mismatch is listed in the lead's report. (proves: G1, G2, G3)
 2. After Tasks 1 to 5: `npm test -- tests/notify-shared.test.ts tests/notify.test.ts tests/notify-github.test.ts tests/digest.test.ts tests/digest-timer.test.ts` and `npm run typecheck` pass. (proves: G1, G2, G3, G4)
-3. Before Tasks 7 to 10: F15.1, F12.1, F12.5, F13.1 and F13.2 have merged, and F16.2's schema commit is on `main`. (proves: G5)
+3. Before Tasks 7 to 9: F15.1, F12.1 and F12.5 have merged, and F16.2's schema commit is on `main`. Task 10's read-only sentence waits for F13.1; its edit-inspector sentence and proof wait for F13.2 only if editing ships. The SVG no-edit path does not wait for F13.2. (proves: G5)
 4. After Task 11: `npm run test:ui -- tests/ui/board-notify.pw.ts` passes at three widths with no Jev, conductor-chat or Ubuntu text. (proves: G5, G6)
 5. After Tasks 12 and 13: the comparison report lists only intended differences and `canvas.json` parses. (proves: G6)
 6. Before any PR: the lead runs `npm run typecheck`, `npm test`, `npm run build`, `node dev/build-board-harness.mjs`, `npm run test:ui` and `codegraph cycles` when indexed, and commits the regenerated `dist/`. (proves: G1, G2, G3, G4, G5, G6)

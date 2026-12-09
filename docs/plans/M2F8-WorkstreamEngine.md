@@ -100,6 +100,7 @@ export type Effect =
   | { id: string; type: "park"; awaiting: Omit<ItemAwaiting, "at"> };
 /** True when another item than `exceptItemId` is in flight in the workstream; a taken-over item is not in flight. */
 export function workstreamBusy(workstream: string, items: readonly WorkItem[], exceptItemId?: string): boolean;
+// Return to factory passes the locked project item snapshot and the returning item ID as exceptItemId.
 export function step(flows: FlowSet, state: ItemFlow | null, input: EngineInput): { state: ItemFlow | null; effects: Effect[]; events: FactoryEventDraft[]; status: WorkItemStatus; visit: VisitChange | null };
 ```
 
@@ -159,6 +160,7 @@ Use F5.6's lock-protected `WorkItems.setFlowState` for state transitions and its
 
 ### Stage hand-off automation
 The Stage hand-off needs an Orca automation only if S0 confirms `ci_passed` and `pr_merged` fire for the factory's PRs; then F8 installs one named "Stage hand-off" and Settings shows its row. Otherwise the engine tick's `pr-checks` poll moves the stage, no automation exists, and Settings shows no Stage hand-off row.
+F8 owns the project-scoped registration-status projection for this automation and the `handoff-fired` event source. A project is supported only when S0 confirms both relevant events for its factory PRs; unsupported projects expose no Stage hand-off row or count. For a supported installed automation, last run is the newest project-qualified `automation/handoff-fired` event, not `sweep-ran`; no event means no last run. Surface installation errors or unknown status without claiming installation.
 
 ### Engine tick (applies to: 10, 13, 15)
 
@@ -181,6 +183,7 @@ The Stage hand-off needs an Orca automation only if S0 confirms `ci_passed` and 
 `orca-conductor workstreams show [<id>] [--json] [--project <id|path>] [--all-projects]` prints a table per flow (stage, kind, team, exit, items, state) and the problems; `list|check|presets|install` stay F5.6's.
 
 `RunView`, `RunDetail` and the runs list row gain an optional `factory` object for runs with an `itemId`: `RunFactory = { itemId, itemLabel, itemTitle, itemStatus, workstreamId, workstreamName, workstreamColor, blockId, blockTitle, stageNumber, round, limit, extra, waitingOn: "checks" | null }`. `itemLabel` is `itemLabel(item)`, `stageNumber` is a number such as `"3a"` (never the title), `round` is `run.reworkRound`, `limit` is the F5.6 base limit and `extra` is the accepted Retry count for that block. Snapshot `workstreamName` and `blockTitle` with the run's initial link; legacy runs resolve names from the stored ids where possible. `waitingOn` is `"checks"` only on the closed run id attached to the item's current visit while its `awaiting.kind` is `checks`. Other runs for the same item, including earlier tries, do not inherit that status; settlement clears it. `api.runs` accepts `RunListQuery.waitingOn?: "checks"`, evaluated before total and cursor pagination, so M3 can request `scope: "live", status: "closed", waitingOn: "checks"` separately from active runs. Here `live` means non-archived. Export `describeRun(run, deps): RunFactory | null` from `src/worker/run-factory.ts` so M4 can snapshot its output into the archive index. Keep `Store.archiveEnded(now, keep?)` unchanged.
+If the linked item cannot be joined, omit `factory` on all three views, including detail and list; likewise omit it for one-off runs. Do not synthesize labels from an item ID.
 
 ### Task write allowlist
 
@@ -206,7 +209,7 @@ Paths in each task's `Files` remain repo-relative; unlisted paths are read-only.
 | 16 | none | `src/worker/store.ts`, `src/worker/main.ts`, `tests/archive.test.ts` |
 | 17 | `src/worker/workstreams.ts`, `tests/workstreams-api.test.ts` | `src/shared/views.ts`, `src/worker/api.ts` |
 | 18 | none | `src/worker/client.ts`, `tests/client.test.ts` |
-| 19 | `src/worker/run-factory.ts`, `tests/run-factory-view.test.ts` | `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/runs-list.ts`, `tests/runs-list.test.ts` |
+| 19 | `src/worker/run-factory.ts`, `tests/run-factory-view.test.ts`, `tests/run-factory-publisher.test.ts` | `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/runs-list.ts`, `tests/runs-list.test.ts` |
 | 20 | `tests/engine-support.test.ts` | none |
 | 21 | `tests/engine-development.test.ts` | none |
 | 22 | `tests/engine-events.test.ts` | none |
@@ -256,6 +259,7 @@ Q6 — Should the F5.6 validator flag a decision block with `by: "lead"` or a `t
 - After: none
 - Files: `src/shared/collab.ts`, `src/shared/views.ts`, `src/worker/store.ts`, `tests/factory-run.test.ts`, `tests/fixtures/factory-run-view.ts`
 - Done when: first commit publishes the `RunFactory`, `RunListQuery.waitingOn` and `WorkstreamsView` types and fixed-clock typed M3 fixtures (including a closed stage awaiting checks). `Run` has optional `workstream`, `block`, `reworkRound`, `projectId`, `workstreamName`, `blockTitle` alongside `itemId`; the run link on `PendingLaunch.lead` and `LeadSession` carries the same fields, and `PendingLaunch` keeps its optional `{ itemId, blockId, briefDigest }` discriminator. Kickoff passes names from the launched flow and block through that link. `normalizeRun` keeps legacy fields absent; a linked run round-trips through the Store and a one-off has `itemId: null`. `npm test -- tests/factory-run.test.ts tests/archive.test.ts` and `npm run typecheck` pass.
+  The first commit explicitly adds `factory?: RunFactory` to `RunDetail`, `RunView` and `RunListEntry`; task 19 owns the live projection.
 - Detail: umbrella 3.6 says "round"; `Run.round` already exists, so the new field is `reworkRound` (Decision 2).
 
 ### 2. Add the flow writers
@@ -349,7 +353,7 @@ Q6 — Should the F5.6 validator flag a decision block with `by: "lead"` or a `t
 - Role: `builder-core`
 - After: 10
 - Files: `src/worker/flow-sync.ts`, `tests/flow-sync.test.ts`
-- Done when: `reconcileFlows(deps)` is exported so the worker can call it right after a flow save, and `reevaluateFlowProblems(projectId)` re-runs every item escalated with `flow-problems` once the flow is clean (M4 F13.2 calls both); `reconcileFlows` reloads the project root's flows, finds items on blocks that no longer exist, feeds `block-removed` to the engine (item to the Inbox, `conductor/returned-to-inbox`, worktree and runs kept), and leaves items on unchanged blocks alone; an invalid new file keeps the last valid flow in memory and reports its problems; a returned item has `flow` null and a closed visit so F7 can route it again. `npm test -- tests/flow-sync.test.ts` and `npm run typecheck` pass.
+- Done when: F8 exports `reconcileFlows(projectId)` as the single writer for a successful flow-save transition; F13.2 calls it once after the atomic save while holding the existing project `work.lock`, and never independently mutates affected items. The export includes re-evaluation and uses the caller's held lock without acquiring it again or calling lock-owning setters; tick callers likewise acquire the lock before invoking it. It reloads project flows and re-reads affected items before the `block-removed` transition, emitting its event once. Re-evaluation is project-scoped: recheck each `flow-problems` item against its own current flow, resume only when that flow is clean, and preserve escalations for other invalid flows. An invalid new file keeps the last valid flow in memory and reports problems; removed blocks return items to Inbox with closed visits, retaining worktrees and runs, and unchanged blocks remain alone. Tests cover a clean save alongside a different invalid flow, concurrent tick/save without duplicate transitions or events, lock ownership without reacquisition, and project isolation. `npm test -- tests/flow-sync.test.ts` and `npm run typecheck` pass.
 
 ### 16. Keep runs of open items out of the archive
 - Role: `builder-core`
@@ -373,8 +377,9 @@ Q6 — Should the F5.6 validator flag a decision block with `by: "lead"` or a `t
 ### 19. Serve the factory line on the run view and the runs list
 - Role: `builder-core`
 - After: 17
-- Files: `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/run-factory.ts`, `src/worker/runs-list.ts`, `tests/run-factory-view.test.ts`, `tests/runs-list.test.ts`
+- Files: `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/run-factory.ts`, `src/worker/runs-list.ts`, `tests/run-factory-view.test.ts`, `tests/run-factory-publisher.test.ts`, `tests/runs-list.test.ts`
 - Done when: the three run views use Task 1's `RunFactory`; the resolver uses the stored names when available, with legacy id lookup as fallback. Verify a Support QA label, base limit versus accepted Retry count, a renamed flow, a one-off, and the real stage lifecycle: active then closed awaiting checks, settled afterward. Only the current visit's run matches the waiting query; test a previous try and more than a page of unrelated closed rows. Total and cursors reflect that filter. `npm test -- tests/run-factory-view.test.ts tests/runs-list.test.ts` and `npm run typecheck` pass.
+  Omit `factory` for a missing joined item on detail, view and list. On settlement invalidate the affected run ID or globally. If global, preserve the global marker through coalescing with unrelated run-specific changes rather than letting an ID narrow it. The focused publisher regression exercises the actual change batch and delivery to an open closed-run report and its refreshed projection.
 
 ### 20. Walk the Support preset
 - Role: `builder-tests-docs`

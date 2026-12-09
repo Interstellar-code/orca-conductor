@@ -181,8 +181,9 @@ Each feature updates its sidebar board in the same PR (AGENTS.md rule): the wide
 
 ### Collision points to manage
 
-1.  **F7.5 task 8, F11.1 and F11.2 share the grant cutover.** F7.5 can land the worker and current Session mount first; F11.1 shared helpers can land without activating the shell. F11.2 uses the staged F11.1 shell. Activate the shell, retire the old Session mount and enable the verified Approvals card and code-free header badge together. Prove a pending request remains actionable at cutover and Deny or expiry removes both surfaces.
+1.  **F7.5 task 8, F11.1 and F11.2 share the grant cutover.** F7.5 lands the worker and current Session mount first; F11.1 stages its shell helpers without activating the shell. F11.2's staged Approvals card and code-free badge wiring unblock activation. Activate the shell, retire Session and enable both verified surfaces in the same release. With the same worker, prove a pending request remains actionable across the mount change and Deny or expiry clears both surfaces. If deployment reloads the worker, prove expiry and re-request instead; never persist the code.
 2.  **Shared view types** in `src/shared/views.ts` stay with their M2 owners. Land F6, F8 and F10's typed fixture handoffs first (decision 4); their live API tasks follow.
+   F11.2 delivers the shared approvals fixture families and resolver without waiting on the Overview composite; F11.4 composes them and owns the cross-tab proof. Consumers supply scenario queries to F11.1's existing `openSidebar` helper without editing it.
 3.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
 ### Bonus: M4 work that could also start now
@@ -195,6 +196,7 @@ F14 (Teams editor and wizard) needs only F4 and is already done in part (the tea
 2.  **Sidebar width:** it is not confirmed that a plugin can set the panel's default width in Orca. If it can't, the tabs must work at 400 px, and the harness tests 400, 480 and 560 px.
 3.  **Grant code visibility:** if the code card is only on the Approvals tab, Rohit must have that tab open when approving from a terminal. A header badge for an open request avoids this.
 4.  **Live check:** harnesses don't prove frame wiring. Each feature ends with Rohit's check in Orca on the Mac. The M3 lead records two owner sign-offs for the §1 journeys, one per Support and Development item: record ID, source, applicable tab transitions and gates (including paused Plan approval, Undo, reapproval and resume), terminal outcome and no CLI use. Reuse child evidence only where item IDs match.
+   F11.5 records a separate live `PR Checks Pilot › QA` run against an owner-controlled throwaway PR. Hold a required GitHub check pending until both surfaces are observed, then release it to pass. This does not replace or alter the Support sign-off.
 
 ## 7. Issues
 

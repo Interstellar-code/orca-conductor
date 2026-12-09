@@ -165,6 +165,10 @@ New `src/worker/routing.ts` with `createRouting(deps)` where deps include `WorkI
 
 All handlers take F5.6's selector `{ projectId?, workspacePath? }`. `routing()` returns rules with active/problem state and the manual row; each rule carries `workstreamId` beside `workstream` (the display name) so a UI can join colours from `api.workstreams`, and `problem` also covers a rule whose `goesTo.block` was removed or whose workstream was deleted or renamed (M4 F13.2 leaves rules in place on delete). The one project-scoped read–validate–write transaction for settings is a per-root queue exported for M4 F15.1's `settingsPatch`, so a rule edit and a Settings patch never lose an update; `routingTest(facts)` is read-only. Register owner picks and auto overrides through `src/worker/approval-grants.ts`, F7.5's owner-action registry, with the full immutable payload in Decision 13; resolve target before registration and check expected visit and revision under the mutation lock. Generic `api.routeItem` and socket inputs cannot authenticate themselves: reject overrides there; only the registry's panel channel and redeemed codes may override. F6 automatic routing uses a separate worker-only path. All settings writes, including full saves, apply the same old/new routing validation.
 
+`routeTargets` is a scoped read returning typed options `{ workstream: string; block: string | null; title: string }[]`, where IDs are exact `goesTo` values and title is display-only. Include only valid flows with a resolvable start or eligible existing team-stage entry: offer the flow start as `block: null`, and its team stages as explicit block IDs; omit invalid flows and removed or non-team blocks. The selected project determines eligibility; never merge IDs from another project. Publish this shape and a typed fixture for Inbox before live wiring.
+
+The per-root transaction remains authoritative for Settings patch and creation as well as routing edits: reread latest inside its queue, validate and atomically write, advance revision and emit the existing change event. A stale expected-revision full save must reject rather than overwrite a committed patch; M4 reuses this transaction, never replaces its revision guard.
+
 CLI (registered in `src/worker/client.ts`; `VALUED` gets `goes-to`, `label`, `kind`, `files`, `project`; help in `CLIENT_HELP`): `routing list [--all-projects]`, `routing test [--label ..] [--kind ..] [--files ..]`, and `intake route <id> <workstream>[/<block>] | --auto`. There is no `routing add|remove|move` command: a test asserts those names are unknown to the client. `intake route` accepts ids, or titles case-insensitively (`Support/Triage`), resolved to ids by `resolveTarget` before the call. Same newline-JSON protocol as other commands (`src/shared/ipc.ts`; run `codegraph impact` before touching it).
 
 ### Files
@@ -223,16 +227,16 @@ Q3 — F5.6 must declare how F8's tick finds queued items (a routed item with `f
 ### 1. Write the pure routing module
 - Role: `builder-core`
 - After: none
-- Files: `src/shared/routing.ts`, `tests/routing.test.ts`
-- Detail: implement Design "Types" and "Pure functions", including `resolveTarget` and `routeFacts`; use the Design test table as the explicit test reference. Rule, condition and decision-rule types are imported from F5.6's merged schema.
-- Done when: `npm test -- tests/routing.test.ts` passes every row of the 36-row Design test table, and `npm run typecheck` passes.
+- Files: `src/shared/routing.ts`, `tests/routing.test.ts`, `tests/fixtures/route-targets.ts`
+- Detail: implement Design "Types" and "Pure functions", including `resolveTarget` and `routeFacts`; use the Design test table as the explicit test reference. Rule, condition and decision-rule types are imported from F5.6's merged schema. The first commit of this task publishes the `routeTargets` option type `{ workstream: string; block: string | null; title: string }` and a typed project-scoped fixture for M3, independently of live worker wiring in task 5.
+- Done when: the first-commit type and fixture cover valid start and explicit team-stage IDs and display titles; `npm test -- tests/routing.test.ts` passes every row of the 36-row Design test table, and `npm run typecheck` passes.
 
 ### 2. Add the rule cross-checks to factory settings
 - Role: `builder-core`
 - After: 1
-- Files: `src/shared/factory-settings.ts`, `src/worker/factory-settings.ts`, `tests/factory-settings-schema.test.ts`
-- Detail: retain structural validation on reads; implement Design "Settings validation" as one project-scoped locked read–validate–write transaction and revision for full and targeted saves, rejecting stale full snapshots. Validate current targets only on add/change while allowing stale rows to be removed or reordered.
-- Done when: tests load and list an inactive persisted rule whose flow disappeared, route via the next active match, allow removal and reorder, reject a new invalid target without changing file or order, preserve `unknown-block`, and interleave remove and move of the same stale row without resurrecting it; a stale full save is refused.
+- Files: `src/shared/factory-settings.ts`, `src/worker/factory-settings.ts`, `src/worker/api.ts`, `src/shared/views.ts`, `tests/factory-settings-schema.test.ts`, affected settings API caller tests
+- Detail: retain structural validation on reads; implement Design "Settings validation" as one project-scoped locked read–validate–write transaction and revision for full and targeted saves, rejecting stale full snapshots. Migrate the public `factorySettings` success shape to return `revision` and `saveFactorySettings` to require `expectedRevision`, updating all callers and fixtures; preserve F7.5 verified owner authorization. Validate current targets only on add/change while allowing stale rows to be removed or reordered.
+- Done when: tests load and list an inactive persisted rule whose flow disappeared, route via the next active match, allow removal and reorder, reject a new invalid target without changing file or order, preserve `unknown-block`, and interleave remove and move of the same stale row without resurrecting it. Through the actual M2 settings read/save boundary, read a revision, commit an upstream routing edit, then prove a full save with the stale revision is refused without overwriting it. F15.1 separately proves the real settingsPatch race after that handler exists.
 
 ### 3. Add the atomic route mutation
 - Role: `builder-core`
@@ -253,7 +257,7 @@ Q3 — F5.6 must declare how F8's tick finds queued items (a routed item with `f
 - After: 4
 - Files: `src/worker/approval-grants.ts`, `src/worker/api.ts`, `src/shared/views.ts`, `src/worker/client.ts`, `tests/client.test.ts`, `tests/routing-worker.test.ts`
 - Detail: depend on F7.5's verified registry and register the immutable action payload from Decision 13; `routing`, `routingTest`, `routeItem`, `routeTargets` and frame-only settings handlers use F5.6's selector. Generic API/socket and unproven host paths cannot authorize overrides; validate expected visit and revision inside the item lock.
-- Done when: tests reject unauthenticated direct calls and stale revisions without mutation, exercise verified picks and auto overrides, prove a pick proof cannot authorize another target or auto, retain read-only routing tests and reject CLI settings writes.
+- Done when: tests reject unauthenticated direct calls and stale revisions without mutation, exercise verified picks and auto overrides, prove a pick proof cannot authorize another target or auto, retain read-only routing tests and reject CLI settings writes. Cover scoped eligible and ineligible route options against task 1's typed fixture. Exercise an upstream targeted routing edit followed by a stale full save; F15.1 proves the real Settings patch versus stale full-save race after its handler exists.
 
 ### 6. Hook routing into the intake sweep
 - Role: `builder-core`
@@ -295,7 +299,7 @@ Q3 — F5.6 must declare how F8's tick finds queued items (a routed item with `f
 3. `npm test -- tests/routing.test.ts` rows 26 to 30 and `npm test -- tests/factory-settings-schema.test.ts` pass, and the default rule table equals requirement 7. (proves: G3)
 4. `npm test -- tests/client.test.ts tests/routing-worker.test.ts` passes `routing list`, `routing test` and `intake route` including title input and the refusal cases, and proves `routing add|remove|move` are not CLI commands while the frame-only handlers refuse invalid rules. (proves: G4)
 5. The routing worker tests assert one `conductor` event per outcome with `itemId`, `projectId`, an action that type-checks against F5.6's union and the actor, and the lead runs `npm run typecheck`, `npm test` and `npm run build`. (proves: G5)
-6. Settings tests prove the shared locked transaction, stale full-save refusal and interleaved remove/move without resurrection; worker-level activation tests prove the fail-closed scheduled sweep reaches the real receipt port after wiring. (proves: G4, G6)
+6. Settings tests prove the shared locked transaction, public revision read and stale full-save refusal after an upstream routing change, and interleaved remove/move without resurrection; F15.1 owns the later real settingsPatch race. Worker-level activation tests prove the fail-closed scheduled sweep reaches the real receipt port after wiring. (proves: G4, G6)
 
 ## Not in scope
 

@@ -252,14 +252,14 @@ M5 does not edit them. Rohit's EGM rounds on those plans pick these up (decision
 18. **M3 F11.2 (M3-11):** the Retry label comes from one `retryLabel(card)` helper; an unknown escalation code renders the generic card.
 19. **M3 F11.3, F11.4 (M3-12):** `factory.pausedReason.*` reserves `quiet-hours`; `header-banner.tsx` draws one banner with a paused or quiet variant from `FactoryStatusView.hold`.
 20. **M3 F11.5 (M3-13):** the member tile keeps `memberTone` as its only tone source and the native title as tooltip, so F16.3 and F19 add one branch or line each.
-21. **M4 F12.1 (M4-3):** `BoardRoute` adds `digest?` to the Activity route; `section` ids include `agents`, `capacity`, `notifications`, `skills`.
+21. **M4 F12.1 (M4-3):** F18 task 9 solely adds the Activity `digest?` route, decoding and route key handling, and mounts the digest view in Activity after F12.1 and F12.5; its feed-click and Back proof restores feed state. `section` ids include `agents`, `capacity`, `notifications`, `skills`.
 22. **M4 F12.1 (M4-4):** the header chip row renders chip slots (F16.3 adds `limit-chips`); one `inFlightText(summary, capacity?)` gives "N items" until F17.1 passes a view ("N of M slots").
 23. **M4 F12.5 (M4-5):** the action row table is additive; F16.3, F17.2 and F18 each lift or add their rows, and Not in scope names which.
-24. **M4 F12.2 (M4-6):** `OverviewTeamState` is open to `"limited"`; automation sub lines and the Automations tile show a worker-sent string.
+24. **M4 F12.2 (M4-6):** `OverviewTeamState` is open to `"limited"`; F17.2 task 7 extends the Overview contract and live worker projection for automation sublines and the Automations tile after F12.2, with projection tests.
 25. **M4 F15.1 (M4-7):** Automations supports worker-owned rows ("Conductor · no agent", a real switch) beside the read-only Orca rows; F17.2 and F18 add theirs.
 26. **M4 F15.2 (M4-8, V3):** the `stuck` row joins Decisions when F16.2 serves its reader, offering Escalate to you and Hold the item for you; `decisions.stuck.fallback` stays patchable.
 27. **M4 F14.2 (M4-9):** `PANEL_SECTIONS` keeps a slot after "Opens as" (F16.3); `CapabilityField` takes an optional `warnings` prop (F19); Q4 is answered by F19 Requirement 14.
-28. **M4 F13.1, F13.2 (M4-10):** the gate panel has a line slot under "Escalate after" (F18), and block tags take a tone (F19).
+28. **M4 F13.1, F13.2 (M4-10):** the gate panel has a line slot under "Escalate after" (F18), and block tags take a tone (F19). F19 task 10 shares warning data with the read-only inspector and, only if editing ships, the edit inspector after F13.2 task 7; its edit-mode test has the same gate.
 29. **M4 F12.3 (M4-11):** the moved `Members` component reads `run.members[]` through one model; F16.3 and F19 add fields, no second tile.
 30. **M4 D4 (M4-12 to M4-15):** `boardHidden` carries the pre-D4 commit in its own `source` field; task 7 notes D5 R16.3h restores `Role.fallback` and lists removed helpers; Decision 14 reserves the M5 row (item 7 of 5.4); S7's Decisions table leaves room for an eighth row, `stuck` (F16.3, M5).
 
@@ -271,7 +271,7 @@ Without 1 to 4 and 8 to 9, the M5 feature plans have to reopen merged M2 code, w
 2.  **`src/worker/collab.ts`:** two M5 edits, in this order after M4's F13.5, F12.3 and F12.4 edits merge: F16.2's member swap, then F19 task 6 (`dispatch` records each member's skills), limited to `dispatch` and the note lines (V12).
 3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M5 key (decision 3), first in F16.2.
 4.  **`src/shared/team.ts`:** F16.3 adds `Role.fallback` after F14.2.
-5.  **M4 UI files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states only, after the owning M4 feature merges. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
+5.  **M4 UI and integration files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states and their necessary post-merge integration edits after the owning M4 feature merges. F18 task 9 owns digest route, decoding, key and Activity mounting; F17.2 task 7 owns the Overview worker projection and shell tile integration; F19 task 10 joins warning data to the read-only inspector and, if editing ships, the edit inspector after F13.2 task 7. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
 6.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
 7.  **M5 canvas row (V10):** D5 reserves a row at y 4000 in `canvas.json`, below F12.3's board (y 1000, h 2600), with x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4 (F17.2 adds `FactoryQuietStallStates.dc.html`, F19 `FactorySkillsStates.dc.html`).
 
@@ -291,6 +291,14 @@ flowchart LR
   F172 --> F18[F18 notifications, digest]
   F6[M2 F6] --> F18
   F142 --> F19[F19 skills scan]
+  F12125[M4 F12.1 and F12.5] --> F18T9[F18 task 9 digest integration]
+  F18 --> F18T9
+  F122[M4 F12.2] --> F172T7[F17.2 task 7 Overview projection]
+  F172 --> F172T7
+  F131[M4 F13.1] --> F19T10[F19 task 10 block warnings]
+  F19 --> F19T10
+  F132T7[M4 F13.2 task 7, if editing ships] --> F19EDIT[F19 tasks 10 and 12 edit integration and proof]
+  F19T10 --> F19EDIT
   D4[M4 D4] --> D5[D5 design pass]
 ```
 

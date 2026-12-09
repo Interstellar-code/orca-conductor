@@ -51,7 +51,7 @@ Screens (design boards, read in detail):
 17. `orca-conductor approvals` lists and shows with `--json` (reads over the socket) and covers every action as a code-gated command through F7.5's flow: the worker opens a request, the panel shows a code, the owner types it at the TTY prompt (list, show, approve, send-back, retry, take-over, undo, answer, route); the existing `confirm` keeps working. Without a TTY the action commands refuse.
 18. M3 gets typed M2 worker fixtures, reproduced exactly from fake sources, and separate full design examples including deferred UI-check cards; do not claim the M2 worker produces those examples.
 19. The action handlers live in F7.5's `src/worker/approval-grants.ts` (registered with `orca.panels.handle` only); their logic lives in `src/worker/approval-actions.ts`. A test asserts that no grant name appears in the object `createApi` returns or in `ClientDeps`.
-20. `api.factorySummary(selector)` returns the header strip counts: Intake, Automations (each automation's last run and state from `automation` / `sweep-ran` events), In flight, Shipped this week, Escalations, plus the Waiting on you count, for the focused project or `allProjects`; `orca-conductor factory summary` prints it.
+20. `api.factorySummary(selector)` returns the header strip counts: Intake, Automations, In flight, Shipped this week, Escalations, plus the Waiting on you count, for the focused project or `allProjects`; `orca-conductor factory summary` prints it. Intake automation last runs use project-qualified `sweep-ran` events. Stage hand-off appears only in F8's supported installed set and uses the newest project-qualified `handoff-fired`; unsupported or not-installed projects omit it.
 
 ## Decisions
 
@@ -131,7 +131,7 @@ export interface MemberPlanRun { runId: string; title: string; team: string | nu
 export interface ApprovalsView { scope: { projectId: string | null; allProjects: boolean; reason: "no-focused-project" | null }; filter: ApprovalFilter; cards: ApprovalCard[]; counts: ApprovalCounts; last: ApprovalLast | null; comingUp: { entries: ComingUpEntry[]; total: number }; memberPlans: MemberPlanRun[]; problems: string[]; at: string }
 export type ApprovalError = "stale" | "gone" | "note-required" | "unsupported" | "not-owner" | "final" | "grant-failed" | "host-failed" | "failed";
 export type AutomationName = "Intake sweep" | "GitHub label trigger" | "Stage hand-off";   // F6 and F8 spec names
-export interface FactorySummary { scope: ApprovalsView["scope"]; intake: number; automations: { name: AutomationName; enabled: boolean; lastRunAt: string | null; nextAt: string | null /* from F6's sweep interval reader */; state: "ran" | "skipped" | "error" | "never"; reason: string | null; detail: string | null /* sweep-ran meta, "3 routed" */ }[]; inFlight: number; shippedThisWeek: number; escalations: number; waitingOnYou: number; at: string }
+export interface FactorySummary { scope: ApprovalsView["scope"]; intake: number; automations: { name: AutomationName; enabled: boolean; lastRunAt: string | null; nextAt: string | null /* from F6's sweep interval reader when applicable */; state: "ran" | "skipped" | "error" | "never"; reason: string | null; detail: string | null /* automation-specific event detail */ }[]; inFlight: number; shippedThisWeek: number; escalations: number; waitingOnYou: number; at: string }
 export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | null; worktreePath?: string; workspaceId?: string; cleanupFailures?: string[]; briefConfirmation?: { saved: boolean; notified: boolean; started: boolean } } | { ok: false; error: ApprovalError; message: string };
 ```
 
@@ -330,7 +330,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - After: 5
 - Files: `src/worker/factory-summary.ts`, `src/worker/api.ts`, `tests/factory-summary.test.ts`
 - Detail: Build the summary using Design Counts and filters: visible escalations include Open-only cards, while Waiting on you is the actionable count shared with approvals. Keep the existing Intake, Automations, In flight and Shipped this week definitions.
-- Done when: focused summary tests cover an Open-only escalation in sidebar and summary, project scope, automation last run and equality with actionable approvals count.
+- Done when: focused summary tests cover an Open-only escalation in sidebar and summary, project scope, automation last run and equality with actionable approvals count. Use F8's supported installed set for Stage hand-off and its newest project-qualified `handoff-fired`; omit unsupported or not-installed entries. A newer `sweep-ran` cannot replace its last run.
 
 ### 13. Fixture contract for M3
 - Role: `builder-tests-docs`
@@ -378,7 +378,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 4. Undo tests cover out-of-order mirrors, committed sequence authority under lock, serialized reopen versus start, restart recovery and partial-failure outcomes; only refreshed `last.undoable` controls another offered Undo. Live Undo remains an M3 exit prerequisite even if F10 delivery moves to M2.5. (proves: G4)
 5. `tests/coming-up.test.ts` covers preset flows and the design sample. (proves: G5)
 6. Client and fixture tests distinguish exact M2 worker fixtures from full design examples. (proves: G6, G2)
-7. After task 12: `npm test -- tests/factory-summary.test.ts` passes with the automation last run taken from `sweep-ran` events. (proves: G7)
+7. After task 12: `npm test -- tests/factory-summary.test.ts` passes with intake automation last runs from project-qualified `sweep-ran`, Stage hand-off from the newest project-qualified `handoff-fired` only for F8's supported installed set, and a newer sweep unable to replace the hand-off run. (proves: G7)
 8. Before any PR: the lead runs `npm test`, `npm run typecheck`, `npm run build` and `codegraph cycles` (when indexed) and commits with the regenerated `dist/`; no live Orca step is claimed. The live check (a real gate, escalation and take over on this repo, M2 exit) stays with the owner. (proves: G1, G2, G3, G4, G5, G6, G7)
 9. On the pilot Mac, Approve, Send back, Retry and Take over work from the panel, and the same names sent over the socket or through `agent-team` are refused with an `approval-refused` event. Before M3 exit, a real non-Approve CLI challenge proves the exact worker-bound action, target and normalized detail on the panel; Deny and expiry each clear the card and header. This remains required if F7.5/F10 hardening lands in M2.5. (proves: G3)
 

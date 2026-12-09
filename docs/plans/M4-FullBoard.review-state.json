@@ -1,0 +1,57 @@
+{
+  "crosscheck": {
+    "date": "2026-12-10",
+    "main": "9975a16",
+    "plans": [
+      "M4-FullBoard",
+      "M4D4-DesignPass",
+      "M4F12.1-BoardShell",
+      "M4F12.2-OverviewTab",
+      "M4F12.3-RunsTab",
+      "M4F12.4-ArchiveTab",
+      "M4F12.5-ActivityTab",
+      "M4F12.6-BoardInboxApprovals",
+      "M4F13.1-WorkstreamsDisplay",
+      "M4F13.2-WorkstreamsEdit",
+      "M4F13.5-RoleStartConditions",
+      "M4F14.1-TeamsListPageWizard",
+      "M4F14.2-RolePanelCapabilities",
+      "M4F15.1-SettingsShellIntakeAutomations",
+      "M4F15.2-SettingsGatesDecisionsArchive",
+      "M4S1-BoardSpike"
+    ],
+    "neighbours": [
+      "M3",
+      "M5"
+    ],
+    "design_mapping": "umbrella",
+    "subagents": {
+      "MapM4": "completed",
+      "M4Neighbours": "completed",
+      "CheckM4Shell": "completed",
+      "CheckM4RunTabs": "completed",
+      "CheckM4QueueTabs": "completed",
+      "CheckM4Flows": "completed",
+      "CheckM4Teams": "completed",
+      "CheckM4Settings": "completed",
+      "CheckM4Design": "completed",
+      "CheckM4Contracts": "completed"
+    },
+    "counts": {
+      "critical": 4,
+      "high": 26,
+      "medium": 3,
+      "low": 0
+    },
+    "drops": 0,
+    "contract_sheet": {
+      "S1 / D4": "S1 proves editor, renderer, caller and role capabilities. D4 owns Factory canvas, wsflow app and boardHidden after M3.",
+      "F12.1": "BoardRoute and readiness registry, board API/view bases, openBoard/openFactory, manifest/build and harness. Initial shell then a ready tab then sidebar opener.",
+      "F12.2–F12.6": "Overview projection; shared Start/Stop/report; Archive and History retirement; canonical Activity projection; shared Inbox/Approvals composition and verified-sidebar handoff.",
+      "F13.1/F13.2/F13.5": "Workstreams display/edit depend on S1 and the F5.6/F8 seams; F13.5 owns role start conditions and accepted-work cleanup.",
+      "F14.1/F14.2": "Shared Teams wizard and sidebar Teams/preset retirement; then role capabilities. Team schema order F5.7 → F13.5 → F14.2.",
+      "F15.1/F15.2": "Settings registry and field patches, then Gates/Decisions/Archive/retention. Settings writes must preserve upstream authorization and transaction constraints.",
+      "Shared files": "Feature modules extend the board worker/API view bases and ready registry; only F12.1 owns build and manifest. Shared canvas and collab.ts edits are sequenced by the umbrella."
+    }
+  }
+}
