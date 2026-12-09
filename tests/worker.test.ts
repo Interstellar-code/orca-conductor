@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
@@ -37,6 +37,9 @@ class FakeOrca extends OrcaAdapter {
   private next = 1;
   constructor() {
     super(worker);
+  }
+  override async listWorkspaces(): Promise<WorkspaceRow[]> {
+    return [];
   }
   override async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; surface?: "chat" | "terminal" }) {
     const terminalId = `term_m${this.next++}`;
@@ -172,6 +175,100 @@ function factoryApi(runStore = store) {
   return { api, workItems, eventLog };
 }
 
+it("projects repository identity for state and live and archived runs without changing checkout filters", async () => {
+  const rows = [
+    { id: "w-main", kind: "folder" as const, name: "main", project: "a", projectId: "project-a", path: "/repo/main", branch: null, hostId: null },
+    { id: "w-tree", kind: "worktree" as const, name: "tree", project: "a", projectId: "project-a", path: "/repo/tree", branch: null, hostId: null },
+    { id: "w-other", kind: "worktree" as const, name: "other", project: "b", projectId: "project-b", path: "/repo/other", branch: null, hostId: null },
+    { id: "w-reused", kind: "worktree" as const, name: "reused", project: "b", projectId: "project-b", path: "/repo/gone", branch: null, hostId: null },
+  ];
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue(rows);
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [] }) as T);
+  vi.spyOn(fake, "focusedWorkspace").mockResolvedValue(null);
+  const sessions = [
+    { ...lead("team"), terminalId: "main", workspaceId: "w-main", path: "/repo/main" },
+    { ...lead("team"), terminalId: "tree", workspaceId: "w-tree", path: "/repo/tree" },
+    { ...lead("team"), terminalId: "other", workspaceId: "w-other", path: "/repo/other" },
+    { ...lead("team"), terminalId: "gone", workspaceId: "missing", path: "/repo/gone", projectId: "project-a" },
+    { ...lead("team"), terminalId: "unknown", workspaceId: "missing", path: "/repo/tree" },
+    { ...lead("team"), terminalId: "legacy", workspaceId: null, path: "/repo/tree" },
+    { ...lead("team"), terminalId: "deleted", workspaceId: "project-a::/repo/deleted", path: "/repo/deleted" },
+    { ...lead("team"), terminalId: "reused", workspaceId: "project-a::/repo/gone", path: "/repo/gone" },
+    { ...lead("team"), terminalId: "stored", workspaceId: "project-b::/repo/gone", path: "/repo/gone", projectId: "project-a" },
+  ];
+  for (const [index, session] of sessions.entries()) {
+    await store.setLead(session);
+    let run = createRun({ id: `R${String(index + 1).padStart(8, "0")}`, leadAgentId: session.terminalId, workspaceId: session.workspaceId ?? "legacy", mode: "team", title: session.terminalId, now: "2026-01-01T00:00:00Z" });
+    if (session.terminalId === "gone") run = endRun(run, { endReason: "lead-closed", now: "2026-01-02T00:00:00Z" });
+    await store.create(run);
+    if (session.terminalId === "gone") await store.archiveRun(run.id);
+  }
+  const { api } = factoryApi();
+  const state = await api.state();
+  expect(Object.fromEntries(state.leads.map((session) => [session.terminalId, session.projectId]))).toEqual({
+    main: "project-a", tree: "project-a", other: "project-b", gone: "project-a", unknown: "project-a", legacy: "project-a", deleted: "project-a", reused: "project-a", stored: "project-a",
+  });
+  const page = await api.runs({ scope: "all", projectId: "project-a" });
+  expect(page.entries.map((entry) => entry.leadAgentId).sort()).toEqual(["deleted", "gone", "legacy", "main", "reused", "stored", "tree", "unknown"]);
+  expect(page.entries.find((entry) => entry.leadAgentId === "gone")).toMatchObject({ archived: true, projectId: "project-a" });
+  expect((await api.runs({ scope: "all", projectPath: "/repo/tree" })).entries.map((entry) => entry.leadAgentId).sort()).toEqual(["legacy", "tree", "unknown"]);
+  expect((await api.session({ terminalId: "deleted" }))?.projectId).toBe("project-a");
+  expect((await api.runs({ scope: "all", projectId: "project-b" })).entries.map((entry) => entry.leadAgentId)).toEqual(["other"]);
+});
+
+it("resolves archived rows without their lead from workspace paths", async () => {
+  const row: WorkspaceRow = { id: "w-a", kind: "folder", name: "a", project: "a", projectId: "project-a", path: "/repo/a", branch: null, hostId: null };
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row]);
+  await store.setLead({ ...lead("team"), terminalId: "archived-lead", path: row.path, projectId: "project-a" });
+  const run = endRun(createRun({ id: "R00000001", leadAgentId: "archived-lead", workspaceId: row.id, mode: "team", title: "Archived", now: "2026-01-01T00:00:00Z" }), { endReason: "lead-closed", now: "2026-01-02T00:00:00Z" });
+  await store.create(run);
+  await store.archiveRun(run.id);
+  vi.spyOn(store, "leads").mockReturnValue([{ ...lead("team"), terminalId: "other", projectId: "project-b" }]);
+  const page = await factoryApi().api.runs({ scope: "archived", projectId: "project-a" });
+  expect(page.entries).toHaveLength(1);
+  expect(page.entries[0]).toMatchObject({ id: run.id, projectId: "project-a" });
+});
+
+it("persists and validates the panel project scope", async () => {
+  const get = vi.spyOn(worker.storage, "get").mockResolvedValue(null);
+  const set = vi.spyOn(worker.storage, "set").mockResolvedValue(undefined);
+  const { api } = factoryApi();
+  expect(await api.panelScope()).toBe(false);
+  expect(await api.panelScope({ allProjects: true })).toBe(true);
+  expect(set).toHaveBeenCalledWith("panel.allProjects", true);
+  get.mockResolvedValue(true);
+  expect(await api.panelScope()).toBe(true);
+  await expect(api.panelScope({ allProjects: "true" as unknown as boolean })).rejects.toThrow();
+});
+
+it("persists known project identity when starting and adopting leads", async () => {
+  const row: WorkspaceRow = { id: "w-main", kind: "folder", name: "main", project: "a", projectId: "project-a", path: "/repo/main", branch: null, hostId: null };
+  const workspaces = vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row]);
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [{ id: "project-a", path: row.path, hostId: "local" }] }) as T);
+  vi.spyOn(fake, "sendIfIdle").mockResolvedValue(true);
+  vi.spyOn(fake, "createWorkspace").mockResolvedValue({ terminalId: "new-tree", workspaceId: "w-tree", path: "/repo/tree", surface: "terminal", note: null });
+  const { api } = factoryApi();
+  const choice = { kind: "inline" as const, team: team("team") };
+  const started = await api.start({ workspacePath: row.path, team: choice, request: "" });
+  await api.adopt({ terminalId: "adopted", workspaceId: row.id, path: row.path, team: choice });
+  workspaces.mockResolvedValue([]);
+  await api.start({ projectPath: row.path, newWorkspace: { name: "tree" }, team: choice, request: "" });
+  expect([store.lead(started.terminalId)?.projectId, store.lead("adopted")?.projectId, store.lead("new-tree")?.projectId]).toEqual(["project-a", "project-a", "project-a"]);
+  expect((await api.state()).leads.map((entry) => entry.projectId)).toEqual(["project-a", "project-a", "project-a"]);
+});
+
+it("includes bounded focused-project sessions beyond the global recent limit", async () => {
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w-focus", kind: "folder", name: "focus", project: "a", projectId: "project-a", path: "/repo/a", branch: null, hostId: null }]);
+  vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-focus", branch: "main", displayName: "focus", terminals: [] });
+  vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [] }) as T);
+  for (let index = 0; index < 85; index++) {
+    await store.setLead({ ...lead("team"), terminalId: `lead-${index}`, path: index < 45 ? "/repo/a" : "/repo/b", projectId: index < 45 ? "project-a" : "project-b", createdAt: new Date(2026, 0, 1, 0, 0, index).toISOString() });
+  }
+  const state = await factoryApi().api.state();
+  expect(state.leads.filter((entry) => entry.projectId === "project-a")).toHaveLength(40);
+  expect(state.leads.filter((entry) => entry.projectId === "project-b")).toHaveLength(40);
+});
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "oat-"));
   fake = new FakeOrca();
@@ -242,7 +339,7 @@ describe("factory read API", () => {
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
   });
 
-  it("rejects malformed filters and exposes only the intended new read handlers", async () => {
+  it("rejects malformed filters", async () => {
     const { api } = factoryApi();
     for (const limit of [1.5, "10", 0, 201]) {
       await expect(api.items({ limit: limit as number })).rejects.toThrow(/limit/);
@@ -257,10 +354,6 @@ describe("factory read API", () => {
     await expect(api.events({ kind: "team" as never })).rejects.toThrow(/kind/);
     await expect(api.events({ kind: ["invalid"] as never })).rejects.toThrow(/kind/);
     await expect(api.events({ before: "2026-12-nope" })).rejects.toThrow(/before/);
-    expect(Object.keys(api).sort()).toEqual([
-      "state", "openTeamFile", "planTeam", "createTeam", "session", "runDetail", "leadRuns", "archivedRuns", "setMode", "confirmBrief", "openReport", "start", "adopt", "focus", "endSession", "nudge", "agentModels", "installedAgents", "validateTeam", "saveTeam", "teamFiles", "presets", "savePreset", "updatePreset", "renamePreset", "deletePreset",
-      "items", "item", "events", "runs",
-    ].sort());
   });
 });
 

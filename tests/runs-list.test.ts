@@ -23,6 +23,7 @@ const teamOf = (name: string): Team => {
 const leadSession = (over: Partial<LeadLike> = {}): LeadLike => ({
   terminalId: "lead1",
   path: "/code/app",
+  projectId: "project-a",
   projectName: "app",
   source: { kind: "inline" },
   team: teamOf("web"),
@@ -99,6 +100,52 @@ describe("the runs list", () => {
     expect(listRuns([active, done, failed, other], [], leads, { lead: "lead2" }).entries.map((entry) => entry.id)).toEqual([runId(4)]);
     expect(listRuns([active, done, failed, other], [], leads, { projectPath: "/code/other" }).entries.map((entry) => entry.id)).toEqual([runId(4)]);
     expect(listRuns([active, done, failed, other], [], leads, { status: "closed", outcome: ["failed"], lead: "lead1" }).entries.map((entry) => entry.id)).toEqual([runId(3)]);
+  });
+
+  it("filters both live and archived runs by repository before paging, independently of checkout", () => {
+    const leads = [
+      leadSession(),
+      leadSession({ terminalId: "lead2", path: "/code/worktree" }),
+      leadSession({ terminalId: "lead3", projectId: "project-b" }),
+    ];
+    const live = [
+      liveRun(runId(1)),
+      liveRun(runId(2), { leadAgentId: "lead2" }),
+      liveRun(runId(3), { leadAgentId: "lead3" }),
+      liveRun(runId(4), { leadAgentId: "missing" }),
+    ];
+    const archived = [archivedRow({ id: runId(5), leadAgentId: "lead2" }), archivedRow({ id: runId(6), leadAgentId: "missing" })];
+    const first = listRuns(live, archived, leads, { scope: "all", projectId: "project-a", limit: 1 });
+    const second = listRuns(live, archived, leads, { scope: "all", projectId: "project-a", limit: 1, cursor: first.nextCursor! });
+    expect(first.total).toBe(3);
+    expect(second.total).toBe(3);
+    expect([first.entries[0]!.id, second.entries[0]!.id]).toEqual([runId(2), runId(1)]);
+    expect(listRuns(live, archived, leads, { scope: "all", projectId: "project-a", projectPath: "/code/worktree" }).entries.map((entry) => entry.id)).toEqual([runId(2)]);
+    expect(listRuns(live, archived, leads, { scope: "archived", projectId: "project-a" }).entries[0]).toMatchObject({ id: runId(5), projectId: "project-a" });
+  });
+
+  it("resolves orphaned archive paths only when their workspace project is unambiguous", () => {
+    const rows = [
+      archivedRow({ id: runId(1), leadAgentId: "missing", projectPath: "/code/app" }),
+      archivedRow({ id: runId(2), leadAgentId: "missing", projectPath: "/code/ambiguous" }),
+      archivedRow({ id: runId(3), leadAgentId: "lead1", projectPath: "/code/other" }),
+      archivedRow({ id: runId(4), leadAgentId: "missing", projectPath: "/code/app" }),
+    ];
+    const workspaces = [
+      { path: "/code/app", projectId: "project-a" },
+      { path: "/code/app", projectId: "project-a" },
+      { path: "/code/ambiguous", projectId: "project-a" },
+      { path: "/code/ambiguous", projectId: "project-b" },
+      { path: "/code/other", projectId: "project-b" },
+    ];
+    const live = [liveRun(runId(4))];
+    const first = listRuns(live, rows, [leadSession()], { scope: "archived", projectId: "project-a", limit: 1 }, workspaces);
+    const second = listRuns(live, rows, [leadSession()], { scope: "archived", projectId: "project-a", limit: 1, cursor: first.nextCursor! }, workspaces);
+    expect(first.total).toBe(2);
+    expect([first.entries[0]?.id, second.entries[0]?.id]).toEqual([runId(3), runId(1)]);
+    expect(second.entries[0]).toMatchObject({ projectId: "project-a" });
+    expect(listRuns(live, rows, [leadSession()], { scope: "archived", projectId: "project-b" }, workspaces).entries).toEqual([]);
+    expect(listRuns(live, rows, [leadSession()], { scope: "archived", projectPath: "/code/ambiguous" }, workspaces).entries[0]?.projectId).toBeNull();
   });
 
   it("matches a closed run with no outcome under unknown, and never matches an active one", () => {

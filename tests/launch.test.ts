@@ -118,6 +118,7 @@ describe("imported launch brief handoff", () => {
       const store = new Store(join(root, "store"));
       await store.load();
       const adapter = new OrcaAdapter(worker);
+      vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: `p::${root}`, projectId: "p", path: root, name: "launch", project: "launch", kind: "folder", branch: null, hostId: null }]);
       const settings = async () => ({ directive: false, defaultTeam: "" });
       const api = createApi({ adapter, store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings, problems: () => [] });
       const checked = checkTeam({ version: 1, name: "Build", mode: "team", lead: { agent: "claude", surface },

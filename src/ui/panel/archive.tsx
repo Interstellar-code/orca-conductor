@@ -14,21 +14,21 @@ function ArchiveError({ message }: { message: string }) {
   );
 }
 
-export function ArchiveTab() {
+export function ArchiveTab({ projectId, allProjects }: { projectId: string | null; allProjects: boolean }) {
   const [page, setPage] = useState<RunListPage | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(allProjects || projectId !== null);
   const [listError, setListError] = useState<string | null>(null);
   const [openError, setOpenError] = useState<{ runId: string; message: string } | null>(null);
   const pending = useRef(false);
   const opening = useRef(false);
 
   const load = useCallback(async (cursor?: string) => {
-    if (pending.current) return;
+    if (pending.current || (!allProjects && projectId === null)) return;
     pending.current = true;
     setLoading(true);
     setListError(null);
     try {
-      const next = await call("runs", cursor === undefined ? { scope: "all", status: "closed", limit: 50 } : { scope: "all", status: "closed", limit: 50, cursor });
+      const next = await call("runs", { scope: "all", status: "closed", limit: 50, ...(projectId === null ? {} : { projectId }), ...(cursor === undefined ? {} : { cursor }) });
       setPage((previous) => cursor !== undefined && previous ? { ...next, entries: [...previous.entries, ...next.entries] } : next);
     } catch (error) {
       setListError(cursor === undefined
@@ -38,7 +38,7 @@ export function ArchiveTab() {
       pending.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [allProjects, projectId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -57,6 +57,7 @@ export function ArchiveTab() {
   };
 
   if (!page && loading) return <div role="status" className="empty row archive-loading"><Spinner />{t("archive.loading")}</div>;
+  if (!allProjects && projectId === null) return <div className="archive-list"><Empty icon="folder">{t("app.noFocusedProject")}</Empty></div>;
   if (page && !page.entries.length) return <div className="archive-list"><Empty icon="folder">{t("archive.empty")}</Empty></div>;
 
   const cursor = page?.nextCursor ?? undefined;

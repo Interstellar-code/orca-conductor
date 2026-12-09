@@ -1,9 +1,8 @@
-// The Session tab: one lead session of the focused workspace, its mode, the brief waiting for confirmation, its members
-// and the run's data flow, with a page per component.
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+// The Session tab: a lead session in the chosen scope, its mode, brief, members, and run data flow.
+import { useEffect, useState, type CSSProperties } from "react";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { runtimeLabel } from "../../shared/team";
-import type { AppState, LeadView } from "../../shared/views";
+import type { LeadView } from "../../shared/views";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Dot, Empty, Icon, Segmented, stateTone, useNow } from "../kit";
 import { call } from "../orca";
@@ -183,13 +182,13 @@ function RunSection({ lead }: { lead: LeadView }) {
   );
 }
 
-export function SessionTab({ state, selected, onSelect, onStart, refresh }: { state: AppState; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
+export function SessionTab({ leads, focusedPath, noFocusedProject, selected, onSelect, onStart, refresh }: { leads: LeadView[]; focusedPath: string | null; noFocusedProject: boolean; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
   const now = useNow(10_000);
   const [showEnded, setShowEnded] = useState(false);
-  const focusedPath = state.focused?.path ?? null;
-  const here = state.leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
-  const others = state.leads.filter((lead) => lead.path !== focusedPath && (showEnded || !lead.ended));
-  const current = useMemo(() => state.leads.find((lead) => lead.terminalId === selected && (showEnded || !lead.ended)) ?? here.find((lead) => !lead.ended) ?? here[0] ?? others.find((lead) => !lead.ended) ?? others[0] ?? null, [state, selected, here, others]);
+  const here = leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
+  const others = leads.filter((lead) => lead.path !== focusedPath && (showEnded || !lead.ended));
+  const pickable = [...here, ...others];
+  const current = pickable.find((lead) => lead.terminalId === selected) ?? here.find((lead) => !lead.ended) ?? here[0] ?? others.find((lead) => !lead.ended) ?? others[0] ?? null;
   const showEndedToggle = (
     <label className="row tiny muted" style={{ "--gap": "6px", cursor: "pointer" } as CSSProperties}>
       <input type="checkbox" checked={showEnded} onChange={(event) => setShowEnded(event.target.checked)} />
@@ -197,16 +196,15 @@ export function SessionTab({ state, selected, onSelect, onStart, refresh }: { st
     </label>
   );
   if (!current) {
-    const endedCount = state.leads.filter((lead) => lead.ended).length;
+    const endedCount = leads.filter((lead) => lead.ended).length;
     return (
       <div className="stack">
-        <Empty icon="users">{endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
+        <Empty icon="users">{noFocusedProject ? t("app.noFocusedProject") : endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
         {endedCount ? showEndedToggle : null}
         <Button variant="primary" icon="play" block onClick={onStart}>{t("app.start.title")}</Button>
       </div>
     );
   }
-  const pickable = [...here, ...others];
   return (
     <div className="stack" style={{ "--gap": "12px" } as CSSProperties}>
       {pickable.length > 1 ? (

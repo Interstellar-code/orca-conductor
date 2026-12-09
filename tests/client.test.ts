@@ -9,7 +9,7 @@ import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
-import type { LeadView, ProjectView, RunListEntry, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
+import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 
@@ -18,6 +18,7 @@ const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const
 const lead = (over: Partial<LeadView> = {}): LeadView => ({
   terminalId: "term_abc123",
   workspaceId: "w1",
+  projectId: "p1",
   workspaceName: "app",
   path: "/code/app",
   teamTitle: "web",
@@ -42,9 +43,9 @@ const project: ProjectView = { id: "p1", name: "app", path: "/code/app", kind: "
 /** A page the `runs` stub returns: two entries, the second page behind `c1`. */
 const runsPage: RunListPage = {
   entries: [
-    { id: "R00000002", archived: false, mode: "team", title: "Dark mode", status: "active", outcome: null, outcomeBy: null, endReason: null, createdAt: "2026-12-08T11:58:00Z", updatedAt: "2026-12-08T11:58:00Z", endedAt: null, leadAgentId: "lead1", team: "web", projectPath: "/code/app", projectName: "app", tasks: { done: 1, total: 2 }, members: { total: 2, working: 1, attention: 0, failed: 0 } },
-    { id: "R00000001", archived: true, mode: "delegation", title: "Fix login", status: "closed", outcome: "failed", outcomeBy: "plugin", endReason: "lead-closed", createdAt: "2026-12-07T09:00:00Z", updatedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:00:00Z", leadAgentId: "lead2", team: null, projectPath: null, projectName: null, tasks: { done: 0, total: 1 }, members: { total: 1, working: 0, attention: 0, failed: 1 } },
-  ] as RunListEntry[],
+    { id: "R00000002", archived: false, mode: "team", title: "Dark mode", status: "active", outcome: null, outcomeBy: null, endReason: null, createdAt: "2026-12-08T11:58:00Z", updatedAt: "2026-12-08T11:58:00Z", endedAt: null, leadAgentId: "lead1", team: "web", projectId: "p1", projectPath: "/code/app", projectName: "app", tasks: { done: 1, total: 2 }, members: { total: 2, working: 1, attention: 0, failed: 0 } },
+    { id: "R00000001", archived: true, mode: "delegation", title: "Fix login", status: "closed", outcome: "failed", outcomeBy: "plugin", endReason: "lead-closed", createdAt: "2026-12-07T09:00:00Z", updatedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:00:00Z", leadAgentId: "lead2", team: null, projectId: null, projectPath: null, projectName: null, tasks: { done: 0, total: 1 }, members: { total: 1, working: 0, attention: 0, failed: 1 } },
+  ],
   total: 2,
   nextCursor: "c1",
 };

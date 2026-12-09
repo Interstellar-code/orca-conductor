@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectLook, expectNoSideScroll, openArchive } from "./harness";
+import { expectLook, expectNoSideScroll, openArchive, openSession, setFocus } from "./harness";
 
 // Browser checks of the panel's History tab (F2 UI, PR #24) on the panel harness: dev/fake-orca.js serves 128 archived
 // runs in pages of 50 through api.runs and opens a report through api.openReport. Sidebar width, 480 px.
@@ -45,9 +45,9 @@ test("Load more pages through all 128 runs with the worker's cursors", async ({ 
   await expect(rows(page)).toHaveCount(128);
   await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
   expect(await requests(page)).toEqual([
-    { scope: "all", status: "closed", limit: 50 },
-    { scope: "all", status: "closed", limit: 50, cursor: "fixture-middle" },
-    { scope: "all", status: "closed", limit: 50, cursor: "fixture-tail" },
+    { scope: "all", status: "closed", limit: 50, projectId: "project" },
+    { scope: "all", status: "closed", limit: 50, projectId: "project", cursor: "fixture-middle" },
+    { scope: "all", status: "closed", limit: 50, projectId: "project", cursor: "fixture-tail" },
   ]);
 });
 
@@ -114,4 +114,79 @@ test("a run whose workspace is gone says so and stays in the list", async ({ pag
   await page.getByRole("button", { name: /^Done Retry flaky e2e specs once Archived Conductor/ }).click();
   await expect(page.getByText("This run's workspace no longer exists.")).toBeVisible();
   await expect(page).toHaveURL(/panel-harness\.html/);
+});
+
+test("History follows project focus and shares All projects with Session", async ({ page }) => {
+  await openSession(page, "scope");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-project-scope.aria.yml" });
+  await expect(rows(page).filter({ hasText: "Other" })).toHaveCount(0);
+  await expectLook(page, page.locator("body"), "history-project-scope.png");
+  await setFocus(page, "feature");
+  await expect(rows(page)).toHaveCount(2);
+  await setFocus(page, "other");
+  await expect(rows(page)).toHaveCount(1);
+  await setFocus(page, "none");
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-no-focused-project.aria.yml" });
+  await expectLook(page, page.locator("body"), "history-no-focused-project.png");
+  const before = (await requests(page) as unknown[]).length;
+  await page.waitForTimeout(500);
+  expect((await requests(page) as unknown[]).length).toBe(before);
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).filter({ hasText: "Other" })).toHaveCount(1);
+  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "history-all-projects.aria.yml" });
+  await expectLook(page, page.locator("body"), "history-all-projects.png");
+  const globalRequests = (await requests(page) as unknown[]).length;
+  await setFocus(page, "main");
+  await expect(rows(page)).toHaveCount(3);
+  expect((await requests(page) as unknown[]).length).toBe(globalRequests);
+  await page.getByRole("tab", { name: "Session" }).click();
+  await expect(page.getByRole("checkbox", { name: "All projects" })).toBeChecked();
+});
+
+test("a pending History page cannot return after changing scope", async ({ page }) => {
+  await openArchive(page, "hold-next");
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+  await page.keyboard.press("g");
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+});
+
+test("a failed pending History page cannot surface in the new scope", async ({ page }) => {
+  await openArchive(page, "hold-error");
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+  await page.keyboard.press("g");
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("global History keeps loaded pages when focus moves", async ({ page }) => {
+  await openSession(page, "scope-paged");
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(status(page)).toHaveText("50 of 128 closed runs");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(status(page)).toHaveText("100 of 128 closed runs");
+  const count = (await requests(page) as unknown[]).length;
+  await setFocus(page, "other");
+  await expect(status(page)).toHaveText("100 of 128 closed runs");
+  expect((await requests(page) as unknown[]).length).toBe(count);
+});
+
+test("no focused project is distinct from an empty global History", async ({ page }) => {
+  await openSession(page, "none", true, "empty");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByText("No closed runs yet.")).toBeVisible();
+  await setFocus(page, "none");
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(page.getByText("No closed runs yet.")).toBeVisible();
 });

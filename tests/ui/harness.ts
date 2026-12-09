@@ -22,7 +22,7 @@ const panelFile = resolve("dev/panel-harness.html");
 
 /** Archive scenarios dev/fake-orca.js serves: 128 runs in pages of 50, none, a failing first or next page, a page that never
  * answers, a next page held until the key "g" is pressed, and three runs where one's workspace is gone. */
-export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "workspace-missing";
+export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "hold-error" | "workspace-missing";
 
 /** Opens the panel at sidebar width (480 px) and switches to its History tab. */
 export async function openArchive(page: Page, scenario: ArchiveScenario = "paged"): Promise<void> {
@@ -33,15 +33,24 @@ export async function openArchive(page: Page, scenario: ArchiveScenario = "paged
   await page.getByRole("tab", { name: "History" }).click();
 }
 
-export type SessionScenario = "none" | "all-ended";
+export type SessionScenario = "none" | "all-ended" | "scope" | "scope-paged" | "sibling";
 
 /** Opens the panel harness on its Session tab with no open sessions (dev/fake-orca.js, ?session=). */
-export async function openSession(page: Page, scenario: SessionScenario): Promise<void> {
+export async function openSession(page: Page, scenario: SessionScenario, selectTab = true, archive = scenario === "scope" ? "scope" : ""): Promise<void> {
   if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
   await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
   await page.setViewportSize({ width: 480, height: 1000 });
-  await page.goto(`${pathToFileURL(panelFile).href}?session=${scenario}`);
-  await page.getByRole("tab", { name: "Session" }).click();
+  await page.goto(`${pathToFileURL(panelFile).href}?session=${scenario}${archive ? `&archive=${archive}` : ""}`);
+  if (selectTab) await page.getByRole("tab", { name: "Session" }).click();
+}
+
+export async function setFocus(page: Page, focus: "main" | "feature" | "other" | "none"): Promise<void> {
+  await page.evaluate((value) => {
+    const harness = window as unknown as { __setFocus(value: string): void };
+    harness.__setFocus(value);
+  }, focus);
+  if (focus === "none") await expect(page.locator(".stick .tiny.muted.ellipsis")).toHaveCount(0);
+  else await expect(page.getByText(new RegExp(`· ${focus} · main$`))).toBeVisible();
 }
 
 /** Compares a part of the page with its screenshot reference; macOS only, since fonts and rendering differ per OS. */
