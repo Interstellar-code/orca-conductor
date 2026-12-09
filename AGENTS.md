@@ -72,7 +72,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 
 ## Fork & Upstream
 
-- This repo is `Interstellar-code/orca-ensemble`, a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble). Remotes: `origin` is the fork; `upstream` is DueGin's repo, fetch only (its push URL is disabled). Never push to `upstream`.
+- This repo is `Interstellar-code/orca-conductor`, a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble). Remotes: `origin` is the fork; `upstream` is DueGin's repo, fetch only (its push URL is disabled). Never push to `upstream`.
 - Direction: this fork now diverges from upstream on purpose. We no longer rebase `main` on `upstream/main`; we take upstream changes selectively by cherry-picking them, and offer fixes that fit upstream back as PRs.
 - `upstream-fork` is a branch on `origin` that mirrors `upstream/main` exactly. Only fast-forward it (`git fetch upstream`, then `git push origin upstream/main:upstream-fork`); never merge or cherry-pick our `main` into it, and never commit to it directly.
 - Work for upstream (fixing an upstream issue, or anything we offer DueGin): cut a short branch from a freshly fast-forwarded `upstream-fork`, named `upstream/<topic>` (for example `upstream/fix-bot-chat-mail`), one topic per branch, and open its PR with `gh pr create --repo DueGin/orca-ensemble --base main --head Interstellar-code:upstream/<topic>`. Commit messages and PR bodies there use DueGin's issue numbers, never the fork's. Delete the branch once DueGin merges or closes the PR.
@@ -96,8 +96,8 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 ## Branches and pull requests
 
 - Work done directly on `main` (in this checkout, on the `main` branch) is committed and pushed to `origin/main`; it needs no PR.
-- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-ensemble`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
-- After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-ensemble --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
+- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes recorded in `fork-inventory.json` stay valid.
+- After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-conductor --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
 
 ## Decisions and options
 

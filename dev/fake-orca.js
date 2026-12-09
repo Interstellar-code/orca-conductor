@@ -50,7 +50,7 @@
       const title = titles[index % titles.length];
       return {
         id: `RARC${String(index + 1).padStart(3, "0")}`,
-        archived: true, mode: "team", status: "closed",
+        archived: index >= 2, mode: "team", status: "closed",
         title: index < titles.length ? title : `${title} · run ${index + 1}`,
         outcome: outcomes[variant], outcomeBy: reasons[variant] ? "plugin" : null, endReason: reasons[variant],
         createdAt: new Date(ended - 25 * 60_000).toISOString(),
@@ -62,12 +62,31 @@
     });
   };
   let rows;
+
+  // Session tab scenarios: ?session=none (no leads) or ?session=all-ended (ended leads in other worktrees only).
+  const session = params.get("session");
+  const sessionState = () => {
+    const focusedPath = "/project/settings";
+    const team = { version: 1, name: "Settings team", goal: "", mode: "team", lead: { agent: "claude" }, roles: [], candidates: [] };
+    const ended = (index) => ({
+      terminalId: `ended-lead-${index}`, workspaceId: `other-${index}`, workspaceName: index === 1 ? "feature-login" : "feature-export", path: `/project/other-${index}`,
+      teamTitle: index === 1 ? "Login team" : "Export team", source: "inline", team, configured: "team", override: null, locked: "team", effective: "team",
+      state: "done", ended: true, createdAt: new Date(Date.parse("2026-12-08T10:00:00Z") + index * 3_600_000).toISOString(), roles: [], members: [],
+      pendingBrief: null, run: null, runCount: 0,
+    });
+    return {
+      focused: { workspaceId: "workspace", name: "settings", branch: "main", path: focusedPath, projectId: "project", projectPath: focusedPath, projectName: "Settings", projectKind: "git", agents: [] },
+      leads: session === "all-ended" ? [ended(1), ended(2)] : [],
+      planners: [], projects: [], presets: [], settings: { directive: false, defaultTeam: "" },
+      pluginReady: { cli: true, problems: [] },
+    };
+  };
   const archiveRows = () => rows ??= archiveFixtures();
   const archivePage = async (input) => {
     archiveRequests.push({ ...input });
-    const { scope, limit, cursor } = input;
+    const { scope, status, limit, cursor } = input;
     const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
-    if (scope !== "archived" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid Archive page request");
+    if (scope !== "all" || status !== "closed" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid Archive page request");
     if (archive === "loading") return new Promise(() => {});
     if (archive === "hold-next" && offset === 50) {
       // Real keyboard input releases the pending page after the verifier captures Load more disabled.
@@ -102,6 +121,7 @@
     plugin: {
       request: async (name, input) => {
         if (name === "api.runs") return archivePage(input);
+        if (name === "api.state" && session) return sessionState();
         await new Promise((resolve) => setTimeout(resolve, 60));
         if (name === "api.state" && stateOf) return stateOf(fixtures[runId]);
         if (name === "api.runDetail") {

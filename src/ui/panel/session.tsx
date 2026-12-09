@@ -189,11 +189,19 @@ export function SessionTab({ state, selected, onSelect, onStart, refresh }: { st
   const focusedPath = state.focused?.path ?? null;
   const here = state.leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
   const others = state.leads.filter((lead) => lead.path !== focusedPath && (showEnded || !lead.ended));
-  const current = useMemo(() => state.leads.find((lead) => lead.terminalId === selected) ?? here.find((lead) => !lead.ended) ?? here[0] ?? others.find((lead) => !lead.ended) ?? null, [state, selected, here, others]);
+  const current = useMemo(() => state.leads.find((lead) => lead.terminalId === selected && (showEnded || !lead.ended)) ?? here.find((lead) => !lead.ended) ?? here[0] ?? others.find((lead) => !lead.ended) ?? others[0] ?? null, [state, selected, here, others]);
+  const showEndedToggle = (
+    <label className="row tiny muted" style={{ "--gap": "6px", cursor: "pointer" } as CSSProperties}>
+      <input type="checkbox" checked={showEnded} onChange={(event) => setShowEnded(event.target.checked)} />
+      {t("app.showEnded")}
+    </label>
+  );
   if (!current) {
+    const endedCount = state.leads.filter((lead) => lead.ended).length;
     return (
       <div className="stack">
-        <Empty icon="users">{t("app.noSession")}</Empty>
+        <Empty icon="users">{endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
+        {endedCount ? showEndedToggle : null}
         <Button variant="primary" icon="play" block onClick={onStart}>{t("app.start.title")}</Button>
       </div>
     );
@@ -216,10 +224,7 @@ export function SessionTab({ state, selected, onSelect, onStart, refresh }: { st
       <RunSection lead={current} />
       <div className="sep" />
       <div className="row between">
-        <label className="row tiny muted" style={{ "--gap": "6px", cursor: "pointer" } as CSSProperties}>
-          <input type="checkbox" checked={showEnded} onChange={(event) => setShowEnded(event.target.checked)} />
-          {t("app.showEnded")}
-        </label>
+        {showEndedToggle}
         {current.ended ? null : <Button size="sm" variant="ghost" icon="x" onClick={() => void call("endSession", { terminalId: current.terminalId }).then(refresh)}>{t("app.endSession")}</Button>}
       </div>
     </div>
