@@ -22,7 +22,7 @@ An approval is a single record:
 |---|---|
 | `principal` | The authenticated identity that granted the approval. Verifying this identity is what makes the record an authenticated grant rather than a self-assertion. |
 | `authority` | What that principal is allowed to authorize, and under which policy. |
-| `scope` | The one repository (`repo`), plan file (`planPath`) and phase (`phase`) the approval applies to. |
+| `scope` | The one repository (`repo`), plan file (`planPath`) and phase (`phase`) the approval applies to. Project scope (0.8.3, PR #35): `scope.repo` is the Orca project id, not a checkout path, so one grant is found from any worktree of that repository. The Approvals queue follows the panel's project scope: by default only the focused project's items, honouring the saved All projects switch. |
 | `planDigest` | The digest of the exact plan bytes the approval was granted against. |
 | `grantedAt` | When the approval was granted. |
 | `expiresAt` | When the approval stops being valid. |

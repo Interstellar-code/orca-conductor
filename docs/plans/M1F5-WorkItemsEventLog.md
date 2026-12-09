@@ -488,6 +488,7 @@ Each was weighed against the chosen option during drafting on 2026-12-08.
 *   **Search**: full-text search over event text and item titles for F12's Archive page.
 *   **Item history in the board**: F12 can draw a history from `visits`; the current mock shows items at their current blocks, not a complete history.
 *   **Jev decisions**: F22's decision log is a set of factory events of kind `decision` with their own fields; F5's `text` and `meta` lines carry them until then.
+*   **Project scope (PR #35, 0.8.3)**: the panel scopes lists by Orca project id, which covers every worktree of a repository. Work items carry only `projectPath`, so an item created in a worktree would not match its project, and events carry no project at all. Before F11 and F12 draw items or the Activity list, add an optional `projectId` (and `workspaceId`) to work items, plus a `projectId` filter on `items` (the CLI `items --project` also matches one checkout exactly). Events then either gain `projectId` or are filtered through their `itemId` or `runId`.
 *   **Dart items**: `source: "dart"` is in the type from the start, but nothing creates Dart items yet.
 *   **Run link both ways**: `api.runDetail` could list the item's sibling runs, which F12's Overview may want.
 *   **A cached item index**: once the item count grows, a memory index refreshed under the lock would make listing cheaper.

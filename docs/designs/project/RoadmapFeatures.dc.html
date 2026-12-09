@@ -69,31 +69,31 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F6</b><span>Dec 11–14</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Intake: manual and GitHub label</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Add a request by hand, or label a GitHub issue factory. An Orca automation sweeps both in every few minutes. Later: outside events (PR merged, CI failed) could also come in by webhook.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Inbox, Settings › Intake, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F5</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Inbox, Settings › Intake, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F5</span><span><span style="color:#9aa3ad">Scope: </span>intake saves the Orca project id (and workspace id) on each item, not just the checkout path; a GitHub issue maps from its repository to the local Orca project.</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F7</b><span>Dec 11–14</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Routing rules</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Labels and kinds send each item to a workstream and its first stage; the conductor decides for manual requests.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Intake</span><span><span style="color:#9aa3ad">Needs: </span>F6</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Intake</span><span><span style="color:#9aa3ad">Needs: </span>F6</span><span><span style="color:#9aa3ad">Scope: </span>rules come from the item's own project; the plan names which checkout's factory.json is authoritative (the project root); an item with no project is escalated.</span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F8</b><span>Dec 11–15</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Workstream stages and exit checks</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Each stage starts a team run in its own worktree on the Ubuntu server, checks its exit condition, and hands the item on.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams, Settings › Workstreams</span><span><span style="color:#9aa3ad">Needs: </span>F2, F5</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams, Settings › Workstreams</span><span><span style="color:#9aa3ad">Needs: </span>F2, F5</span><span><span style="color:#9aa3ad">Scope: </span>stage runs record the lead's workspaceId and projectId at start so they keep their project after the stage worktree is deleted; decide how remote-host runs report their project to the Mac panel.</span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F9</b><span>Dec 12–15</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Gates, retry cap, escalation</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Plan and merge-and-release gates, a retry cap per stage, and escalation when an item sits too long.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Gates and guardrails</span><span><span style="color:#9aa3ad">Needs: </span>F8</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Gates and guardrails</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Scope: </span>gate and escalation events carry a projectId (or always an itemId/runId) so project-scoped lists can filter them; retry caps come from the item's project settings.</span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F10</b><span>Dec 13–16</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Unified Approvals queue</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">One queue for factory gates, plans inside runs and briefs to confirm: approve, send back, take over or retry.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Approvals tab</span><span><span style="color:#9aa3ad">Needs: </span>F9</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Approvals tab</span><span><span style="color:#9aa3ad">Needs: </span>F9</span><span><span style="color:#9aa3ad">Scope: </span>the queue shows the focused project by default and honours the All projects switch; approval scope.repo is the Orca project id.</span></div>
 </article>
 </div>
 </section>
@@ -104,7 +104,7 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F11</b><span>Dec 13–17</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Sidebar: four factory tabs</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Overview, Inbox, Approvals and Runs at 480 px. Session folds into Runs; Start becomes the Start a run card.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Sidebar · factory</span><span><span style="color:#9aa3ad">Needs: </span>F3, F6, F10</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Sidebar · factory</span><span><span style="color:#9aa3ad">Needs: </span>F3, F6, F10</span><span><span style="color:#9aa3ad">Scope: </span>all four tabs keep the 0.8.3 project scope and All projects switch; Runs uses the worker's runs projectId filter with paging (today Session only reaches the 40 newest leads plus 40 of the focused project).</span></div>
 </article>
 </div>
 </section>
@@ -115,13 +115,13 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F12</b><span>Dec 16–20</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Overview, Runs, Activity, Archive</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">The full board in an Orca editor tab: factory flow, runs with the run report, factory and run events, and Archive.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Software factory</span><span><span style="color:#9aa3ad">Needs: </span>F5, F11</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Software factory</span><span><span style="color:#9aa3ad">Needs: </span>F5, F11</span><span><span style="color:#9aa3ad">Scope: </span>board pages follow the panel's project scope; the plan says where an editor tab gets its project; orphaned archived runs appear only under All projects.</span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #a78bfa;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F13</b><span>Dec 16–22</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Workstreams canvas</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">The flow canvas with team stages, decisions, approval gates and commands; display mode shows live items.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams tab</span><span><span style="color:#9aa3ad">Needs: </span>F8</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Workstreams tab</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Scope: </span>the canvas draws one project's workstreams and live items; under All projects show a project picker.</span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #6d8cff;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F13.5</b><span>Dec 16–19</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
@@ -139,7 +139,7 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F15</b><span>Dec 18–22</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #a78bfa 20%, transparent);color:#a78bfa;font-weight:650">UI</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Board: Settings, all sections</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Every Settings section, from Automations to Archive, saved to factory.json.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings tab</span><span><span style="color:#9aa3ad">Needs: </span>F4</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings tab</span><span><span style="color:#9aa3ad">Needs: </span>F4</span><span><span style="color:#9aa3ad">Scope: </span>Settings edits the focused project's root factory.json; the plan decides which sections are per project and which are machine-wide.</span></div>
 </article>
 </div>
 </section>
@@ -150,19 +150,19 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F16</b><span>Dec 18–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Fallback chains, credit limits</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Spots an agent out of credits from its terminal, moves its roles to the next model, and notes when the limit resets.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Agents</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R4</span></span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Agents</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Scope: </span>credit-limit state is machine-wide under ~/.orca-conductor and not filtered by project; fallback chains may be per project.</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R4</span></span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F17</b><span>Dec 18–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Capacity, quiet hours, stall watch</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Limits on items in flight and per workstream, quiet hours, and a stall watch that nudges idle teams, then escalates.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Capacity, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Capacity, Automations</span><span><span style="color:#9aa3ad">Needs: </span>F8</span><span><span style="color:#9aa3ad">Scope: </span>state whether in-flight limits count across all projects or per project (per project needs projectId on work items, see F5).</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F18</b><span>Dec 20–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Notifications, daily digest</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Orca notifications and conductor chat lines for gates and escalations, GitHub comments, and a daily digest.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Notifications</span><span><span style="color:#9aa3ad">Needs: </span>F9</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Notifications</span><span><span style="color:#9aa3ad">Needs: </span>F9</span><span><span style="color:#9aa3ad">Scope: </span>the digest covers all projects, grouped by Orca project; rows without a project get their own heading.</span><span><span style="color:#9aa3ad">Risk: </span><span style="color:#f5a524;font-weight:600">R5</span></span></div>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-top:3px solid #2fb3a3;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F19</b><span>Dec 20–23</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #2fb3a3 20%, transparent);color:#2fb3a3;font-weight:650">Operations</span></div>
@@ -191,7 +191,7 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><b class="mono" style="color:#e6e6e6">F22</b><span>Dec 22–26</span><span style="flex:1"></span><span style="padding:1px 7px;border-radius:999px;background:color-mix(in srgb, #6d8cff 20%, transparent);color:#6d8cff;font-weight:650">Core</span></div>
 <h3 style="margin:0;font-size:14px;font-weight:650;line-height:1.35">Jev decisions, undo, log</h3>
 <p style="margin:0;font-size:12.5px;color:#c9cfd6">Jev answers routine questions with how sure it is: off, advise, or decide when sure. Every answer is logged and can be undone for 24 h. Off until the API is connected.</p>
-<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Decisions, Approvals</span><span><span style="color:#9aa3ad">Needs: </span>F5, F10</span></div>
+<div style="display:flex;flex-direction:column;gap:3px;font-size:12px;margin-top:auto"><span><span style="color:#9aa3ad">Design: </span>Settings › Decisions, Approvals</span><span><span style="color:#9aa3ad">Needs: </span>F5, F10</span><span><span style="color:#9aa3ad">Scope: </span>decision events need a project id or an item/run link to show in project-scoped lists; the Jev mode lives in the project's factory.json unless the plan makes it machine-wide.</span></div>
 </article>
 </div>
 </section>

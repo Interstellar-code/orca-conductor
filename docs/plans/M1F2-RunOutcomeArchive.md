@@ -484,6 +484,7 @@ Tasks 1–5 and the original worker review, gates and README are shipped; do not
 *   **Archive search and filters**: F12's Archive tab (search, outcome chips, date range, group by work item).
 *   **Optional retention**: F15, Settings › Archive, could offer deleting old archived runs, off by default.
 *   **Reopen or follow-up from an archived run**: the factory design's "Follow-up run" action.
+*   **Project scope (PR #35, 0.8.3)**: History lists closed runs of the focused Orca project only. An archived row's project is worked out when the list is read: from the lead session, else by matching `projectPath` against Orca's current workspaces. A row whose lead record is missing and whose worktree was deleted gets no project, and appears only under All projects. Stamp `projectId` and `workspaceId` on the archive row when a run is archived (an index version bump) to close this.
 
 --------------------------------------------------------------------------------
 
