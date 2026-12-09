@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  compareTimestamps,
   currentVisit,
   eventFileName,
   isEventMonth,
@@ -107,6 +108,13 @@ describe("work item pure helpers", () => {
     expect(isTimestamp("9999-12-31T23:30:00-01:00")).toBe(false);
     expect(isTimestamp("1970-01-01T00:30:00+01:00")).toBe(false);
     expect(isTimestamp("not-a-timestamp")).toBe(false);
+  });
+
+  it("compareTimestamps orders by instant, keeping digits past the millisecond", () => {
+    expect(compareTimestamps("2026-12-08T18:00:00.1234Z", "2026-12-08T18:00:00.1239Z")).toBeLessThan(0);
+    expect(compareTimestamps("2026-12-08T18:00:00.1234560Z", "2026-12-08T18:00:00.123456Z")).toBe(0);
+    expect(compareTimestamps("2026-12-08T19:00:00+01:00", "2026-12-08T18:00:00.000Z")).toBe(0);
+    expect(compareTimestamps("2026-12-08T18:00:00.124Z", "2026-12-08T18:00:00.1239Z")).toBeGreaterThan(0);
   });
 
   it("eventFileName returns the UTC yyyy-mm for a timestamp", () => {
@@ -345,6 +353,28 @@ describe("work item storage", () => {
     expect(created.id).toBe("W80000000");
     expect((await fs.readdir(join(dir, "items"))).sort()).toEqual(["W11111111.json", "W80000000.json"]);
     expect(await fs.readFile(wrongName, "utf8")).toBe(bytes);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("rejects create when an item file cannot be read, instead of reusing the id it may hold", async () => {
+    await fs.mkdir(join(dir, "items"));
+    const unreadable = join(dir, "items", "misnamed.json");
+    await fs.writeFile(unreadable, JSON.stringify(sampleItem({ id: "W00000000" })));
+    await fs.chmod(unreadable, 0o000);
+    try {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      await expect(items.create(input, T1)).rejects.toThrow(/EACCES/);
+      expect(await fs.readdir(join(dir, "items"))).toEqual(["misnamed.json"]);
+    } finally {
+      await fs.chmod(unreadable, 0o600);
+    }
+  });
+
+  it("sorts by the full sub-millisecond instant before falling back to the id", async () => {
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    const later = await items.create(input, "2026-12-08T18:00:00.1239Z");
+    const earlier = await items.create(input, "2026-12-08T18:00:00.1234Z");
+    expect([later.id, earlier.id]).toEqual(["W00000000", "W80000000"]);
+    expect((await items.all()).map((item) => item.id)).toEqual([later.id, earlier.id]);
   });
 
   it("preserves destination bytes and does not notify on a failed atomic replacement", async () => {

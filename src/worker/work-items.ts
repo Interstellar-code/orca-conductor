@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
-import { currentVisit, isTimestamp, isWorkItemId, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, timestampOf, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem } from "../shared/work-items";
+import { compareTimestamps, currentVisit, isTimestamp, isWorkItemId, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 
@@ -17,20 +17,20 @@ export class WorkItems {
   async all(): Promise<WorkItem[]> {
     const { stateRoot } = this.lockOptions;
     if (!validateFactoryPaths(stateRoot, this.dir, "items")) return [];
-    const items: { item: WorkItem; instant: number }[] = [];
+    const items: WorkItem[] = [];
     for (const name of await readdir(join(this.dir, "items"))) {
       if (!name.endsWith(".json")) continue;
       const path = join(this.dir, "items", name);
       const item = await this.get(name.slice(0, -5));
       if (item) {
-        items.push({ item, instant: timestampOf(item.updatedAt)! });
+        items.push(item);
       } else if (!isWorkItemId(name.slice(0, -5)) && !this.diagnosed.has(path)) {
         this.diagnosed.add(path);
         this.lockOptions.log?.(`Invalid work item record: ${path}`);
       }
     }
-    items.sort((a, b) => b.instant - a.instant || b.item.id.localeCompare(a.item.id));
-    return items.map(({ item }) => item);
+    items.sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt) || b.id.localeCompare(a.id));
+    return items;
   }
 
   async get(id: string): Promise<WorkItem | undefined> {
@@ -58,12 +58,15 @@ export class WorkItems {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name)) continue;
       const basename = name.slice(0, -5);
       if (isWorkItemId(basename)) claimed.add(basename);
+      // A read failure rejects (plan §3.4): an unreadable record may hold an id, so creating past it could reuse one.
+      const raw = await readFile(join(this.dir, "items", name), "utf8");
       try {
-        const parsed: unknown = JSON.parse(await readFile(join(this.dir, "items", name), "utf8"));
+        const parsed: unknown = JSON.parse(raw);
         const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : undefined;
         if (isWorkItemId(recordId)) claimed.add(recordId);
-      } catch {
+      } catch (error) {
         // Unparseable bytes cannot name an id; a canonical basename above already holds its filename.
+        if (!(error instanceof SyntaxError)) throw error;
       }
     }
     return claimed;

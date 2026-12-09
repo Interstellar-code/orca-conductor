@@ -173,6 +173,24 @@ const capture = (prototype, method, key) => {
 capture(WorkItems.prototype, "all", "workItems");
 capture(EventLog.prototype, "list", "eventLog");
 const held = new Map();
+let barrier = null;
+const armBarrier = () => {
+  if (!barrier) return;
+  const { gate, file: target } = barrier;
+  barrier = null;
+  const readFile = fs.promises.readFile;
+  fs.promises.readFile = async (file, ...rest) => {
+    if (String(file).endsWith(target)) {
+      fs.promises.readFile = readFile;
+      syncBuiltinESMExports();
+      fs.writeFileSync(gate + ".held", "");
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(gate + ".go") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    return readFile(file, ...rest);
+  };
+  syncBuiltinESMExports();
+};
 const workspaceId = "project::" + path;
 const host = {
   api: { major: 1, minor: 9 },
@@ -218,6 +236,33 @@ process.on("message", async ({ method, input, id }) => {
       process.send({ id, value: { path: held.get("lock").path } });
       return;
     }
+    // An in-lock barrier: armed by "barrier" and installed by the next stage or append after its priming read, so
+    // the write's own read of input.file, made while it holds the lock, marks input.gate + ".held" and waits for
+    // input.gate + ".go" before going on.
+    if (method === "barrier") {
+      barrier = input;
+      process.send({ id, value: null });
+      return;
+    }
+    // A contention probe: the first time this worker finds the lock folder already there, it writes input.gate + ".go".
+    if (method === "contend") {
+      const mkdir = fs.promises.mkdir;
+      fs.promises.mkdir = async (dir, ...rest) => {
+        try {
+          return await mkdir(dir, ...rest);
+        } catch (error) {
+          if (String(dir).endsWith("work.lock") && error.code === "EEXIST") {
+            fs.promises.mkdir = mkdir;
+            syncBuiltinESMExports();
+            fs.writeFileSync(input.gate + ".go", "");
+          }
+          throw error;
+        }
+      };
+      syncBuiltinESMExports();
+      process.send({ id, value: null });
+      return;
+    }
     if (method === "release") {
       const lock = held.get("lock");
       held.delete("lock");
@@ -233,11 +278,13 @@ process.on("message", async ({ method, input, id }) => {
     }
     if (method === "stage") {
       await api.get("api.items")({ limit: 1 });
+      armBarrier();
       process.send({ id, value: await stores.workItems.setStage(input.id, input.fields, input.now) });
       return;
     }
     if (method === "append") {
       await api.get("api.events")({ limit: 1 });
+      armBarrier();
       process.send({ id, value: await stores.eventLog.append(input.fields, input.now) });
       return;
     }
@@ -571,19 +618,38 @@ if (args[0] === "agent" && args[1] === "launch") {
       rpc<{ id: string }>(two.child, "create", { fields: itemFields, now: at }),
     ]);
     expect(first.id).not.toBe(second.id);
-    const [staged, other] = await Promise.all([
-      rpc<{ visits: unknown[] }>(one.child, "stage", { id: first.id, fields: { workstream: "web", stage: "Build" }, now: at }),
-      rpc<{ visits: unknown[] }>(two.child, "stage", { id: first.id, fields: { workstream: "web", stage: "QA" }, now: at }),
-    ]);
+    // The first worker is held inside the lock; the second is started only then, contends (its mkdir finds the
+    // lock), and that contention releases the first. So the second write provably waited on the first one's lock.
+    const raced = async <T,>(name: string, method: string, inputs: [object, object], file: string) => {
+      const gate = join(base, `gate-${name}`);
+      await rpc(one.child, "barrier", { gate, file });
+      await rpc(two.child, "contend", { gate });
+      const held = rpc<T>(one.child, method, inputs[0]);
+      await expect.poll(() => existsSync(`${gate}.held`), { timeout: 5_000, interval: 5 }).toBe(true);
+      expect(existsSync(`${gate}.go`)).toBe(false);
+      const waiting = rpc<T>(two.child, method, inputs[1]);
+      const results = await Promise.all([held, waiting]);
+      expect(existsSync(`${gate}.go`)).toBe(true);
+      return results;
+    };
+    const [staged, other] = await raced<{ visits: { stage: string }[] }>("stage", "stage", [
+      { id: first.id, fields: { workstream: "web", stage: "Build" }, now: at },
+      { id: first.id, fields: { workstream: "web", stage: "QA" }, now: at },
+    ], `${first.id}.json`);
+    // Serialized: the held writer finished first, and the waiting one built on its visit.
+    expect(staged.visits.map((visit) => visit.stage)).toEqual(["Build"]);
+    expect(other.visits.map((visit) => visit.stage)).toEqual(["Build", "QA"]);
     // Neither update is lost: the item on disk carries both stage visits.
     const reread = await rpc<WorkItemView | null>(two.child, "item", { id: first.id });
     expect(reread?.visits.map((visit) => visit.stage).sort()).toEqual(["Build", "QA"]);
     expect(staged.visits.length + other.visits.length).toBe(3);
-    const [eventA, eventB] = await Promise.all([
-      rpc<{ id: string }>(one.child, "append", { fields: eventFields, now: at }),
-      rpc<{ id: string }>(two.child, "append", { fields: eventFields, now: at }),
-    ]);
-    expect(eventA.id).not.toBe(eventB.id);
+    // The month file must exist for the append to read it under the lock, where the barrier waits.
+    const seed = await rpc<{ id: string }>(one.child, "append", { fields: eventFields, now: at });
+    const [eventA, eventB] = await raced<{ id: string }>("append", "append", [
+      { fields: eventFields, now: at },
+      { fields: eventFields, now: at },
+    ], "2026-12.jsonl");
+    expect([seed.id, eventA.id, eventB.id]).toEqual(["2026-12-000001", "2026-12-000002", "2026-12-000003"]);
     const page = await rpc<FactoryEventPage>(one.child, "events", { limit: 50 });
     expect(page.events.map((event) => event.id)).toEqual(expect.arrayContaining([eventA.id, eventB.id]));
     const ids = page.events.map((event) => event.id);
@@ -637,6 +703,10 @@ if (args[0] === "agent" && args[1] === "launch") {
     ["work.lock", "file", "create"], ["work.lock", "symlink", "create"],
     ["work.lock/owner.json", "directory", "create"], ["work.lock/owner.json", "symlink", "create"],
     ["namespace", "symlink", "items"], ["namespace", "symlink", "events"],
+    // The leaf files themselves: an item record and a month log, each as a symlink and a hard link to the sentinel.
+    ["items/W00000000.json", "symlink", "item"], ["items/W00000000.json", "hardlink", "item"],
+    ["items/W00000000.json", "symlink", "items"], ["events/2026-12.jsonl", "symlink", "events"],
+    ["events/2026-12.jsonl", "hardlink", "events"],
   ] as const;
   it.each(factoryCases)("refuses an unsafe %s (%s) after activation, with the external sentinel bytes unchanged", async (kind, shape, operation) => {
     const root = version("a");
@@ -650,12 +720,14 @@ if (args[0] === "agent" && args[1] === "launch") {
     writeFileSync(sentinel, bytes);
     const target = kind === "namespace" ? namespace : join(namespace, ...kind.split("/"));
     // The owner record only exists while a lock is held, so the fixture leaves the lock folder behind.
-    if (kind === "work.lock/owner.json") mkdirSync(join(namespace, "work.lock"), { recursive: true, mode: 0o700 });
+    if (kind.includes("/")) mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     rmSync(target, { recursive: true, force: true });
-    if (shape === "symlink") symlinkSync(kind.endsWith(".json") ? sentinel : external, target);
+    if (shape === "hardlink") linkSync(sentinel, target);
+    else if (shape === "symlink") symlinkSync(kind.endsWith(".json") ? sentinel : external, target);
     else if (shape === "file") writeFileSync(target, JSON.stringify({ id: "W00000000" }));
     else mkdirSync(target, { recursive: true });
-    const failed = await rpc<unknown>(one.child, operation, operation === "items" || operation === "events" ? { limit: 50 } : { fields: itemFields, now: at })
+    const inputs = { items: { limit: 50 }, events: { limit: 50 }, item: { id: "W00000000" }, create: { fields: itemFields, now: at } };
+    const failed = await rpc<unknown>(one.child, operation, inputs[operation])
       .then(() => null, (error: Error) => error.message);
     // The unsafe path is an error in its own right, not a busy outcome.
     expect(failed).toContain("Unsafe Conductor state path");

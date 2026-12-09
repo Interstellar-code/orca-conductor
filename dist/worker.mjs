@@ -117,6 +117,17 @@ function timestampOf(value) {
   if (utcYear < 1970 || utcYear > 9999) return null;
   return instant;
 }
+function compareTimestamps(a, b) {
+  const key2 = (value) => {
+    const instant = timestampOf(value);
+    if (instant === null) throw new Error(`Invalid timestamp: ${value}`);
+    const fraction = TIMESTAMP_WITH_OFFSET.exec(value)[7] ?? "";
+    return [instant, Number(fraction.slice(3).padEnd(6, "0"))];
+  };
+  const [aInstant, aRest] = key2(a);
+  const [bInstant, bRest] = key2(b);
+  return aInstant - bInstant || aRest - bRest;
+}
 function isTimestamp(value) {
   return timestampOf(value) !== null;
 }
@@ -1235,8 +1246,8 @@ function updateMember(run, agentId, patch, now2) {
 }
 function upsertMember(run, member, now2) {
   const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
-  const exists = memberOf(run, member.agentId) !== void 0;
-  return { ...run, updatedAt: now2, members: exists ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
+  const exists2 = memberOf(run, member.agentId) !== void 0;
+  return { ...run, updatedAt: now2, members: exists2 ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
 }
 function addPost(run, post, now2) {
   const full = { ...post, text: post.text.trim(), seq: (run.posts.at(-1)?.seq ?? 0) + 1, at: now2, round: run.round };
@@ -12394,7 +12405,7 @@ import { join as join9 } from "node:path";
 
 // src/worker/work-lock.ts
 import { randomUUID } from "node:crypto";
-import { mkdir as mkdir3, open as open3, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
+import { lstat, mkdir as mkdir3, open as open3, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 var WORK_LOCK_ATTEMPTS = 5;
@@ -12432,12 +12443,36 @@ function parseOwner(raw) {
   };
 }
 async function readOwner(dir, stateRoot) {
-  const exists = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-  if (!exists) return null;
+  const exists2 = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+  if (!exists2) return null;
   try {
     return parseOwner(await readFile5(workLockOwnerFile(dir), "utf8"));
   } catch {
     return null;
+  }
+}
+async function identityOf(path) {
+  const { dev, ino } = await lstat(path, { bigint: true });
+  return { dev, ino };
+}
+async function stillOurs(path, ours, check) {
+  check();
+  let now2;
+  try {
+    now2 = await identityOf(path);
+  } catch (error2) {
+    if (errorCode(error2) === "ENOENT") return false;
+    throw error2;
+  }
+  return now2.dev === ours.dev && now2.ino === ours.ino;
+}
+async function exists(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error2) {
+    if (errorCode(error2) === "ENOENT") return false;
+    throw error2;
   }
 }
 function errorCode(error2) {
@@ -12479,10 +12514,17 @@ async function acquireWorkLock(dir, options = {}) {
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
       hostname: hostname()
     };
+    const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
+    const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+    let lockId;
+    let ownerId;
     let handle;
     try {
+      lockId = await identityOf(lockPath);
       validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
       handle = await open3(ownerPath, "wx", 384);
+      const { dev, ino } = await handle.stat({ bigint: true });
+      ownerId = { dev, ino };
       await handle.writeFile(`${JSON.stringify(owner, null, 2)}
 `, "utf8");
       await handle.close();
@@ -12495,14 +12537,17 @@ async function acquireWorkLock(dir, options = {}) {
         }
       }
       try {
-        if (handle) await unlink2(ownerPath);
-        await rmdir(lockPath);
+        if (ownerId && await stillOurs(ownerPath, ownerId, checkOwner)) await unlink2(ownerPath);
+        if (lockId && await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
+        else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
       } catch (cleanupError) {
         log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
       }
       throw writeError;
     }
     let released = false;
+    const ourLock = lockId;
+    const ourOwner = ownerId;
     return {
       path: lockPath,
       owner,
@@ -12510,10 +12555,14 @@ async function acquireWorkLock(dir, options = {}) {
         if (released) return;
         released = true;
         try {
-          await unlink2(ownerPath).catch((unlinkError) => {
-            if (errorCode(unlinkError) !== "ENOENT") throw unlinkError;
-          });
-          await rmdir(lockPath);
+          if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
+            await unlink2(ownerPath);
+          } else if (await exists(ownerPath)) {
+            log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
+            return;
+          }
+          if (await stillOurs(lockPath, ourLock, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
         } catch (releaseError) {
           log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
         }
@@ -12722,14 +12771,14 @@ var WorkItems = class {
       const path = join10(this.dir, "items", name2);
       const item = await this.get(name2.slice(0, -5));
       if (item) {
-        items.push({ item, instant: timestampOf(item.updatedAt) });
+        items.push(item);
       } else if (!isWorkItemId(name2.slice(0, -5)) && !this.diagnosed.has(path)) {
         this.diagnosed.add(path);
         this.lockOptions.log?.(`Invalid work item record: ${path}`);
       }
     }
-    items.sort((a, b) => b.instant - a.instant || b.item.id.localeCompare(a.item.id));
-    return items.map(({ item }) => item);
+    items.sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt) || b.id.localeCompare(a.id));
+    return items;
   }
   async get(id) {
     if (!isWorkItemId(id)) return void 0;
@@ -12754,11 +12803,13 @@ var WorkItems = class {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
       const basename = name2.slice(0, -5);
       if (isWorkItemId(basename)) claimed.add(basename);
+      const raw = await readFile7(join10(this.dir, "items", name2), "utf8");
       try {
-        const parsed = JSON.parse(await readFile7(join10(this.dir, "items", name2), "utf8"));
+        const parsed = JSON.parse(raw);
         const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : void 0;
         if (isWorkItemId(recordId)) claimed.add(recordId);
-      } catch {
+      } catch (error2) {
+        if (!(error2 instanceof SyntaxError)) throw error2;
       }
     }
     return claimed;

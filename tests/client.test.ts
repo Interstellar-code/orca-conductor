@@ -420,17 +420,26 @@ describe("the factory read commands", () => {
     const { run, queries } = harness({ cwd, events: [event()], nextBefore: "2026-12-000001" });
     await run("items", "--project", "src/../app", "--kind", "bug");
     expect(queries.items).toEqual([{ kind: "bug", projectPath: "/work/place/app" }]);
-    const answer = await run("events", "--limit", "2", "--before", "2026-12-000009", "--run=id with spaces' quote", "--kind=--json");
+    const answer = await run("events", "--limit", "2", "--before", "2026-12-000009", "--item", "W00000001", "--run=id with spaces' quote", "--kind=team");
     expect(answer.isError).toBe(false);
-    expect(queries.events.at(-1)).toEqual({ limit: 2, before: "2026-12-000009", runId: "id with spaces' quote", kind: ["--json"] });
+    expect(queries.events.at(-1)).toEqual({ limit: 2, before: "2026-12-000009", itemId: "W00000001", runId: "id with spaces' quote", kind: ["team"] });
     // Exact ids keep their surrounding whitespace, so the replay sends the same query.
     await run("events", "--item= W00000009 ", "--run= R11111111 ");
     expect(queries.events.at(-1)).toEqual({ itemId: " W00000009 ", runId: " R11111111 " });
     const more = line(answer.text).at(-1)!;
-    expect(more).toBe("More: orca-conductor events '--limit=2' '--run=id with spaces'\\'' quote' '--kind=--json' --before '2026-12-000001'");
-    const replayed = parseArgs({ args: shellWords(more.replace(/^More: orca-conductor events /, "")) }, new Set(["limit", "item", "run", "kind", "before"]));
-    expect(replayed).toEqual({ words: [], flags: { limit: "2", run: "id with spaces' quote", kind: "--json", before: "2026-12-000001" } });
+    expect(more).toBe("More: orca-conductor events '--limit=2' '--item=W00000001' '--run=id with spaces'\\'' quote' '--kind=team' --before '2026-12-000001'");
     expect(more).not.toContain("2026-12-000009");
+    // Replaying the printed line through the command sends the same filters with the one new --before.
+    const replay = (printed: string) => run("events", ...shellWords(printed.replace(/^More: orca-conductor events /, "")));
+    expect((await replay(more)).isError).toBe(false);
+    expect(queries.events.at(-1)).toEqual({ limit: 2, itemId: "W00000001", runId: "id with spaces' quote", kind: ["team"], before: "2026-12-000001" });
+    // A run id of --json stays one --name=value token, so neither the launcher nor the parser can take it apart.
+    const jsonRun = await run("events", "--run=--json", "--kind", "team");
+    expect(queries.events.at(-1)).toEqual({ runId: "--json", kind: ["team"] });
+    const jsonMore = line(jsonRun.text).at(-1)!;
+    expect(jsonMore).toBe("More: orca-conductor events '--run=--json' '--kind=team' --before '2026-12-000001'");
+    expect((await replay(jsonMore)).isError).toBe(false);
+    expect(queries.events.at(-1)).toEqual({ runId: "--json", kind: ["team"], before: "2026-12-000001" });
   });
 
   it("fails a valued flag with no value and keeps the parser local to the new commands", async () => {
@@ -444,6 +453,10 @@ describe("the factory read commands", () => {
     expect(queries.events).toEqual([{ runId: "--json" }]);
     expect(parseArgs({ args: ["lead1", "--kind", "draft"] })).toEqual({ words: ["lead1", "draft"], flags: { kind: true } });
     expect(parseArgs({ args: ["--kind", "draft"] }, new Set(["kind"]))).toEqual({ words: [], flags: { kind: "draft" } });
+    // Driven through the command: say keeps "draft" as the message word, since --kind is valued only for events.
+    const talk = harness({ leads: [lead()] });
+    expect((await talk.run("say", "term_abc123", "--kind", "draft")).isError).toBe(false);
+    expect(talk.sent).toEqual([["term_abc123", "draft"]]);
     expect((await run("nothing-like-this")).text).toContain("Unknown command");
   });
 });

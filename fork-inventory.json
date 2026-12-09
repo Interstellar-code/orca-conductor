@@ -1673,7 +1673,7 @@
           "path": "tests/updates.test.ts",
           "status": "modified",
           "risk": "medium",
-          "change": "two-worker overlap, change notification and managed path cases; test-only bundle entry"
+          "change": "two-worker overlap held at an in-lock barrier, change notification and managed path cases (folders and leaf files); test-only bundle entry"
         },
         {
           "path": "README.md",

@@ -183,6 +183,22 @@ export function timestampOf(value: unknown): number | null {
   if (utcYear < 1970 || utcYear > 9999) return null;
   return instant;
 }
+/**
+ * Orders two accepted timestamps by the instant they name, keeping the digits past the millisecond that
+ * `timestampOf` drops, so `.1234Z` sorts before `.1239Z` instead of tying. Negative when `a` is earlier.
+ */
+export function compareTimestamps(a: string, b: string): number {
+  const key = (value: string): [number, number] => {
+    const instant = timestampOf(value);
+    if (instant === null) throw new Error(`Invalid timestamp: ${value}`);
+    const fraction = TIMESTAMP_WITH_OFFSET.exec(value)![7] ?? "";
+    return [instant, Number(fraction.slice(3).padEnd(6, "0"))];
+  };
+  const [aInstant, aRest] = key(a);
+  const [bInstant, bRest] = key(b);
+  return aInstant - bInstant || aRest - bRest;
+}
+
 /** Whether a value is a timestamp this plugin accepts. */
 export function isTimestamp(value: unknown): boolean {
   return timestampOf(value) !== null;

@@ -1,7 +1,7 @@
 // Cross-process write lock under a Conductor state namespace: atomic mkdir acquisition, owner record,
 // bounded retry with typed busy error, single-use release, and no automatic stale-lock stealing.
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rmdir, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateFactoryPaths, workLockDir, workLockOwnerFile } from "../shared/paths";
@@ -80,6 +80,40 @@ async function readOwner(dir: string, stateRoot: string | undefined): Promise<Wo
   }
 }
 
+type Identity = { dev: bigint; ino: bigint };
+
+async function identityOf(path: string): Promise<Identity> {
+  const { dev, ino } = await lstat(path, { bigint: true });
+  return { dev, ino };
+}
+
+/**
+ * Whether a path still names the very directory entry this operation created. The chain is checked from the root
+ * down first, so a swapped namespace or lock folder is refused, and the identity check means a cleanup or release
+ * never removes another worker's lock or owner file that now sits at the same pathname.
+ */
+async function stillOurs(path: string, ours: Identity, check: () => void): Promise<boolean> {
+  check();
+  let now: Identity;
+  try {
+    now = await identityOf(path);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+  return now.dev === ours.dev && now.ino === ours.ino;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
     ? error.code
@@ -127,10 +161,18 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
       createdAt: new Date().toISOString(),
       hostname: hostname(),
     };
+    const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
+    const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+    let lockId: Identity | undefined;
+    let ownerId: Identity | undefined;
     let handle: FileHandle | undefined;
     try {
+      lockId = await identityOf(lockPath);
       validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
       handle = await open(ownerPath, "wx", 0o600);
+      // The identity of the file this handle opened, not of whatever the pathname names a moment later.
+      const { dev, ino } = await handle.stat({ bigint: true });
+      ownerId = { dev, ino };
       await handle.writeFile(`${JSON.stringify(owner, null, 2)}\n`, "utf8");
       await handle.close();
       handle = undefined;
@@ -143,8 +185,10 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
         }
       }
       try {
-        if (handle) await unlink(ownerPath);
-        await rmdir(lockPath);
+        // Remove only what this operation created and still finds at its path; anything else stays.
+        if (ownerId && (await stillOurs(ownerPath, ownerId, checkOwner))) await unlink(ownerPath);
+        if (lockId && (await stillOurs(lockPath, lockId, checkLock))) await rmdir(lockPath);
+        else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
       } catch (cleanupError) {
         log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
       }
@@ -152,6 +196,8 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
     }
 
     let released = false;
+    const ourLock = lockId!;
+    const ourOwner = ownerId!;
     return {
       path: lockPath,
       owner,
@@ -159,10 +205,16 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
         if (released) return;
         released = true;
         try {
-          await unlink(ownerPath).catch((unlinkError) => {
-            if (errorCode(unlinkError) !== "ENOENT") throw unlinkError;
-          });
-          await rmdir(lockPath);
+          // Revalidate the chain and confirm both entries are still the ones this lock created before deleting,
+          // so a swapped namespace or a successor's lock is never removed by this release.
+          if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
+            await unlink(ownerPath);
+          } else if (await exists(ownerPath)) {
+            log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
+            return;
+          }
+          if (await stillOurs(lockPath, ourLock, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
         } catch (releaseError) {
           log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
         }

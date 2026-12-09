@@ -144,7 +144,8 @@ describe("work lock", () => {
           throw partialError;
         },
         close: () => realHandle.close(),
-      } as typeof realHandle;
+        stat: (opts: never) => realHandle.stat(opts),
+      } as unknown as typeof realHandle;
     });
 
     await expect(acquireWorkLock(dir)).rejects.toBe(partialError);
@@ -175,6 +176,46 @@ describe("work lock", () => {
     const owner = JSON.parse(await actual.readFile(join(dir, "work.lock", "owner.json"), "utf8"));
     expect(owner.token).toBe(second.owner?.token);
     await second.release();
+  });
+
+  it("never deletes another lock or owner file on release after its namespace folder is replaced", async () => {
+    const logs: string[] = [];
+    const first = await acquireWorkLock(dir, { log: (msg) => logs.push(msg) });
+    // The namespace folder is moved away and a fresh one, holding another worker's lock, takes its path.
+    await actual.rename(dir, `${dir}-moved`);
+    await actual.mkdir(dir, { mode: 0o700 });
+    const second = await acquireWorkLock(dir);
+    const ownerFile = join(dir, "work.lock", "owner.json");
+    const secondBytes = await actual.readFile(ownerFile, "utf8");
+
+    await first.release();
+
+    expect(await actual.readFile(ownerFile, "utf8")).toBe(secondBytes);
+    expect(logs.some((msg) => msg.includes("left") && msg.includes("in place on release"))).toBe(true);
+    await second.release();
+    await expect(actual.stat(join(dir, "work.lock"))).rejects.toThrow(/ENOENT/);
+    await actual.rm(`${dir}-moved`, { recursive: true, force: true });
+  });
+
+  it("never deletes another worker's lock when cleaning up after a failed owner write", async () => {
+    const logs: string[] = [];
+    const boom = new Error("disk full");
+    let foreign = "";
+    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+      const handle = await actual.open(...args);
+      // Before the failure surfaces, the namespace is replaced by one holding another worker's lock.
+      await actual.rename(dir, `${dir}-moved`);
+      await actual.mkdir(join(dir, "work.lock"), { recursive: true, mode: 0o700 });
+      foreign = JSON.stringify({ pid: 4242, token: "theirs", createdAt: "2026-12-08T18:00:00.000Z", hostname: "h" });
+      await actual.writeFile(join(dir, "work.lock", "owner.json"), foreign);
+      return { stat: (opts: never) => handle.stat(opts), writeFile: async () => { throw boom; }, close: () => handle.close() } as unknown as Awaited<ReturnType<typeof actual.open>>;
+    });
+
+    await expect(acquireWorkLock(dir, { log: (msg) => logs.push(msg) })).rejects.toBe(boom);
+
+    expect(await actual.readFile(join(dir, "work.lock", "owner.json"), "utf8")).toBe(foreign);
+    expect(logs.some((msg) => msg.includes("no longer this worker's lock"))).toBe(true);
+    await actual.rm(`${dir}-moved`, { recursive: true, force: true });
   });
 
   it("rethrows a mkdir failure other than EEXIST instead of reporting the lock as busy", async () => {
