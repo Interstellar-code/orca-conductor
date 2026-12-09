@@ -2540,6 +2540,50 @@
         }
       ],
       "notes": "Headless Playwright tests of the run-report harness states (F5.5 plan panel, F2 outcome and archive, missing run): text, ARIA structure, macOS screenshot references and narrow-width overflow. The ui-build team uses them instead of Orca-browser screenshots."
+    },
+    {
+      "id": "F034",
+      "title": "Playwright tests for the panel's Archive tab",
+      "kind": "tooling",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "tests/ui/archive.pw.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/archive-first-page-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/archive-error-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/harness.ts",
+          "status": "added",
+          "risk": "low",
+          "change": "openArchive helper for the panel harness"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "test:ui also builds the panel harness"
+        },
+        {
+          "path": "AGENTS.md",
+          "status": "added",
+          "risk": "low",
+          "change": "UI testing coverage note"
+        }
+      ],
+      "notes": "Archive tab on the panel harness at 480 px: first page and count, outcome labels, paging with the worker's cursors, Load more disabled while loading, empty, first-page and next-page errors with Retry, loading, opening a read-only report, and a run whose workspace is gone."
     }
   ]
 }

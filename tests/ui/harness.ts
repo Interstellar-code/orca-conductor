@@ -17,6 +17,22 @@ export async function openRun(page: Page, run: string, theme: "dark" | "light" =
   await expect(page.getByText("Loading the run")).toHaveCount(0);
 }
 
+/** The panel harness (dev/build-teams-harness.mjs): the real panel on the same fake Orca, Archive data by scenario. */
+const panelFile = resolve("dev/panel-harness.html");
+
+/** Archive scenarios dev/fake-orca.js serves: 128 runs in pages of 50, none, a failing first or next page, a page that never
+ * answers, a next page held until the key "g" is pressed, and three runs where one's workspace is gone. */
+export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "workspace-missing";
+
+/** Opens the panel at sidebar width (480 px) and switches to its Archive tab. */
+export async function openArchive(page: Page, scenario: ArchiveScenario = "paged"): Promise<void> {
+  if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
+  await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
+  await page.setViewportSize({ width: 480, height: 1000 });
+  await page.goto(`${pathToFileURL(panelFile).href}?archive=${scenario}`);
+  await page.getByRole("tab", { name: "Archive" }).click();
+}
+
 /** Compares a part of the page with its screenshot reference; macOS only, since fonts and rendering differ per OS. */
 export async function expectLook(page: Page, target: Locator, name: string): Promise<void> {
   if (process.platform !== "darwin") return;
