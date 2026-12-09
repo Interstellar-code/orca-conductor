@@ -18,7 +18,7 @@ M1 "Foundations" was due Dec 11 and was done on Dec 9. Everything below is on `m
 | F1 Conductor rename | 0.6.0 | `~/.orca-conductor/`, `orca-conductor` CLI |
 | F2 Run outcome, end time, archive | 0.7.0 worker, 0.7.5 UI | Every run says how it ended: the input to exit checks and rework limits |
 | F3 Runs list across leads | 0.7.5 (#22) | `api.runs` / `orca-conductor runs` with filters and paging; runs already carry an `itemId` |
-| F4 Factory settings file | 0.7.0 | `.agents/factory.json`, but the schema is only `{ "version": 1 }` |
+| F4 Factory settings file | 0.7.0 | `.conductor/factory.json`, but the schema is only `{ "version": 1 }` |
 | F5 Work items and event log | 0.7.5 (#23) | Items with stage visits, the seven event kinds the design uses, read-only `items` / `events` commands. No writer yet. |
 
 Shipped beyond the M1 scope:
@@ -32,7 +32,7 @@ Shipped beyond the M1 scope:
 
 M2 builds the **worker side of the factory**: a generic workstream engine, intake, routing, gates and the approvals queue. It proves them with the **default presets** that ship with the plugin.
 
-A workstream is any flow of blocks: team stages, decisions, approval gates, commands and ends, joined by yes, no, approved, changes and rework links. A project can have any number of them, each in its own `.agents/workstreams/<name>.flow.json`. Development and Support are two preset flows that come with the plugin, as preset teams do today; a project uses them as they are, copies and edits them, or adds its own. The design's third preset, Docs, shows the same engine with a different shape.
+A workstream is any flow of blocks: team stages, decisions, approval gates, commands and ends, joined by yes, no, approved, changes and rework links. A project can have any number of them, each in its own `.conductor/workstreams/<name>.flow.json`. Development and Support are two preset flows that come with the plugin, as preset teams do today; a project uses them as they are, copies and edits them, or adds its own. The design's third preset, Docs, shows the same engine with a different shape.
 
 The proof (owner decision, 2026-12-09: both presets):
 
@@ -78,7 +78,7 @@ Owner column: the M2 feature that builds it, or the later feature and milestone.
 
 | Concept | Owner |
 | --- | --- |
-| Workstream tabs, "+ New workstream", workstream name and colour, saved to `.agents/workstreams/<name>.flow.json` | F5.6 schema; editor UI F13 (M4) |
+| Workstream tabs, "+ New workstream", workstream name and colour, saved to `.conductor/workstreams/<name>.flow.json` | F5.6 schema; editor UI F13 (M4) |
 | Block types: **Start** (intake, with a subtitle such as "GitHub issues · bug"), **Team stage**, **Decision**, **Approval gate**, **Command**, **End** ("Shipped", "Patch released") | F5.6 schema, F8 engine. Start and End are **new** |
 | Team stage: stage name and number, team file, lead model shown, roles count, skills given to the stage, exit check, rework max (default 2) | F8 (skills per stage are passed in the brief; enforcement F19) |
 | Exit check options: "checks pass" (code, no model), "team lead decides", "checks, then Jev", or a command from Settings › Commands | F8 for the first two and command; "then Jev" falls back while Jev is off (F22) |
@@ -140,7 +140,7 @@ What this means for M2, all **new**:
 | Factory events by kind (Conductor, Decision, Command, Automation, GitHub, Team, You), filter by item, Today and Earlier | Storage exists (F5). M2 features must **write** them (**new** checklist, section 4.9) |
 | Hand-offs inside one run | Existing trace |
 
-### 3.8 Settings (`.agents/factory.json`, "Changes apply at once")
+### 3.8 Settings (`.conductor/factory.json`, "Changes apply at once")
 
 | Section | M2 part | Later |
 | --- | --- | --- |
@@ -174,13 +174,13 @@ One spike, three prep features, the five roadmap features, and one slice pulled 
 3.  Does `github.labeled label=factory` fire for this repo with the Orca GitHub app, and do `ci_passed` / `pr_merged` fire for PRs the factory opens?
 Everything runs on the Mac (owner decision, 2026-12-09): no remote host is checked.
 
-Output: `docs/plans/M2-spike-automations.md`.
+Output: `docs/plans/M2S0-AutomationsSpike.findings.md` (the spike's plan is `M2S0-AutomationsSpike.md`).
 
 ### F5.6. Factory contracts (Dec 10–11)
 
 1.  `projectId` and `workspaceId` on `WorkItem`; old items load with `null`.
 2.  `factory.json` v1 sections, all optional with defaults: `paused`, `intake` (github on/off, label, repository, manual on/off), `routing` (rules: when label/kind, goes to workstream, first block), `gates` (plan approval on/off, rework limit, escalate after), `decisions` (per point: fallback; Jev mode stays off until F22), `commands` (section 4, F20 slice).
-3.  Flow file schema `.agents/workstreams/<name>.flow.json`: name, colour, blocks (start, team, decision, gate, command, end) with id, stage number and settings; links (next, yes, no, approved, changes, rework with a max; target may be `<workstream>/<block>`).
+3.  Flow file schema `.conductor/workstreams/<name>.flow.json`: name, colour, blocks (start, team, decision, gate, command, end) with id, stage number and settings; links (next, yes, no, approved, changes, rework with a max; target may be `<workstream>/<block>`).
 4.  Flow validator with the design's problem list (section 3.3).
 5.  Built-in flow presets Development and Support (section 3.4), copyable into a project.
 6.  Authoritative settings and flows come from the project root checkout, not the stage worktree (revises an F4 decision; owner decision).
@@ -202,7 +202,7 @@ Preset teams the flows name: `plan-review`, `qa-live`, `release` (from today's `
 
 1.  Rules from `routing`; defaults: label `bug` → Support, `feature`/`enhancement` → Development, `documentation` → Docs if present.
 2.  "Goes to" from a manual request wins; "Conductor decides" uses the Inbox routing fallback while Jev is off (you pick: the item waits as `needs`).
-3.  No project or no rule: `escalated` with a reason. Event `conductor` routed.
+3.  No project: `escalated` with a reason. No rule: the item waits as `needs` and you pick (the Inbox routing fallback, `decisions.route.fallback`, default "you pick"). Event `conductor` routed.
 
 ### F7.5. Approval records (Dec 11–14, parallel)
 
@@ -225,7 +225,7 @@ The [shared approval contract](./shared-approval-contract.md): record store, gra
 ### F9. Gates, rework limit, escalation, pause (Dec 14–15)
 
 1.  Gates: Plan approval (can be switched off), Release gate (always on), per-gate timeout: when it runs out the item escalates and stays at the gate; nothing is approved by time.
-2.  Rework limit per link (default 2, 1 to 5); past it the item escalates; "Retry" adds one round past the limit and says so.
+2.  Rework limit (default 2, 1 to 5; link `max`, else block `reworkMax`, else `gates.reworkLimit`: see M2F5.6 "The rework rule"), counted as tries of the target team block; past it the item escalates; "Retry" adds one round past the limit and says so.
 3.  Escalate after N hours in one stage, on the liveness pass.
 4.  Pause and resume the factory.
 5.  Events: gate waiting, approved, sent back, escalated, all with item id and project id.
@@ -283,3 +283,18 @@ Accepted by Rohit on 2026-12-09 as recommended:
 10. A grant from the panel or from `orca-conductor approve` in your shell counts; `agent-team` can never grant.
 
 No questions are open. Each feature plan raises its own.
+
+## 8. Errata (2026-12-09, from the Opus review of the feature-plan drafts)
+
+The feature plans in `docs/plans/M2*.md` refine this plan. Where they differ, they win, and the differences are:
+
+1.  **Paths:** `.conductor/` replaces every `.agents/` path above (0.9.0, `AGENTS.md` "Project folder layout"). The sections were edited in place; the history is in git.
+2.  **S0 output** is `M2S0-AutomationsSpike.findings.md`.
+3.  **F7, no rule matched:** `needs`, not `escalated` (section 4, F7 item 3 corrected).
+4.  **Rework limit:** counted per item as tries of the target team block, not per link alone; limit 2 means two tries; the owner's Retry adds one (M2F5.6 "The rework rule").
+5.  **Stage starts** need no owner approval. The worker holds each stage's brief; the owner's approval records exist only at the Plan approval and Release gates (approval contract amended with the `gate` and `brief` kinds). Section 4 F7.5 and F8 read accordingly.
+6.  **Pause state** lives in `~/.orca-conductor/factory-state.json`, not in `factory.json` (M2F5.6).
+7.  **Release gate:** Approve means the owner released it and ends the item as shipped; Development's Release stage runs only when `gates.runReleaseStage` is true (default false).
+8.  **Waiting on you** counts briefs and release gates as well as plan gates (M2F10); the design's header text needs updating in F11.
+9.  **Header strip counts** come from `api.factorySummary` in F10, and the run report's factory line ("Where", "Round n of m", "waiting on checks") from F8's `RunView` fields.
+10. **F5.7** ships eight preset teams, including a generic `plan-build` and `docs-write`.
