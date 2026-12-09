@@ -69,6 +69,17 @@
     const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
     if (scope !== "archived" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid Archive page request");
     if (archive === "loading") return new Promise(() => {});
+    if (archive === "hold-next" && offset === 50) {
+      // Real keyboard input releases the pending page after the verifier captures Load more disabled.
+      await new Promise((resolve) => {
+        const release = (event) => {
+          if (event.key.toLowerCase() !== "g") return;
+          window.removeEventListener("keydown", release);
+          resolve();
+        };
+        window.addEventListener("keydown", release);
+      });
+    }
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (archive === "initial-error" && archiveRequests.length === 1) throw new Error("the worker did not answer.");
     if (archive === "next-error" && offset === 50 && archiveRequests.filter((request) => request.cursor === cursor).length === 1) {

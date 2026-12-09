@@ -7,7 +7,7 @@ import { RunEndTime, RunOutcomeBadge } from "../run/run-end";
 
 function ArchiveError({ message }: { message: string }) {
   return (
-    <div role="alert" className="callout row top small" style={{ "--tone": "var(--bad)" } as CSSProperties}>
+    <div role="alert" className="archive-error callout row top small" style={{ "--tone": "var(--bad)" } as CSSProperties}>
       <Icon name="alert" size={15} style={{ color: "var(--bad)" }} />
       <span>{message}</span>
     </div>
@@ -57,11 +57,11 @@ export function ArchiveTab() {
   };
 
   if (!page && loading) return <div role="status" className="empty row archive-loading"><Spinner />{t("archive.loading")}</div>;
-  if (page && !page.entries.length) return <Empty icon="folder">{t("archive.empty")}</Empty>;
+  if (page && !page.entries.length) return <div className="archive-list"><Empty icon="folder">{t("archive.empty")}</Empty></div>;
 
   const cursor = page?.nextCursor ?? undefined;
   return (
-    <div className="stack">
+    <div className="archive-list stack">
       {page?.entries.map((run) => {
         const project = run.projectName ?? run.projectPath;
         return (
@@ -88,7 +88,7 @@ export function ArchiveTab() {
       {listError ? (
         <>
           <ArchiveError message={listError} />
-          <Button block onClick={() => void load(cursor)}>{t("app.retry")}</Button>
+          <Button icon="refresh" block onClick={() => void load(cursor)}>{t("app.retry")}</Button>
         </>
       ) : cursor !== undefined ? (
         <Button block disabled={loading} onClick={() => void load(cursor)}>{t("archive.more")}</Button>
