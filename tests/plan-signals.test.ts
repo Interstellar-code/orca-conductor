@@ -87,6 +87,19 @@ describe("plan signals", () => {
     expect(run.signals).toMatchObject({ planReturns: 1, stalled: [{ task: "T1", round: 1 }], roundsPlanned: 3, roundsEntered: 2 });
   });
 
+  it("flags a stall the moment the owner goes idle, from the member change alone", () => {
+    let run = start();
+    run = change(run, addTasks(run, [{ title: "One", role: "builder" }], "lead", now).run);
+    run = change(run, claimTask(run, "member-1", "T1", now).run, "member-1");
+    const tasks = run.tasks;
+    run = change(run, updateMember(run, "member-1", { state: "done" }, now));
+    expect(run.tasks).toBe(tasks);
+    expect(run.signals.stalled).toEqual([{ task: "T1", round: 1 }]);
+    // A change that touches neither tasks nor members leaves the signals as they were.
+    const same = diffSignals(run, run);
+    expect(same).toBe(run.signals);
+  });
+
   it("preserves no-op identity, legacy absence, and the highest entered round", () => {
     const run = start();
     expect(emptySignals()).toMatchObject({ seeded: 0, roundsPlanned: 0, roundsEntered: 0 });

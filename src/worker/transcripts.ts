@@ -105,6 +105,31 @@ export function lastReplyFromScreen(lines: readonly string[]): string {
     .trim();
 }
 
+const PROMPT_LINE = /^\s*(?:❯|›)\s/;
+const flatten = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * What the user typed after the lead showed the brief, for a terminal agent whose replies carry no ⏺ ● • marker (OMP,
+ * other TUIs). The brief counts as shown once agent output, not a typed prompt line, contains the start of its goal;
+ * the launch request and anything typed before that never confirm. Nothing when the goal isn't on the screen (fails closed).
+ */
+export function typedAfterBriefShown(lines: readonly string[], goal: string): ChatMessage[] {
+  const needle = flatten(goal).slice(0, 40).trim();
+  if (needle.length < 8) return [];
+  let output = "";
+  let inPrompt = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (PROMPT_LINE.test(line)) inPrompt = true;
+    else if (inPrompt && /^\s{2,}\S/.test(line) && !/^\s*[⏺●•✻]/.test(line)) continue;
+    else inPrompt = false;
+    if (inPrompt || CHROME.test(line)) continue;
+    output = `${output} ${flatten(line)}`;
+    if (output.includes(needle)) return typedAfter(lines.slice(index + 1), []);
+  }
+  return [];
+}
+
 /** What the user typed on the screen below the line `after`: each prompt line (❯ / ›) with its wrapped continuation. */
 export function typedAfter(lines: readonly string[], before: readonly string[]): ChatMessage[] {
   // The screen scrolled: find where the snapshot taken at brief time ends, by its last non-empty lines.

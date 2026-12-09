@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { handleShim, initCollaboration } from "../src/worker/collab";
 import { Store, type LeadSession } from "../src/worker/store";
-import { isOrcaMail, orcaConversation, ownerWords, userMessagesAfter, type ConversationMessage } from "../src/worker/transcripts";
+import { isOrcaMail, orcaConversation, ownerWords, typedAfterBriefShown, userMessagesAfter, type ConversationMessage } from "../src/worker/transcripts";
 import { confirmsBrief } from "../src/shared/collab";
 import { checkTeam, type Team } from "../src/shared/team";
 
@@ -219,6 +219,23 @@ beforeEach(async () => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("a terminal lead without reply markers confirms a start --plan brief", () => {
+  const goal = "Build the notes importer";
+  const shown = ["› Start the plan and show me the brief.", "", "  Brief: Build the notes importer", "  Requirements: parse files", "", "› "];
+  it("takes a typed reply after the screen shows the brief's goal", () => {
+    const screen = [...shown.slice(0, -1), "› go ahead"];
+    expect(confirmsBrief(typedAfterBriefShown(screen, goal), 0, "go ahead")).toBe(true);
+  });
+  it("refuses a reply typed before the brief appears, and the launch request itself", () => {
+    expect(confirmsBrief(typedAfterBriefShown(["› Build the notes importer go ahead", "  Working..."], goal), 0, "go ahead")).toBe(false);
+    expect(confirmsBrief(typedAfterBriefShown(["› Start", "› go ahead", "", "  Brief: Build the notes importer"], goal), 0, "go ahead")).toBe(false);
+  });
+  it("fails closed when the goal never shows or is too short to tell", () => {
+    expect(typedAfterBriefShown(["  Working", "› go ahead"], goal)).toEqual([]);
+    expect(typedAfterBriefShown(["  x", "› go"], "x")).toEqual([]);
+  });
 });
 
 describe("a chat lead that isn't Claude confirms a brief in its chat", () => {
