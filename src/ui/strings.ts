@@ -604,6 +604,7 @@ export const STRINGS = {
    "otherSessions": "Other sessions",
    "showEnded": "Show ended",
    "allProjects": "All projects",
+   "unknownProject": "Unknown project",
    "ended": "ended",
    "lead": "Lead",
    "members": "Members",

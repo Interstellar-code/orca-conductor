@@ -8,9 +8,9 @@
 - checkbox "All projects" [checked]
 - text: All projects
 - combobox:
-  - option "Main team · main · working · 6 h ago" [selected]
-  - option "Worktree team · feature · working · 5 h ago"
-  - option "Other team · other · working · 4 h ago"
+  - option "Settings · Main team · main · working · 6 h ago" [selected]
+  - option "Settings · Worktree team · feature · working · 5 h ago"
+  - option "Other · Other team · other · working · 4 h ago"
 - text: Main team Lead · claude · inline working
 - button "Show terminal"
 - text: Collaboration mode locked

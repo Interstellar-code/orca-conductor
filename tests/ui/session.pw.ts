@@ -101,6 +101,8 @@ test("All projects persists across panel reloads and remains shared by both tabs
   await page.reload();
   await expect(toggle).toBeChecked();
   await expect(page.getByRole("combobox")).toContainText("Other team");
+  await expect(page.getByRole("combobox")).toContainText("Other · Other team");
+  await expect(page.getByRole("combobox")).toContainText("Settings · Main team");
   await page.getByRole("tab", { name: "History" }).click();
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
@@ -108,6 +110,7 @@ test("All projects persists across panel reloads and remains shared by both tabs
   await page.reload();
   await expect(toggle).not.toBeChecked();
   await expect(page.getByRole("combobox")).not.toContainText("Other team");
+  await expect(page.getByRole("combobox")).not.toContainText("Settings · ");
 });
 
 test("no focused project is distinct from an empty global Session", async ({ page }) => {

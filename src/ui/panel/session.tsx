@@ -182,7 +182,7 @@ function RunSection({ lead }: { lead: LeadView }) {
   );
 }
 
-export function SessionTab({ leads, focusedPath, noFocusedProject, selected, onSelect, onStart, refresh }: { leads: LeadView[]; focusedPath: string | null; noFocusedProject: boolean; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
+export function SessionTab({ leads, projectNames, focusedPath, noFocusedProject, selected, onSelect, onStart, refresh }: { leads: LeadView[]; /** Project names by id, given when the list spans projects; each option then starts with its project. */ projectNames: ReadonlyMap<string, string> | null; focusedPath: string | null; noFocusedProject: boolean; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
   const now = useNow(10_000);
   const [showEnded, setShowEnded] = useState(false);
   const here = leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
@@ -211,7 +211,7 @@ export function SessionTab({ leads, focusedPath, noFocusedProject, selected, onS
         <select className="select" value={current.terminalId} onChange={(event) => onSelect(event.target.value)}>
           {pickable.map((lead) => (
             <option key={lead.terminalId} value={lead.terminalId}>
-              {lead.teamTitle} · {lead.workspaceName} · {lead.ended ? t("app.ended") : t(`app.state.${lead.state}`)} · {ago(lead.createdAt, now)}
+              {projectNames ? `${(lead.projectId ? projectNames.get(lead.projectId) : undefined) ?? t("app.unknownProject")} · ` : ""}{lead.teamTitle} · {lead.workspaceName} · {lead.ended ? t("app.ended") : t(`app.state.${lead.state}`)} · {ago(lead.createdAt, now)}
             </option>
           ))}
         </select>
