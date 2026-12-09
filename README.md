@@ -27,9 +27,9 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
 
 ![Delegation run report: three isolated sub-agents, the data flow into task split, sub-agent contexts, reports and summary](docs/images/run-report-delegation.png)
 
-**Conductor panel** in the right sidebar: the brief waiting for your confirmation, the data flow, and a page per component (task board, team board with read progress):
+**Conductor panel** in the right sidebar: the Session, Start, Teams and History tabs with project scoping, the active session's members and data flow, and a page per component (task board, team board with read progress):
 
-![Sidebar views: brief waiting for confirmation with data-flow cards, the task board page, and the team board timeline with inbox progress](docs/images/sidebar.png)
+![Sidebar views: Conductor panel Session tab with History tab and All projects switch, active members and data-flow cards, the task board page, and the team board timeline with inbox progress](docs/images/sidebar.png)
 
 **Team editor** for `.agents/teams/*.team.json`:
 

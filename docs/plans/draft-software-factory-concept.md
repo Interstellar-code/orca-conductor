@@ -30,7 +30,7 @@ The factory is a set of Conductor teams, daisy-chained by the conductor inside a
 2. Department: a group of teams that handle one kind of work. Two to start with: Development and Support.
 3. Team: a Conductor team file (`.agents/teams/*.team.json`) with a lead and roles, as today.
 4. Workflow: the ordered stages a work item goes through in a department, each stage run by one team, with an exit condition per stage.
-5. Conductor: the orchestrator. It routes work items to departments, starts the team for each stage, checks exit conditions, and moves the item on or escalates to the owner. "Conductor" is also the planned new name of this fork (rebrand from Ensemble).
+5. Conductor: the orchestrator. It routes work items to departments, starts the team for each stage, checks exit conditions, and moves the item on or escalates to the owner. "Conductor" is the name of this plugin (originally forked from Ensemble).
 6. Gate: a point where the owner must approve before the item moves on (for example, approving a plan).
 
 ### 3.2 Departments and workflows
@@ -85,7 +85,7 @@ Mapping:
 
 1. Start without chat confirmation. Team mode today waits for the owner to confirm the brief in chat (`userConfirmed` in `src/worker/collab.ts` reads the chat). For factory runs, an approved plan or a routed work item counts as the confirmation: add a pre-approved brief path, for example a flag on `orca-conductor start` that only the factory uses.
 2. Factory definition: a file (for example `.agents/factory.json`) listing departments, their workflows, the team file for each stage, exit conditions, gates and routing rules (labels, Dart statuses, issue kinds).
-3. Work item state: where each item is, which session runs it, its history and evidence. Stored by the worker like runs are, under `~/.orca-ensemble/` (later the Conductor folder).
+3. Work item state: where each item is, which session runs it, its history and evidence. Stored by the worker like runs are, under `~/.orca-conductor/`.
 4. Chaining: when a session ends, the conductor checks the stage's exit condition and starts the next team with a brief built from the item and the previous stage's result.
 5. Guardrails: retry caps per stage, escalation to the owner on repeated failure, never merge or release without the owner's gate, one item per worktree.
 6. A factory view: which items are in which stage, waiting on whom.

@@ -1,4 +1,4 @@
-# Orca Ensemble: fork review
+# Conductor: fork review
 
 Reviewed 2026-12-07 against upstream `DueGin/orca-ensemble` at `be9e38d` (v0.5.15).
 
@@ -16,8 +16,8 @@ A good base to fork, with three weak spots to plan around: local-only design, de
 
 1. An Orca plugin (MIT) where a lead agent runs a request with members, each on its own agent CLI, model and effort.
 2. Two collaboration modes. Team mode has intake, a confirmed brief, a shared task board with claims and a review round, file claims, and optional plan approval. Delegation mode splits the request into packets, and members report only to the lead.
-3. The plugin's `agent.launch.before` hook puts `agent-team` on each agent's PATH. Calls go over a Unix socket in `~/.orca-ensemble` to the plugin worker, which identifies the caller by `ORCA_TERMINAL_HANDLE`.
-4. The `orca-ensemble` CLI (`start`, `wait`, `say`, `confirm`, `report`, `end`) is what the orca-conductor skill drives.
+3. The plugin's `agent.launch.before` hook puts `agent-team` on each agent's PATH. Calls go over a Unix socket in `~/.orca-conductor` to the plugin worker, which identifies the caller by `ORCA_TERMINAL_HANDLE`.
+4. The `orca-conductor` CLI (`start`, `wait`, `say`, `confirm`, `report`, `end`) is what the orca-conductor skill drives.
 
 ## Strengths
 
