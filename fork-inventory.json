@@ -2634,7 +2634,9 @@
       "title": "Closed terminals end their lead session",
       "kind": "fix",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "4268e36"
+      ],
       "upstreamable": true,
       "files": [
         {
@@ -2674,7 +2676,9 @@
       "title": "Dependent tasks reach the sole member of a role; honest run outcomes",
       "kind": "fix",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "4268e36"
+      ],
       "upstreamable": true,
       "files": [
         {
