@@ -58,7 +58,7 @@ const resolveTeam = vi.fn(async (name: string) => {
     { name: name === "Review Team" ? "reviewer" : "builder", agent: "claude", folders: [], instructions: "Complete assigned work." },
   ] });
   if (!checked.ok) throw new Error(checked.errors.join("; "));
-  return { team: checked.team, source: { kind: "file" as const, file: `.agents/teams/${name === "Review Team" ? "review" : "build"}.team.json` } };
+  return { team: checked.team, source: { kind: "file" as const, file: `.conductor/teams/${name === "Review Team" ? "review" : "build"}.team.json` } };
 });
 
 beforeEach(async () => {
@@ -86,7 +86,7 @@ describe("importPlan", () => {
   it("returns exact-byte provenance and a normalized pending brief while treating approved as informational", async () => {
     const text = plan.replace("Status: draft", "Status: approved (Owner, 2026-12-09)").replaceAll("\n", "\r\n");
     await writeFile(join(root, planPath), text);
-    expect(await run()).toMatchObject({ ok: true, team: { source: { file: ".agents/teams/build.team.json" } },
+    expect(await run()).toMatchObject({ ok: true, team: { source: { file: ".conductor/teams/build.team.json" } },
       warnings: [expect.stringMatching(/approved.*(informational|not approval|not authorization)/i)],
       pending: { roles: ["builder"], plan: { path: planPath, digest: digest(text), phase: null, phases: null, labels: [1], source: "lead-draft", entry: null, review: "not-required" } },
     });

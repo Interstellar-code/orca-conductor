@@ -51,7 +51,7 @@ describe("published plan template", () => {
     expect(commentEnd).toBeGreaterThan(phasesAt);
     const guidance = doc.slice(commentStart, commentEnd);
     expect(guidance).toMatch(/^### Phase 1: <.+>$/m);
-    expect(guidance).toMatch(/^- Team: .+$/m);
+    expect(guidance).toContain("- Team: .conductor/teams/<name>.team.json");
     expect(guidance).toMatch(/^- Entry: .+$/m);
     expect(guidance).toMatch(/^- Exit: .+$/m);
     expect(guidance).toMatch(/^#### 1\. <.+>$/m);

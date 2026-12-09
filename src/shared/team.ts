@@ -1,12 +1,13 @@
 // A team: the lead (an agent CLI and model), fixed roles and a pool of candidate members, and a collaboration mode.
-// Teams live in the project as `.agents/teams/<name>.team.json`, shared through git and readable by the agents; the
+// Teams live in the project as `.conductor/teams/<name>.team.json`, shared through git and readable by the agents; the
 // plugin's own editor opens them. Presets are teams kept by the plugin for every project.
 import * as z from "zod";
 import { SURFACES } from "./agents";
 import { TEAM_MODES } from "./modes";
 
 /** Where a project keeps its teams, and the suffix that opens a file in the team editor. */
-export const TEAMS_DIR = ".agents/teams";
+export const PROJECT_DIR = ".conductor";
+export const TEAMS_DIR = `${PROJECT_DIR}/teams`;
 export const TEAM_SUFFIX = ".team.json";
 
 /**

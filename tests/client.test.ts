@@ -22,7 +22,7 @@ const lead = (over: Partial<LeadView> = {}): LeadView => ({
   workspaceName: "app",
   path: "/code/app",
   teamTitle: "web",
-  source: ".agents/teams/web.team.json",
+  source: ".conductor/teams/web.team.json",
   team: team as never,
   configured: "auto",
   override: null,
@@ -39,7 +39,7 @@ const lead = (over: Partial<LeadView> = {}): LeadView => ({
   ...over,
 });
 
-const project: ProjectView = { id: "p1", name: "app", path: "/code/app", kind: "git", hostId: "local", teams: [{ file: ".agents/teams/web.team.json", title: "web", errors: [], mode: "auto" }, { file: ".agents/teams/docs.team.json", title: "docs", errors: [], mode: "delegation" }] };
+const project: ProjectView = { id: "p1", name: "app", path: "/code/app", kind: "git", hostId: "local", teams: [{ file: ".conductor/teams/web.team.json", title: "web", errors: [], mode: "auto" }, { file: ".conductor/teams/docs.team.json", title: "docs", errors: [], mode: "delegation" }] };
 /** A page the `runs` stub returns: two entries, the second page behind `c1`. */
 const runsPage: RunListPage = {
   entries: [
@@ -113,7 +113,7 @@ describe("starting a team session", () => {
     const answer = await run("start", "/code/app", "--team", "docs", "--mode", "delegation", "Write", "the", "docs");
     expect(answer.isError).toBe(false);
     expect(answer.text).toContain("Lead: term_new");
-    expect(started).toEqual([{ workspacePath: "/code/app", team: { kind: "file", file: ".agents/teams/docs.team.json", root: "/code/app" }, request: "Write the docs", mode: "delegation" }]);
+    expect(started).toEqual([{ workspacePath: "/code/app", team: { kind: "file", file: ".conductor/teams/docs.team.json", root: "/code/app" }, request: "Write the docs", mode: "delegation" }]);
   });
 
   it("runs in the worktree the path is in, takes a preset by name, or a new worktree", async () => {
@@ -191,11 +191,11 @@ none
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "conductor-client-plan-")));
     mkdirSync(join(root, "docs/plans"), { recursive: true });
-    mkdirSync(join(root, ".agents/teams"), { recursive: true });
+    mkdirSync(join(root, ".conductor/teams"), { recursive: true });
     writeFileSync(join(root, path), plan);
     const checked = checkTeam({ ...team, name: "Worktree Build", roles: [{ name: "builder", agent: "claude" }] });
     if (!checked.ok) throw new Error(checked.errors.join("; "));
-    writeFileSync(join(root, ".agents/teams/build.team.json"), serializeTeam(checked.team));
+    writeFileSync(join(root, ".conductor/teams/build.team.json"), serializeTeam(checked.team));
     const digest = `sha256:${createHash("sha256").update(plan).digest("hex")}`;
     writeFileSync(join(root, "docs/plans/feature.review.jsonl"), ["egm", "readiness"].map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest })).join("\n"));
   });
@@ -207,7 +207,7 @@ none
     expect(answer).toMatchObject({ isError: false, text: expect.stringMatching(/approved is informational/) });
     expect(started).toMatchObject([{
       workspacePath: root, mode: "team", request: "Run the imported plan.",
-      team: { kind: "file", root, file: ".agents/teams/build.team.json" },
+      team: { kind: "file", root, file: ".conductor/teams/build.team.json" },
       brief: { at, roles: ["builder"], plan: { source: "start-plan", phase: 1, phases: 2, labels: [1], path } },
     }]);
     expect(started[0]).not.toHaveProperty("newWorkspace");
@@ -254,7 +254,7 @@ describe("starting from a preset", () => {
     const { run, started } = harness();
     await run("start", "/code/app", "--preset", "web", "Do it");
     await run("start", "/code/app", "--team", "web", "Do it");
-    expect(started.map((input) => input.team)).toEqual([{ kind: "preset", presetId: "p-5" }, { kind: "file", file: ".agents/teams/web.team.json", root: "/code/app" }]);
+    expect(started.map((input) => input.team)).toEqual([{ kind: "preset", presetId: "p-5" }, { kind: "file", file: ".conductor/teams/web.team.json", root: "/code/app" }]);
   });
 
   it("refuses an ambiguous or unknown preset, both flags, and an empty --preset", async () => {
@@ -344,7 +344,7 @@ describe("talking to a session", () => {
   it("lists sessions and projects, and explains itself", async () => {
     const { run } = harness({ leads: [lead()] });
     expect((await run("sessions")).text).toContain("term_abc123  web · auto · working · /code/app");
-    expect((await run("projects")).text).toContain("team docs (.agents/teams/docs.team.json) · delegation");
+    expect((await run("projects")).text).toContain("team docs (.conductor/teams/docs.team.json) · delegation");
     expect((await run("help")).text).toContain("orca-conductor start <path>");
     expect((await run("nonsense")).isError).toBe(true);
   });

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
-import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
+import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { Store, type LeadSession } from "../src/worker/store";
@@ -257,6 +257,39 @@ it("persists known project identity when starting and adopting leads", async () 
   expect((await api.state()).leads.map((entry) => entry.projectId)).toEqual(["project-a", "project-a", "project-a"]);
 });
 
+it("creates, copies, plans, starts and adopts teams at the canonical project path", async () => {
+  const row: WorkspaceRow = { id: "w-main", kind: "folder", name: "main", project: "a", projectId: "project-a", path: root, branch: null, hostId: null };
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row]);
+  vi.spyOn(fake, "openFile").mockResolvedValue(undefined);
+  vi.spyOn(fake, "sendIfIdle").mockResolvedValue(true);
+  vi.spyOn(worker.storage, "get").mockImplementation(async (key) => key === "presets" ? [{ id: "build-preset", team: team("team") }] : null);
+  const { api } = factoryApi();
+  const file = ".conductor/teams/build.team.json";
+  const copied = ".conductor/teams/build-2.team.json";
+  const planned = ".conductor/teams/build-3.team.json";
+  expect(await api.createTeam({ root, name: "Build" })).toMatchObject({ file, opened: true });
+  const ignore = join(root, ".conductor", ".gitignore");
+  expect(readFileSync(ignore, "utf8").split("\n").filter((line) => line && !line.startsWith("#"))).toEqual(["runs/"]);
+  const customIgnore = Buffer.from("# Keep these rules\r\nruns/\r\nprivate/\r\n");
+  writeFileSync(ignore, customIgnore);
+  expect(await api.createTeam({ root, name: "Build", presetId: "build-preset" })).toMatchObject({ file: copied, opened: true });
+  expect(readFileSync(ignore)).toEqual(customIgnore);
+  expect(JSON.parse(readFileSync(join(root, copied), "utf8"))).toMatchObject({ preset: { id: "build-preset" } });
+  expect(await api.planTeam({ root, goal: "Plan a build team", name: "Build" })).toMatchObject({ file: planned });
+  expect(fake.launched.at(-1)?.prompt).toContain(planned);
+
+  const choice = { kind: "file" as const, root, file: copied };
+  const started = await api.start({ workspacePath: root, team: choice, request: "Build it" });
+  await api.adopt({ terminalId: "adopted", workspaceId: row.id, path: root, team: choice });
+  for (const id of [started.terminalId, "adopted"]) {
+    expect(store.lead(id)?.source).toEqual({ kind: "file", file: copied });
+  }
+  const legacy = ".agents/teams/build.team.json";
+  mkdirSync(join(root, dirname(legacy)), { recursive: true });
+  writeFileSync(join(root, legacy), readFileSync(join(root, file)));
+  await expect(api.start({ workspacePath: root, team: { ...choice, file: legacy }, request: "Build it" })).rejects.toThrow("could not be read");
+});
+
 it("includes bounded focused-project sessions beyond the global recent limit", async () => {
   vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w-focus", kind: "folder", name: "focus", project: "a", projectId: "project-a", path: "/repo/a", branch: null, hostId: null }]);
   vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-focus", branch: "main", displayName: "focus", terminals: [] });
@@ -277,10 +310,14 @@ beforeEach(async () => {
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
 });
 
-it("opens an existing report link without changing its bytes", async () => {
+it("opens an existing canonical report link without changing either copy or the custom ignore file", async () => {
   const session = lead("team");
   const run = createRun({ id: "RREPORT", leadAgentId: session.terminalId, workspaceId: "w", mode: "team", title: "Report", now: "2026-01-01T00:00:00Z" });
-  const relative = `.agents/runs/${run.id}.team-run.json`;
+  const name = `${run.id}.team-run.json`;
+  const relative = `.conductor/runs/${name}`;
+  const legacy = join(root, ".agents", "runs", name);
+  const ignore = join(root, ".conductor", ".gitignore");
+  const ignoreContents = "# Custom rules\nprivate/\nruns/\n";
   const file = join(root, relative);
   const original = Buffer.from(`{ "agentTeamRun": "${run.id}", "note": "Original Ensemble report link" }\r\n`);
   const host = vi.spyOn(worker.host, "call");
@@ -288,12 +325,17 @@ it("opens an existing report link without changing its bytes", async () => {
   try {
     await store.setLead(session);
     await store.create(run);
-    mkdirSync(join(root, ".agents", "runs"), { recursive: true });
+    mkdirSync(dirname(file), { recursive: true });
+    mkdirSync(dirname(legacy), { recursive: true });
+    writeFileSync(legacy, original);
+    writeFileSync(ignore, ignoreContents);
     writeFileSync(file, original);
     const { api } = factoryApi();
     expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
     expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w", path: relative });
     expect(readFileSync(file)).toEqual(original);
+    expect(readFileSync(legacy)).toEqual(original);
+    expect(readFileSync(ignore, "utf8")).toBe(ignoreContents);
   } finally {
     host.mockRestore();
     rmSync(root, { recursive: true, force: true });
@@ -936,8 +978,8 @@ describe("the launch hook", () => {
 
   it("puts a new lead's standing instructions before Orca's --", async () => {
     const repo = mkdtempSync(join(tmpdir(), "oat-repo-"));
-    mkdirSync(join(repo, ".agents", "teams"), { recursive: true });
-    writeFileSync(join(repo, ".agents", "teams", "web.team.json"), JSON.stringify(team("auto")));
+    mkdirSync(join(repo, ".conductor", "teams"), { recursive: true });
+    writeFileSync(join(repo, ".conductor", "teams", "web.team.json"), JSON.stringify(team("auto")));
     const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: `p::${repo}`, terminalId: "t6", command: `claude '--plugin-dir' '/orca/agent-view' '--' '@team web delegation\nAdd a dark mode toggle'`, env: {} });
     const words = shellWords(event.command);
     expect(words.slice(0, 4)).toEqual(["claude", "--plugin-dir", "/orca/agent-view", "--append-system-prompt"]);
@@ -981,8 +1023,8 @@ describe("the launch hook", () => {
 
   it("turns a new agent whose first prompt starts with @team into a lead", async () => {
     const repo = mkdtempSync(join(tmpdir(), "oat-repo-"));
-    mkdirSync(join(repo, ".agents", "teams"), { recursive: true });
-    writeFileSync(join(repo, ".agents", "teams", "web.team.json"), JSON.stringify(team("auto")));
+    mkdirSync(join(repo, ".conductor", "teams"), { recursive: true });
+    writeFileSync(join(repo, ".conductor", "teams", "web.team.json"), JSON.stringify(team("auto")));
     expect(parseDirective("@team web delegation\nAdd a toggle")).toEqual({ name: "web", mode: "delegation", request: "Add a toggle" });
     const event = await onAgentLaunch(deps(), { agent: "claude", workspaceId: `p::${repo}`, terminalId: "t5", command: `claude '@team web delegation\nAdd a dark mode toggle'`, env: {} });
     const words = shellWords(event.command);
@@ -990,8 +1032,16 @@ describe("the launch hook", () => {
     expect(words.at(-1)).toContain("Add a dark mode toggle");
     expect(words).toContain("--append-system-prompt");
     const session = store.lead("t5")!;
-    expect(session.source).toEqual({ kind: "file", file: ".agents/teams/web.team.json" });
+    expect(session.source).toEqual({ kind: "file", file: ".conductor/teams/web.team.json" });
     expect(session.mode).toBe("delegation");
+  });
+
+  it("resolves the named canonical team from a chat's first prompt", async () => {
+    mkdirSync(join(root, ".conductor", "teams"), { recursive: true });
+    writeFileSync(join(root, ".conductor", "teams", "web.team.json"), JSON.stringify(team("auto")));
+    const event = await onAgentPrompt(deps(), { agent: "claude", terminalId: "chat", prompt: "@team web delegation\nBuild a toggle", inputKind: "chat" }, async () => ({ workspaceId: "w", path: root }));
+    expect(event?.prompt).toContain("Build a toggle");
+    expect(store.lead("chat")).toMatchObject({ source: { kind: "file", file: ".conductor/teams/web.team.json" }, mode: "delegation" });
   });
 });
 
@@ -1274,15 +1324,17 @@ describe("run outcomes, end paths and archived views", () => {
       const host = vi.spyOn(worker.host, "call");
       const { api } = factoryApi();
       expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
-      expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w-main", path: `.agents/runs/${run.id}.team-run.json` });
-      expect(readFileSync(join(main, ".agents", "runs", `${run.id}.team-run.json`), "utf8")).toContain(run.id);
+      expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w-main", path: `.conductor/runs/${run.id}.team-run.json` });
+      expect(JSON.parse(readFileSync(join(main, ".conductor", "runs", `${run.id}.team-run.json`), "utf8"))).toMatchObject({ agentTeamRun: run.id });
+      const rules = readFileSync(join(main, ".conductor", ".gitignore"), "utf8").split("\n").filter((line) => line && !line.startsWith("#"));
+      expect(rules).toEqual(["runs/"]);
     });
 
     it("keeps a link already in the fallback checkout", async () => {
       const { run } = await setup();
       const main = join(root, "main-checkout");
-      mkdirSync(join(main, ".agents", "runs"), { recursive: true });
-      const file = join(main, ".agents", "runs", `${run.id}.team-run.json`);
+      mkdirSync(join(main, ".conductor", "runs"), { recursive: true });
+      const file = join(main, ".conductor", "runs", `${run.id}.team-run.json`);
       writeFileSync(file, "original");
       vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row("w-main", main, { kind: "folder" })]);
       const { api } = factoryApi();
@@ -1298,7 +1350,7 @@ describe("run outcomes, end paths and archived views", () => {
       vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-focus", branch: "x", displayName: "x", terminals: [] });
       const { api } = factoryApi();
       expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
-      expect(readFileSync(join(focused, ".agents", "runs", `${run.id}.team-run.json`), "utf8")).toContain(run.id);
+      expect(readFileSync(join(focused, ".conductor", "runs", `${run.id}.team-run.json`), "utf8")).toContain(run.id);
     });
 
     it("never opens in a focused workspace of another repo, and writes no link there", async () => {
@@ -1309,7 +1361,7 @@ describe("run outcomes, end paths and archived views", () => {
       vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-else", branch: "x", displayName: "x", terminals: [] });
       const { api } = factoryApi();
       expect(await api.openReport({ runId: run.id })).toEqual({ ok: false, error: "This run's workspace no longer exists." });
-      expect(existsSync(join(elsewhere, ".agents"))).toBe(false);
+      expect(existsSync(join(elsewhere, ".conductor"))).toBe(false);
     });
 
     it("derives the project from the workspace id of an adopted lead and prefers the main worktree", async () => {
@@ -1327,8 +1379,8 @@ describe("run outcomes, end paths and archived views", () => {
       const host = vi.spyOn(worker.host, "call");
       const { api } = factoryApi();
       expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
-      expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w-main", path: `.agents/runs/${run.id}.team-run.json` });
-      expect(existsSync(join(linked, ".agents"))).toBe(false);
+      expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w-main", path: `.conductor/runs/${run.id}.team-run.json` });
+      expect(existsSync(join(linked, ".conductor"))).toBe(false);
     });
 
     it("fails only when there is neither a main checkout nor a focused workspace", async () => {
