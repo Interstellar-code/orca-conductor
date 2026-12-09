@@ -442,11 +442,17 @@ export function createApi(deps: ApiDeps) {
     return { ok: false, error: "Orca could not open the run report." };
   }
 
-  /** Where a report opens when the lead's own folder is gone: the repo's main checkout, else the focused workspace; null when neither exists. */
+  /**
+   * Where a report opens when the lead's own folder is gone: the main worktree of the lead's project, else the focused
+   * workspace when it belongs to that project; null otherwise, so a report link never lands in another repo.
+   */
   async function reportFallback(lead: LeadSession, workspaces: WorkspaceRow[]): Promise<{ id: string; path: string } | null> {
-    const live = (workspaces ?? []).filter((row) => row.path !== lead.path && existsSync(row.path));
-    const sameRepo = live.filter((row) => (lead.projectId && row.projectId === lead.projectId) || (!lead.projectId && lead.projectName && row.project === lead.projectName));
-    const main = sameRepo.find((row) => row.kind === "folder") ?? sameRepo.find((row) => row.branch === "main" || row.branch === "master") ?? sameRepo[0];
+    // Leads adopted from a running agent have no projectId: it is the front of the workspace id, "<projectId>::<path>".
+    const at = lead.workspaceId?.indexOf("::") ?? -1;
+    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const sameProject = (row: WorkspaceRow) => (projectId ? row.projectId === projectId : !!lead.projectName && row.project === lead.projectName);
+    const live = (workspaces ?? []).filter((row) => row.path !== lead.path && existsSync(row.path) && sameProject(row));
+    const main = live.find((row) => row.isMainWorktree === true) ?? live.find((row) => row.kind === "folder") ?? live.find((row) => row.branch === "main" || row.branch === "master");
     if (main) return { id: main.id, path: main.path };
     const focused = await adapter.focusedWorkspace().catch(() => null);
     const row = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : undefined;

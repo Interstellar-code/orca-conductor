@@ -8424,6 +8424,7 @@ function orchestratorPrompt(team, source) {
     "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
+var LAUNCH_PROMPT_END = "with their confirming words.";
 function leadStartPrompt(team, source, request, pending) {
   const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
   if (pending) {
@@ -8437,7 +8438,7 @@ ${request.trim()}`,
       pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
    ${task.detail}` : ""}`).join("\n"),
       `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
-      `After the owner replies to confirm, run \`${T.kickoff}\` with their confirming words.`
+      `After the owner replies to confirm, run \`${T.kickoff}\` ${LAUNCH_PROMPT_END}`
     ].join("\n\n");
   }
   return request.trim() ? `${head}
@@ -10402,22 +10403,37 @@ function lastReplyFromScreen(lines) {
   return (end > 0 ? tail.slice(0, end) : tail).filter((line) => !/^\s*(✻|⏵⏵|\? for shortcuts|esc to interrupt)/.test(line)).map((line) => line.replace(/^\s*[⏺●•]\s?/, "")).join("\n").trim();
 }
 var PROMPT_LINE = /^\s*(?:❯|›)\s/;
-var flatten = (text2) => text2.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+var squeeze = (text2) => text2.toLowerCase().replace(/\s+/g, "");
 function typedAfterBriefShown(lines, goal) {
-  const needle = flatten(goal).slice(0, 40).trim();
+  const needle = squeeze(goal).slice(0, 40);
   if (needle.length < 8) return [];
+  const marker = squeeze(LAUNCH_PROMPT_END);
+  let all = "";
+  const ends = [];
+  lines.forEach((line, index) => {
+    if (!CHROME.test(line)) all += squeeze(line);
+    ends[index] = all.length;
+  });
+  const at = all.lastIndexOf(marker);
+  if (at < 0) return [];
+  const launchEnd = ends.findIndex((end) => end >= at + marker.length);
+  if (launchEnd < 0) return [];
   let output = "";
+  const spans = [];
   let inPrompt = false;
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = launchEnd + 1; index < lines.length; index += 1) {
     const line = lines[index];
     if (PROMPT_LINE.test(line)) inPrompt = true;
     else if (inPrompt && /^\s{2,}\S/.test(line) && !/^\s*[⏺●•✻]/.test(line)) continue;
     else inPrompt = false;
     if (inPrompt || CHROME.test(line)) continue;
-    output = `${output} ${flatten(line)}`;
-    if (output.includes(needle)) return typedAfter(lines.slice(index + 1), []);
+    output += squeeze(line);
+    spans.push({ end: output.length, line: index });
   }
-  return [];
+  const found = output.lastIndexOf(needle);
+  if (found < 0) return [];
+  const shown2 = spans.find((span) => span.end >= found + needle.length);
+  return shown2 ? typedAfter(lines.slice(shown2.line + 1), []) : [];
 }
 function typedAfter(lines, before) {
   const anchor2 = before.filter((line) => line.trim() && !CHROME.test(line)).slice(-3);
@@ -12903,9 +12919,11 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     return { ok: false, error: "Orca could not open the run report." };
   }
   async function reportFallback(lead, workspaces) {
-    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync4(row2.path));
-    const sameRepo = live.filter((row2) => lead.projectId && row2.projectId === lead.projectId || !lead.projectId && lead.projectName && row2.project === lead.projectName);
-    const main = sameRepo.find((row2) => row2.kind === "folder") ?? sameRepo.find((row2) => row2.branch === "main" || row2.branch === "master") ?? sameRepo[0];
+    const at = lead.workspaceId?.indexOf("::") ?? -1;
+    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const sameProject = (row2) => projectId ? row2.projectId === projectId : !!lead.projectName && row2.project === lead.projectName;
+    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync4(row2.path) && sameProject(row2));
+    const main = live.find((row2) => row2.isMainWorktree === true) ?? live.find((row2) => row2.kind === "folder") ?? live.find((row2) => row2.branch === "main" || row2.branch === "master");
     if (main) return { id: main.id, path: main.path };
     const focused = await adapter.focusedWorkspace().catch(() => null);
     const row = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;

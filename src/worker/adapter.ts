@@ -71,6 +71,8 @@ export interface WorkspaceRow {
   path: string;
   branch: string | null;
   hostId: string | null;
+  /** Orca marks a repo's main checkout (not a linked worktree). */
+  isMainWorktree?: boolean;
 }
 
 /** The Orca profile folder Orca was started with: its --user-data-dir, else the platform default. */
