@@ -1718,7 +1718,10 @@
       "title": "M2F5.5: plan template import, provenance and signals (Phase 1)",
       "kind": "feature",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "6ef34a2",
+        "29e5107"
+      ],
       "upstreamable": false,
       "files": [
         {
