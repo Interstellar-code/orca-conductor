@@ -1,0 +1,219 @@
+# M5 D5: Design pass
+Template: conductor-plan v1
+Status: draft
+Review: egm-required
+Mode: team
+Rounds: 2
+Plan approval: no
+Team: .conductor/teams/ui-build.team.json
+
+## Goal
+
+G1: `Factory.dc.html` and `app.tsx` draw again every element the umbrella (section 3) gives to F16.3, F17.1, F17.2, F18 and F19, with the umbrella's changes, and `boardHidden` no longer lists them.
+G2: No Ubuntu text, host column or host choice, no "conductor chat", and no Jev, Commands, UI testing or Telegram element comes back with the restored parts.
+G3: Stall watch and Daily digest read "Conductor · no agent"; Capacity lists a cap per workstream the project has; Notifications has the item-state legend and no chat line; a quiet-hours banner exists; the escalation reasons `out-of-credits`, `agent-off` and `stalled` are drawn.
+G4: `canvas.json` parses, `boardHidden` keeps only the rows that belong to M6, v2 or later, and `DesignSystem.dc.html` is byte-identical.
+G5: Each M5 feature plan can cite one table (Design, "Per-feature restore table") for the design elements it builds from, and add only its new states on its own board.
+
+## Overview
+
+Roadmap context: D5, milestone M5 "Runs unattended". Part of [M5: Runs unattended](./M5-RunsUnattended.md) section 4 "D5. Design pass" (one PR on `Factory.dc.html` and `app.tsx`), section 3 (screen by screen owners and the **Changed** and **New** marks) and section 5.4 collision point 5 (D5 is the only M5 edit of those two files; feature plans add states only).
+
+D5 undoes, for four cards only, what [M4 D4](./M4D4-DesignPass.md) removed. D4 deleted every element M4 does not build and listed it in the `boardHidden` note of `canvas.json`, naming the full board by commit. D5 reads that note, takes the named commit as its source, and puts back exactly the F16 to F19 rows, edited by the umbrella's decisions 2, 5, 6 and 8. It does not redraw M6 or v2 rows (Jev, Commands, UI testing, Telegram). It builds on D4's board and on the F15.1 Settings shell, F12.1 header, F12.3 run report, F12.5 Activity, F14.2 role panel and F13.1 and F13.2 gate and stage panels ([M4F12.1](./M4F12.1-BoardShell.md), [M4F12.3](./M4F12.3-RunsTab.md), [M4F12.5](./M4F12.5-ActivityTab.md), [M4F13.2](./M4F13.2-WorkstreamsEdit.md), [M4F14.2](./M4F14.2-RolePanelCapabilities.md), [M4F15.1](./M4F15.1-SettingsShellIntakeAutomations.md), [M4F15.2](./M4F15.2-SettingsGatesDecisionsArchive.md)), and on [M2F10](./M2F10-ApprovalsQueue.md) for the card actions.
+
+D4 is not on main yet: today `canvas.json` has no `boardHidden` note and `Factory.dc.html` is still the full pre-D4 board (its last commit on main is `11beb6d`). This plan assumes D4 has merged. The source commit is whatever D4's task 1 recorded as the pre-D4 commit and D4's task 10 wrote into `boardHidden` (the main commit D4 branched from, after the M3 canvas edits). D5 task 1 reads it from the note and stops if the note is missing. D4 pointed its restore at "F16 to F22 restore their part from the pre-D4 commit when their plan says so"; this plan is that plan for F16 to F19.
+
+Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data; the Jev call on "wait or switch" and the Jev line under "When a member runs out" stay hidden until F22. Current line numbers cited below are of the pre-D4 board on main and drift; search by the quoted string.
+
+## Requirements
+
+1. Restore from the pre-D4 commit the parts named in the Per-feature restore table, in `docs/designs/project/Factory.dc.html` (board) and `docs/designs/src/wsflow/app.tsx` (role panel, gate and stage panels), with the template block and its script values restored together. The built `docs/designs/project/WorkstreamFlow.js` is rebuilt by `node build.mjs`, never edited by hand.
+2. The umbrella's changes apply to every restored row (Changes table). Restored text that the table does not change is taken from the pre-D4 board unchanged.
+3. `boardHidden` loses the lines for the items D5 restores: model limit chip and slots (header), Retry on another model (Approvals), out of credits and replaced and skills chip (Runs), credit moves and stall watch (Activity), fallback model (Teams), `stuck` (Decisions), Quiet hours, Capacity, Agents and fallbacks, Notifications, Skills (Settings). Lines for F20 to F22 and v2 stay unchanged. Its text says what remains.
+4. Escalation cards for the three new reasons are drawn on Approvals (Requirement 5 of the table), with the actions F10's `CARD_ACTIONS` table will hold.
+5. `rg -ni "jev|ubuntu|telegram|conductor chat" ` over `Factory.dc.html`, `app.tsx` and `WorkstreamFlow.js` finds only what D4 left allowed (none, as D4's Requirement 2). The sample items and numbers of the three tabs are not changed except where a restored row needs one.
+6. `canvas.json` parses; `factoryNote` text is updated so it does not contradict the restored Settings sections (D4 wrote nine tabs and five sections; D5 lists nine sections: Automations, Intake, Agents, Capacity, Notifications, Skills, Gates and guardrails, Decisions, Archive).
+7. No new colour, component or dependency: tokens come from the board's inline values and `DesignSystem.dc.html`, which is not edited.
+
+## Decisions
+
+1. The source of truth for every restored element is the pre-D4 commit, not memory or the umbrella's prose; where the umbrella names a change (Changes table) the umbrella wins. (applies to: 1, 2)
+2. Restore by section, not by file diff: a section is brought back whole from the pre-D4 commit and then edited by the Changes table, so no half-restored block remains. (applies to: 1)
+3. Settings group names: D4 left Factory (Automations, Intake, Archive) and Safety (Gates and guardrails, Decisions). D5 adds a group "Agents and tools" holding Agents, Skills and Capacity, as before D4, and puts Notifications in Factory, after Intake. "Capacity and hosts" is renamed "Capacity" in every place. (applies to: 1, 6)
+4. The Agents section keeps the agent table with its On switch, models and default effort, and the "At once" column (F17.1), which reads the same Capacity numbers (umbrella 3.8). Its "Jev makes this call first" note is not restored (F22). (applies to: 1, 3)
+5. Stall watch and Daily digest rows keep their pre-D4 description and last-run text; the "Runs as" cell reads "Conductor · no agent" and is text, not a picker (umbrella decision 2; same form as D4's F14 for the other rows). (applies to: 2, 3)
+6. The quiet-hours banner is new, so there is no pre-D4 source: it reuses the paused banner's markup and tone and reads "Quiet hours until 07:00: nothing new starts". The pause banner wins when both hold. (applies to: 2)
+7. The escalation reasons are drawn as Approvals cards in the existing escalation card style, each with its heading, one sentence and the actions F10's table will hold; the sentences are given in the Changes table so F16.2 and F17.2 can reuse them. (applies to: 4)
+8. Restored sample data keeps the board's story (Haiku 5.5 limited until 15:00, `ui` replaced by `ui 2` on Sonnet 5.5, #52, `bug-fix` nudged at #40); no item is renumbered. (applies to: 5)
+9. D5 edits no `src/` code and adds no `tests/ui` file; the rule for new UI states applies to the feature plans. D5 is a design canvas PR checked by text scans, the board script parse, the test pages and the emulator, the same as D4. (applies to: 1, 5)
+
+## Design
+
+### Changes table (umbrella section 3, section 7 decisions 2, 5, 6, 8) (applies to: 2, 3, 4)
+
+| Element | Change from the pre-D4 board |
+| --- | --- |
+| Header chip "Haiku 5.5 limited · resets 15:00 →" | Kept; one chip per limited model, earliest reset first; click opens Settings › Agents. |
+| Strip In flight "6 of 6 slots" | Kept; also in the header count. |
+| Paused strip | Add the quiet-hours banner (Decision 6), with the same sentence as the sidebar hold reason. |
+| Overview automation node | "Sweeps intake, nudges teams" returns; Team cards gain a state "out of credits" or "waiting for a reset". |
+| Approvals escalation card | The button reads "Retry on Opus 5.5" again (next model in the chain for the lead). New cards `out-of-credits` ("Every model in the chain is limited" or "Your rule is Ask me"), `agent-off` ("claude is off in Settings › Agents; this stage's team needs it"), `stalled` ("No progress after 2 nudges"). |
+| Runs and run report | "ui" out of credits and "replaced", counter "Members 4 · 1 replaced", legend "out of credits", member chip "Skills: …". |
+| Activity | "Moved ui from … to … · usage limit, resets 15:00 · fallback chain" (kind Conductor); "Stall watch nudged bug-fix · #40 …" (kind Automations); "Daily digest" row that opens the digest (new). |
+| Settings › Automations | Quiet hours block, Stall watch row and Daily digest row return, "Conductor · no agent". |
+| Settings › Agents | Agent table, Fallback chains, "When a member runs out" (Switch now, Wait if reset ≤ 30 min else switch, Ask me), Limit messages with "+ Add a phrase" and "Also counts: failed right after start, twice on the same model". The `agent-off` state shows an agent switched off. |
+| Settings › Capacity | Items in flight (1 to 12); one cap per workstream the project has (not Development, Support, Docs fixed); no Team runs host, no Conductor host. |
+| Settings › Notifications | Rows: A gate waits for me, An item escalates (also comments on the GitHub issue), Something ships (via digest), An agent runs out of credits, During quiet hours. The gate row reads "Orca notification." The item-state icon legend (▶ ◷ ! ▲ ✓) is added here (F12.1 note). |
+| Settings › Skills | Mac only: "Mac 2 min ago", Rescan, table of skill or tool, kind, agents that can use it, given to; "How a member gets its skills". No Ubuntu column or text. |
+| Settings › Gates | The note returns to three limits: "Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after N rounds, or 4 h in one stage." |
+| Settings › Decisions | The `stuck` point ("Stuck or out of credits") returns with its fallback; the Jev wording of its pre-D4 row is not restored. |
+| Team role panel | "Fallback model" returns as an optional override under "Model"; warning on a skill or MCP server not installed on the Mac (replaces D4's removal of the Ubuntu text). |
+| Workstreams | Gate panel sentence "You get an Orca notification; Settings › Notifications" (the Escalate after line); stage block warning when a stage gives a skill the Mac lacks. |
+
+### Per-feature restore table (applies to: 1, 5)
+
+Feature plans cite this table by row id. "Board" is `Factory.dc.html`, "app" is `app.tsx`.
+
+| Id | Feature | Design elements D5 restores (and where) |
+| --- | --- | --- |
+| R16.3a | F16.3 | Header chip and `goHaiku` navigation to Settings › Agents (board, header). |
+| R16.3b | F16.3 | Settings › Agents: agent table without the "At once" column (that column is R17.1b), Fallback chains, "When a member runs out", Limit messages drawer (board, Settings). |
+| R16.3c | F16.3 | Approvals "Retry on Opus 5.5" and the `out-of-credits` card (board, Approvals). |
+| R16.3d | F16.3 | Run report member "out of credits", "replaced", "Members 4 · 1 replaced", legend (board, Runs report embed). |
+| R16.3e | F16.3 | Activity row "Moved ui from … to …" (board, Activity). |
+| R16.3f | F16.3 | Overview team-card state "out of credits" / "waiting for a reset" (board, Overview). |
+| R16.3g | F16.3 | Settings › Decisions `stuck` row (board). |
+| R16.3h | F16.3 | Role panel "Fallback model" (app, Teams). |
+| R17.1a | F17.1 | "6 of 6 slots" on the strip and the header count (board). |
+| R17.1b | F17.1 | Settings › Capacity (Items in flight, per-workstream caps) and the "At once" column and "lowest limit wins" note in Agents (board, Settings). |
+| R17.2a | F17.2 | Quiet hours block in Automations; the quiet-hours banner (board, Settings and header). |
+| R17.2b | F17.2 | Stall watch row ("Conductor · no agent"); Overview "nudges teams" (board). |
+| R17.2c | F17.2 | Activity "Stall watch nudged bug-fix …"; the `stalled` escalation card (board). |
+| R17.2d | F17.2 | Third limit in the Gates note (board, Settings). |
+| R18a | F18 | Settings › Notifications with the state legend; the quiet-hours row (board). |
+| R18b | F18 | Daily digest row in Automations ("Conductor · no agent") and the Activity "Daily digest" row (board). |
+| R18c | F18 | The gate panel sentence about the Orca notification (app, Workstreams). |
+| R19a | F19 | Settings › Skills, Mac only (board). |
+| R19b | F19 | Run report member chip "Skills: …" (board, Runs report embed). |
+| R19c | F19 | Role panel and stage block warnings for a skill or MCP server missing on the Mac (app). |
+
+Restored but owned by two plans: the `agent-off` card is drawn with R16.3c and read by F16.2 (an agent that is off); the quiet-hours banner (R17.2a) is also the paused-banner variant F17.2 wires.
+
+### Order of work (applies to: 1, 3)
+
+Header and Approvals first, then Runs and Activity, then Settings (one section at a time), then `app.tsx`, then rebuild and `canvas.json`, then a verifier pass against the pre-D4 commit and D4's board. Each commit restores whole blocks with their script values (D4 risk K1).
+
+## Constraints
+
+1. Follow AGENTS.md: edit design sources only; `WorkstreamFlow.js` comes from `node build.mjs` in `docs/designs/src/wsflow` after one `npm ci` there; no change under `src/`, `dev/`, `tests/`, `build.mjs`, `orca-plugin.json` or `dist/`.
+2. Do not edit `DesignSystem.dc.html`, the four Sidebar boards, `Main.dc.html`, the Panel boards, the Roadmap boards or `RunReportOutcome.dc.html`. The canvas publish is the owner's.
+3. Removing and restoring must not leave a layout gap or an unbound `{{ name }}`; check at 1400 x 904, the board's fixed stage size.
+4. Restore from the git commit named in `boardHidden` (`git show <sha>:docs/designs/project/Factory.dc.html`), never from a copy elsewhere.
+5. Small commits on the session branch, one per task; never push or publish.
+
+## Risks
+
+K1 — D4 has not merged, or `boardHidden` does not name a commit, so D5 has no source — level 3 — guard: task 1 stops and reports; the plan names the commit by D4's task 10 — task 1
+K2 — a restored block pulls in Jev, Ubuntu or "conductor chat" text with it — level 3 — guard: rg scans after every task, Requirement 5 — task 2
+K3 — a restored block binds to a script value D4 removed, or leaves one unbound — level 3 — guard: restore the block and its script values in one commit, `node --check` on the extracted `data-dc-script` after each task — task 3
+K4 — the feature plans' own states boards collide with the restored positions — level 2 — guard: D5 changes no slot positions reserved by D4 Decision 14; task 7 checks `canvas.json` — task 7
+K5 — D5 starts while F15.1 or F12.x have changed the board shell — level 2 — guard: task 1 records the state of the board and D5 branches from main after those merge; conflicts are resolved by keeping the newer shell and re-applying the restore — task 1
+K6 — `WorkstreamFlow.js` rebuild produces unrelated diff (tool versions) — level 2 — guard: baseline rebuild diff empty before any edit — task 1
+
+## Open Questions
+
+Q1 — Where does the Skills section sit if M5 ships F19 last? — blocks: none — pick: restore it in D5 anyway; a section the shell does not register stays hidden by F15.1's `HIDDEN_SECTIONS`, so the board and the product agree when F19 lands.
+Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: none — pick: no; D5 edits the board, and D4's Settings is already the shell the F15.1 plan draws.
+
+## Tasks
+
+### 1. Pre-flight and baseline
+- Role: ui-verifier
+- After: none
+- Files: none
+- Done when: the report shows, with output: `jq -r '.notes.boardHidden.text' docs/designs/project/canvas.json` prints the note and its commit id; `git show <sha>:docs/designs/project/Factory.dc.html | wc -c` succeeds; `cd docs/designs/src/wsflow && npm ci && node build.mjs && git diff --stat -- ../../project/WorkstreamFlow.js` prints nothing; the extracted board script passes `node --check`; and the counts of `rg -ci "jev"`, `ubuntu`, `telegram` for the three source files are recorded for task 7.
+- Screens: states every tab of the Factory board before any edit (the baseline); board Factory.dc.html
+- Detail: If D4 is not merged or the note is missing, stop and tell the lead (K1). Edit nothing.
+
+### 2. Board: header, Overview, Approvals, Runs, Activity
+- Role: builder-docs
+- After: 1
+- Files: docs/designs/project/Factory.dc.html
+- Done when: rows R16.3a, R16.3c, R16.3d, R16.3e, R16.3f, R17.1a, R17.2b (Overview), R17.2c, R18b (Activity row) and R19b of the Per-feature table are drawn with the Changes table's wording; the quiet-hours banner and the three escalation cards exist; `rg -n "Haiku 5.5 limited|of 6 slots|nudges teams|Retry on Opus 5.5|out of credits|1 replaced|Skills: |Moved ui from|Stall watch nudged|Quiet hours until 07:00|Daily digest" docs/designs/project/Factory.dc.html` finds each string at least once; `rg -ni "jev|ubuntu|telegram|conductor chat" docs/designs/project/Factory.dc.html` finds nothing; the board script passes `node --check`.
+- Screens: states header chip and strip, header paused and in quiet hours, Overview with a team card out of credits, Approvals with an escalation card on each of out-of-credits, agent-off and stalled, Runs report with Members 4 · 1 replaced, Activity with the moved, nudged and digest rows; board Factory.dc.html
+- Detail: Restore from the pre-D4 commit whole, then apply the Changes table. Rows of a restored block whose text is Jev or Ubuntu are rewritten per Requirement 5; do not restore the Decisions filter or Jev rows.
+
+### 3. Board: Settings
+- Role: builder-docs
+- After: 2
+- Files: docs/designs/project/Factory.dc.html
+- Done when: rows R16.3b, R16.3g, R17.1b, R17.2a, R17.2b (Stall watch row), R17.2d, R18a, R18b (Daily digest row) and R19a are drawn; the section list has Agents, Skills and Capacity under "Agents and tools" and Notifications in Factory (Decision 3); `rg -n "Capacity and hosts|Team runs host|Conductor host|Ubuntu|conductor chat|Claude · Haiku 5.5 · low" docs/designs/project/Factory.dc.html` finds nothing in Settings (the last pattern is the old Runs-as picker); `rg -n "Conductor · no agent" ...` finds the Stall watch and Daily digest rows; the Gates note names three limits; every "Settings ›" link points at a section that exists; the script passes `node --check`.
+- Screens: states Settings with each of Automations (quiet hours, stall watch, daily digest), Agents (table, chains, policy, Limit messages open), Capacity (caps per workstream), Notifications (legend), Skills (Mac only), Gates, Decisions with the stuck row; narrow window; board Factory.dc.html
+- Detail: Capacity lists the project's workstream ids, not fixed names. The Agents table keeps the On switch, Models it may use and Default effort. Keep D4's Decisions card and table; add only the `stuck` row with its fallback "Escalate to you".
+
+### 4. app.tsx: role panel and Workstreams
+- Role: builder-ui
+- After: 3
+- Files: docs/designs/src/wsflow/app.tsx
+- Done when: rows R16.3h, R18c and R19c are done; `rg -n "Fallback model|Orca notification|Settings › Notifications" docs/designs/src/wsflow/app.tsx` finds the role field and the gate sentence; the Skills and MCP warning reads "is not installed on this Mac" and no Ubuntu wording remains (`rg -ni "ubuntu|jev" docs/designs/src/wsflow/app.tsx` finds nothing); the role data has `fallback` again and the preset roles keep every other field.
+- Screens: states role panel for a fixed role with Fallback model empty and set, with a missing skill warning, a stage block with a skills warning, the gate block panel; board Factory.dc.html
+- Detail: `Role.fallback` is optional and the field sits under Model. The gate sentence goes under "Escalate after"; do not change D4's wording of that field.
+
+### 5. Rebuild and test pages
+- Role: builder-docs
+- After: 4
+- Files: docs/designs/project/WorkstreamFlow.js, docs/designs/src/wsflow/test/u1.html, docs/designs/src/wsflow/test/u2.html, docs/designs/src/wsflow/test/c1.html
+- Done when: `cd docs/designs/src/wsflow && node build.mjs` succeeds; each remaining test page, opened in headless Chrome (`--headless=new --virtual-time-budget=9000 --window-size=1440,1500 --dump-dom`), ends with `<pre id="res">` showing `err:[]`; `git diff --stat` shows `WorkstreamFlow.js` changed only by the rebuild.
+- Screens: states Teams pages u1 and u2 with the role panel open, Workstreams page c1 with the gate panel open; board Factory.dc.html
+- Detail: Edit a test page only if a restored element needs a new click step.
+
+### 6. canvas.json
+- Role: builder-docs
+- After: 3, 5
+- Files: docs/designs/project/canvas.json
+- Done when: `node -e "JSON.parse(require('fs').readFileSync('docs/designs/project/canvas.json','utf8'))"` exits 0; `jq -r '.notes.boardHidden.text' docs/designs/project/canvas.json | rg -i "chip|slots|stall|quiet|capacity|agents|fallback|notifications|skills|credit"` finds nothing; it still lists F20 to F22, Telegram and the other D4 rows; `factoryNote` lists the nine Settings sections; the note positions and `boardHidden`'s x -560 are unchanged.
+- Screens: states the Factory page of the canvas with the notes visible and not overlapping, `boardHidden` readable; board Factory.dc.html
+- Detail: Edit only the two note texts. Do not reformat other notes.
+
+### 7. Verification against the pre-D4 board and D4's board
+- Role: ui-verifier
+- After: 5, 6
+- Files: none
+- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row of the Per-feature table found on the board or in `app.tsx` (`rg` the quoted string per row); the three new escalation cards present; `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet -- docs/designs/project/DesignSystem.dc.html` exits 0 (tokens unchanged); `jq` shows the rest of `boardHidden`; `git diff` of the sidebar boards is empty. Findings go to the lead, not fixed.
+- Screens: states every changed tab compared with the pre-D4 commit and D4's board, one screenshot at 1440 x 900 per tab; board Factory.dc.html
+- Detail: Where the canvas runtime does not bind in the emulator, say so; the owner's check stands in.
+
+### 8. Review
+- Role: reviewer
+- After: 7
+- Files: none
+- Done when: every Requirement and Decision is cited with file and line evidence; each row of the Changes table matches the umbrella's section 3 and section 7; findings go to the lead.
+
+## Acceptance
+
+1. `jq -r '.notes.boardHidden.text'` no longer names any F16 to F19 item and still names F20 to F22 and Telegram (task 6).
+2. `rg -ni "jev|ubuntu|telegram|conductor chat"` over `Factory.dc.html`, `app.tsx` and `WorkstreamFlow.js` prints nothing (task 7).
+3. Each row id of the Per-feature restore table is found on the board or in `app.tsx` by the quoted string (task 7 report).
+4. Stall watch and Daily digest rows read "Conductor · no agent"; Capacity has no host rows and a cap per workstream; the Notifications gate row reads "Orca notification." with the state legend; the quiet-hours banner exists (screenshots, task 7).
+5. The three new escalation cards are on Approvals (screenshots, task 7).
+6. `canvas.json` parses and `DesignSystem.dc.html` is unchanged (`git diff --quiet`, task 7).
+7. The board script passes `node --check`; test pages end with `err:[]`; `node build.mjs` reproduces the committed `WorkstreamFlow.js` (tasks 3, 5, 8).
+8. `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, the test pages and `canvas.json` (task 7).
+
+## Gates
+
+1. Before task 2: D4 is merged, `boardHidden` names the commit, and the baseline is clean. (proves: G4)
+2. After tasks 2 to 4: the Requirement 5 scans are clean and the board script parses. (proves: G1, G2, G3)
+3. After task 5: `node build.mjs` succeeds and every test page ends with `err:[]`. (proves: G1, G2)
+4. After tasks 6 and 7: `canvas.json` parses, `DesignSystem.dc.html` is unchanged, and the verifier lists only intended differences. (proves: G4, G5)
+5. Before the PR: the lead runs the scans, `node build.mjs` once more and `npm run typecheck` to show `src/` is untouched. No push, PR or canvas publish by the team. (proves: G4)
+6. Owner check on the canvas, not run by the team: Rohit publishes (`publish_files`, mode "patch", `project/Factory.dc.html`, `project/WorkstreamFlow.js`, `project/canvas.json`) and walks header, Approvals, Runs, Activity and every Settings section: the M5 elements are drawn, nothing from M6 or v2 is. (proves: G1, G2, G3, G5)
+
+## Not in scope
+
+1. Jev rows, the Jev line under "When a member runs out", decision modes and thresholds, and the "switched ui instead of waiting" decision row: F22 (M6).
+2. Run command and Settings › Commands: F20 (M6). UI testing, the UI check evidence and screenshots: F21 (M6). Telegram: v2.
+3. The states boards of F16.3, F17.1, F17.2, F18 and F19 (their new states, such as an empty Skills scan or a digest view): each feature plan draws them on its own board in the D4 slot.
+4. Any `src/`, `dev/` or `tests/` change, and `tests/ui` snapshots: the feature plans own them.
+5. Redrawing the Language switch: no owner (umbrella 5.3 item 9, a later candidate).
+6. Publishing to the canvas and pushing: the owner's.
