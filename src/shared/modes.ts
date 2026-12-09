@@ -69,6 +69,7 @@ export const LEAD_TOOLS = {
   role: `${TEAM_BIN} role`,
   delegate: `${TEAM_BIN} delegate`,
   brief: `${TEAM_BIN} brief`,
+  plan: `${TEAM_BIN} plan`,
   kickoff: `${TEAM_BIN} kickoff`,
   tasks: `${TEAM_BIN} tasks`,
   broadcast: `${TEAM_BIN} broadcast`,

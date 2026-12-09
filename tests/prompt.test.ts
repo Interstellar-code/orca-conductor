@@ -118,3 +118,26 @@ describe("agent prompts", () => {
     else expect(output.trim()).not.toBe("");
   });
 });
+
+describe("lead plan intake", () => {
+  const prompt = en.orchestratorPrompt(makeTeam(), ".agents/teams/web.team.json");
+
+  it("lists the plan command and shows how to import a named plan or draft and review a new one", () => {
+    const [commands, rules] = prompt.split("## Team mode");
+    expect(commands).toMatch(/agent-team plan.*(?:import|template)/i);
+    expect(rules).toMatch(/named plan[\s\S]*agent-team plan[\s\S]*show[\s\S]*end your turn/i);
+    expect(rules).toMatch(/docs\/plans\/<name>\.md[\s\S]*agent-team plan '\{"action":"template"\}'[\s\S]*review[\s\S]*import/i);
+    expect(rules).toContain("Saving the plan is not committing it.");
+  });
+
+  it("stops before dispatching a level-5 risk without separate owner approval", () => {
+    expect(prompt).toMatch(/before dispatching[\s\S]*level-5 risk[\s\S]*stop[\s\S]*ask the owner[\s\S]*risk-specific approval/i);
+    expect(prompt).toMatch(/kickoff confirmation alone is not approval/i);
+  });
+
+  it("keeps the ordinary brief flow and launch request wording", () => {
+    expect(prompt).toContain("Record it all with `agent-team brief`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.");
+    expect(prompt).toContain("Only after the user replies to confirm it, run `agent-team kickoff`");
+    expect(en.leadStartPrompt(makeTeam(), "web", "Add a login page")).toContain("The user's request:\nAdd a login page");
+  });
+});

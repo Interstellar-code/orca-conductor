@@ -11,6 +11,7 @@ import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, Star
 import type { EventsQuery, ItemsQuery } from "../shared/views";
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
+import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
 
 export const CLIENT_BIN = "orca-conductor";
 
@@ -29,7 +30,7 @@ export interface ClientDeps {
 type Args = { words: string[]; flags: Record<string, string | true> };
 
 /** Flags that take a value: `--team web`. The rest (`--open`, `--all`, `--wait`) are switches. */
-const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
+const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
@@ -76,6 +77,10 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)
       --worktree <name>           run in a new worktree of the project instead of <path> itself
+  ${CLIENT_BIN} start <workspace> --plan <file> [--phase <k>] [--entry <ref>] [<request>]
+      --plan <file>               validate a plan relative to an existing workspace (no --worktree, --team or --preset)
+      --phase <k>                 select a phase for a multi-phase plan
+      --entry <ref>               earlier-phase evidence: a commit already in the workspace's HEAD history
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
   ${CLIENT_BIN} runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
@@ -154,11 +159,12 @@ function age(at: string, now: number): string {
  * Where to start: the project a path is in (or names), and the checkout to run in: the workspace the path is in (a
  * worktree may sit outside its project's folder), else the project's own folder.
  */
-function placeOf(projects: ProjectView[], workspaces: { path: string; projectId?: string | null }[], given: string): { project: ProjectView; path: string } | null {
+function placeOf(projects: ProjectView[], workspaces: { path: string; projectId?: string | null }[], given: string, workspaceOnly = false): { project: ProjectView; path: string } | null {
   // Orca keeps real paths (/private/tmp, not /tmp): follow links in what was given.
   const path = normalized(realOr(expand(given)));
   const inside = (root: string) => path === normalized(root) || path.startsWith(`${normalized(root)}/`);
   const workspace = workspaces.filter((row) => inside(row.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  if (workspaceOnly && !workspace) return null;
   const project =
     (workspace?.projectId ? projects.find((entry) => entry.id === workspace.projectId) : undefined) ??
     projects.filter((entry) => inside(entry.path)).sort((a, b) => b.path.length - a.path.length)[0] ??
@@ -384,45 +390,82 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       if (flags.language !== undefined) return fail("--language was removed: agents always work in English.");
       const [where, ...rest] = words;
       const requestText = rest.join(" ").trim();
-      if (!where || !requestText) return fail(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
+      const usingPlan = flags.plan !== undefined;
+      const planPath = text(flags.plan);
+      if (usingPlan) {
+        if (!where || !planPath) return fail(`Usage: ${CLIENT_BIN} start <workspace> --plan <file> [--phase <k>] [--entry <ref>] [<request>]`);
+        if (flags.worktree !== undefined || flags.team !== undefined || flags.preset !== undefined) return fail("--plan cannot be used with --worktree, --team or --preset.");
+      } else {
+        if (flags.phase !== undefined || flags.entry !== undefined) return fail("--phase and --entry require --plan.");
+        if (!where || !requestText) return fail(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
+      }
       const state = await api.state();
-      const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where);
-      if (!place) return fail(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
+      const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where, usingPlan);
+      if (!place) return usingPlan
+        ? fail(`--plan requires an existing Orca workspace at ${where}.`)
+        : fail(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail(`--mode takes ${TEAM_MODES.join(", ")}.`);
-      // The team: a preset (--preset), a team file of the project (by name or path), a preset by name, the project's
-      // only team, or the "Default team" setting.
-      const presetWanted = text(flags.preset);
-      if (flags.preset !== undefined && !presetWanted) return fail(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
-      if (presetWanted && flags.team !== undefined) return fail("Give --team or --preset, not both.");
-      let file: ProjectView["teams"][number] | undefined;
-      let preset: (typeof state.presets)[number] | undefined;
-      if (presetWanted) {
-        const picked = pickPreset(state.presets, presetWanted);
-        if (typeof picked === "string") return fail(picked);
-        preset = picked;
+      let input: StartInput;
+      let label: string;
+      let warnings: string[] = [];
+      if (planPath) {
+        if (mode && mode !== "team") return fail("--plan runs in team mode.");
+        const phaseText = text(flags.phase);
+        const phase = phaseText === undefined ? undefined : Number(phaseText);
+        if (flags.phase !== undefined && (!phaseText || !/^[1-9]\d*$/.test(phaseText) || !Number.isSafeInteger(phase))) return fail("--phase takes a positive phase number.");
+        const entry = text(flags.entry);
+        if (flags.entry !== undefined && !entry) return fail("--entry takes a git ref.");
+        const imported = await importPlan({
+          root: path, path: planPath, phase, entry, source: "start-plan",
+          resolveTeam: (name) => resolvePlanTeam(path, name, state.presets),
+        });
+        if (!imported.ok) return fail(formatPlanErrors(imported.errors));
+        const source = imported.team.source;
+        input = {
+          workspacePath: path,
+          team: source.kind === "file" ? { ...source, root: path } : source,
+          request: requestText || "Run the imported plan.",
+          mode: "team",
+          brief: { ...imported.pending, seq: 0, at: new Date(now()).toISOString() },
+        };
+        label = `${source.kind === "file" ? "the team" : "the preset"} ${teamTitle(imported.team.team)}`;
+        warnings = imported.warnings;
       } else {
-        const wanted = text(flags.team) ?? (project.teams.length === 1 ? project.teams[0]!.file : state.settings.defaultTeam || undefined);
-        if (!wanted) return fail(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
-        const key = wanted.toLowerCase();
-        file = project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key || team.file.toLowerCase().endsWith(`/${key}.team.json`));
-        if (!file) {
-          const picked = pickPreset(state.presets, wanted);
-          preset = typeof picked === "string" ? undefined : picked;
+        // On ordinary starts, resolve the team from the project, even when starting in one of its worktrees.
+        const presetWanted = text(flags.preset);
+        if (flags.preset !== undefined && !presetWanted) return fail(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
+        if (presetWanted && flags.team !== undefined) return fail("Give --team or --preset, not both.");
+        let file: ProjectView["teams"][number] | undefined;
+        let preset: (typeof state.presets)[number] | undefined;
+        if (presetWanted) {
+          const picked = pickPreset(state.presets, presetWanted);
+          if (typeof picked === "string") return fail(picked);
+          preset = picked;
+        } else {
+          const wanted = text(flags.team) ?? (project.teams.length === 1 ? project.teams[0]!.file : state.settings.defaultTeam || undefined);
+          if (!wanted) return fail(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
+          const key = wanted.toLowerCase();
+          file = project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key || team.file.toLowerCase().endsWith(`/${key}.team.json`));
+          if (!file) {
+            const picked = pickPreset(state.presets, wanted);
+            preset = typeof picked === "string" ? undefined : picked;
+          }
+          if (!file && !preset) return fail(`No team or preset "${wanted}" for ${project.name}. Teams: ${project.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
         }
-        if (!file && !preset) return fail(`No team or preset "${wanted}" for ${project.name}. Teams: ${project.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
+        if (file?.errors.length) return fail(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
+        const worktree = text(flags.worktree);
+        input = {
+          ...(worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path }),
+          team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset!.id },
+          request: requestText,
+          ...(mode ? { mode: mode as TeamMode } : {}),
+        };
+        label = file ? `the team ${file.title}` : `the preset ${teamTitle(preset!.team)}`;
       }
-      if (file?.errors.length) return fail(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
-      const worktree = text(flags.worktree);
-      const input: StartInput = {
-        ...(worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path }),
-        team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset!.id },
-        request: requestText,
-        ...(mode ? { mode: mode as TeamMode } : {}),
-      };
       const started = await api.start(input);
-      const head = [`Started ${file ? `the team ${file.title}` : `the preset ${teamTitle(preset!.team)}`} in ${started.path}.`, `Lead: ${started.terminalId}`];
+      const head = [`Started ${label} in ${started.path}.`, `Lead: ${started.terminalId}`, ...warnings];
       if (flags.wait) {
         const waited = await waitFor(started.terminalId, Number(text(flags.wait) ?? 540) || 540);
         return { ...waited, text: [...head, "", waited.text].join("\n"), data: { started, ...(waited.data as object) } };

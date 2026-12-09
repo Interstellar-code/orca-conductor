@@ -15,14 +15,18 @@ import { allowsMode, effectiveMode, LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN
 import * as P from "../shared/prompt";
 import type { RoleNote } from "../shared/prompt";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
+import { TEMPLATE_V1 } from "../shared/plan-template";
 import { parseTeam, runtimeLabel, type Team } from "../shared/team";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
+import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
 import { asActor, newLaunchId, type LeadSession, type SessionRole, type Store } from "./store";
+import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, userMessagesAfter } from "./transcripts";
 
 const BOARD_LIMIT = 24_000;
@@ -129,8 +133,11 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
+  const atLaunch = pending.plan?.source === "start-plan";
   if (transcript) {
-    const messages = transcript.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user" as const, text: ownerWords(message.text), seq: message.at }));
+    const shown = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
+    const later = atLaunch ? (shown < 0 ? [] : transcript.slice(shown + 1)) : transcript;
+    const messages = later.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user" as const, text: ownerWords(message.text), seq: message.at }));
     if (confirmsBrief(messages, after, quote)) return true;
   }
   // A chat has no screen: what the user said after the messages it had when the brief was recorded.
@@ -138,7 +145,17 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
     const conversation = await chatConversation(leadId);
     if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
   }
+  // A preloaded launch has no old conversation snapshot. The opening request is not confirmation.
+  if (atLaunch && isChatHandle(leadId)) {
+    const conversation = await chatConversation(leadId);
+    const shown = conversation?.findIndex((message) => message.role === "assistant") ?? -1;
+    return shown >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown + 1), []), 0, quote);
+  }
   const screen = await orca().readTerminal(leadId, 400);
+  if (atLaunch) {
+    const shown = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
+    return shown >= 0 && confirmsBrief(typedAfter(screen.slice(shown + 1), []), 0, quote);
+  }
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
 }
 
@@ -1395,6 +1412,52 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     },
   });
 
+  const planTool = defineTool({
+    name: L.plan,
+    title: "Import a plan or print the template",
+    description: `Print the v1 template with action "template", or import a saved plan with its workspace-relative path (and phase and entry when applicable). Show the recorded brief and task plan and end your turn. The owner must confirm before ${L.kickoff}.`,
+    input: z.object({
+      action: z.enum(["template", "import"]).default("import"),
+      path: z.string().trim().min(1).optional().describe("Workspace-relative path to a plan .md file"),
+      phase: z.number().int().positive().optional().describe("Selected phase number for a multi-phase plan"),
+      entry: z.string().trim().min(1).optional().describe("Git ref proving an earlier phase is complete"),
+    }),
+    async execute({ action, path, phase, entry }, { agent }) {
+      if (action === "template") return ok(TEMPLATE_V1);
+      if (!path) return fail(`Give ${L.plan} a workspace-relative plan path, or use action "template".`);
+      const ctx = await leadContext(agent);
+      if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
+      const result = await importPlan({
+        root: ctx.lead.path, path, phase, entry, source: "lead-draft",
+        resolveTeam: async (name) => resolvePlanTeam(ctx.lead.path, name, await readPresets(orca().orca)),
+      });
+      if (!result.ok) return fail(formatPlanErrors(result.errors));
+      const selected = result.team.source;
+      const active = ctx.lead.source;
+      const matches = active.kind === "file" ? selected.kind === "file" && selected.file === active.file
+        : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId
+        : isDeepStrictEqual(result.team.team, ctx.team);
+      if (!matches) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
+      const transcript = await orca().readTerminal(agent.id, 400);
+      const chat = await chatSnapshot(agent.id);
+      const pending = { ...result.pending, seq: 0, at: now(), transcript, ...(chat ? { chat } : {}) };
+      await store.setPendingBrief(agent.id, pending);
+      return ok([
+        "Plan imported. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Don't start members yet.",
+        ...result.warnings,
+        "",
+        briefText({ ...pending.brief, userConfirmation: "" }),
+        "",
+        "Task plan:",
+        ...planText(pending.tasks),
+        "",
+        `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
+        "",
+        `When the owner confirms, run ${L.kickoff} with their confirming words. If they request corrections, edit and reimport the plan.`,
+      ].join("\n"));
+    },
+  });
+
   const kickoffTool = defineTool({
     name: L.kickoff,
     title: "Start a team run",
@@ -1410,14 +1473,20 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!(await userConfirmed(agent.id, pending, userConfirmation))) {
         return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
       }
+      if (pending.plan) {
+        const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+        if (digest !== pending.plan.digest) return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
+        const unknown = pending.roles.find((name) => !ctx.team.roles.some((role) => role.name === name));
+        if (unknown) return fail(`The plan's role "${unknown}" is no longer fixed on this team. Correct the plan and import it again.`);
+      }
       const tasks = pending.tasks ?? [];
-      const specs = teamSpecs(ctx, pending.roles, tasks);
+      const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
       if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
       const blocked = await closeActive(agent.id);
       if (blocked) return fail(blocked);
       await lockIfAuto(ctx, agent.id, "team");
       const full: Brief = { ...pending.brief, userConfirmation: userConfirmation.trim() };
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, now: now() }));
+      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
       await store.setPendingBrief(agent.id, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
         title: `${spec.name}: its part of the brief`,
@@ -1984,7 +2053,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     execute: (input, context) => asActor(actorOf(context.agent.id), () => Promise.resolve(tool.execute(input, context))),
   });
   return {
-    lead: [statusTool, roleTool, delegateTool, briefTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
+    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
     member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId) => agentId)),
   };
 }

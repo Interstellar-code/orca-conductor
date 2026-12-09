@@ -1,8 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkTeam, serializeTeam } from "../src/shared/team";
 import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
@@ -47,7 +49,7 @@ const runsPage: RunListPage = {
   nextCursor: "c1",
 };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
   const queries: RunListQuery[] = [];
@@ -86,7 +88,7 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
     lastReply: async () => "Done: added the toggle.",
     send: async (id, text) => (sent.push([id, text]), true),
     state: () => states[Math.min(stateCalls++, states.length - 1)] ?? null,
-    workspaces: async () => [{ path: "/code/app", projectId: "p1" }, { path: "/wt/feature", projectId: "p1" }],
+    workspaces: async () => options.workspaces ?? [{ path: "/code/app", projectId: "p1" }, { path: "/wt/feature", projectId: "p1" }],
     sleep: async (ms) => {
       clock += ms;
     },
@@ -128,6 +130,102 @@ describe("starting a team session", () => {
     expect((await run("start", "/code/app", "--team", "nope", "Do it")).text).toContain('No team or preset "nope"');
     expect((await run("start", "/code/app", "--team", "web", "--mode", "solo", "Do it")).isError).toBe(true);
     expect((await run("start", "/code/app", "--team", "web")).text).toContain("Usage");
+    expect(started).toEqual([]);
+  });
+});
+
+describe("starting an imported plan", () => {
+  const at = "2026-12-09T14:00:00.000Z";
+  const path = "docs/plans/feature.md";
+  const plan = `# Make the checked change
+Template: conductor-plan v1
+Status: approved
+Review: optional
+Mode: team
+Rounds: 2
+Plan approval: no
+## Goal
+G1: The owner sees the checked change.
+## Requirements
+1. Record it before kickoff.
+## Decisions
+1. Keep confirmation.
+## Design
+Read the draft as-is.
+## Constraints
+1. No launch on failure.
+## Risks
+none
+## Open Questions
+none
+## Phases
+### Phase 1: Build
+- Team: Worktree Build
+- Entry: none
+- Exit: Tests pass.
+#### 1. Save draft
+- Role: builder
+- After: none
+- Files: src/draft.ts
+- Done when: Draft tests pass.
+### Phase 2: Review
+- Team: Review Team
+- Entry: 1
+- Exit: The reviewer finds no blocker.
+#### 2. Review draft
+- Role: reviewer
+- After: none
+- Files: none
+- Done when: The reviewer finds no blocker.
+## Acceptance
+1. The owner sees it.
+## Gates
+1. Draft tests pass. (proves: G1)
+## Not in scope
+1. Live deployment.
+`;
+  let root: string;
+  const start = () => harness({ projects: [project], workspaces: [{ path: root, projectId: project.id }], now: Date.parse(at) });
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "conductor-client-plan-")));
+    mkdirSync(join(root, "docs/plans"), { recursive: true });
+    mkdirSync(join(root, ".agents/teams"), { recursive: true });
+    writeFileSync(join(root, path), plan);
+    const checked = checkTeam({ ...team, name: "Worktree Build", roles: [{ name: "builder", agent: "claude" }] });
+    if (!checked.ok) throw new Error(checked.errors.join("; "));
+    writeFileSync(join(root, ".agents/teams/build.team.json"), serializeTeam(checked.team));
+    const digest = `sha256:${createHash("sha256").update(plan).digest("hex")}`;
+    writeFileSync(join(root, "docs/plans/feature.review.jsonl"), ["egm", "readiness"].map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest })).join("\n"));
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("uses the selected phase team from the existing workspace and sends a dated pending brief without starting another worktree", async () => {
+    const { run, started } = start();
+    const answer = await run("start", root, "--plan", path, "--phase", "1");
+    expect(answer).toMatchObject({ isError: false, text: expect.stringMatching(/approved is informational/) });
+    expect(started).toMatchObject([{
+      workspacePath: root, mode: "team", request: "Run the imported plan.",
+      team: { kind: "file", root, file: ".agents/teams/build.team.json" },
+      brief: { at, roles: ["builder"], plan: { source: "start-plan", phase: 1, phases: 2, labels: [1], path } },
+    }]);
+    expect(started[0]).not.toHaveProperty("newWorkspace");
+  });
+
+  it("does not call start when flags conflict, the workspace is not registered, or plan validation fails", async () => {
+    const { run, started } = start();
+    for (const [args, expected] of [
+      [[root, "--plan", path, "--worktree", "new"], /--worktree/],
+      [[root, "--plan", path, "--team", "web"], /--team/],
+      [[root, "--plan", path, "--preset", "p-5"], /--preset/],
+      [["--plan", path], /workspace/],
+      [["/code/app", "--plan", path, "--phase", "1"], /workspace/],
+      [[root, "--plan", path, "--phase", "0"], /positive/],
+      [[root, "--plan", path], /PHASE_SELECTION/],
+      [[root, "--plan", "missing.md", "--phase", "1"], /PLAN_READ/],
+    ] as const) {
+      expect(await run("start", ...args)).toMatchObject({ isError: true, text: expect.stringMatching(expected) });
+    }
     expect(started).toEqual([]);
   });
 });

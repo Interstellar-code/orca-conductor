@@ -12,6 +12,7 @@ import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, me
 import { useRunDetail } from "./run/data";
 import { FlowDiagram } from "./run/diagram";
 import { ComponentBody } from "./run/pages";
+import { PlanSignalsPanel } from "./run/plan-signals";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "./run/run-end";
 
 /** The run id a report file names; null when the file names none. */
@@ -100,6 +101,7 @@ function Report({ runId }: { runId: string }) {
       <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
+      <PlanSignalsPanel run={run} />
       <section className="r-panel r-diagram-panel">
         <FlowDiagram
           run={view}

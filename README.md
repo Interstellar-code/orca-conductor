@@ -83,6 +83,35 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
+### Import a plan
+
+A team can start from a written plan instead of a lead's own brief. A plan is one Markdown file in the [conductor-plan v1 template](./docs/plans/conductor-plan-template.md). Both import paths validate it the same way, so the same file becomes the same brief and the same task board.
+
+```sh
+orca-conductor start ~/code/app --plan docs/plans/dark-mode.md            # a single-phase plan
+orca-conductor start ~/code/app --plan docs/plans/dark-mode.md --phase 2  # one phase of a multi-phase plan
+```
+
+`start --plan` runs against an existing, named workspace and refuses `--worktree`, `--team` and `--preset`: the plan names its team, and the same bytes are what the run is bound to. A multi-phase plan requires `--phase <k>`; a later phase also requires `--entry <ref>`, a commit already in the workspace's `HEAD` history that proves the earlier phase's tasks are done. The default request is "Run the imported plan."
+
+A lead that has to write the plan itself prints the template and fills it in, then imports the saved file:
+
+```sh
+agent-team plan '{"action":"template"}'                       # the template, to write docs/plans/<name>.md
+agent-team plan '{"path":"docs/plans/dark-mode.md"}'           # import it into this lead's session
+agent-team plan '{"path":"docs/plans/dark-mode.md","phase":2,"entry":"<commit>"}'
+```
+
+The import records the brief and the task plan; the lead shows them, the owner confirms, and `agent-team kickoff` starts the run. The lead never retypes an imported plan with `agent-team brief`.
+
+**Phases.** A plan holds one `## Tasks` list, or one `## Phases` list with a team and an `Entry`/`Exit` pair per phase. Each phase is one confirmed run and one team; task numbers are global across the plan, and each phase brings only its own tasks to the board, renumbered from 1 with the global number in each task's detail. Nothing advances to the next phase automatically: its run starts with `--plan`/`plan` and an `--entry` that names the finished work.
+
+**The review gate.** `Review: egm-required` (forced for a multi-phase plan or for any task that touches a shared contract file or a path containing `approval`) imports only with a passing `egm` and `readiness` verdict whose recorded digest is the exact digest of the plan bytes. A verdict for older bytes does not count, and a blocker or major finding must be resolved first.
+
+**Stops and refusals.** A risk at level 5 makes the lead stop before dispatching the affected task and ask the owner for risk-specific approval; kickoff confirmation alone is not that approval. A selected phase that an open question still blocks is refused before anything starts, naming the question; a question about another phase, or an advisory one, does not block. `Status:` in the plan is informational: it is never authorization, and only the owner's confirmation starts the run.
+
+**What a run records.** An imported run keeps where the plan came from (path, digest, phase, source) and a set of planning signals recorded as the run changes: tasks seeded and added, send-backs and their feedback, plan returns, drops, reassigns, role changes, stalls and rounds. The run detail carries both for live and archived runs; a run without them has them as null, which means "not recorded" and never zero.
+
 ### How it works
 
 Orca plugins can't give agents new tools, so Conductor puts `agent-team` on the PATH of agents Orca starts (an `agent.launch.before` hook). The lead runs `agent-team status`, `agent-team delegate '<json>'`, `agent-team brief`, `agent-team kickoff`, `agent-team wait`, …; members run `agent-team read`, `task`, `post`, `claim`, `report`. The worker knows the caller by its Orca terminal (`ORCA_TERMINAL_HANDLE`) or chat session (`ORCA_AGENT_SESSION_ID`). Antigravity and Hermes chats share one tool process, so Conductor starts those agents in a terminal; from such a chat, `agent-team` asks Orca who the caller is (`orca status --json`) and says so when Orca can't tell. On Unix both CLIs connect only to sockets owned by the caller, normally under `~/.orca-conductor` or in a private folder under `/tmp` if the path is too long. On Windows the worker uses a named pipe. `agent-team help [command]` lists the commands and their JSON fields.

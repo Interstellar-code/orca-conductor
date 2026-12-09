@@ -9,7 +9,7 @@ var __export = (target, all) => {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync4, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname4, join as join11 } from "node:path";
+import { dirname as dirname4, join as join12 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -53,6 +53,7 @@ var LEAD_TOOLS = {
   role: `${TEAM_BIN} role`,
   delegate: `${TEAM_BIN} delegate`,
   brief: `${TEAM_BIN} brief`,
+  plan: `${TEAM_BIN} plan`,
   kickoff: `${TEAM_BIN} kickoff`,
   tasks: `${TEAM_BIN} tasks`,
   broadcast: `${TEAM_BIN} broadcast`,
@@ -1119,7 +1120,7 @@ var OrcaAdapter = class _OrcaAdapter {
 // src/worker/api.ts
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir2, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // src/shared/collab.ts
 var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
@@ -1172,6 +1173,7 @@ function createRun(input) {
     round: 1,
     rounds,
     brief: input.brief ?? null,
+    ...input.plan ? { plan: input.plan } : {},
     members: [],
     posts: [],
     claims: [],
@@ -1520,16 +1522,16 @@ function updateTasks(run, changes, now2) {
     if (change.after) {
       const position = next.tasks.indexOf(task);
       const earlier = new Set(next.tasks.slice(0, position).map((entry) => entry.id.toLowerCase()));
-      const refs = change.after.map((dep) => {
+      const refs2 = change.after.map((dep) => {
         const value = String(dep).trim();
         return /^\d+$/.test(value) ? `T${Number(value)}` : value;
       });
-      const bad = refs.filter((dep) => !earlier.has(dep.toLowerCase()));
+      const bad = refs2.filter((dep) => !earlier.has(dep.toLowerCase()));
       if (bad.length) {
         errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
         continue;
       }
-      deps = refs.map((dep) => taskOf(next, dep).id);
+      deps = refs2.map((dep) => taskOf(next, dep).id);
     }
     const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
     const reopen = change.state === "todo" || reassigned && task.state === "doing";
@@ -8235,7 +8237,8 @@ function commandUsage() {
     `{"tasks":[{"role":"api","task":"..."}]}`,
     "JSON",
     "```",
-    `\`${TEAM_BIN} help\` lists the commands and \`${TEAM_BIN} help <command>\` shows the fields of one. Messages for you (and plans waiting for you) are added to the output of any ${TEAM_BIN} command you run, so read the whole output.`
+    `\`${TEAM_BIN} help\` lists the commands and \`${TEAM_BIN} help <command>\` shows the fields of one. Messages for you (and plans waiting for you) are added to the output of any ${TEAM_BIN} command you run, so read the whole output.`,
+    `\`${T.plan}\` imports a saved plan or prints the writer template.`
   ];
 }
 function modeRules() {
@@ -8277,8 +8280,11 @@ function teamRules() {
     `## Team mode (${MODE_SPECS.team.pattern})`,
     "You are the team's liaison and lead. You work out the requirement with the user, plan the work as tasks on a shared task board, approve and check the members' work, and integrate the result. Never pass the user's message on as it is.",
     "1. Intake: restate the request in your own words and ask what you need to know: scope, acceptance criteria, constraints, priorities, which roles should take part. Ask at most five questions at a time. During intake, do not start members and do not change files; reading the repository is fine.",
-    `2. Brief and plan: write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
-    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record it again with \`${T.brief}\`.`,
+    `2. Brief and plan: for a named plan, import it with \`${T.plan} '{"path":"docs/plans/<name>.md"}'\` (include the phase and entry when needed). Show the returned brief and task plan to the owner, ask for confirmation, and end your turn. If the brief was already imported at launch, show it without importing again.`,
+    `   To draft a plan instead, write \`docs/plans/<name>.md\` from \`${T.plan} '{"action":"template"}'\`, obtain the review the plan requires, and import the saved plan. Saving the plan is not committing it. Don't retype an imported plan with \`${T.brief}\`.`,
+    `   For an ordinary non-template brief, write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
+    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
+    `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
@@ -8315,8 +8321,22 @@ function orchestratorPrompt(team, source) {
     "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
-function leadStartPrompt(team, source, request) {
+function leadStartPrompt(team, source, request, pending) {
   const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
+  if (pending) {
+    return [
+      head,
+      `The user's request:
+${request.trim()}`,
+      "An imported plan is already recorded. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Do not start members or record a new brief.",
+      briefText({ ...pending.brief, userConfirmation: "" }),
+      "Task plan:",
+      pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
+   ${task.detail}` : ""}`).join("\n"),
+      `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
+      `After the owner replies to confirm, run \`${T.kickoff}\` with their confirming words.`
+    ].join("\n\n");
+  }
   return request.trim() ? `${head}
 
 The user's request:
@@ -8445,9 +8465,9 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run) {
   if (run.mode === "team") {
-    const open5 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open6 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open5 ? ` with ${open5} task${open5 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open6 ? ` with ${open6} task${open6 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -8601,6 +8621,16 @@ function traceRun(before, after, actor = "plugin") {
   if (before && prior.status === "active" && after.status === "closed") add(delegation ? "summary" : "tasks", "close", "in", actor);
   return events;
 }
+function taskBoardReturn(was, task, actor) {
+  if (was.state === task.state) return;
+  if (task.state === "dropped") return "drop";
+  if (task.state !== "todo") return;
+  if (was.state === "done") return "reject";
+  if (was.state === "doing") return was.owner && (actor === was.owner || task.returnedBy === was.owner) ? "release" : "reassign";
+}
+function taskPlanReturned(was, task) {
+  return was.plan?.status === "pending" && task.plan?.status === "rejected";
+}
 function traceTask(was, task, actor, emit, delegation = false) {
   const id = task.id;
   const add = (component, action, ...rest) => {
@@ -8613,18 +8643,20 @@ function traceTask(was, task, actor, emit, delegation = false) {
     return;
   }
   if (was.state !== task.state) {
+    const returned = taskBoardReturn(was, task, actor);
     if (was.state === "todo" && task.state === "doing" && task.owner) {
       if (task.owner === actor && actor !== "plugin" && actor !== "lead") add("tasks", "claim", "out", task.owner, [task.owner], id, clip(task.title, 100));
       else if (task.owner === "lead" || actor === "lead") add("tasks", "selfClaim", "out", task.owner === "lead" ? "lead" : actor, [task.owner], id, clip(task.title, 100));
       else add("tasks", "assign", "out", actor, [task.owner], id, clip(task.title, 100));
     } else if (task.state === "done") {
       add("tasks", "done", "in", was.owner ?? actor, [], id, clip(task.result, 140));
-    } else if (was.state === "doing" && task.state === "todo") {
-      if (was.owner && (actor === was.owner || task.returnedBy === was.owner)) add("tasks", "release", "in", was.owner, [], id, clip(task.feedback, 120));
-      else add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id, clip(task.feedback, 120));
-    } else if (was.state === "done" && task.state === "todo") {
+    } else if (returned === "release") {
+      add("tasks", "release", "in", was.owner, [], id, clip(task.feedback, 120));
+    } else if (returned === "reassign") {
+      add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id, clip(task.feedback, 120));
+    } else if (returned === "reject") {
       add("tasks", "reject", "in", actor, [], id, clip(task.feedback, 140));
-    } else if (task.state === "dropped") {
+    } else if (returned === "drop") {
       add("tasks", "drop", "in", actor, [], id, clip(task.result || task.title, 100));
     } else if (was.state === "dropped") {
       add("tasks", "reopen", "in", actor, [], id, clip(task.title, 100));
@@ -8637,13 +8669,663 @@ function traceTask(was, task, actor, emit, delegation = false) {
   if (plan) {
     if (plan.status === "pending" && (!old || old.status !== "pending" || old.text !== plan.text)) add("plans", "submit", "in", task.owner ?? actor, [], id, clip(plan.text, 140));
     if (old?.status === "pending" && plan.status === "approved") add("plans", "approve", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 120));
-    if (old?.status === "pending" && plan.status === "rejected") add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 140));
+    if (taskPlanReturned(was, task)) add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 140));
   }
 }
 
+// docs/designs/project/canvas.json
+var boards = {
+  "DesignSystem.dc.html": {
+    expand: "fill",
+    h: 3050,
+    page: "system",
+    title: "Design system",
+    w: 1400,
+    x: 0,
+    y: 0
+  },
+  "Factory.dc.html": {
+    expand: "fill",
+    h: 904,
+    page: "factory",
+    title: "Factory · Overview, Inbox, Approvals, Workstreams, Runs, Activity, Settings (concept)",
+    w: 1400,
+    x: 0,
+    y: 0,
+    is_interactive: true
+  },
+  "Main.dc.html": {
+    h: 1860,
+    page: "panel",
+    title: "Panel · Session tab",
+    w: 400,
+    x: 0,
+    y: 0
+  },
+  "PanelStart.dc.html": {
+    h: 1180,
+    page: "panel",
+    title: "Panel · Start tab",
+    w: 400,
+    x: 480,
+    y: 0
+  },
+  "PanelTeams.dc.html": {
+    h: 1180,
+    page: "panel",
+    title: "Panel · Teams tab",
+    w: 400,
+    x: 960,
+    y: 0
+  },
+  "SidebarOverview.dc.html": {
+    x: 0,
+    y: 0,
+    w: 480,
+    h: 1100,
+    page: "sidebar-factory",
+    title: "Sidebar · Overview tab (480 px)"
+  },
+  "SidebarInbox.dc.html": {
+    x: 560,
+    y: 0,
+    w: 480,
+    h: 1100,
+    page: "sidebar-factory",
+    title: "Sidebar · Inbox tab (480 px)"
+  },
+  "SidebarApprovals.dc.html": {
+    x: 1120,
+    y: 0,
+    w: 480,
+    h: 1100,
+    page: "sidebar-factory",
+    title: "Sidebar · Approvals tab (480 px)"
+  },
+  "SidebarRuns.dc.html": {
+    x: 1680,
+    y: 0,
+    w: 480,
+    h: 1100,
+    page: "sidebar-factory",
+    title: "Sidebar · Runs tab (480 px)"
+  },
+  "RoadmapTimeline.dc.html": {
+    x: 0,
+    y: 0,
+    w: 1400,
+    h: 1260,
+    page: "roadmap",
+    title: "Roadmap · timeline, Dec 8–31"
+  },
+  "RoadmapFeatures.dc.html": {
+    x: 1480,
+    y: 0,
+    w: 1400,
+    h: 2840,
+    page: "roadmap",
+    title: "Roadmap · features F1–F23"
+  },
+  "RoadmapRisks.dc.html": {
+    x: 2960,
+    y: 0,
+    w: 1400,
+    h: 880,
+    page: "roadmap",
+    title: "Roadmap · risks and decisions"
+  },
+  "PanelSession.dc.html": {
+    h: 2102,
+    page: "panel",
+    title: "Panel · Session tab: run outcome and end time",
+    w: 400,
+    x: 1800,
+    y: 0
+  },
+  "PanelArchive.dc.html": {
+    h: 9893,
+    page: "panel",
+    title: "Panel · Archive tab: archived runs",
+    w: 400,
+    x: 2280,
+    y: 0
+  },
+  "RunReportOutcome.dc.html": {
+    h: 2287,
+    page: "report",
+    title: "Run report · outcome, end time and read-only",
+    w: 900,
+    x: 0,
+    y: 0
+  }
+};
+
+// src/shared/plan-template.ts
+var MAX_PLAN_BYTES = 256 * 1024;
+var MAX_TASKS = 30;
+var MAX_DETAIL = 8e3;
+var TEMPLATE = "conductor-plan v1";
+var HEADERS = ["Template", "Status", "Review", "Mode", "Rounds", "Plan approval", "Team"];
+var SECTIONS = ["Goal", "Requirements", "Decisions", "Design", "Constraints", "Risks", "Open Questions", "Acceptance", "Gates", "Not in scope"];
+var SECTION_NAMES = /* @__PURE__ */ new Set([...SECTIONS, "Tasks", "Phases"]);
+var CANVAS_BOARDS = Object.keys(boards);
+var REVIEW_FILES = ["src/shared/ipc.ts", "src/shared/collab.ts", "src/shared/team.ts", "src/worker/store.ts"];
+function markdownLines(text2) {
+  const lines = [];
+  let comment = false;
+  let fence = "";
+  for (const [index, raw] of text2.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      continue;
+    }
+    if (!comment && marker) {
+      fence = marker[1];
+      continue;
+    }
+    let source = raw;
+    let visible = "";
+    while (source) {
+      const token = comment ? "-->" : "<!--";
+      const at = source.indexOf(token);
+      if (at < 0) {
+        if (!comment) visible += source;
+        break;
+      }
+      if (!comment) visible += source.slice(0, at);
+      comment = !comment;
+      source = source.slice(at + token.length);
+    }
+    if (visible.trim() || !comment && raw.trim() === "") lines.push({ line: index + 1, text: visible.trimEnd() });
+  }
+  return lines;
+}
+var unquote = (text2) => text2.trim().replace(/^(`+)([^`]*?)\1$/, "$2").trim();
+var placeholder = (text2) => /^(?:TBD|TODO|<[^<>]+>|\[[^\[\]]+\])?$/i.test(unquote(text2));
+var positive = (text2) => /^[1-9]\d*$/.test(text2) && Number.isSafeInteger(Number(text2));
+function parsePlan(text2) {
+  const errors = [];
+  const headers = /* @__PURE__ */ new Map();
+  const sections = /* @__PURE__ */ new Map();
+  if (new TextEncoder().encode(text2).length > MAX_PLAN_BYTES) {
+    errors.push({ code: "PLAN_SIZE", line: 1, message: `Plan exceeds ${MAX_PLAN_BYTES} bytes.` });
+    return { title: { line: 1, text: "" }, headers, sections, errors };
+  }
+  const lines = markdownLines(text2);
+  const first = lines.findIndex((line) => line.text.trim());
+  const heading = lines[first];
+  const title = { line: heading?.line ?? 1, text: /^#\s+(\S.*)$/.exec(heading?.text ?? "")?.[1] ?? "" };
+  const report = (code, line, message) => errors.push({ code, line, message });
+  if (placeholder(title.text)) report("TITLE", title.line, "Provide a title in the H1 heading.");
+  let section;
+  let inHeader = true;
+  for (const row of lines.slice(first + 1)) {
+    const h2 = /^##\s+(\S.*)$/.exec(row.text);
+    if (h2) {
+      inHeader = false;
+      section = void 0;
+      const name2 = h2[1];
+      if (!SECTION_NAMES.has(name2)) continue;
+      if (sections.has(name2)) report("SECTION_DUPLICATE", row.line, `Duplicate section: ${name2}.`);
+      else {
+        section = { ...row, body: [] };
+        sections.set(name2, section);
+      }
+    } else if (section) section.body.push(row);
+    else if (inHeader && row.text.trim()) {
+      const field = /^([^:]+):\s*(.*)$/.exec(row.text);
+      const key2 = field?.[1].trim();
+      if (!key2 || !HEADERS.some((name2) => name2 === key2)) report("HEADER_KEY", row.line, `Unknown header: ${key2 ?? row.text}.`);
+      else if (headers.has(key2)) report("HEADER_DUPLICATE", row.line, `Duplicate header: ${key2}.`);
+      else headers.set(key2, { line: row.line, text: unquote(field[2]) });
+    }
+  }
+  return { title, headers, sections, errors };
+}
+function numbered(section, report) {
+  if (!section) return [];
+  const items = [];
+  let item;
+  for (const row of section.body) {
+    if (!row.text.trim()) continue;
+    const match = /^ {0,3}[1-9]\d*\.\s*(.*)$/.exec(row.text);
+    if (match) {
+      item = { ...row, text: match[1], body: [] };
+      items.push(item);
+    } else if (item && /^\s/.test(row.text)) item.body.push(row);
+    else report("LIST_ITEM", row.line, "Expected a numbered list item or its indented continuation.");
+  }
+  if (!items.length) report("REQUIRED_VALUE", section.line, "Provide at least one numbered list item.");
+  return items;
+}
+var joined = (block) => [block.text, ...block.body.map(({ text: text2 }) => text2.trim())].join("\n").trim();
+function refs(text2, prefix = "") {
+  const numbers = text2.split(",").map((part) => part.trim());
+  if (!numbers.every((part) => part.startsWith(prefix) && positive(part.slice(prefix.length)))) return null;
+  const ids = numbers.map((part) => Number(part.slice(prefix.length)));
+  return new Set(ids).size === ids.length ? ids : null;
+}
+function fields(block, required2, optional2, report) {
+  const values = /* @__PURE__ */ new Map();
+  let active;
+  for (const row of block.body) {
+    if (!row.text.trim()) continue;
+    const field = /^[-*+]\s+([^:]+):\s*(.*)$/.exec(row.text);
+    if (field) {
+      const name2 = field[1];
+      active = void 0;
+      if (!required2.includes(name2) && !optional2.includes(name2)) report("FIELD_KEY", row.line, `Unknown field: ${name2}.`);
+      else if (values.has(name2)) report("FIELD_DUPLICATE", row.line, `Duplicate field: ${name2}.`);
+      else {
+        active = { line: row.line, text: field[2] };
+        values.set(name2, active);
+      }
+    } else if (active && /^\s/.test(row.text)) active.text += `
+${row.text.trim()}`;
+    else report("FIELD_KEY", row.line, "Expected a field bullet or its indented continuation.");
+  }
+  for (const name2 of required2) {
+    const value = values.get(name2);
+    if (!value) report("FIELD_REQUIRED", block.line, `Missing ${name2}.`);
+    else if (placeholder(value.text)) report("REQUIRED_VALUE", value.line, `Provide ${name2}.`);
+  }
+  return values;
+}
+function splitHeadings(lines, depth) {
+  const intro = [];
+  const blocks = [];
+  const marker = `${"#".repeat(depth)} `;
+  let block;
+  for (const row of lines) {
+    if (row.text.startsWith(marker)) {
+      block = { ...row, text: row.text.slice(marker.length).trim(), body: [] };
+      blocks.push(block);
+    } else (block?.body ?? intro).push(row);
+  }
+  return { intro, blocks };
+}
+function readTasks(rows, depth, phaseLine, labels, phase, report) {
+  const { intro, blocks } = splitHeadings(rows, depth);
+  const unexpected = intro.find((row) => row.text.trim());
+  if (unexpected) report("TASK_NUMBER", unexpected.line, "Expected a numbered task heading.");
+  if (!blocks.length) report("FIELD_REQUIRED", phaseLine, "Provide at least one task for this phase.");
+  if (blocks.length > MAX_TASKS) report("TASK_LIMIT", blocks[MAX_TASKS].line, `A phase permits at most ${MAX_TASKS} tasks.`);
+  const tasks = [];
+  for (const block of blocks) {
+    const match = /^([1-9]\d*)\.\s+(.+)$/.exec(block.text);
+    const expected = labels.size + 1;
+    if (!match || Number(match[1]) !== expected) {
+      report("TASK_NUMBER", block.line, `Expected task ${expected} in global order.`);
+      continue;
+    }
+    const title = match[2];
+    if (placeholder(title)) report("REQUIRED_VALUE", block.line, `Provide a title for task ${expected}.`);
+    labels.set(expected, phase);
+    const values = fields(block, ["Role", "After", "Files", "Done when"], ["Screens", "Detail"], report);
+    const roleRow = values.get("Role");
+    const rawRole = unquote(roleRow?.text ?? "");
+    const role = rawRole === "anyone" ? null : rawRole;
+    if (/^(?:lead|owner)$/i.test(rawRole)) report("ROLE_UNKNOWN", roleRow.line, `${rawRole} is a gate, not a task role.`);
+    const afterRow = values.get("After");
+    const afterText = unquote(afterRow?.text ?? "none");
+    const after = afterText === "none" ? [] : refs(afterText);
+    if (!after || after.some((n) => n >= expected || labels.get(n) !== phase)) {
+      report("AFTER_REF", afterRow?.line ?? block.line, "After must name distinct earlier tasks in this phase, or none.");
+    }
+    const filesRow = values.get("Files");
+    const fileText = unquote(filesRow?.text ?? "");
+    const noFiles = fileText === "none";
+    const files = noFiles || !fileText ? [] : fileText.split(",").map(unquote);
+    if (noFiles && !/review|verif/i.test(`${rawRole} ${title}`) || files.some((path) => placeholder(path) || path === "none" || /^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])|\0/i.test(path))) {
+      report("FILES", filesRow?.line ?? block.line, "Files must name repository-relative paths, or none for a review task.");
+    }
+    const canonicalFiles = files.map((path) => path.split(/[/\\]+/).filter((part) => part && part !== ".").join("/") || ".");
+    const done = values.get("Done when");
+    if (done && !placeholder(done.text) && /^(?:done|complete|works|verified|passes)[.!]?$/i.test(done.text.trim())) {
+      report("DONE_WHEN", done.line, "Done when must identify a command or an observable check.");
+    }
+    tasks.push({
+      n: expected,
+      line: block.line,
+      title,
+      role,
+      roleLine: roleRow?.line ?? block.line,
+      after: after ?? [],
+      files: canonicalFiles,
+      filesLine: filesRow?.line ?? block.line,
+      done: done?.text.trim() ?? "",
+      screens: values.get("Screens"),
+      detail: values.get("Detail")?.text.trim() ?? ""
+    });
+  }
+  return tasks;
+}
+function tagged(text2, line, tasks, report) {
+  const marker = /\(\s*applies to\b/i.exec(text2);
+  if (!marker) return { text: text2, targets: [] };
+  const match = /^\(applies to:\s*([^()]*)\)$/.exec(text2.slice(marker.index));
+  const targets = match ? refs(match[1]) : null;
+  if (!targets || targets.some((n) => !tasks.has(n))) report("TAG_TARGET", line, "The applies-to tag must end the item and name distinct existing tasks.");
+  return { text: text2.slice(0, marker.index).trimEnd(), targets: targets ?? [] };
+}
+function validatePlan(plan, options = {}) {
+  const errors = [...plan.errors];
+  const invalid = () => ({ errors: errors.sort((a, b) => a.line - b.line), selection: null });
+  if (errors.some(({ code }) => code === "PLAN_SIZE")) return invalid();
+  const report = (code, line, message) => errors.push({ code, line, message });
+  const { headers, sections, title } = plan;
+  const tasksSection = sections.get("Tasks");
+  const phasesSection = sections.get("Phases");
+  if (Boolean(tasksSection) === Boolean(phasesSection)) report("PLAN_FORM", phasesSection?.line ?? title.line, "Provide exactly one Tasks or Phases section.");
+  const header = (name2, valid) => {
+    const entry = headers.get(name2);
+    if (!entry) report("HEADER_REQUIRED", title.line, `Missing ${name2} header.`);
+    else if (placeholder(entry.text)) report("REQUIRED_VALUE", entry.line, `Provide a value for ${name2}.`);
+    else if (!valid(entry.text)) report("HEADER_VALUE", entry.line, `Invalid ${name2}: ${entry.text}.`);
+    return entry?.text ?? "";
+  };
+  header("Template", (value) => value === TEMPLATE);
+  const status = header("Status", (value) => /^(?:draft|approved(?: \([^()]+\))?)$/.test(value));
+  const review = header("Review", (value) => value === "egm-required" || value === "optional");
+  header("Mode", (value) => value === "team");
+  const rounds = Number(header("Rounds", (value) => positive(value) && Number(value) <= MAX_ROUNDS));
+  const planApproval = header("Plan approval", (value) => value === "yes" || value === "no") === "yes";
+  const teamHeader = phasesSection ? "" : header("Team", () => true);
+  if (phasesSection && headers.has("Team")) report("HEADER_VALUE", headers.get("Team").line, "Use Team in each phase, not in the header.");
+  for (const name2 of SECTIONS) if (!sections.has(name2)) report("SECTION_REQUIRED", title.line, `Missing ${name2} section.`);
+  const labels = /* @__PURE__ */ new Map();
+  const phases = [];
+  if (phasesSection) {
+    const { intro, blocks } = splitHeadings(phasesSection.body, 3);
+    const unexpected = intro.find((row) => row.text.trim());
+    if (unexpected || !blocks.length) report("PHASE_NUMBER", unexpected?.line ?? phasesSection.line, "Expected Phase 1 heading.");
+    for (const [index, block] of blocks.entries()) {
+      const n = index + 1;
+      const match = /^Phase ([1-9]\d*):\s+(.+)$/.exec(block.text);
+      if (!match || Number(match[1]) !== n) report("PHASE_NUMBER", block.line, `Expected Phase ${n} heading.`);
+      else if (placeholder(match[2])) report("REQUIRED_VALUE", block.line, `Provide a title for Phase ${n}.`);
+      const firstTask = block.body.findIndex((row) => row.text.startsWith("#### "));
+      const values = fields({ ...block, body: firstTask < 0 ? block.body : block.body.slice(0, firstTask) }, ["Team", "Entry", "Exit"], [], report);
+      const rawEntry = unquote(values.get("Entry")?.text ?? "none");
+      const entry = rawEntry === "none" ? [] : refs(rawEntry);
+      if (!entry || entry.some((task) => !labels.has(task))) report("ENTRY_REF", values.get("Entry")?.line ?? block.line, "Entry must name distinct earlier-phase tasks, or none.");
+      const tasks2 = readTasks(firstTask < 0 ? [] : block.body.slice(firstTask), 4, block.line, labels, n, report);
+      phases.push({ n, team: unquote(values.get("Team")?.text ?? ""), entry: entry ?? [], tasks: tasks2 });
+    }
+  } else if (tasksSection) {
+    phases.push({ n: 1, team: teamHeader, entry: [], tasks: readTasks(tasksSection.body, 3, tasksSection.line, labels, 1, report) });
+  }
+  const selected = phases[(options.phase ?? 1) - 1];
+  if (phasesSection && (options.phase === void 0 || !selected)) report("PHASE_SELECTION", phasesSection.line, "Select an existing phase number for a plan with Phases.");
+  if (tasksSection && !phasesSection && options.phase !== void 0) report("PHASE_SELECTION", tasksSection.line, "Do not select a phase for a plan with Tasks.");
+  const goals = /* @__PURE__ */ new Map();
+  const goalSection = sections.get("Goal");
+  for (const row of goalSection?.body ?? []) {
+    if (!row.text.trim()) continue;
+    const match = /^G([1-9]\d*):\s*(.*)$/.exec(row.text.trim());
+    const expected = goals.size + 1;
+    if (!match || Number(match[1]) !== expected) report("GOAL_ID", row.line, `Expected G${expected}: followed by a checkable goal.`);
+    else {
+      if (placeholder(match[2])) report("REQUIRED_VALUE", row.line, `Describe the outcome for G${expected}.`);
+      goals.set(expected, { ...row, text: `G${expected}: ${match[2]}` });
+    }
+  }
+  if (goalSection && !goals.size) report("REQUIRED_VALUE", goalSection.line, "Provide at least one goal.");
+  const list = (name2) => numbered(sections.get(name2), report).map((item) => {
+    const text2 = joined(item);
+    if (placeholder(text2)) report("REQUIRED_VALUE", item.line, `Provide a ${name2} item.`);
+    return text2;
+  });
+  const requirements = list("Requirements");
+  const constraints = list("Constraints");
+  const acceptance = list("Acceptance");
+  const outOfScope = list("Not in scope");
+  const decisions = numbered(sections.get("Decisions"), report).map((item) => {
+    const line = [item, ...item.body].find((row) => /\(\s*applies to\b/i.test(row.text))?.line ?? item.line;
+    const decision = tagged(joined(item), line, labels, report);
+    if (placeholder(decision.text)) report("REQUIRED_VALUE", item.line, "Provide a decision.");
+    return decision;
+  });
+  const design = [];
+  const designSection = sections.get("Design");
+  if (designSection) {
+    const { intro, blocks } = splitHeadings(designSection.body, 3);
+    if (!blocks.length && placeholder(intro.map(({ text: text2 }) => text2).join("\n").trim())) report("REQUIRED_VALUE", designSection.line, "Provide a design.");
+    for (const block of blocks) {
+      const heading = tagged(block.text, block.line, labels, report);
+      if (placeholder(heading.text)) report("REQUIRED_VALUE", block.line, "Provide a design heading.");
+      if (heading.targets.length) design.push({ ...heading, text: [heading.text, ...block.body.map(({ text: text2 }) => text2)].join("\n").trim() });
+    }
+  }
+  const proven = /* @__PURE__ */ new Set();
+  const gates = numbered(sections.get("Gates"), report).map((item) => {
+    const text2 = joined(item);
+    const proof = /^(.*?)\s+\(proves:\s*([^()]*)\)$/s.exec(text2);
+    const proofLine = item.body.at(-1)?.line ?? item.line;
+    const ids = proof && (proof[1].match(/`/g)?.length ?? 0) % 2 === 0 ? refs(proof[2], "G") : null;
+    if (!ids) report("GATE_PROOF", proofLine, "End the gate with (proves: G1, …) outside backticks, without repeats.");
+    else {
+      if (placeholder(proof[1].trim())) report("REQUIRED_VALUE", item.line, "Provide evidence for the gate.");
+      for (const id of ids) {
+        if (goals.has(id)) proven.add(id);
+        else report("GOAL_UNKNOWN", proofLine, `This gate refers to unknown goal G${id}.`);
+      }
+    }
+    return text2;
+  });
+  for (const [id, row] of goals) if (!proven.has(id)) report("GOAL_UNPROVED", row.line, `No gate proves G${id}.`);
+  const riskIds = /* @__PURE__ */ new Set();
+  const risks = [];
+  const scopedRows = (name2) => {
+    const section = sections.get(name2);
+    const rows = section?.body.filter((row) => row.text.trim()) ?? [];
+    if (section && !rows.length) report("REQUIRED_VALUE", section.line, `Provide ${name2}, or none.`);
+    return rows.length === 1 && rows[0].text.trim() === "none" ? [] : rows;
+  };
+  for (const row of scopedRows("Risks")) {
+    const match = /^K([1-9]\d*) — (.+?) — level (\S+) — guard: (.+?) — (\S+) (\S+)$/.exec(row.text.trim());
+    if (!match || !positive(match[1]) || riskIds.has(match[1]) || placeholder(match[2]) || placeholder(match[4])) {
+      report("RISK_FORMAT", row.line, "Use a unique K number, risk, level, guard and task or phase target.");
+      continue;
+    }
+    const [, id, risk, levelText, guard, kind, targetText] = match;
+    riskIds.add(id);
+    const level = Number(levelText);
+    const target = Number(targetText);
+    if (!/^[1-5]$/.test(levelText)) report("RISK_LEVEL", row.line, "Risk level must be 1–5.");
+    if (kind !== "task" && kind !== "phase" || !positive(targetText) || !(kind === "task" ? labels.has(target) : target <= phases.length)) {
+      report("RISK_TARGET", row.line, "A risk must target an existing task or phase.");
+    } else risks.push({ kind, target, level, text: `K${id} — ${risk} — level ${level} — guard: ${guard}` });
+  }
+  const questionIds = /* @__PURE__ */ new Set();
+  for (const row of scopedRows("Open Questions")) {
+    const match = /^Q([1-9]\d*) — (.+?) — blocks: (.+?) — pick: (.+)$/.exec(row.text.trim());
+    if (!match || !positive(match[1]) || questionIds.has(match[1]) || placeholder(match[2]) || placeholder(match[4])) {
+      report("QUESTION_FORMAT", row.line, "Use a unique Q number, question, blocked tasks (or none) and recommended answer.");
+      continue;
+    }
+    const [, id, question, blocks] = match;
+    questionIds.add(id);
+    const targets = blocks === "none" ? [] : refs(blocks);
+    if (!targets || targets.some((n) => !labels.has(n))) report("QUESTION_TARGET", row.line, "A question must name distinct existing tasks, or none.");
+    else if (selected) {
+      const blocked = targets.filter((n) => labels.get(n) === selected.n);
+      if (blocked.length) report("PHASE_BLOCKED", row.line, `Q${id} blocks tasks ${blocked.join(", ")}: ${question}`);
+    }
+  }
+  const knownRoles = options.roles && new Set(options.roles);
+  const canvasBoards = options.canvasBoards ?? CANVAS_BOARDS;
+  const tasks = [];
+  const first = selected?.tasks[0]?.n ?? 1;
+  let reviewRequired = review === "egm-required" || Boolean(phasesSection && phases.length > 1);
+  for (const phase of phases) {
+    const ancestors = /* @__PURE__ */ new Map();
+    for (const [i, task] of phase.tasks.entries()) {
+      if (phase === selected && knownRoles && task.role && !placeholder(task.role) && !knownRoles.has(task.role) && !/^(?:lead|owner)$/i.test(task.role)) {
+        report("ROLE_UNKNOWN", task.roleLine, `Unknown fixed role: ${task.role}.`);
+      }
+      if (task.files.some((file) => REVIEW_FILES.includes(file) || file.toLowerCase().includes("approval"))) reviewRequired = true;
+      const ui = task.role === "builder-ui" || task.role === "ui-verifier" || task.files.some((file) => /^(?:src\/ui|docs\/designs)(?:\/|$)/.test(file));
+      if (ui) {
+        const screens = task.screens?.text.trim() ?? "";
+        const words = screens.split(/[\s`(),;]+/);
+        if (placeholder(screens) || !canvasBoards.some((name2) => words.some((word) => word === name2 || word === `docs/designs/project/${name2}`)) || !/\b(?:states?|empty|loaded|loading|populated|zero|legacy|feedback|error|narrow|long text)\b/i.test(screens)) {
+          report("SCREENS", task.screens?.line ?? task.line, "Screens must name changed states and a board from docs/designs/project/canvas.json.");
+        }
+      }
+      const waits = new Set(task.after);
+      for (const dependency of task.after) for (const ancestor of ancestors.get(dependency) ?? []) waits.add(ancestor);
+      ancestors.set(task.n, waits);
+      for (const prior of phase.tasks.slice(0, i)) {
+        if (task.role !== null && task.role === prior.role || waits.has(prior.n)) continue;
+        const overlap = task.files.find((file) => prior.files.some((old) => pathsOverlap(file, old)));
+        if (overlap !== void 0) report("FILES_OVERLAP", task.filesLine, `Tasks ${prior.n} and ${task.n} overlap at ${overlap} without a shared role or After path.`);
+      }
+      const parts = [`Plan task ${task.n}.`, `Done when: ${task.done}`];
+      if (task.screens) parts.push(`Screens: ${task.screens.text.trim()}`);
+      if (task.detail) parts.push(task.detail);
+      for (const decision of decisions) if (decision.targets.includes(task.n)) parts.push(`Decision: ${decision.text}`);
+      for (const block of design) if (block.targets.includes(task.n)) parts.push(block.text);
+      for (const risk of risks) {
+        if (risk.target !== (risk.kind === "task" ? task.n : phase.n)) continue;
+        parts.push(risk.level === 5 ? `${risk.text}
+Level 5: The lead must stop before dispatch and ask the owner for risk-specific approval. The assignee must stop before acting unless the owner explicitly approved this risk. Kickoff confirmation alone is not approval.` : risk.text);
+      }
+      const detail = parts.join("\n\n");
+      if (detail.length > MAX_DETAIL) report("DETAIL_SIZE", task.line, `Projected task ${task.n} detail exceeds ${MAX_DETAIL} characters.`);
+      if (phase === selected) tasks.push({ title: task.title, detail, role: task.role, after: task.after.map((n) => n - first + 1), files: task.files });
+    }
+  }
+  if (errors.length || !selected) return invalid();
+  return {
+    errors,
+    selection: {
+      brief: {
+        title: title.text,
+        goal: Array.from(goals.values(), ({ text: text2 }) => text2).join("\n"),
+        requirements,
+        constraints: [...constraints, ...decisions.map(({ text: text2 }) => `Decision: ${text2}`)],
+        acceptance: [...acceptance, ...gates.map((gate) => `Gate: ${gate}`)],
+        outOfScope
+      },
+      tasks,
+      selected,
+      phases: phasesSection ? phases.length : null,
+      rounds,
+      planApproval,
+      status,
+      review: reviewRequired ? "egm-required" : "optional"
+    }
+  };
+}
+function projectPlan(selection) {
+  const { brief, tasks, selected, phases, rounds, planApproval, review, status } = selection;
+  const roles = [...new Set(tasks.flatMap(({ role }) => role ? [role] : []))];
+  return {
+    brief,
+    roles,
+    rounds,
+    planApproval,
+    tasks,
+    team: selected.team,
+    phase: phases === null ? null : selected.n,
+    phases,
+    labels: selected.tasks.map(({ n }) => n),
+    entry: selected.entry,
+    review,
+    status
+  };
+}
+var TEMPLATE_V1 = `# <Title>
+Template: conductor-plan v1
+Status: draft
+Review: optional
+Mode: team
+Rounds: 2
+Plan approval: no
+Team: .agents/teams/<name>.team.json
+
+## Goal
+G1: <Checkable outcome for the user>
+
+## Requirements
+1. <What must be true when done>
+
+## Decisions
+1. <Settled choice> (applies to: 1)
+
+## Design
+### <Approach> (applies to: 1)
+<Explain the approach or link to a longer design.>
+
+## Constraints
+1. <Limits the team must respect>
+
+## Risks
+none
+<!-- K1 — <what can go wrong> — level 5 — guard: <guard> — task 1 -->
+<!-- Use task N or phase K. Level 5 requires explicit risk approval before dispatch and before acting. -->
+
+## Open Questions
+none
+<!-- Q1 — <question> — blocks: 1 — pick: <recommended answer> -->
+<!-- Use blocks: none for an advisory question. -->
+
+## Tasks
+### 1. <Task title>
+- Role: <Fixed team role or anyone>
+- After: none
+- Files: <Repository-relative paths, or none for review>
+- Done when: <Command or observable check>
+<!-- - Screens: <UI states to capture and design canvas board to match> -->
+<!-- - Detail: <Context the member needs> -->
+
+<!-- For multiple phases, remove the header Team and replace Tasks with Phases:
+## Phases
+### Phase 1: <Title>
+- Team: .agents/teams/<name>.team.json
+- Entry: none
+- Exit: <Checkable evidence>
+#### 1. <Task title>
+- Role: <Fixed team role or anyone>
+- After: none
+- Files: <Paths>
+- Done when: <Command or observable check>
+### Phase 2: <Title>
+- Team: .agents/teams/<name>.team.json
+- Entry: 1
+- Exit: <Checkable evidence>
+#### 2. <Task title>
+- Role: <Fixed team role or anyone>
+- After: none
+- Files: <Paths>
+- Done when: <Command or observable check>
+-->
+
+## Acceptance
+1. <Check, with the command or evidence that proves it>
+
+## Gates
+1. <Owner or lead gate and its evidence> (proves: G1)
+
+## Not in scope
+1. <What this plan does not do>
+
+## Writer rules
+
+1. A task is one member's work in one turn or a few: if it needs two roles, split it.
+2. Every task names a role, or says "anyone" on purpose.
+3. Two tasks that change the same file either wait for each other or go to the same role.
+4. Every acceptance item says how it is checked.
+5. At most 30 tasks (the \`brief\` tool's limit); a bigger plan is split into phases, each its own run.
+6. A task that builds or changes a screen has a Screens line: the states to capture and the design canvas board to match. The UI build team's ui-verifier checks against it, and its lead asks the owner for one before kickoff if it is missing.
+`;
+
 // src/worker/collab.ts
-import { readFile as readFile3 } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, join as join5 } from "node:path";
+import { readFile as readFile4 } from "node:fs/promises";
+import { isAbsolute as isAbsolute2, join as join7 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 // src/worker/orchestra.ts
 var supported = null;
@@ -8841,11 +9523,339 @@ var Orchestra = class {
   }
 };
 
+// src/worker/plan-import.ts
+import { execFile as execFile2 } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
+import { constants as constants2 } from "node:fs";
+import { lstat, open as open2, realpath } from "node:fs/promises";
+import { join as join4, relative as relative2, sep as sep2 } from "node:path";
+import { promisify } from "node:util";
+
+// src/worker/teams.ts
+import { existsSync as existsSync2 } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join as join3 } from "node:path";
+async function teamFiles(root) {
+  const dir = join3(root, TEAMS_DIR);
+  const names = await readdir(dir).catch(() => []);
+  const files = [];
+  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
+    const file = `${TEAMS_DIR}/${name2}`;
+    const parsed = parseTeam(await readFile(join3(dir, name2), "utf8").catch(() => ""));
+    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
+  }
+  return files;
+}
+async function ensureIgnored(root) {
+  const ignore = join3(root, ".agents", ".gitignore");
+  if (!existsSync2(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+}
+async function saveTeamFile(root, team, file) {
+  const checked = checkTeam(team);
+  if (!checked.ok) throw new Error(checked.errors.join("\n"));
+  await mkdir(join3(root, TEAMS_DIR), { recursive: true });
+  await ensureIgnored(root);
+  let relative3 = file;
+  if (!relative3) {
+    const base = teamFileName(teamTitle(checked.team));
+    relative3 = `${TEAMS_DIR}/${base}`;
+    for (let index = 2; existsSync2(join3(root, relative3)); index += 1) relative3 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
+  }
+  await writeFile(join3(root, relative3), serializeTeam(checked.team));
+  return relative3;
+}
+var PRESETS_KEY = "presets";
+async function readPresets(orca2) {
+  const value = await orca2.storage.get(PRESETS_KEY).catch(() => null);
+  const list = Array.isArray(value) ? value : [];
+  return list.flatMap((entry) => {
+    const parsed = PresetSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+async function writePresets(orca2, presets) {
+  await orca2.storage.set(PRESETS_KEY, toJson(presets.map((preset) => PresetSchema.parse(preset))));
+}
+async function teamOfLead(orca2, lead) {
+  const source = lead.source;
+  if (source.kind === "file") {
+    const parsed = parseTeam(await readFile(join3(lead.path, source.file), "utf8").catch(() => ""));
+    if (parsed.ok) return { team: parsed.team, source: source.file };
+    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
+  }
+  if (source.kind === "preset") {
+    const preset = (await readPresets(orca2)).find((entry) => entry.id === source.presetId);
+    if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: `the preset "${teamTitle(preset.team)}"` };
+    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
+  }
+  return { team: lead.team, source: "the team chosen when the session started" };
+}
+async function resolveNamedTeam(orca2, root, name2, defaultTeam) {
+  const files = (await teamFiles(root)).filter((entry) => entry.team);
+  const presets = await readPresets(orca2);
+  const wanted = (name2 || defaultTeam).trim().toLowerCase();
+  const match = (title, file) => title.toLowerCase() === wanted || (file ?? "").toLowerCase().endsWith(`/${wanted}${TEAM_SUFFIX}`);
+  if (wanted) {
+    const file = files.find((entry) => match(entry.title, entry.file));
+    if (file) return { team: file.team, source: { kind: "file", file: file.file } };
+    const preset = presets.find((entry) => match(teamTitle(entry.team)) || entry.id === wanted);
+    if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: { kind: "preset", presetId: preset.id } };
+    if (name2) return null;
+  }
+  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
+  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
+  return null;
+}
+
+// src/worker/plan-import.ts
+var git = promisify(execFile2);
+function formatPlanErrors(errors) {
+  return errors.map(({ path, line, code, message }) => `${path}${line === null ? "" : `:${line}`} [${code}]: ${message}`).join("\n");
+}
+async function resolvePlanTeam(root, name2, presets) {
+  const key2 = name2.toLowerCase();
+  const file = (await teamFiles(root)).find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key2 || candidate.file.toLowerCase().endsWith(`/${key2}${TEAM_SUFFIX}`));
+  if (file) {
+    if (!file.team) throw new Error(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
+    return { team: file.team, source: { kind: "file", file: file.file } };
+  }
+  const exact = presets.find((preset2) => preset2.id === name2) ?? presets.find((preset2) => teamTitle(preset2.team).toLowerCase() === key2);
+  const matching = exact ? [] : presets.filter((preset2) => teamTitle(preset2.team).toLowerCase().startsWith(key2));
+  const preset = exact ?? (matching.length === 1 ? matching[0] : void 0);
+  return preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null;
+}
+async function readWorkspaceFile(root, path, maxBytes) {
+  const raw = path.replace(/\\/g, "/");
+  const parts = raw.split("/").filter((part) => part && part !== ".");
+  if (!parts.length || /^(?:\/|[a-z]:)|\0/i.test(raw) || parts.includes("..")) throw new Error("Use a file path relative to the workspace root.");
+  let target = root;
+  for (const [index, part] of parts.entries()) {
+    target = join4(target, part);
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) throw new Error("Symlinks are not allowed in the import path.");
+    if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("The import path must name a regular file.");
+  }
+  const file = await open2(target, constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    const actual = await realpath(target);
+    const inside = relative2(root, actual);
+    const current = await lstat(target);
+    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join4(root, inside) !== actual) {
+      throw new Error("The import path no longer names a regular file inside the workspace.");
+    }
+    if (maxBytes === void 0) return { path: parts.join("/"), bytes: await file.readFile() };
+    if (info.size > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
+    let bytes = Buffer.allocUnsafe(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+      if (length > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
+      if (length === bytes.length) {
+        const larger = Buffer.allocUnsafe(Math.min(maxBytes + 1, bytes.length * 2));
+        bytes.copy(larger);
+        bytes = larger;
+      }
+    }
+    return { path: parts.join("/"), bytes: bytes.subarray(0, length) };
+  } finally {
+    await file.close();
+  }
+}
+async function readPlan(root, path) {
+  if (!path.endsWith(".md")) throw new Error("A plan must be a .md file.");
+  const file = await readWorkspaceFile(root, path, MAX_PLAN_BYTES);
+  return { ...file, digest: `sha256:${createHash2("sha256").update(file.bytes).digest("hex")}` };
+}
+async function readPlanDigest(root, path) {
+  return (await readPlan(await realpath(root), path)).digest;
+}
+async function reviewIssues(root, path, digest) {
+  const issue2 = (code, message, line = null) => ({ path, code, message, line });
+  let bytes;
+  try {
+    ({ bytes } = await readWorkspaceFile(root, path));
+  } catch (error2) {
+    return [error2.code === "ENOENT" ? issue2("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes.") : issue2("REVIEW_FORMAT", error2 instanceof Error ? error2.message : String(error2))];
+  }
+  const verdicts = /* @__PURE__ */ new Set();
+  const errors = [];
+  for (const [index, text2] of bytes.toString("utf8").split(/\r?\n/).entries()) {
+    if (!text2.trim()) continue;
+    const line = index + 1;
+    let record;
+    try {
+      const value = JSON.parse(text2);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
+      record = value;
+    } catch (error2) {
+      errors.push(issue2("REVIEW_FORMAT", error2 instanceof Error ? error2.message : String(error2), line));
+      continue;
+    }
+    if (record.type === "verdict") {
+      const { reviewer, result, digest: evidenceDigest } = record;
+      if (Object.keys(record).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result !== "pass" && result !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+        errors.push(issue2("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
+        continue;
+      }
+      if (evidenceDigest !== digest) continue;
+      if (verdicts.has(reviewer)) errors.push(issue2("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
+      else {
+        verdicts.add(reviewer);
+        if (result === "fail") errors.push(issue2("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
+      }
+    } else if (typeof record.severity === "string" && /^(blocker|major)$/i.test(record.severity)) {
+      const closed = record.outcome === "fixed" || (record.outcome === "rejected" || record.outcome === "deferred") && typeof record.reason === "string" && record.reason.trim();
+      if (!closed) errors.push(issue2("REVIEW_FINDING", `Resolve this ${record.severity} finding before import.`, line));
+    }
+  }
+  if (!errors.length && verdicts.size !== 2) errors.push(issue2("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes."));
+  return errors;
+}
+async function importPlan(input) {
+  const fail3 = (code, message) => ({ ok: false, errors: [{ code, path: input.path, line: null, message }] });
+  let root;
+  let file;
+  let text2;
+  try {
+    root = await realpath(input.root);
+    file = await readPlan(root, input.path);
+    text2 = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
+  } catch (error2) {
+    return fail3("PLAN_READ", error2 instanceof Error ? error2.message : String(error2));
+  }
+  const plan = parsePlan(text2);
+  const invalid = (errors) => ({ ok: false, errors: errors.map((error2) => ({ ...error2, path: file.path })) });
+  const selected = validatePlan(plan, { phase: input.phase });
+  if (!selected.selection) return invalid(selected.errors);
+  const projection = projectPlan(selected.selection);
+  let team;
+  try {
+    team = await input.resolveTeam(projection.team);
+  } catch (error2) {
+    return fail3("TEAM_RESOLVE", error2 instanceof Error ? error2.message : String(error2));
+  }
+  if (!team) return fail3("TEAM_RESOLVE", `No team or preset matches ${JSON.stringify(projection.team)} in this workspace.`);
+  const checked = validatePlan(plan, { phase: input.phase, roles: team.team.roles.map((role) => role.name) });
+  if (!checked.selection) return invalid(checked.errors);
+  const entry = input.entry?.trim() || null;
+  if ((projection.phase ?? 1) > 1 && !entry) return fail3("ENTRY_REF", "A later phase requires an entry git ref already in this workspace's HEAD history.");
+  if (entry) {
+    try {
+      const options = { cwd: root, timeout: 5e3, windowsHide: true };
+      const { stdout } = await git("git", ["rev-parse", "--verify", "--end-of-options", `${entry}^{commit}`], options);
+      await git("git", ["merge-base", "--is-ancestor", stdout.trim(), "HEAD"], options);
+    } catch {
+      return fail3("ENTRY_REF", `Entry ${JSON.stringify(entry)} must resolve to a commit in this workspace's HEAD history.`);
+    }
+  }
+  const required2 = projection.review === "egm-required";
+  if (required2) {
+    const errors = await reviewIssues(root, file.path.replace(/\.md$/, ".review.jsonl"), file.digest);
+    if (errors.length) return { ok: false, errors };
+  }
+  const { brief, roles, tasks, rounds, planApproval, labels, phase, phases, status } = projection;
+  return {
+    ok: true,
+    team,
+    pending: { brief, roles, tasks, rounds, planApproval, reason: "", plan: {
+      template: "conductor-plan v1",
+      path: file.path,
+      digest: file.digest,
+      phase,
+      phases,
+      source: input.source,
+      labels,
+      entry,
+      review: required2 ? "required-passed" : "not-required"
+    } },
+    warnings: [status.startsWith("approved") ? "Status: approved is informational; it is not authorization. The owner must still confirm the brief." : ""].filter(Boolean)
+  };
+}
+
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { lstatSync as lstatSync2, mkdirSync } from "node:fs";
-import { readdir, readFile, rename as rename2 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { readdir as readdir2, readFile as readFile2, rename as rename2 } from "node:fs/promises";
+import { join as join5 } from "node:path";
+
+// src/shared/plan-signals.ts
+var MAX_FEEDBACK = 20;
+var MAX_FEEDBACK_TEXT = 280;
+function emptySignals() {
+  return {
+    seeded: 0,
+    added: { member: 0, lead: 0 },
+    sentBack: 0,
+    sentBackTasks: [],
+    feedback: [],
+    feedbackDropped: 0,
+    planReturns: 0,
+    drops: 0,
+    reassigns: 0,
+    roleChanges: 0,
+    stalled: [],
+    roundsPlanned: 0,
+    roundsEntered: 0
+  };
+}
+function diffSignals(before, after, actor = "plugin") {
+  if (before && (!before.signals || before === after)) return before.signals;
+  const previous = before?.signals ?? emptySignals();
+  let next;
+  const update = () => next ??= { ...previous };
+  if (previous.roundsPlanned !== after.rounds) update().roundsPlanned = after.rounds;
+  if (previous.roundsEntered < after.round) update().roundsEntered = after.round;
+  if (before?.tasks !== after.tasks) {
+    const prior = new Map(before?.tasks.map((task) => [task.id, task]));
+    for (const task of after.tasks) {
+      const was = prior.get(task.id);
+      if (!was) {
+        if (!prior.size) update().seeded += 1;
+        else {
+          const added = update().added;
+          if (added === previous.added) next.added = { ...added };
+          next.added[task.createdBy === "lead" ? "lead" : "member"] += 1;
+        }
+        continue;
+      }
+      if (was === task) continue;
+      const returned = taskBoardReturn(was, task, actor);
+      if (returned === "drop") update().drops += 1;
+      if (returned === "reassign") update().reassigns += 1;
+      if (returned === "reject") {
+        const signals = update();
+        signals.sentBack += 1;
+        if (!signals.sentBackTasks.includes(task.id)) {
+          if (signals.sentBackTasks === previous.sentBackTasks) signals.sentBackTasks = [...signals.sentBackTasks];
+          signals.sentBackTasks.push(task.id);
+        }
+        if (task.feedback) {
+          if (signals.feedback === previous.feedback) signals.feedback = [...signals.feedback];
+          signals.feedback.push({ task: task.id, round: after.round, by: actor, text: task.feedback.slice(0, MAX_FEEDBACK_TEXT) });
+        }
+      }
+      if (taskPlanReturned(was, task)) update().planReturns += 1;
+      if (was.role !== null && was.role !== task.role) update().roleChanges += 1;
+    }
+  }
+  if (next && next.feedback.length > MAX_FEEDBACK) {
+    const dropped = next.feedback.length - MAX_FEEDBACK;
+    next.feedback.splice(0, dropped);
+    next.feedbackDropped += dropped;
+  }
+  if (before?.tasks !== after.tasks || before?.members !== after.members) {
+    for (const task of stalledTasks(after)) {
+      if (previous.stalled.some((entry) => entry.task === task.id)) continue;
+      const signals = update();
+      if (signals.stalled === previous.stalled) signals.stalled = [...signals.stalled];
+      signals.stalled.push({ task: task.id, round: after.round });
+    }
+  }
+  return next ?? previous;
+}
 
 // src/shared/run-counts.ts
 function runCounts(run) {
@@ -8871,10 +9881,10 @@ function runCounts(run) {
 }
 
 // src/worker/atomic-write.ts
-import { open as open2, rename, unlink } from "node:fs/promises";
+import { open as open3, rename, unlink } from "node:fs/promises";
 async function writeAtomic(file, text2) {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  const handle = await open2(temp, "wx", 384);
+  const handle = await open3(temp, "wx", 384);
   try {
     try {
       await handle.writeFile(text2);
@@ -8940,10 +9950,10 @@ var Store = class {
   constructor(dir, report = console.warn) {
     this.dir = dir;
     this.report = report;
-    this.archiveDir = join3(dir, "archive");
+    this.archiveDir = join5(dir, "archive");
     const archive = lstatSync2(this.archiveDir, { throwIfNoEntry: false });
     if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
-    mkdirSync(join3(dir, "runs"), { recursive: true });
+    mkdirSync(join5(dir, "runs"), { recursive: true });
     if (!archive) mkdirSync(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
@@ -8960,13 +9970,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile(join3(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile2(join5(this.dir, "index.json"), "utf8")) };
       } catch {
       }
-      for (const name2 of await readdir(join3(this.dir, "runs")).catch(() => [])) {
+      for (const name2 of await readdir2(join5(this.dir, "runs")).catch(() => [])) {
         if (!name2.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile(join3(this.dir, "runs", name2), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile2(join5(this.dir, "runs", name2), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -9001,7 +10011,8 @@ var Store = class {
   }
   async create(created) {
     if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
-    const run = logEvents(created, traceRun(null, created, actors.getStore() ?? "plugin"), created.createdAt);
+    const actor = actors.getStore() ?? "plugin";
+    const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
     this.runs.set(run.id, run);
     await this.save(run.id);
     return run;
@@ -9021,7 +10032,9 @@ var Store = class {
       }
       const after = change(before);
       if (after === before) return before;
-      const run = options.trace === false ? after : logEvents(after, traceRun(before, after, actor), (/* @__PURE__ */ new Date()).toISOString());
+      const signals = diffSignals(before, after, actor);
+      const recorded = after.signals === signals ? after : { ...after, signals };
+      const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), (/* @__PURE__ */ new Date()).toISOString());
       this.runs.set(id, run);
       await this.save(id);
       return run;
@@ -9044,7 +10057,7 @@ var Store = class {
   async save(id) {
     const run = this.runs.get(id);
     if (!run) return;
-    await writeAtomic(join3(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
+    await writeAtomic(join5(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
     this.onChange(id);
   }
   /** Move closed runs past the newest 80, regardless of how long ago they ended. */
@@ -9057,10 +10070,10 @@ var Store = class {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
       if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
-      const path = join3(this.archiveDir, `${id}.json`);
+      const path = join5(this.archiveDir, `${id}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
       const row = archiveRow(run, this.lead(run.leadAgentId));
-      await rename2(join3(this.dir, "runs", `${id}.json`), path);
+      await rename2(join5(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
       this.runs.delete(id);
       await this.saveArchiveIndex();
@@ -9076,17 +10089,17 @@ var Store = class {
   }
   async readArchived(id) {
     if (!ARCHIVED_RUN_ID.test(id)) return void 0;
-    const path = join3(this.archiveDir, `${id}.json`);
+    const path = join5(this.archiveDir, `${id}.json`);
     if (!validateStateFile(path)) return void 0;
-    const run = normalizeRun(JSON.parse(await readFile(path, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile2(path, "utf8")));
     if (run.id !== id || run.status !== "closed") throw new Error(`Invalid archived run ${id}.`);
     return run;
   }
   async loadArchiveIndex() {
-    const path = join3(this.archiveDir, "index.json");
-    const ids = new Set((await readdir(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
+    const path = join5(this.archiveDir, "index.json");
+    const ids = new Set((await readdir2(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
     if (validateStateFile(path)) {
-      const parsed = await readFile(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
+      const parsed = await readFile2(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
       const rows = parsed?.rows;
       if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
         for (const row of rows) this.archiveIndex.set(row.id, row);
@@ -9103,7 +10116,7 @@ var Store = class {
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join3(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
+    const save = () => writeAtomic(join5(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
@@ -9128,7 +10141,7 @@ var Store = class {
   updateIndex(change) {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
       change(this.index);
-      await writeAtomic(join3(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
+      await writeAtomic(join5(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
       this.onChange(null);
     });
     this.indexQueue = next;
@@ -9205,13 +10218,13 @@ var Store = class {
 var newLaunchId = () => `L${Math.floor(Math.random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
 
 // src/worker/transcripts.ts
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join6 } from "node:path";
 function claudeProjectDirs(cwd) {
-  const base = process.env.CLAUDE_CONFIG_DIR || join4(homedir3(), ".claude");
+  const base = process.env.CLAUDE_CONFIG_DIR || join6(homedir3(), ".claude");
   const variants = /* @__PURE__ */ new Set([cwd, cwd.replace(/^\/private\//, "/"), cwd.startsWith("/tmp/") ? `/private${cwd}` : cwd]);
-  return [...variants].map((dir) => join4(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
+  return [...variants].map((dir) => join6(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
 }
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -9223,7 +10236,7 @@ async function claudeTranscript(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile2(join4(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile3(join6(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -9248,7 +10261,7 @@ async function claudeTurn(cwd, sessionId) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile2(join4(dir, `${sessionId}.jsonl`), "utf8");
+      raw = await readFile3(join6(dir, `${sessionId}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -9419,15 +10432,27 @@ async function userConfirmed(leadId, pending, quote) {
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
+  const atLaunch = pending.plan?.source === "start-plan";
   if (transcript) {
-    const messages = transcript.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user", text: ownerWords(message.text), seq: message.at }));
+    const shown2 = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
+    const later = atLaunch ? shown2 < 0 ? [] : transcript.slice(shown2 + 1) : transcript;
+    const messages = later.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user", text: ownerWords(message.text), seq: message.at }));
     if (confirmsBrief(messages, after, quote)) return true;
   }
   if (pending.chat) {
     const conversation = await chatConversation(leadId);
     if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
   }
+  if (atLaunch && isChatHandle(leadId)) {
+    const conversation = await chatConversation(leadId);
+    const shown2 = conversation?.findIndex((message) => message.role === "assistant") ?? -1;
+    return shown2 >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown2 + 1), []), 0, quote);
+  }
   const screen = await orca().readTerminal(leadId, 400);
+  if (atLaunch) {
+    const shown2 = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
+    return shown2 >= 0 && confirmsBrief(typedAfter(screen.slice(shown2 + 1), []), 0, quote);
+  }
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
 }
 var HELPER = "helper";
@@ -10011,7 +11036,7 @@ async function finishPlanner(terminalId) {
     if (delay2) await sleep(delay2);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile3(join5(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile4(join7(job.root, job.file), "utf8").catch(() => ""));
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
@@ -10440,6 +11465,53 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       ].join("\n"));
     }
   });
+  const planTool = defineTool({
+    name: L.plan,
+    title: "Import a plan or print the template",
+    description: `Print the v1 template with action "template", or import a saved plan with its workspace-relative path (and phase and entry when applicable). Show the recorded brief and task plan and end your turn. The owner must confirm before ${L.kickoff}.`,
+    input: object({
+      action: _enum(["template", "import"]).default("import"),
+      path: string2().trim().min(1).optional().describe("Workspace-relative path to a plan .md file"),
+      phase: number2().int().positive().optional().describe("Selected phase number for a multi-phase plan"),
+      entry: string2().trim().min(1).optional().describe("Git ref proving an earlier phase is complete")
+    }),
+    async execute({ action, path, phase, entry }, { agent }) {
+      if (action === "template") return ok(TEMPLATE_V1);
+      if (!path) return fail(`Give ${L.plan} a workspace-relative plan path, or use action "template".`);
+      const ctx = await leadContext(agent);
+      if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
+      const result = await importPlan({
+        root: ctx.lead.path,
+        path,
+        phase,
+        entry,
+        source: "lead-draft",
+        resolveTeam: async (name2) => resolvePlanTeam(ctx.lead.path, name2, await readPresets(orca().orca))
+      });
+      if (!result.ok) return fail(formatPlanErrors(result.errors));
+      const selected = result.team.source;
+      const active = ctx.lead.source;
+      const matches = active.kind === "file" ? selected.kind === "file" && selected.file === active.file : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId : isDeepStrictEqual(result.team.team, ctx.team);
+      if (!matches) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
+      const transcript = await orca().readTerminal(agent.id, 400);
+      const chat = await chatSnapshot(agent.id);
+      const pending = { ...result.pending, seq: 0, at: now(), transcript, ...chat ? { chat } : {} };
+      await store.setPendingBrief(agent.id, pending);
+      return ok([
+        "Plan imported. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Don't start members yet.",
+        ...result.warnings,
+        "",
+        briefText({ ...pending.brief, userConfirmation: "" }),
+        "",
+        "Task plan:",
+        ...planText(pending.tasks),
+        "",
+        `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
+        "",
+        `When the owner confirms, run ${L.kickoff} with their confirming words. If they request corrections, edit and reimport the plan.`
+      ].join("\n"));
+    }
+  });
   const kickoffTool = defineTool({
     name: L.kickoff,
     title: "Start a team run",
@@ -10455,14 +11527,20 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       if (!await userConfirmed(agent.id, pending, userConfirmation)) {
         return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
       }
+      if (pending.plan) {
+        const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+        if (digest !== pending.plan.digest) return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
+        const unknown2 = pending.roles.find((name2) => !ctx.team.roles.some((role) => role.name === name2));
+        if (unknown2) return fail(`The plan's role "${unknown2}" is no longer fixed on this team. Correct the plan and import it again.`);
+      }
       const tasks = pending.tasks ?? [];
-      const specs = teamSpecs(ctx, pending.roles, tasks);
+      const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
       if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
       const blocked = await closeActive(agent.id);
       if (blocked) return fail(blocked);
       await lockIfAuto(ctx, agent.id, "team");
       const full = { ...pending.brief, userConfirmation: userConfirmation.trim() };
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, now: now() }));
+      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
       await store.setPendingBrief(agent.id, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
         title: `${spec.name}: its part of the brief`,
@@ -10755,11 +11833,11 @@ ${page.text}`));
           }, () => void 0);
         }
       }
-      const open5 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open5.map((task) => task.id).join(", ");
+      const open6 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open6.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
       const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
-      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open5.length ? ` ${open5.length} task${open5.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open6.length ? ` ${open6.length} task${open6.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -11021,7 +12099,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
     execute: (input, context) => asActor(actorOf(context.agent.id), () => Promise.resolve(tool.execute(input, context)))
   });
   return {
-    lead: [statusTool, roleTool, delegateTool, briefTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
+    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
     member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId) => agentId))
   };
 }
@@ -11058,8 +12136,8 @@ async function handleShim(request, caller = null) {
   if (request.command.trim().toLowerCase() === "check-team") {
     const given = String(request.input?.file ?? request.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute2(given) ? given : join5(request.cwd, given);
-    const parsed2 = parseTeam(await readFile3(path, "utf8").catch(() => ""));
+    const path = isAbsolute2(given) ? given : join7(request.cwd, given);
+    const parsed2 = parseTeam(await readFile4(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
   }
@@ -11258,82 +12336,6 @@ function resolveLead(text2, liveRuns, archivedRows, leads) {
   return matches[0];
 }
 
-// src/worker/teams.ts
-import { existsSync as existsSync2 } from "node:fs";
-import { mkdir, readdir as readdir2, readFile as readFile4, writeFile } from "node:fs/promises";
-import { join as join6 } from "node:path";
-async function teamFiles(root) {
-  const dir = join6(root, TEAMS_DIR);
-  const names = await readdir2(dir).catch(() => []);
-  const files = [];
-  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
-    const file = `${TEAMS_DIR}/${name2}`;
-    const parsed = parseTeam(await readFile4(join6(dir, name2), "utf8").catch(() => ""));
-    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
-  }
-  return files;
-}
-async function ensureIgnored(root) {
-  const ignore = join6(root, ".agents", ".gitignore");
-  if (!existsSync2(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
-}
-async function saveTeamFile(root, team, file) {
-  const checked = checkTeam(team);
-  if (!checked.ok) throw new Error(checked.errors.join("\n"));
-  await mkdir(join6(root, TEAMS_DIR), { recursive: true });
-  await ensureIgnored(root);
-  let relative2 = file;
-  if (!relative2) {
-    const base = teamFileName(teamTitle(checked.team));
-    relative2 = `${TEAMS_DIR}/${base}`;
-    for (let index = 2; existsSync2(join6(root, relative2)); index += 1) relative2 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
-  }
-  await writeFile(join6(root, relative2), serializeTeam(checked.team));
-  return relative2;
-}
-var PRESETS_KEY = "presets";
-async function readPresets(orca2) {
-  const value = await orca2.storage.get(PRESETS_KEY).catch(() => null);
-  const list = Array.isArray(value) ? value : [];
-  return list.flatMap((entry) => {
-    const parsed = PresetSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
-}
-async function writePresets(orca2, presets) {
-  await orca2.storage.set(PRESETS_KEY, toJson(presets.map((preset) => PresetSchema.parse(preset))));
-}
-async function teamOfLead(orca2, lead) {
-  const source = lead.source;
-  if (source.kind === "file") {
-    const parsed = parseTeam(await readFile4(join6(lead.path, source.file), "utf8").catch(() => ""));
-    if (parsed.ok) return { team: parsed.team, source: source.file };
-    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
-  }
-  if (source.kind === "preset") {
-    const preset = (await readPresets(orca2)).find((entry) => entry.id === source.presetId);
-    if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: `the preset "${teamTitle(preset.team)}"` };
-    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
-  }
-  return { team: lead.team, source: "the team chosen when the session started" };
-}
-async function resolveNamedTeam(orca2, root, name2, defaultTeam) {
-  const files = (await teamFiles(root)).filter((entry) => entry.team);
-  const presets = await readPresets(orca2);
-  const wanted = (name2 || defaultTeam).trim().toLowerCase();
-  const match = (title, file) => title.toLowerCase() === wanted || (file ?? "").toLowerCase().endsWith(`/${wanted}${TEAM_SUFFIX}`);
-  if (wanted) {
-    const file = files.find((entry) => match(entry.title, entry.file));
-    if (file) return { team: file.team, source: { kind: "file", file: file.file } };
-    const preset = presets.find((entry) => match(teamTitle(entry.team)) || entry.id === wanted);
-    if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: { kind: "preset", presetId: preset.id } };
-    if (name2) return null;
-  }
-  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
-  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
-  return null;
-}
-
 // src/worker/model-choices.ts
 var CLI_LISTS = /* @__PURE__ */ new Set(["pi", "omp"]);
 async function modelChoices(agent, wait, sources) {
@@ -11452,6 +12454,8 @@ function detailView(run, deps, archived) {
     derivedOutcome: run.derivedOutcome,
     outcomeNote: run.outcomeNote,
     brief: run.brief,
+    plan: run.plan ?? null,
+    signals: run.signals ?? null,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
@@ -11506,15 +12510,15 @@ async function leadView(deps, lead) {
   };
 }
 async function runReportFile(lead, runId) {
-  const relative2 = `.agents/runs/${runId}.team-run.json`;
-  await mkdir2(join7(lead.path, ".agents", "runs"), { recursive: true });
-  const ignore = join7(lead.path, ".agents", ".gitignore");
+  const relative3 = `.agents/runs/${runId}.team-run.json`;
+  await mkdir2(join8(lead.path, ".agents", "runs"), { recursive: true });
+  const ignore = join8(lead.path, ".agents", ".gitignore");
   if (!existsSync3(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile2(join7(lead.path, relative2), contents, { flag: "wx" }).catch((error2) => {
+  await writeFile2(join8(lead.path, relative3), contents, { flag: "wx" }).catch((error2) => {
     if (error2.code !== "EEXIST") throw error2;
   });
-  return relative2;
+  return relative3;
 }
 function validateLimit(limit) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
@@ -11612,7 +12616,7 @@ function createApi(deps) {
       started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, chatPrompt: input.chatPrompt, focus: true, surface: wanted });
     } catch (error2) {
       if (!(error2 instanceof LaunchRefused) || wanted !== "chat") throw error2;
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, focus: true, surface: "terminal" });
+      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt: input.terminalFallbackPrompt ?? prompt, focus: true, surface: "terminal" });
     }
     await noteLaunchAdjustment(lead.agent, started.note);
     return started;
@@ -11633,16 +12637,17 @@ function createApi(deps) {
     const override = input.mode && isTeamMode(input.mode) && input.mode !== team.mode ? input.mode : null;
     const launchId = newLaunchId();
     const sourceLabel = source.kind === "file" ? source.file : source.kind === "preset" ? `the preset "${teamTitle(team)}"` : "the team chosen at start";
-    const prompt = leadStartPrompt(team, sourceLabel, input.request);
+    const prompt = leadStartPrompt(team, sourceLabel, input.request, input.brief);
     const systemPrompt = orchestratorPrompt(team, sourceLabel);
     const chatMarked = `${chatNote(adapter.teamBin)}
 
 ${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
+    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
-    const marked = wanted === "chat" ? chatMarked : `[conductor:${launchId}]
+    const terminalPrompt = `[conductor:${launchId}]
 ${prompt}`;
+    const marked = wanted === "chat" ? chatMarked : terminalPrompt;
     if (input.newWorkspace && input.projectPath) {
       await store2.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path: "" }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
       const made = await adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: marked, chatPrompt: chatMarked, surface: wanted }).catch(async (error2) => {
@@ -11660,7 +12665,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const path = input.workspacePath ?? input.projectPath;
     if (!path) throw new Error("Pick a workspace or a project.");
     await store2.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
-    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked });
+    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...input.brief ? { terminalFallbackPrompt: terminalPrompt } : {} });
     await store2.updateIndex((index) => {
       const lead = index.leads[terminalId];
       index.leads[terminalId] = { ...lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, path, projectName: baseName(path) };
@@ -11746,7 +12751,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
       let file = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync3(join7(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join8(root, file)); index += 1) file = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -12058,7 +13063,7 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 
 // src/worker/client.ts
 var CLIENT_BIN = "orca-conductor";
-var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
+var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 var FACTORY_FLAGS = /* @__PURE__ */ new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 function parseArgs(input, extra) {
   const raw = input;
@@ -12099,6 +13104,10 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)
       --worktree <name>           run in a new worktree of the project instead of <path> itself
+  ${CLIENT_BIN} start <workspace> --plan <file> [--phase <k>] [--entry <ref>] [<request>]
+      --plan <file>               validate a plan relative to an existing workspace (no --worktree, --team or --preset)
+      --phase <k>                 select a phase for a multi-phase plan
+      --entry <ref>               earlier-phase evidence: a commit already in the workspace's HEAD history
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
   ${CLIENT_BIN} runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
@@ -12164,10 +13173,11 @@ function age(at, now2) {
   if (s < 48 * 3600) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 }
-function placeOf(projects, workspaces, given) {
+function placeOf(projects, workspaces, given, workspaceOnly = false) {
   const path = normalized(realOr(expand(given)));
   const inside = (root) => path === normalized(root) || path.startsWith(`${normalized(root)}/`);
   const workspace = workspaces.filter((row) => inside(row.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  if (workspaceOnly && !workspace) return null;
   const project = (workspace?.projectId ? projects.find((entry) => entry.id === workspace.projectId) : void 0) ?? projects.filter((entry) => inside(entry.path)).sort((a, b) => b.path.length - a.path.length)[0] ?? projects.find((entry) => entry.name === given);
   if (!project) return null;
   return { project, path: workspace ? normalized(workspace.path) : project.path };
@@ -12360,43 +13370,83 @@ async function handleClient(request, deps) {
       if (flags.language !== void 0) return fail2("--language was removed: agents always work in English.");
       const [where, ...rest] = words;
       const requestText = rest.join(" ").trim();
-      if (!where || !requestText) return fail2(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
+      const usingPlan = flags.plan !== void 0;
+      const planPath = text(flags.plan);
+      if (usingPlan) {
+        if (!where || !planPath) return fail2(`Usage: ${CLIENT_BIN} start <workspace> --plan <file> [--phase <k>] [--entry <ref>] [<request>]`);
+        if (flags.worktree !== void 0 || flags.team !== void 0 || flags.preset !== void 0) return fail2("--plan cannot be used with --worktree, --team or --preset.");
+      } else {
+        if (flags.phase !== void 0 || flags.entry !== void 0) return fail2("--phase and --entry require --plan.");
+        if (!where || !requestText) return fail2(`Usage: ${CLIENT_BIN} start <project or workspace path> [--team <name>] [--mode <mode>] <request>`);
+      }
       const state = await api.state();
-      const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where);
-      if (!place) return fail2(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
+      const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where, usingPlan);
+      if (!place) return usingPlan ? fail2(`--plan requires an existing Orca workspace at ${where}.`) : fail2(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
       const { project, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail2(`--mode takes ${TEAM_MODES.join(", ")}.`);
-      const presetWanted = text(flags.preset);
-      if (flags.preset !== void 0 && !presetWanted) return fail2(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
-      if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
-      let file;
-      let preset;
-      if (presetWanted) {
-        const picked = pickPreset(state.presets, presetWanted);
-        if (typeof picked === "string") return fail2(picked);
-        preset = picked;
+      let input;
+      let label;
+      let warnings = [];
+      if (planPath) {
+        if (mode && mode !== "team") return fail2("--plan runs in team mode.");
+        const phaseText = text(flags.phase);
+        const phase = phaseText === void 0 ? void 0 : Number(phaseText);
+        if (flags.phase !== void 0 && (!phaseText || !/^[1-9]\d*$/.test(phaseText) || !Number.isSafeInteger(phase))) return fail2("--phase takes a positive phase number.");
+        const entry = text(flags.entry);
+        if (flags.entry !== void 0 && !entry) return fail2("--entry takes a git ref.");
+        const imported = await importPlan({
+          root: path,
+          path: planPath,
+          phase,
+          entry,
+          source: "start-plan",
+          resolveTeam: (name2) => resolvePlanTeam(path, name2, state.presets)
+        });
+        if (!imported.ok) return fail2(formatPlanErrors(imported.errors));
+        const source = imported.team.source;
+        input = {
+          workspacePath: path,
+          team: source.kind === "file" ? { ...source, root: path } : source,
+          request: requestText || "Run the imported plan.",
+          mode: "team",
+          brief: { ...imported.pending, seq: 0, at: new Date(now2()).toISOString() }
+        };
+        label = `${source.kind === "file" ? "the team" : "the preset"} ${teamTitle(imported.team.team)}`;
+        warnings = imported.warnings;
       } else {
-        const wanted = text(flags.team) ?? (project.teams.length === 1 ? project.teams[0].file : state.settings.defaultTeam || void 0);
-        if (!wanted) return fail2(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
-        const key2 = wanted.toLowerCase();
-        file = project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key2 || team.file.toLowerCase().endsWith(`/${key2}.team.json`));
-        if (!file) {
-          const picked = pickPreset(state.presets, wanted);
-          preset = typeof picked === "string" ? void 0 : picked;
+        const presetWanted = text(flags.preset);
+        if (flags.preset !== void 0 && !presetWanted) return fail2(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
+        if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
+        let file;
+        let preset;
+        if (presetWanted) {
+          const picked = pickPreset(state.presets, presetWanted);
+          if (typeof picked === "string") return fail2(picked);
+          preset = picked;
+        } else {
+          const wanted = text(flags.team) ?? (project.teams.length === 1 ? project.teams[0].file : state.settings.defaultTeam || void 0);
+          if (!wanted) return fail2(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
+          const key2 = wanted.toLowerCase();
+          file = project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key2 || team.file.toLowerCase().endsWith(`/${key2}.team.json`));
+          if (!file) {
+            const picked = pickPreset(state.presets, wanted);
+            preset = typeof picked === "string" ? void 0 : picked;
+          }
+          if (!file && !preset) return fail2(`No team or preset "${wanted}" for ${project.name}. Teams: ${project.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
         }
-        if (!file && !preset) return fail2(`No team or preset "${wanted}" for ${project.name}. Teams: ${project.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
+        if (file?.errors.length) return fail2(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
+        const worktree = text(flags.worktree);
+        input = {
+          ...worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path },
+          team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset.id },
+          request: requestText,
+          ...mode ? { mode } : {}
+        };
+        label = file ? `the team ${file.title}` : `the preset ${teamTitle(preset.team)}`;
       }
-      if (file?.errors.length) return fail2(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
-      const worktree = text(flags.worktree);
-      const input = {
-        ...worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path },
-        team: file ? { kind: "file", file: file.file, root: project.path } : { kind: "preset", presetId: preset.id },
-        request: requestText,
-        ...mode ? { mode } : {}
-      };
       const started = await api.start(input);
-      const head = [`Started ${file ? `the team ${file.title}` : `the preset ${teamTitle(preset.team)}`} in ${started.path}.`, `Lead: ${started.terminalId}`];
+      const head = [`Started ${label} in ${started.path}.`, `Lead: ${started.terminalId}`, ...warnings];
       if (flags.wait) {
         const waited = await waitFor(started.terminalId, Number(text(flags.wait) ?? 540) || 540);
         return { ...waited, text: [...head, "", waited.text].join("\n"), data: { started, ...waited.data } };
@@ -12502,9 +13552,9 @@ ${CLIENT_HELP}`);
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync2, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join8, resolve as resolve2 } from "node:path";
+import { dirname as dirname2, join as join9, resolve as resolve2 } from "node:path";
 function clientPathsFile(home2) {
-  return join8(dirname2(currentFile(home2)), "client-paths");
+  return join9(dirname2(currentFile(home2)), "client-paths");
 }
 function replaceFile(file, text2, pid, mode) {
   const temp = `${file}.${pid}.tmp`;
@@ -12652,20 +13702,20 @@ function clientScript(file) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join8(home2, ".local", "bin");
+  const dir = join9(home2, ".local", "bin");
   mkdirSync2(dir, { recursive: true });
-  const path = join8(dir, CLIENT_BIN);
+  const path = join9(dir, CLIENT_BIN);
   replaceFile(path, clientScript(resolve2(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
 // src/worker/event-log.ts
-import { mkdir as mkdir4, open as open4, readdir as readdir3, readFile as readFile6 } from "node:fs/promises";
-import { join as join9 } from "node:path";
+import { mkdir as mkdir4, open as open5, readdir as readdir3, readFile as readFile6 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 
 // src/worker/work-lock.ts
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir as mkdir3, open as open3, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
+import { lstat as lstat2, mkdir as mkdir3, open as open4, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 var WORK_LOCK_ATTEMPTS = 5;
@@ -12712,7 +13762,7 @@ async function readOwner(dir, stateRoot) {
   }
 }
 async function identityOf(path) {
-  const { dev, ino } = await lstat(path, { bigint: true });
+  const { dev, ino } = await lstat2(path, { bigint: true });
   return { dev, ino };
 }
 async function stillOurs(path, ours, check) {
@@ -12732,7 +13782,7 @@ function proves(identity) {
 }
 async function exists(path) {
   try {
-    await lstat(path);
+    await lstat2(path);
     return true;
   } catch (error2) {
     if (errorCode(error2) === "ENOENT") return false;
@@ -12786,7 +13836,7 @@ async function acquireWorkLock(dir, options = {}) {
     try {
       lockId = await identityOf(lockPath);
       validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-      handle = await open3(ownerPath, "wx", 384);
+      handle = await open4(ownerPath, "wx", 384);
       const { dev, ino } = await handle.stat({ bigint: true });
       ownerId = { dev, ino };
       await handle.writeFile(`${JSON.stringify(owner, null, 2)}
@@ -12875,21 +13925,21 @@ var EventLog = class {
   }
   async append(input, now2) {
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
-    const fields = normalizeEventInput(input);
-    if (!fields.ok) throw new Error(fields.error);
+    const fields2 = normalizeEventInput(input);
+    if (!fields2.ok) throw new Error(fields2.error);
     const month = eventFileName(now2);
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let event;
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir4(join9(this.dir, "events"), { recursive: true, mode: 448 });
+        await mkdir4(join10(this.dir, "events"), { recursive: true, mode: 448 });
       }
       const { lines, separator } = await this.lines(month);
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
-      event = { id: slotId(month, lines.length + 1), at: now2, ...fields.value };
+      event = { id: slotId(month, lines.length + 1), at: now2, ...fields2.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
-      const file = await open4(eventMonthFile(this.dir, month), "a", 384);
+      const file = await open5(eventMonthFile(this.dir, month), "a", 384);
       try {
         await file.writeFile(`${separator}${JSON.stringify(event)}
 `, "utf8");
@@ -12906,7 +13956,7 @@ var EventLog = class {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
     const events = [];
-    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events") ? (await readdir3(join9(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).sort().reverse() : [];
+    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events") ? (await readdir3(join10(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).sort().reverse() : [];
     let pastCursor = before === void 0;
     for (const name2 of months) {
       const month = name2.slice(0, -6);
@@ -12936,13 +13986,13 @@ var EventLog = class {
 import { chmodSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname3, sep as sep2 } from "node:path";
+import { dirname as dirname3, sep as sep3 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
   const dir = dirname3(path);
   try {
     mkdirSync3(dir, { recursive: true, mode: 448 });
-    const stat = dir.startsWith(home2 + sep2) ? statSync(dir) : lstatSync3(dir);
+    const stat = dir.startsWith(home2 + sep3) ? statSync(dir) : lstatSync3(dir);
     if (!stat.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat.uid !== uid) return `${dir} belongs to another user`;
     if ((stat.mode & 63) !== 0) chmodSync(dir, 448);
@@ -13025,7 +14075,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
 
 // src/worker/work-items.ts
 import { mkdir as mkdir5, readdir as readdir4, readFile as readFile7 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 var WorkItems = class {
   constructor(dir, options = {}) {
     this.dir = dir;
@@ -13038,9 +14088,9 @@ var WorkItems = class {
     const { stateRoot } = this.lockOptions;
     if (!validateFactoryPaths(stateRoot, this.dir, "items")) return [];
     const items = [];
-    for (const name2 of await readdir4(join10(this.dir, "items"))) {
+    for (const name2 of await readdir4(join11(this.dir, "items"))) {
       if (!name2.endsWith(".json")) continue;
-      const path = join10(this.dir, "items", name2);
+      const path = join11(this.dir, "items", name2);
       const item = await this.get(name2.slice(0, -5));
       if (item) {
         items.push(item);
@@ -13065,7 +14115,7 @@ var WorkItems = class {
     const claimed = /* @__PURE__ */ new Set();
     let names;
     try {
-      names = await readdir4(join10(this.dir, "items"));
+      names = await readdir4(join11(this.dir, "items"));
     } catch (error2) {
       if (error2.code === "ENOENT") return claimed;
       throw error2;
@@ -13075,7 +14125,7 @@ var WorkItems = class {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
       const basename = name2.slice(0, -5);
       if (isWorkItemId(basename)) claimed.add(basename);
-      const raw = await readFile7(join10(this.dir, "items", name2), "utf8");
+      const raw = await readFile7(join11(this.dir, "items", name2), "utf8");
       try {
         const parsed = JSON.parse(raw);
         const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : void 0;
@@ -13106,21 +14156,21 @@ var WorkItems = class {
   }
   async create(input, now2) {
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
-    const fields = normalizeCreateInput(input);
-    if (!fields.ok) throw new Error(fields.error);
+    const fields2 = normalizeCreateInput(input);
+    if (!fields2.ok) throw new Error(fields2.error);
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let item;
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
-        await mkdir5(join10(this.dir, "items"), { recursive: true, mode: 448 });
+        await mkdir5(join11(this.dir, "items"), { recursive: true, mode: 448 });
       }
       const claimed = await this.claimed();
       let id;
       do {
         id = newWorkItemId();
       } while (claimed.has(id) || validateFactoryPaths(stateRoot, this.dir, "items", `${id}.json`));
-      item = { version: 1, id, ...fields.value, status: "open", visits: [], createdAt: now2, updatedAt: now2 };
+      item = { version: 1, id, ...fields2.value, status: "open", visits: [], createdAt: now2, updatedAt: now2 };
       await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(item, null, 2)}
 `);
     } finally {
@@ -13132,8 +14182,8 @@ var WorkItems = class {
   async setStage(id, input, now2) {
     if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
-    const fields = normalizeStageInput(input);
-    if (!fields.ok) throw new Error(fields.error);
+    const fields2 = normalizeStageInput(input);
+    if (!fields2.ok) throw new Error(fields2.error);
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let item;
     try {
@@ -13143,7 +14193,7 @@ var WorkItems = class {
       item = existing;
       const visit = currentVisit(item);
       if (visit) visit.leftAt = now2;
-      const { status, ...stage } = fields.value;
+      const { status, ...stage } = fields2.value;
       item.visits.push({ ...stage, at: now2, leftAt: null });
       item.status = status;
       item.updatedAt = now2;
@@ -13162,9 +14212,9 @@ var WorkItems = class {
 var pluginRoot = (() => {
   const here = dirname4(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join11(here, ".."));
+    return realpathSync2(join12(here, ".."));
   } catch {
-    return join11(here, "..");
+    return join12(here, "..");
   }
 })();
 var debugStatus = false;
@@ -13233,7 +14283,7 @@ async function activate(orca2, { cliPath } = {}) {
   }
 }
 function attachWorker2(orca2, adapter, store2, workItems, eventLog, ownSocket) {
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join11(pluginRoot, "bin", "agent-team"));
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join12(pluginRoot, "bin", "agent-team"));
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {

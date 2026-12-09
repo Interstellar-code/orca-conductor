@@ -1,5 +1,5 @@
 // What the panel, the team editor and the run report get from the worker.
-import type { EndReason, Run, RunOutcome } from "./collab";
+import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
@@ -96,6 +96,8 @@ export interface RunDetail extends RunEndFields {
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; requirements: string[]; acceptance: string[]; constraints: string[]; outOfScope: string[]; userConfirmation: string } | null;
+  plan: NonNullable<Run["plan"]> | null;
+  signals: NonNullable<Run["signals"]> | null;
   leadReadSeq: number;
   members: { role: string; agentId: string; title: string; state: "working" | "done" | "attention" | "failed"; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null }[];
   tasks: { id: string; title: string; detail: string; role: string | null; deps: string[]; waitingOn: string[]; files: string[]; state: "todo" | "doing" | "done" | "dropped"; owner: string | null; ownerTitle: string | null; result: string; plan: { text: string; status: "pending" | "approved" | "rejected"; feedback: string; delivered: boolean } | null; feedback: string; createdBy: string; updatedAt: string }[];
@@ -236,4 +238,5 @@ export interface StartInput {
   team: { kind: "file"; file: string; root: string } | { kind: "preset"; presetId: string } | { kind: "inline"; team: Team };
   request: string;
   mode?: TeamMode;
+  brief?: PendingBrief;
 }
