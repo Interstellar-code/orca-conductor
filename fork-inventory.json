@@ -2725,6 +2725,46 @@
         }
       ],
       "notes": "Members released tasks they could not start yet (a dependency was reopened); returnedBy then barred the only member of the role for good, so rounds finished with ready tasks left todo and runs ended partial (R5B6AAC50, RAAC67280, R2A6125AD)."
+    },
+    {
+      "id": "F038",
+      "title": "Release 0.8.1 (state across updates, liveness, task hand-back)",
+      "kind": "release",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/releases/0.8.1.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "status": "added",
+          "risk": "low",
+          "change": "added the [0.8.1] section"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.8.1"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.8.1"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.8.1"
+        }
+      ],
+      "notes": "Version bump, changelog and release notes for v0.8.1 (PR #29)."
     }
   ]
 }
