@@ -180,7 +180,7 @@ The Stage hand-off needs an Orca automation only if S0 confirms `ci_passed` and 
 
 `orca-conductor workstreams show [<id>] [--json] [--project <id|path>] [--all-projects]` prints a table per flow (stage, kind, team, exit, items, state) and the problems; `list|check|presets|install` stay F5.6's.
 
-`RunView`, `RunDetail` (`detailView`, `src/worker/api.ts:74`) and the runs list row gain an optional `factory` object, present only when the run has `itemId`: `RunFactory = { itemId, itemLabel, itemTitle, itemStatus, workstreamId, workstreamName, workstreamColor, blockId, blockTitle, stageNumber, round, limit, extra, waitingOn: "checks" | null }`. `itemLabel` is `itemLabel(item)` ("#46", the GitHub number or the plugin's short id), and the UI draws "#46 Dark mode toggle" as `itemLabel + " " + itemTitle` and the sub-line as `workstreamName › blockTitle`. `stageNumber` is the block's stage number ("3" or "3a"), never a title. `itemStatus` is the item's `WorkItemStatus`. `round` is `run.reworkRound`; `limit` is the base limit of F5.6's rule (link `max`, else `reworkMax`, else `gates.reworkLimit`) and `extra` is `extraRounds` for that block, so the header reads "Round 3, one past the limit" (F9 `roundLabel`); `waitingOn` is `"checks"` while the item's `awaiting.kind` is `checks`. Names resolve from the workstream and block stored on the run when it started, so a closed run keeps its line after the item moves on or the flow changes. The resolver is exported as `describeRun(run, deps): RunFactory | null` from `src/worker/run-factory.ts`, so `main.ts` can pass it to `Store` for M4's archive index snapshot; `Store.archiveEnded(now, keep?)` keeps its signature. The view carries data only: the UI builds "Where: Support › QA →" (a link to the Factory item), "Round 2 of 2" and "waiting on checks" in M3/M4.
+`RunView`, `RunDetail` and the runs list row gain an optional `factory` object for runs with an `itemId`: `RunFactory = { itemId, itemLabel, itemTitle, itemStatus, workstreamId, workstreamName, workstreamColor, blockId, blockTitle, stageNumber, round, limit, extra, waitingOn: "checks" | null }`. `itemLabel` is `itemLabel(item)`, `stageNumber` is a number such as `"3a"` (never the title), `round` is `run.reworkRound`, `limit` is the F5.6 base limit and `extra` is the accepted Retry count for that block. Snapshot `workstreamName` and `blockTitle` with the run's initial link; legacy runs resolve names from the stored ids where possible. `waitingOn` is `"checks"` only on the closed run id attached to the item's current visit while its `awaiting.kind` is `checks`. Other runs for the same item, including earlier tries, do not inherit that status; settlement clears it. `api.runs` accepts `RunListQuery.waitingOn?: "checks"`, evaluated before total and cursor pagination, so M3 can request `scope: "live", status: "closed", waitingOn: "checks"` separately from active runs. Here `live` means non-archived. Export `describeRun(run, deps): RunFactory | null` from `src/worker/run-factory.ts` so M4 can snapshot its output into the archive index. Keep `Store.archiveEnded(now, keep?)` unchanged.
 
 ### Task write allowlist
 
@@ -188,7 +188,7 @@ Paths in each task's `Files` remain repo-relative; unlisted paths are read-only.
 
 | Task | Create | Modify |
 | --- | --- | --- |
-| 1 | `tests/factory-run.test.ts` | `src/shared/collab.ts`, `src/worker/store.ts` |
+| 1 | `tests/factory-run.test.ts`, `tests/fixtures/factory-run-view.ts` | `src/shared/collab.ts`, `src/shared/views.ts`, `src/worker/store.ts` |
 | 2 | `tests/work-items-engine.test.ts` | `src/worker/work-items.ts` |
 | 3 | `src/shared/engine.ts`, `tests/engine-walk.test.ts` | none |
 | 4 | `src/shared/exit-checks.ts`, `tests/exit-checks.test.ts` | none |
@@ -206,7 +206,7 @@ Paths in each task's `Files` remain repo-relative; unlisted paths are read-only.
 | 16 | none | `src/worker/store.ts`, `src/worker/main.ts`, `tests/archive.test.ts` |
 | 17 | `src/worker/workstreams.ts`, `tests/workstreams-api.test.ts` | `src/shared/views.ts`, `src/worker/api.ts` |
 | 18 | none | `src/worker/client.ts`, `tests/client.test.ts` |
-| 19 | `tests/run-factory-view.test.ts` | `src/shared/views.ts`, `src/worker/api.ts` |
+| 19 | `src/worker/run-factory.ts`, `tests/run-factory-view.test.ts` | `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/runs-list.ts`, `tests/runs-list.test.ts` |
 | 20 | `tests/engine-support.test.ts` | none |
 | 21 | `tests/engine-development.test.ts` | none |
 | 22 | `tests/engine-events.test.ts` | none |
@@ -254,8 +254,8 @@ Q6 — Should the F5.6 validator flag a decision block with `by: "lead"` or a `t
 ### 1. Add the run and lead link fields
 - Role: `builder-core`
 - After: none
-- Files: `src/shared/collab.ts`, `src/worker/store.ts`, `tests/factory-run.test.ts`
-- Done when: `Run` has optional `workstream`, `block`, `reworkRound`, `projectId` (alongside the existing `itemId`); `PendingLaunch` carries an optional `factory` mark `{ itemId, blockId, briefDigest }` and `PendingLaunch.lead` and `LeadSession` carry the link `{ itemId, workstream, block, reworkRound, projectId }`; `normalizeRun` keeps absent fields absent for legacy runs; `createRun` accepts the link. `tests/factory-run.test.ts` proves a legacy run and a legacy archive load unchanged, a run created with the link round-trips through `Store` save and load, and a one-off run has `itemId: null`. `npm test -- tests/factory-run.test.ts tests/archive.test.ts` and `npm run typecheck` pass.
+- Files: `src/shared/collab.ts`, `src/shared/views.ts`, `src/worker/store.ts`, `tests/factory-run.test.ts`, `tests/fixtures/factory-run-view.ts`
+- Done when: first commit publishes the `RunFactory`, `RunListQuery.waitingOn` and `WorkstreamsView` types and fixed-clock typed M3 fixtures (including a closed stage awaiting checks). `Run` has optional `workstream`, `block`, `reworkRound`, `projectId`, `workstreamName`, `blockTitle` alongside `itemId`; the run link on `PendingLaunch.lead` and `LeadSession` carries the same fields, and `PendingLaunch` keeps its optional `{ itemId, blockId, briefDigest }` discriminator. Kickoff passes names from the launched flow and block through that link. `normalizeRun` keeps legacy fields absent; a linked run round-trips through the Store and a one-off has `itemId: null`. `npm test -- tests/factory-run.test.ts tests/archive.test.ts` and `npm run typecheck` pass.
 - Detail: umbrella 3.6 says "round"; `Run.round` already exists, so the new field is `reworkRound` (Decision 2).
 
 ### 2. Add the flow writers
@@ -372,8 +372,8 @@ Q6 — Should the F5.6 validator flag a decision block with `by: "lead"` or a `t
 ### 19. Serve the factory line on the run view and the runs list
 - Role: `builder-core`
 - After: 17
-- Files: `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/run-factory.ts`, `tests/run-factory-view.test.ts`
-- Done when: `RunView`, `RunDetail` and the runs list row carry the optional `RunFactory` object of Design for a run with `itemId`, resolved by the exported `describeRun` from the workstream and block stored on the run; `limit` is the base limit and `extra` the accepted Retry count; a closed run whose item moved on keeps its names; `waitingOn` is `"checks"` while the item awaits `pr-checks`; a one-off run has none of them. Tests cover a Support QA run with its `itemLabel`, a Build round 2 of 2, round 3 with `limit` 2 and `extra` 1 after Retry, a closed run's detail, a run waiting on checks and a one-off. `npm test -- tests/run-factory-view.test.ts tests/runs-list.test.ts` and `npm run typecheck` pass.
+- Files: `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/run-factory.ts`, `src/worker/runs-list.ts`, `tests/run-factory-view.test.ts`, `tests/runs-list.test.ts`
+- Done when: the three run views use Task 1's `RunFactory`; the resolver uses the stored names when available, with legacy id lookup as fallback. Verify a Support QA label, base limit versus accepted Retry count, a renamed flow, a one-off, and the real stage lifecycle: active then closed awaiting checks, settled afterward. Only the current visit's run matches the waiting query; test a previous try and more than a page of unrelated closed rows. Total and cursors reflect that filter. `npm test -- tests/run-factory-view.test.ts tests/runs-list.test.ts` and `npm run typecheck` pass.
 
 ### 20. Walk the Support preset
 - Role: `builder-tests-docs`

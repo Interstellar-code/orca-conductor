@@ -156,15 +156,16 @@ The M2 live exit uses an owner-triggered sweep (`orca-conductor intake sweep` or
 
 Added in `src/worker/api.ts` beside `items`, `item` and `events` (lines 521 to 549), typed in `src/shared/views.ts`. Every handler takes F5.6's project selector (`{ projectId?, workspacePath? }`, defaulting to the focused project); `intakeStatus`, `intakePending` and `intakeIssues` also accept `allProjects` as F5.6 allows on reads.
 
-Use the command JSON shapes in Contracts and data shapes above when typing handler results; the service and store own their durable processing invariants.
+Use the command JSON shapes above when typing handler results. Add and Resume share `IntakeAddResult`: `{ ok: true, request }` or `{ ok: false, code, message, requestId }` when a request was durably stored but is not yet complete. Invalid input or a failure before a request exists rejects the call. A lost response leaves the outcome unknown; the Inbox refreshes the pending view instead of issuing another Add. Resume uses the existing recovery path, resolves the request within the selected project, and accepts no replacement fields.
 
 | Handler | Input | Returns |
 | --- | --- | --- |
 | `api.intakeStatus` | `{ projectId?, workspacePath? }` | status object above |
-| `api.intakeAdd` | `{ title, details?, kind, goesTo?, openIssue?, projectId?, workspacePath? }` | the add result; throws on invalid input |
+| `api.intakeAdd` | `{ title, details?, kind, goesTo?, openIssue?, projectId?, workspacePath? }` | `IntakeAddResult`; throws on invalid input |
+| `api.intakeResume` | `{ requestId, projectId?, workspacePath? }` | `IntakeAddResult`; retries only the persisted request and original fields |
 | `api.intakeIssues` | `{ filter?, search?, limit?, projectId?, workspacePath? }` | issues, counts, repository |
 | `api.intakeSend` | `{ numbers: number[], projectId?, workspacePath? }` | per-issue results |
-| `api.intakePending` | `{ projectId?, workspacePath? }` | the pending lists and `work` |
+| `api.intakePending` | `{ projectId?, workspacePath?, allProjects? }` | `IntakePendingView` with actionable count and blocked work |
 | `api.intakeSweep` | `{ projectId?, workspacePath? }` | the sweep result (a skip is a result, not a throw) |
 | `api.intakeAutomations` | `{ projectId?, workspacePath?, create? }` | the automation list with statuses |
 | `api.factoryPending` | `{ projectId?, workspacePath? }` | the counts-only form used by the CLI |
@@ -173,7 +174,7 @@ The frames call these through `window.orca` (`src/ui/orca.ts`); the UI tasks (M3
 
 ### Inbox row types
 
-Row types, in `src/shared/views.ts`: `ManualPendingRow = { source: "manual"; requestId, title, kind: "feature" | "bug" | "chore", goesTo: { workstream, block } | null, issue: { number, url } | null, createdAt }`; `GithubPendingRow = { source: "github"; number, title, labels: string[], labeledAt: string | null, url }`; `BlockedIntakeRow = { source: "manual" | "github"; key, title, reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim", since }`. `IntakeSweepResult` types the `intake sweep` row above. M3's Inbox merges `manual` and `github` into one waiting list sorted by `createdAt` or `labeledAt`; `blocked` is a new state no board draws yet, which M3 F11.3 draws as a muted "Needs a look" group.
+Row types in `src/shared/views.ts`: `ManualPendingRow = { source: "manual"; requestId, title, kind: "feature" | "bug" | "chore", goesTo: { workstream, block } | null, issue: { number, url } | null, createdAt }`; `GithubPendingRow = { source: "github"; number, title, labels: string[], labeledAt: string | null, url }`; `BlockedIntakeRow = { source: "manual" | "github"; key, title, reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim" | "uncertain-create", since, resumeRequestId? }`. Only a persisted incomplete manual open-issue request that can be resumed exposes `resumeRequestId`; report it in `blocked` even when the Add response was lost. All-projects pending reads tag every row with `projectId` and `projectName`; callers use that row's project on Resume. `IntakeSweepResult` types the sweep result above. M3 merges manual and GitHub rows by `createdAt` or `labeledAt` and draws blocked work separately as "Needs a look"; blocked rows alone do not add to `count`.
 
 ### CLI client (applies to: 8)
 
@@ -215,8 +216,9 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 ### 1. Intake contracts, limits and exit-code plumbing
 - Role: `builder-core`
 - After: none
-- Files: `src/shared/intake.ts`, `src/shared/ipc.ts`, `tests/intake.test.ts`
+- Files: `src/shared/intake.ts`, `src/shared/ipc.ts`, `src/shared/views.ts`, `tests/fixtures/intake-view.ts`, `tests/intake.test.ts`
 - Done when: `src/shared/intake.ts` exports queue-record and sweep-state schemas, limits, `kindFromLabels`, `sourceKeyOf`, exit-code constants 0, 1 and 4 and command result types; `ShimResponse` gains optional `exitCode`. Run `codegraph impact ShimResponse` first and report callers outside the task. Tests cover schema acceptance and rejection, label-to-kind and manual and GitHub source keys.
+- Detail: First commit (M3 §7) publishes the Design intake API types and fixed-clock typed fixtures, including an aggregate pending response, an uncertain create with its original request ID and a partial sweep. No live handlers in the first commit; task 7 wires them.
 
 ### 2. GitHub client over `gh`
 - Role: `builder-core`
@@ -257,7 +259,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 - After: 4, 5, 6
 - Files: `src/worker/api.ts`, `src/shared/views.ts`, `src/worker/main.ts`, `tests/intake-api.test.ts`, `tests/json.test.ts`, `tests/launch.test.ts`, `tests/plan-detail.test.ts`, `tests/plan-parity.test.ts`, `tests/windows.test.ts`, `tests/worker.test.ts`
 - Detail: Create `tests/intake-api.test.ts`; Modify `src/worker/api.ts`, `src/shared/views.ts`, `src/worker/main.ts`, `tests/json.test.ts`, `tests/launch.test.ts`, `tests/plan-detail.test.ts`, `tests/plan-parity.test.ts`, `tests/windows.test.ts`, `tests/worker.test.ts`. Each of the six existing caller test files supplies a minimal fake intake dependency satisfying `ApiDeps`; use a shared existing fixture only if already available within these allowances. Do not modify unrelated callers or `dev/` fixtures that do not construct `createApi`.
-- Done when: the eight Design handlers exist in `createApi`, are typed in `views.ts`, receive `intake` through `ApiDeps`, and notify existing change listeners on state changes; `main.ts` builds the store and service next to `WorkItems` and `EventLog`. Run `codegraph impact createApi` and `codegraph impact ApiDeps` first; migrate the listed actual callers. Tests call each handler with fakes and assert result shapes, paused sweep, invalid input and read-only behavior. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` and `npm run typecheck` pass.
+- Done when: all nine Design handlers exist in `createApi`, use the task 1 types, receive `intake` through `ApiDeps`, and notify existing change listeners on state changes; `main.ts` builds the store and service next to `WorkItems` and `EventLog`. Run `codegraph impact createApi` and `codegraph impact ApiDeps` first; migrate the listed callers. Tests assert result shapes, paused sweep, invalid input and read-only behavior, and cover a lost Add response followed by scoped Resume, refusing an ID in a different project and producing only one issue. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` and `npm run typecheck` pass.
 
 ### 8. CLI commands and exit codes
 - Role: `builder-core`

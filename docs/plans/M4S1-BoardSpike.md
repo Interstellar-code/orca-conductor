@@ -15,6 +15,7 @@ G3: R3 and R2 (which take different launch paths) are answered with evidence: wh
 G4: It is known how the board frame and the sidebar frame ask each other to switch tab: through the worker's existing `changed` event, or a new `navigate` event, with measured delivery and the limits of each.
 G5: `docs/plans/M4S1-BoardSpike.findings.md` records each answer with its evidence, a verdict and the fallback the umbrella names for a no, and states for F12.1 (BoardShell), F13.1 (WorkstreamsDisplay), F12.4, F12.6 and F14.2 (RolePanelCapabilities) which path each takes.
 G6: It is known whether five host features later plans lean on work from a frame: a download, `shell.openExternal` (and the manifest capability it needs), `clipboard.writeText`, bringing a workspace to the front, and the call shapes of `orca mcp list` and a skills list.
+G7: A harmless authenticated-caller probe determines whether Orca supplies the worker a trustworthy principal that distinguishes the board editor from the verified sidebar and untrusted callers; its evidence and limitations are recorded for an explicit owner approval decision.
 
 ## Overview
 
@@ -43,9 +44,10 @@ The team builds the throwaway plugin, measurement script, Claude probe and findi
 3. The React Flow probe (F1 to F6) builds the throwaway board frame with the same esbuild options and the same one-file inlining as `build.mjs:30-46` (IIFE, `es2022`, minified, script and CSS inlined in one HTML), with `@xyflow/react` taken from the version locked in `docs/designs/src/wsflow/package-lock.json`, and reports raw and gzip bytes for the frame with and without React Flow against the three real frames.
 4. The navigation probe (N1 to N4) makes the board frame and the sidebar-panel frame each ask the other to switch tab through (a) the existing `changed` event with a payload field and (b) a second named event (`navigate`), and records delivery, latency and what is lost when the target frame is closed or hidden.
 5. A Claude probe (M1 to M6) runs `claude` non-interactively against fixture MCP servers and fixture skills in a scratch directory, with and without `--strict-mcp-config`, `--mcp-config`, `--disable-slash-commands`, `--setting-sources` and `--bare`, and records which MCP servers, tools and skills the session reports; M6 also records the output shape of `orca mcp list` and a skills list when the `orca` CLI is on `PATH` (read-only calls).
-6. The findings file has one section per question (27: B1 to B11, F1 to F6, M1 to M6, N1 to N4), each with the exact command or action, the observed output (trimmed, no secrets), the date, a verdict (`works`, `works with limits`, `does not work`, or `not tested` with a reason) and the decision it drives; a go/no-go table per area at the top states, for F12.1, F13.1 and F14.2, the path each takes (Decisions 1 to 5).
+6. The findings file has one section per question (28: B1–B11, F1–F6, M1–M6, N1–N4 and A1), each with the exact command or action, observed output (trimmed, no secrets), date, verdict and decision it drives; a go/no-go table names the path for each affected feature.
 7. The spike changes no product behaviour: no change under `src/`, `dist/`, `package.json`, `package-lock.json`, `orca-plugin.json` or `build.mjs`, and no new dependency in the Conductor repo. React Flow is resolved from the design folder's own `node_modules` (owner runs `npm ci` there once, which is not the repo's `npm ci`), never added to the root `package.json`.
 8. The probes leave nothing behind: the throwaway plugin is unloaded, `.conductor/runs/*.spike-board.json` link files are removed, and the Claude probe works only in a scratch directory it creates and deletes.
+9. Probe A1 uses a throwaway handler with no owner action or persisted mutation. Invoke it from the real throwaway sidebar and editor frames and an untrusted caller, including spoofed sidebar/board labels and payloads. Record the host-supplied handler context and whether it is authenticated, stable and unforgeably distinguishes each caller; do not infer identity from request data. If unavailable, ambiguous or untested, the verdict is no direct board authorization. Do not log secrets.
 
 ## Decisions
 
@@ -83,6 +85,7 @@ The team builds the throwaway plugin, measurement script, Claude probe and findi
    - N2: can a frame send a message to another frame at all, other than through `plugin.request` to the worker (the worker then posts)? Evidence: the `window.orca` surface listed by the probe.
    - N3: round-trip latency frame A to worker to frame B for (a) `changed` with a `nav` field, (b) a new `navigate` event; what each does when frame B is not open or its tab is hidden; and whether the worker should hold the pending target (`api.navTarget`) for a frame that opens later.
    - N4: how does "Open factory" from the sidebar both open the tab and land on a given board tab (link file content, a `navigate` after open, or `api.navTarget` read at mount)?
+   - A1: Can the handler authenticate and distinguish the editor-board principal from the sidebar and untrusted callers using host-supplied context, including attempts to spoof labels? Record the exact context fields, provenance, observations and limits; owner approval is separate from feasibility.
    (applies to: 1, 2)
 5. Go/no-go table, one row per decision, with the fallback. The umbrella names the React Flow fallback; the others are proposed by S1 and need the owner's yes on Q2.
 
@@ -93,6 +96,7 @@ The team builds the throwaway plugin, measurement script, Claude probe and findi
    | MCP and skills (M1 to M6) | M1 yes and M3 yes for Claude in a terminal launch | M1 no, or M3 has no flag combination that leaves only the listed skills | "Only these" is labelled advice (a line added to the role's instructions), not enforced; the switch keeps its three modes | Section 3.6, risk 1 (named) |
    | Host calls (B8 to B11) | each works from a frame without a new capability, or the capability is known | a call is refused and no capability fixes it | F12.4 Export and F12.6 "Open on GitHub" ship "Copy" only (clipboard, else a text box); F12.3 skips "bring to front" | F12.4 Q2, F12.6 Q2, F12.3 Q2 |
    | Navigation (N1 to N4) | N1 yes: `changed` carries a `nav` field | N1 no and N2 no (no route between frames) | A new `navigate` event posted by the worker; else the worker holds `api.navTarget` and each frame polls it on `changed` and on focus | Section 4 S1 item 4 (named) |
+   | Board principal (A1) | Authenticated host context distinguishes board from sidebar and untrusted callers, including spoof attempts; owner explicitly approves its use | Missing, ambiguous, forgeable or untested identity, or approval withheld | Owner controls hand off to the verified sidebar; never widen socket access | F12.1, F12.3, F12.6 |
 
    (applies to: 5)
 6. Budgets (proposed by S1, confirm in Q1): React Flow plus its CSS adds at most 300 KB raw and 100 KB gzip to the frame (target), 600 KB raw (hard cap). The real frames are 444 to 599 KB, so the board frame (React, kit, shell, React Flow) may reach 1.2 MB raw in `dist/factory-board.html`; the whole prototype `WorkstreamFlow.js` is 718,934 B including apps the board does not carry. Tracked `dist/` grows by the frame on every release, hence the cap. A number between target and cap is `works with limits`, telling F13.1 to import only the used parts and lazy-load nothing (single inline script).
@@ -103,7 +107,7 @@ The team builds the throwaway plugin, measurement script, Claude probe and findi
    (applies to: 4)
 9. Findings are evidence, not authorization. They never record a token, a login, a webhook URL or a full path under a user's home; ids and paths are trimmed. The findings file is Markdown, not a conductor-plan, and is not imported by `--plan`.
    (applies to: 5)
-10. Verdict vocabulary and decision matrix are fixed (as S0): `works`, `works with limits`, `does not work`, `not tested` with a reason; section headings are fixed (`## B1.` to `## N4.`, numbered as in Decisions 1 to 4) so the F12.x, F13.1 and F14.2 plans can link to them.
+10. Verdict vocabulary is `works`, `works with limits`, `does not work`, or `not tested` with a reason; section headings are fixed (`## B1.` through `## N4.` plus `## A1.`), so dependent plans can link to them.
    (applies to: 5)
 11. The throwaway frames carry no product copy or design tokens and are matched against no design board. If S1 shows the real frame needs a different base, that is a finding for F12.1, not a change here.
    (applies to: 1, 2)
@@ -191,7 +195,7 @@ none
 - Role: builder-core
 - After: none
 - Files: `scripts/spike-board/plugin/orca-plugin.json`, `scripts/spike-board/plugin/worker.mjs`
-- Done when: `node --check scripts/spike-board/plugin/worker.mjs` exits 0; `node -e 'JSON.parse(require("fs").readFileSync("scripts/spike-board/plugin/orca-plugin.json","utf8"))'` exits 0; the manifest id is `conductor-spike-board`, declares a `customEditors` entry for `.spike-board.json` (entry `board.html`), one panel (`panel.html`) and the command `spike.openBoard`; the worker registers `api.openBoard`, `api.openBoardTwice`, `api.openBoardIn`, `api.hostMethods`, `api.touchLink`, `api.postNav`, `api.navTarget` and `api.log`, and prints at exit a cleanup list (link files written, unload command); `git diff --stat -- src dist package.json orca-plugin.json build.mjs` is empty.
+- Done when: `node --check scripts/spike-board/plugin/worker.mjs` exits 0 and the manifest parses, has id `conductor-spike-board`, declares `.spike-board.json` editor, panel and `spike.openBoard`; the worker registers `api.openBoard`, `api.openBoardTwice`, `api.openBoardIn`, `api.hostMethods`, `api.touchLink`, `api.postNav`, `api.navTarget`, `api.log` and the harmless A1 caller-context probe. The probe records host-provided context separately from request labels, has no owner action or persisted mutation, and the worker prints the cleanup list; no product files change.
 - Detail: Mirror `adapter.openFile`, `runReportFile` (the `wx` link write) and `openFileAt` (`src/worker/adapter.ts:660-662`, `src/worker/api.ts:163-176,466-476`). `api.postNav` posts `changed` (with a `nav` field) and `navigate` through `orca.panels.post`, each with `sentAt = Date.now()`. `api.openBoardTwice` calls `editor.open` twice on one path and returns both answers with timings; `api.openBoardIn` takes a workspace id and path (same relative path from a worktree). `api.hostMethods` returns, for each of `editor.open`, `editor.close`, `editor.focus`, `editor.list`, `editor.isOpen`, `commands.run` and the `workspace.*` focus names it tries, whether `host.has` or a harmless call answers. Write nothing outside the checkout's `.conductor/runs/` and `os.tmpdir()`; never touch `~/.orca-conductor/`.
 
 ### 2. Throwaway frames: board with React Flow, and the sidebar panel
@@ -199,6 +203,7 @@ none
 - After: 1
 - Files: `scripts/spike-board/frames/board.tsx`, `scripts/spike-board/frames/board-noflow.tsx`, `scripts/spike-board/frames/panel.tsx`
 - Done when: the three files exist and `board.tsx` imports `ReactFlow`, `Background`, `Controls`, `MiniMap`, `Handle`, `addEdge`, `useNodesState`, `useEdgesState` and `ConnectionMode` from `@xyflow/react` (the same names `docs/designs/src/wsflow/app.tsx:4-8` uses), while `board-noflow.tsx` imports nothing from it; `grep -c "@xyflow/react" scripts/spike-board/frames/board-noflow.tsx` prints 0; `board.tsx` shows the load counter, mount time, the document text and `readOnly`, every `changed` and `navigate` receipt with latency, a canvas of 3 nodes, a "Make 50 nodes" button and a frame-time meter and the B8 to B10 buttons; `panel.tsx` has one button per probe of task 1 and a results table; nothing under `src/` or `docs/designs/` changed.
+  For A1, both frames invoke the same harmless handler; the untrusted test sends forged board and sidebar labels. Capture host context and results, never secrets.
 - Detail: Type `window.orca` as `src/ui/orca.ts:3-42` does and list every key of it in a "frame surface" block (N2). Use `colorMode="dark"` and `proOptions={{ hideAttribution: false }}` first so F3 sees the attribution link; the frame never calls `fetch`. No design tokens or product copy (Decision 11).
 
 ### 3. Frame build and measurement script
@@ -219,14 +224,14 @@ none
 - Role: builder-tests-docs
 - After: 3, 4
 - Files: `docs/plans/M4S1-BoardSpike.findings.md`
-- Done when: the file has the header block, the go/no-go matrix of Decision 5 with one row per area and a verdict column set to `not tested`, a section for each of B1 to B11, F1 to F6, M1 to M6 and N1 to N4 with empty Command, Output, Verdict and Decision lines, the "Copy for F12.1, F13.1, F14.2" block and the "Open after the spike" list; `grep -c "^## [BFMN][0-9]*\." docs/plans/M4S1-BoardSpike.findings.md` prints 27; no section claims a result.
+- Done when: the findings skeleton has the go/no-go matrix and sections B1–B11, F1–F6, M1–M6, N1–N4 and A1, each with empty Command, Output, Verdict and Decision lines; no section claims a result.
 - Detail: Take wording, thresholds and fallbacks from Decisions 1 to 6; per section name the script or panel button that produces the evidence (`api.openBoardTwice` for B1, the B8 to B10 buttons, `measure.mjs` for F1 and F3, `probe-claude.mjs` for M1 to M4 and M6, "Send nav" for N1 to N3). Fill no verdict.
 
 ### 6. Review
 - Role: reviewer
 - After: 5
 - Files: none
-- Done when: the reviewer reports that each question B1 to N4 (27) maps to one of the umbrella's S1 items 1 to 4, risks 2 and 3 or decisions 1 and 6, that `--dry-run` of tasks 3 and 4 writes and runs nothing, that the Claude probe never reads `~/.claude` contents, that the throwaway manifest id differs from `conductor`, and that `git diff --stat -- src dist package.json package-lock.json orca-plugin.json build.mjs docs/designs .conductor` is empty; any gap is sent back.
+- Done when: the reviewer checks all 28 questions including A1, the authenticated provenance and spoof tests, dry-run safety, scratch isolation, throwaway identity and no product-file changes; any gap is sent back.
 
 ## Acceptance
 
@@ -237,13 +242,14 @@ none
 5. Owner: the throwaway plugin is unloaded, `.conductor/runs/*.spike-board.json` are removed, and the scratch directory is gone; the findings note the cleanup.
 6. Every verdict in the findings is `works`, `works with limits`, `does not work`, or `not tested` with a reason; the go/no-go matrix at the top is filled and names, for F12.1, F13.1 and F14.2, the path each takes (Decision 5 fallbacks for any no).
 7. The answers cover the umbrella's four S1 items: the second-open question (B1), React Flow size, CSS layer and no network (F1 to F3), R3 and R2 (M1 to M5), and the frame-to-frame tab switch (N1 to N4); where the answer is a no, the findings list the plan text that changes (F12.1, F13.1, F14.2, section 3.6 rows).
+8. A1 contains dated sidebar, board and untrusted/spoofed-call evidence and the exact host identity contract, or `not tested` with a reason. The findings say direct board actions require separate owner approval; otherwise the sidebar handoff is mandatory.
 
 ## Gates
 
 1. `node scripts/spike-board/build.mjs --dry-run` and `node scripts/spike-board/probe-claude.mjs --dry-run` exit 0 and write or run nothing (proves: G1, G2, G3)
-2. `grep -c "^## [BFMN][0-9]*\." docs/plans/M4S1-BoardSpike.findings.md` prints 27, and rows exist for B1 (second open), B9 (openExternal), F1 (size), M1 (strict MCP), M3 (skills), M6 (list calls) and N1 (event reach) (proves: G1, G2, G3, G4, G6)
+2. The findings skeleton contains all 28 sections including A1, with the caller-provenance and spoof cases, and the existing B1, B9, F1, M1, M3, M6 and N1 rows. (proves: G1, G2, G3, G4, G6, G7)
 3. `git diff --stat -- src dist package.json package-lock.json orca-plugin.json build.mjs docs/designs` is empty (proves: G5)
-4. Owner on the Mac: the findings carry a dated verdict and output for B1 to N4, the go/no-go matrix names the F12.1, F13.1 and F14.2 paths (and the B8 to B11 fallbacks), and the throwaway plugin is unloaded (proves: G1, G2, G3, G4, G5)
+4. Owner on the Mac: findings carry dated verdicts and output for B1 to N4 and A1, name each fallback, and record a separate approval or refusal for any proposed board principal; the throwaway plugin is unloaded. (proves: G1, G2, G3, G4, G5, G6, G7)
 
 ## Not in scope
 

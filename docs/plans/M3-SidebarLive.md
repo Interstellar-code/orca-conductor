@@ -76,10 +76,10 @@ Owner column: the M3 feature that builds it, or the later feature and milestone.
 | --- | --- | --- |
 | Add a request: title, details, kind, workstream ("Auto · intake rules decide" or a workstream stage), "Send to factory" | F11.3 | F6 `intake add`, F7 routing, F7 `routeTargets` for the target list |
 | Kind chips. Design: Feature, Bug, Docs, Support. Decided: Feature, Bug, Chore | F11.3 plus a design fix | M2 decision 7 |
-| "Also open a GitHub issue" (on the Factory board's Inbox, missing on the sidebar) | F11.3 (**new** on the sidebar) | F6 `--open-issue` |
+| "Also open a GitHub issue" and recover an interrupted request | F11.3 (**new** on the sidebar) | F6 `intakeAdd`, `intakeResume` |
 | "Import GitHub issues": the repository name, issue rows with number and label, search ("Search open issues"), multi-select, "2 selected · Send 2 to factory" | F11.3 | F6 `intake issues`, `intake send` |
 | Filters Not in factory / In factory / All open, and "In factory · Triage" (from the Factory board) | F11.3 (**new** on the sidebar: one filter control) | F6 plus the stage name from F8 |
-| "Waiting for the next sweep · 2", rows with source (GitHub, manual) and age, "Run sweep now" | F11.3 | F6 `intake pending`, `intake sweep` |
+| "Waiting for the next sweep · 2", rows with source and age, "Run sweep now"; blocked work separately under "Needs a look" | F11.3 | F6 `intakePending`, `intakeSweep` |
 | "Next sweep in 6 min · every 15 min" (should read every 5 min), and the paused reason | F11.3 | F6 `nextSweepAt`, F9 pause |
 | Duplicate check, "Routed by Jev · 0.91" | F22 (M6) | none in M3 |
 
@@ -110,15 +110,15 @@ Owner column: the M3 feature that builds it, or the later feature and milestone.
 | "This workspace": the workspace's run pinned and expanded, with team, lead, "ad hoc", status, Collaboration mode, Members with status and "Show terminal", Tasks summary, "Open full report", "End" | F11.1 (today's Session tab folded in) | none |
 | Pending brief and its "Confirm and start" inside the pinned run | F11.1 (as today) | none |
 | Outcome badge and end time on closed runs (`PanelSession` states 1 to 10) | F11.1 keeps them | none |
-| "Factory runs · 2" with item, workstream › stage, status, age, and the "All runs" switch | F11.1 lists runs. The factory fields come with F11.5 | F3 `api.runs` (exists). Factory fields: F8 `RunView.factory` |
-| "Ended today · 3 · Show" | F11.1 | F3 `status: "closed"`, newest first. It has no end-time filter, so F11.1 either pages until runs are older than today or adds a small `endedAfter` field to `RunListQuery` |
+| "Factory runs · 2" with item, workstream › stage, status, age, and the "All runs" switch | F11.1 lists active runs; F11.5 adds closed stage rows while their item waits on checks. All runs and the Runs badge stay active-only. | F3 `api.runs` (exists); F8 `RunFactory` and `waitingOn: "checks"` query |
+| "Ended today · 3 · Show" | F11.1 | F3 `api.runs` with `status: "closed"` and F11.1's `endedAfter`; closing a run is not the pinned card's End action |
 | Search, grouping by item, Export, retention | F12 and F15 (M4) | none |
 
 ### 3.6 Run report (opened from "Open full report")
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Factory line in the header: "Work item #46", "Where: Support › QA →", "Round 2 of 2" or "Round 3, one past the limit", "waiting on checks" | F11.5 (**new** for M3: pulled forward from F12, decision 1) | F8 `RunView.factory` |
+| Factory line: "Work item #46", plain "Where: Support › QA", round, and "waiting on checks" beside Closed when the item is waiting on this run's checks | F11.5 (**new** for M3); the arrow waits for F12 | F8 `RunDetail.factory` |
 | "taken over" end reason label | F11.5 | F10 `EndReason` |
 | "Answer ui 2 →": answer a member's question from the report | F12 (M4) | exists (`say`) |
 | "Run command", member "out of credits" and "replaced", per-member skills | F20 (M6), F16 (M5), F19 (M5) | later |
@@ -164,25 +164,25 @@ Each feature updates its sidebar board in the same PR (AGENTS.md rule): the wide
 
 | Work | Why it is safe |
 | --- | --- |
-| **F11.1 Sidebar shell and Runs tab**, all of it | Needs only M1 (F3 runs list, F2 outcomes) and today's Session and Start code. The factory fields on run rows stay empty until F8 lands. |
+| **F11.1 Sidebar shell and Runs tab** | Shell, harness, ad hoc cards, active rows and Ended today need only M1. Factory fields and pending-check rows wait for F8; coordinate the removal of Session with F7.5's grant mount. |
 | **Sidebar harness and kit components** (part of F11.1) | Pure UI on fake data. |
 | **Design canvas fixes** (section 4) | Docs only. |
-| **F11.2, F11.3, F11.4 UI against fixtures** | Can be built once the matching M2 plan has passed Rohit's EGM review, because the view types and fixtures are named there (F10's fixture contract, F6's `api.intake*`, F8's `RunView.factory`, F10's `factorySummary`). Wiring to the live worker waits for the M2 feature. |
+| **F11.2, F11.3, F11.4 UI against fixtures** | Use the matching typed first-commit handoffs, not duplicate production types. Live wiring waits for the worker endpoints and owner registry. |
 
 ### What M3 needs from M2
 
 | M3 feature | Needs (M2) | Can build UI before it lands? |
 | --- | --- | --- |
 | F11.1 | none (M1 only). Factory fields on rows: F8 | Yes, fully |
-| F11.2 | F10 (queue, actions, Coming up, Undo), F7.5 (panel-only grants, code card), F9 (gates, limit text) | Yes, on `APPROVALS_FIXTURES` |
+| F11.2 | F10 (queue, actions, Coming up, Undo), F7.5 (panel-only grants, code card), F9 (gates, limit text) | Yes, on `APPROVALS_FIXTURES` (worker) and `APPROVALS_DESIGN_FIXTURES` (design only) |
 | F11.3 | F6 (intake), F7 (routing), F7 `routeTargets` (target list), F9 (paused reason) | Yes, on fixtures to be added for intake |
 | F11.4 | F10 `factorySummary` and counts, F8 `api.workstreams`, F9 pause, F5 events (exists) | Yes, on fixtures |
 | F11.5 | F8 `RunView.factory`, F10 `taken-over` | Yes, on fixtures |
 
 ### Collision points to manage
 
-1.  **F7.5 task 8 edits `src/ui/panel/session.tsx`**, the file F11.1 folds into Runs. Build the grant UI as its own component (for example `src/ui/panel/grant-card.tsx`) so F11.1 only moves it.
-2.  **Shared view types** in `src/shared/views.ts`. The M2 features own them. Asking each M2 builder to land its types and fixtures as its first commit lets the M3 UI start on real types (decision 4).
+1.  **F7.5 task 8 and F11.1 share the grant mount.** F7.5 owns `grant-card.tsx`. If it lands first, F11.1 moves the plan button and chip to `pinned-run.tsx`; if F11.1 lands first, F7.5 mounts them there directly. F11.2 owns the terminal request card mount and badge once the new tabs exist.
+2.  **Shared view types** in `src/shared/views.ts` stay with their M2 owners. Land F6, F8 and F10's typed fixture handoffs first (decision 4); their live API tasks follow.
 3.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
 ### Bonus: M4 work that could also start now
@@ -191,14 +191,28 @@ F14 (Teams editor and wizard) needs only F4 and is already done in part (the tea
 
 ## 6. Risks
 
-1.  **M2 names may still change** in Rohit's EGM review. UI built on fixtures before the review settles would need renames. Start F11.2 to F11.4 per M2 plan only after that plan is approved.
+1.  **Typed handoffs are not live handlers.** Build against the final M2 contracts and first-commit fixtures; do not wire a fixture-only handler into the product or claim live proof before M2 lands.
 2.  **Sidebar width:** it is not confirmed that a plugin can set the panel's default width in Orca. If it can't, the tabs must work at 400 px, and the harness tests 400, 480 and 560 px.
 3.  **Grant code visibility:** if the code card is only on the Approvals tab, Rohit must have that tab open when approving from a terminal. A header badge for an open request avoids this.
 4.  **Live check:** harnesses don't prove frame wiring. Each feature ends with Rohit's check in Orca on the Mac.
 
-## 7. Decisions
+## 7. Issues
 
-Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
+### Open implementation checks
+
+| Issue | Owner | Closes when |
+| --- | --- | --- |
+| M3-I1 · Runs scope, pagination and real closure | [F11.1](./M3F11.1-SidebarShellRuns.md) | No cross-project reads with scope off and no focus; a factory run beyond the first page is reachable; a real closed run appears under Ended today and End does not close it. |
+| M3-I2 · Approvals contracts and authority | [F11.2](./M3F11.2-ApprovalsTab.md) | Counts use a shipped read; all eight registry actions are covered; partial outcomes and exact non-Approve terminal challenges are visible; worker fixtures and F21 design examples stay separate. |
+| M3-I3 · Inbox blocked work and uncertain issue creation | [F11.3](./M3F11.3-InboxTab.md) | Blocked work is visible but not counted as actionable; Resume uses the original request ID, including across reload; no duplicate create on a lost response. |
+| M3-I4 · Overview navigation and Pause/Resume | [F11.4](./M3F11.4-OverviewTabPause.md), F11.1, F11.2 | One focused-project header state drives all controls; tab shortcuts land on the intended card or state; overview counts and actionable preview agree. |
+| M3-I5 · Checks and run history | [F11.5](./M3F11.5-RunReportFactoryLine.md), F8 | Only the closed run attached to the current checks visit carries that badge, which clears on settlement; archived reports keep M3's existing appearance. |
+| M3-I6 · 480 px proof | All sidebar features | Each shipping board state has a reference or explicit behavior-only assertion; run both sidebar-only journeys in live Orca. Harnesses cover 400, 480 and 560 px. |
+| M3-I7 · M4 integration | [M4](./M4-FullBoard.md) | Open factory follows the first ready board tab; worktree openers do not collide; the last Teams/History retirement removes More; board owner controls use only a proven and approved surface or a sidebar handoff. |
+
+### Settled decisions (constraints)
+
+Accepted by Rohit on 2026-12-09 as recommended ("apply all"). The issues above track implementation and proof; they do not reopen these decisions:
 
 1.  **The run report's factory line is in M3** (F11.5). It is small, "Open full report" is on the sidebar, and M2 already serves the data.
 2.  **Teams and History stay in a "More" menu** next to the four tabs until F12 and F14 ship in M4, then they are removed from the sidebar.
@@ -206,5 +220,3 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 4.  **M2 builders land view types and fixtures first:** the first commit of F6, F8 and F10 adds their types to `src/shared/views.ts` and their fixtures, so the M3 UI builds on the real types.
 5.  **Later-feature elements are hidden** until their feature ships: Jev chips and "Decided by Jev" (F22), "Retry on another model" (F16) and UI check evidence (F21). The UI check card stays renderable from fixtures, so F21 only switches it on.
 6.  **The grant code card is on the Approvals tab,** plus a badge in the header while a terminal request is open (this answers risk 3).
-
-No questions are open. Each feature plan raises its own.

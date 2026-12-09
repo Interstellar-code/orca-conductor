@@ -83,9 +83,9 @@ New types in `src/shared/views.ts`, next to `RunListQuery` and `WorkItemSummary`
 export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "decision" | "route";
 export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
 /** F5.6 `awaiting.code` values of kind escalation. */
-export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "flow-problems" | "command-stopped";
+export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
 
-export interface ApprovalsQuery { filter?: ApprovalFilter; projectId?: string; workspacePath?: string; allProjects?: boolean; limit?: number /* 1..200, default 50 */; comingUpLimit?: number /* default 5 */ }  // F5.6 selector
+export interface ApprovalsQuery { filter?: ApprovalFilter; projectId?: string; workspacePath?: string; allProjects?: boolean; limit?: number /* 1..200, default 50 */; comingUpLimit?: number /* default 5 */; actionableOnly?: boolean; cardId?: string }  // F5.6 selector
 export interface ApprovalLink { kind: "plan" | "run" | "run-report" | "lead" | "item"; label: string /* "Open plan" | "Open run" | "Open run report" | "Open" */ }
 export interface ApprovalAction { name: "confirm-brief" | "approve" | "send-back" | "retry" | "take-over" | "answer-yes" | "answer-no" | "route"; label: string; enabled: boolean; why: string | null; needsNote: boolean }
 
@@ -116,7 +116,7 @@ export interface ApprovalCard {
 }
 
 export interface ApprovalCounts { waitingOnYou: number; byKind: Record<ApprovalKind, number>; byFilter: Record<ApprovalFilter, number>; actionableByKind: Record<ApprovalKind, number>; actionableByFilter: Record<ApprovalFilter, number>; escalated: number; waitingOnLeads: number; oldestSince: string | null; approvedToday: { byYou: number; byLeads: number } }
-export interface ApprovalLast { actionId: string; cardId: string; message: string; at: string; undoable: boolean; undoUntil: "next-block-start" | null }
+export interface ApprovalLast { actionId: string; cardId: string; message: string; at: string; undoable: boolean; undoUntil: "next-block-start" | null; worktreePath?: string; workspaceId?: string }
 export interface ComingUpEntry { item: { id: string; label: string; title: string }; gate: string; gateKind: "plan-gate" | "release-gate" | "generic-gate" | "ui-check"; after: string | null; hops: number; uncertain: boolean; run: { id: string; team: string | null; progress: { done: number; total: number } } | null }
 export interface MemberPlanRow { taskId: string; title: string; role: string | null; member: string | null; status: "pending" | "approved" | "rejected"; text: string; verdict: string; delivered: boolean; updatedAt: string }
 export interface MemberPlanRun { runId: string; title: string; team: string | null; item: { id: string; label: string } | null; counts: { waiting: number; sentBack: number; approved: number }; plans: MemberPlanRow[] }
@@ -137,7 +137,7 @@ export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | n
 | --- | --- | --- |
 | `brief` | `store.leads()` with `brief` set and not `confirmedBy`, lead not ended | Only the one-off brief; the new card action uses Decision 15's conditional mutation and explicit notification/start results. Legacy `confirm` remains separate. |
 | `plan-gate`, `release-gate`, `generic-gate` | F9 waiting gate visit | Recovery first creates a fresh Plan visit with valid current reviewed provenance; F9 resolves the approved target under Decision 13. All offer Approve; offer Send back only when a changes edge exists. |
-| `escalation` | Items with `flow.awaiting.kind: "escalation"` and their last run | `rework-limit` and `command-stopped` offer Retry and Take over; `stage-time` and `lead-never-started` offer Take over; `flow-problems` only Open item; `gate-timeout` offers gate Approve and Send back only if a changes edge exists. |
+| `escalation` | Items with `flow.awaiting.kind: "escalation"` and their last run | `rework-limit` and `command-stopped` offer Retry and Take over; `stage-time`, `lead-never-started` and `handoff-capacity-cycle` offer Take over; `flow-problems` only Open item; `gate-timeout` offers gate Approve and Send back only if a changes edge exists. The capacity-cycle card must ship with the detector if that hardening lands later. |
 | `decision` | Items with `flow.awaiting.kind: "decision"` (code `decision-sent-to-you`) | The question and the decision point from F8; actions Answer yes and Answer no (F8 input `decision`, by `owner`). |
 | `route` | Items with `flow.awaiting.kind: "route"` (codes `no-rule`, `no-project`, `unknown-workstream`, `invalid-flow`, `unknown-block`) | The code's text and the workstream and block choices from F7's flow index; action Pick a route (F7 `routeItem`, actor `user`). Replaces the old `no-route` escalation. |
 | member plans | `Run.tasks[].plan` of live runs with `planApproval` | Read-only; never in `cards`. |
@@ -147,6 +147,8 @@ export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | n
 ### Counts and filters (applies to: 1)
 
 One pure `summarize(cards, memberPlans, approvedToday)` computes both visible counts (`byKind`, `byFilter`, escalations) and actionable counts using Requirement 6; `waitingOnYou` and `oldestSince` use actionable cards only, independently of filtering. The sidebar uses those actionable values. Approved today counts durable approval events by owner and team leads in the selected projects' local calendar-day window, including ended runs; rejection and resubmission do not erase or create approval events.
+
+`actionableOnly: true` selects the same cards used by `waitingOnYou`; `cardId` selects a current card in the requested scope. Apply both selectors after scope resolution and before the limit, without changing `counts`. The Overview uses the first three actionable cards; a deep link uses `filter: "all", cardId` if that card is off-page. A stale card or a card outside the current scope returns no card, never a cross-project lookup.
 
 ### Actions (applies to: 6)
 
@@ -198,6 +200,8 @@ List and show use the read socket; text and `--json` expose the same scoped view
 
 `tests/fixtures/approvals-view.ts` exports separate fixed-clock M2 worker fixtures and full design examples. The clock is `2026-12-08T17:00:00Z`, the M3 harness clock, so every fixture `at` and `since` renders the boards' ages. The `factory` fixture carries `memberPlans` with a waiting, a sent-back and an approved plan plus a second run with none, and `approvedToday` with both counts above zero. M2 includes sidebar and Factory variants without UI-check, decision-route, generic gate, approval-missing recovery, empty, last-action, no-focused-project, filtered-ui and summary. Full examples retain the boards' four-card sidebar and Factory UI-check samples for future F21 design work. `tests/approvals-fixtures.test.ts` asserts exact worker output only for M2 fixtures; full examples are typed design data, never asserted as M2 worker output. F11 may use both with the distinction explicit.
 
+Export the M2 worker data as `APPROVALS_FIXTURES` and the design-only views as `APPROVALS_DESIGN_FIXTURES`. Publish both with the view types in task 1's first commit; task 13 proves worker parity after the worker lands.
+
 States M2 adds that no board draws yet, for M3 F11.2 to draw and add to the sidebar boards: the approval-missing recovery card on a Plan gate; the header wording "Waiting on you" counting actionable cards only (an Open-only escalation is shown but not counted, Decision 1, Q11); and the UI-check card, which the live M2 worker never produces, so the sidebar shows it only from the design examples.
 
 ## Constraints
@@ -241,9 +245,9 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 ### 1. Card types, counts, filters and ordering
 - Role: `builder-core`
 - After: none
-- Files: `src/shared/views.ts`, `src/shared/approvals.ts`, `tests/approvals-core.test.ts`
-- Detail: Add the Design types and pure ordering, filtering, visible and actionable counts and action lists; use Requirement 6's single predicate. Run `codegraph impact` on `src/shared/views.ts` first.
-- Done when: focused tests cover ordering, filters, visible and actionable breakdowns, and an Open-only escalation with visible escalation count one but sidebar Waiting on you zero and no oldest timestamp.
+- Files: `src/shared/views.ts`, `src/shared/approvals.ts`, `tests/fixtures/approvals-view.ts`, `tests/approvals-core.test.ts`
+- Detail: First commit publishes the Design view types and both typed fixture sets for M3 §7. Then add pure ordering, filtering, visible and actionable counts and action lists, using Requirement 6's one predicate. Run `codegraph impact` on `src/shared/views.ts` first.
+- Done when: focused tests cover ordering, filters, visible and actionable breakdowns, and an Open-only escalation with visible escalation count one but sidebar Waiting on you zero and no oldest timestamp. Three older Open-only cards cannot displace an actionable card from `actionableOnly`'s top three; `cardId` finds an off-page card without changing counts or escaping scope.
 
 ### 2. Durable approval votes and the taken-over end reason
 - Role: `builder-core`
@@ -263,7 +267,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - Role: `builder-core`
 - After: 1
 - Files: `src/worker/approvals-log.ts`, `tests/approvals-log.test.ts`
-- Detail: Implement Decision 6's serialized committed sequence owner and ordered compare-and-replace mirror; recovery reconstructs authority and Undo checks it under transition lock.
+- Detail: Implement Decision 6's serialized committed sequence owner and ordered compare-and-replace mirror; recovery reconstructs authority and Undo checks it under transition lock. A committed Take over last-action stores `worktreePath` and resolved `workspaceId` when available so the same notice is restored after reload. These fields do not affect Undo eligibility.
 - Done when: deliberately mirror A after later committed B or B's invalidation; live view and Undo obey B before and after restart, including crash before replacement.
 
 ### 5. Queue builder in the worker
@@ -323,8 +327,8 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 ### 13. Fixture contract for M3
 - Role: `builder-tests-docs`
 - After: 8, 12
-- Files: `tests/fixtures/approvals-view.ts`, `tests/approvals-fixtures.test.ts`
-- Detail: provide distinct M2 worker fixtures and full design examples, including deferred UI-check only in the latter.
+- Files: `tests/approvals-fixtures.test.ts`
+- Detail: Consume the two fixture sets from task 1 without redefining them; only the full design examples contain UI-check evidence.
 - Done when: `npm test -- tests/approvals-fixtures.test.ts` asserts exact worker output for M2 fixtures only, and validates full examples as typed data without claiming the worker produces them.
 
 ### 14. Document the queue

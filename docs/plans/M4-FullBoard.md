@@ -236,6 +236,7 @@ One spike, one design pass and fourteen features. Each feature gets its own plan
 2.  React Flow (`@xyflow/react`) inside a sandboxed, self-contained frame: bundle size, CSS layer, no network.
 3.  R3 (MCP): does `claude --strict-mcp-config` give a member only its listed MCP servers? R2 (skills): can "Only these" skills be held for Claude at launch? They take different launch paths, so enforcement is terminal-only and each is answered on its own.
 4.  How the board frame asks the sidebar frame to switch tab, and the reverse (both go through the worker's `changed` events, or a new `navigate` event).
+5. Authenticated caller probe: distinguish the editor-board principal from sidebar and untrusted callers using host-supplied identity, not request labels. Direct board owner actions require both a proven discriminator and explicit owner approval; otherwise hand off to the verified sidebar without executing the action. Never expose owner methods on the socket.
 
 Output: `docs/plans/M4S1-BoardSpike.findings.md`.
 
@@ -306,11 +307,11 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 | Work | Why it is safe |
 | --- | --- |
 | **S1 spike** | Reads Orca and agent CLIs only. |
-| **F12.1 board shell** (frame, router, header on fixtures) | New files only (`src/ui/board/`, `src/ui/factory-board.tsx`). The "Open factory" button waits for F11.1's header to merge. |
+| **F12.1 board shell** (frame, router, header on fixtures) | Merge the shell first with the sidebar opener hidden; a real tab merges second, then F12.1's late opener task can land. |
 | **F12.3 Runs, F12.4 Archive, F12.5 Activity** | Their data exists since M1 (F2 archive, F3 runs list, F5 events, run trace). Factory fields come from F11.5's fixtures. |
 | **F14.1 Teams list, page and wizard** | Needs only today's team schema and presets. Usage ("used by") reads fixtures until F8 lands. |
-| **F15.1 and F15.2 UI** | Can be built on fixtures once the F5.6 plan has passed Rohit's EGM review, because the `factory.json` sections are named there. |
-| **F13.1 display mode** | On fixtures once F5.6 and F8 plans are approved (flow schema, `api.workstreams`). |
+| **F15.1 and F15.2 UI** | Can be built on fixtures against the final F5.6 contracts. |
+| **F13.1 display mode** | On fixtures against the final F5.6 and F8 contracts. |
 
 ### What M4 needs from M2 and M3
 
@@ -333,7 +334,7 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 ### Collision points and file ownership
 
 1.  **New folders, owned by M4 only:** `src/ui/board/` (shell and tabs, one subfolder per tab), `src/ui/board/workstreams/` (F13), `src/ui/board/settings/` (F15), `src/ui/factory-board.tsx`, `dev/board-fixtures.ts`, `dev/fake-board-orca.js`, `dev/build-board-harness.mjs`, `tests/ui/board-*.pw.ts`. No M2 or M3 plan names these paths.
-2.  **`src/ui/panel/` belongs to M3.** M4 edits it only in seven small, late tasks, in this order, each after the M3 feature that owns the file merges: (1) F12.1 fills `open-factory.tsx` (M3 F11.1's empty slot; `panel.tsx` is not edited); (2) F12.3 adds `start-form.ts` and repoints the pinned End from `api.endSession` to a real stop; (3) F12.5 adds the Activity link in `overview.tsx`; (4) F12.6 uses the exports M3 adds to F11.2 and F11.3 (`UndoBanner`, `ComingUpList`, `useSweep`, `showSweep`, `footerExtra`), with at most one-line fills; (5) F13.1 adds the Workstreams links in `overview.tsx` and the approval cards; (6) F12.4 removes History from More; (7) F14.1 removes Teams from More. None is a "fourth exception"; they are the list.
+2.  **`src/ui/panel/` belongs to M3.** M4 edits it only after the owning M3 feature merges: F12.1 fills `open-factory.tsx` only after its shell and a real ready tab have merged; F12.3 adds `start-form.ts` and repoints pinned End; F12.5 adds the Activity link; F12.6 uses the F11.2/F11.3 exports with at most one-line fills; F13.1 adds Workstreams links; F12.4 removes History from More and F14.1 removes Teams. Either retirement may land first: the first keeps More for the remaining entry and the second removes More. Test both orders. `panel.tsx` is not edited by F12.1.
 3.  **`src/ui/team/` belongs to F14.** No M2 or M3 plan touches it. `src/shared/team.ts` is edited by F5.7 first, then F13.5, then F14.2, in that order.
 4.  **Shared hot files** (`src/shared/views.ts`, `src/worker/api.ts`, `src/ui/orca.ts`, `src/ui/strings.ts`, `dev/fake-orca.js`, `dev/make-fixtures.ts`, `build.mjs`, `orca-plugin.json`, `src/ui/kit.tsx`): M4 puts its view types in `src/shared/board-views.ts`, its handlers in `src/worker/board-api.ts` joined into `createApi` with one line, its strings under a `board` key appended at the end of `strings.ts`, and its fakes in its own files. Only F12.1 edits `build.mjs` and `orca-plugin.json`. New kit pieces wait until M3's kit additions merge.
 5.  **`Factory.dc.html` and `app.tsx`:** M3 makes small fixes there (F11.2, F11.3, F11.5). M4 makes its changes in D4, after those merge, and feature plans add states only.
@@ -349,6 +350,7 @@ flowchart LR
   S1 --> F142
   M3[M3 canvas edits] --> D4[D4 design pass]
   F121 --> F122[F12.2 Overview]
+  F122 --> Opener[F12.1 late opener enablement]
   F121 --> F123[F12.3 Runs]
   F121 --> F124[F12.4 Archive]
   F121 --> F125[F12.5 Activity]
