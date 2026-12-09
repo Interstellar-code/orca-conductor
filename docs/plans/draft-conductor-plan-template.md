@@ -72,6 +72,7 @@ Team: .agents/teams/<name>.team.json · Mode: team · Rounds: 2 · Plan approval
 - After: <earlier task numbers, or none>
 - Files: <paths this task changes>
 - Done when: <what done means for this task>  -> detail
+- Screens: <UI tasks only: states to capture (empty, loaded, long text, error, narrow) and the design canvas board to match>  -> detail
 - Detail: <context the member needs>          -> detail
 
 ## Acceptance                              -> brief.acceptance[]
@@ -91,6 +92,7 @@ Rules for writers (owner, conductor or lead):
 3. Two tasks that change the same file either wait for each other or go to the same role.
 4. Every acceptance item says how it is checked.
 5. At most 30 tasks (the `brief` tool's limit); a bigger plan is split into phases, each its own run.
+6. A task that builds or changes a screen has a Screens line: the states to capture and the design canvas board to match. The UI build team's ui-verifier checks against it, and its lead asks the owner for one before kickoff if it is missing.
 
 ## 5. Path A: a plan already exists
 
