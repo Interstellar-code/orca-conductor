@@ -723,7 +723,8 @@ if (args[0] === "agent" && args[1] === "launch") {
     if (kind.includes("/")) mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     rmSync(target, { recursive: true, force: true });
     if (shape === "hardlink") linkSync(sentinel, target);
-    else if (shape === "symlink") symlinkSync(kind.endsWith(".json") ? sentinel : external, target);
+    // A leaf file (item record or month log) links to the external regular file, so following the link would read it.
+    else if (shape === "symlink") symlinkSync(/\.jsonl?$/.test(kind) ? sentinel : external, target);
     else if (shape === "file") writeFileSync(target, JSON.stringify({ id: "W00000000" }));
     else mkdirSync(target, { recursive: true });
     const inputs = { items: { limit: 50 }, events: { limit: 50 }, item: { id: "W00000000" }, create: { fields: itemFields, now: at } };

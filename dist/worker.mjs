@@ -12716,6 +12716,7 @@ async function identityOf(path) {
   return { dev, ino };
 }
 async function stillOurs(path, ours, check) {
+  if (!proves(ours)) return false;
   check();
   let now2;
   try {
@@ -12724,7 +12725,10 @@ async function stillOurs(path, ours, check) {
     if (errorCode(error2) === "ENOENT") return false;
     throw error2;
   }
-  return now2.dev === ours.dev && now2.ino === ours.ino;
+  return proves(now2) && now2.dev === ours.dev && now2.ino === ours.ino;
+}
+function proves(identity) {
+  return typeof identity?.dev === "bigint" && typeof identity.ino === "bigint" && identity.ino !== 0n;
 }
 async function exists(path) {
   try {
@@ -12797,9 +12801,13 @@ async function acquireWorkLock(dir, options = {}) {
         }
       }
       try {
-        if (ownerId && await stillOurs(ownerPath, ownerId, checkOwner)) await unlink2(ownerPath);
-        if (lockId && await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
-        else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
+        if (!proves(lockId) || ownerId !== void 0 && !proves(ownerId)) {
+          log(`work-lock: left ${lockPath} in place after owner write failure: the filesystem gives no file identity to prove it is this worker's`);
+        } else {
+          if (ownerId && await stillOurs(ownerPath, ownerId, checkOwner)) await unlink2(ownerPath);
+          if (await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
+        }
       } catch (cleanupError) {
         log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
       }
@@ -12815,6 +12823,10 @@ async function acquireWorkLock(dir, options = {}) {
         if (released) return;
         released = true;
         try {
+          if (!proves(ourLock) || !proves(ourOwner)) {
+            log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
+            return;
+          }
           if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
             await unlink2(ownerPath);
           } else if (await exists(ownerPath)) {

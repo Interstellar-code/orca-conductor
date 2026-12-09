@@ -8,6 +8,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return {
     ...actual,
+    lstat: vi.fn(actual.lstat),
     mkdir: vi.fn(actual.mkdir),
     open: vi.fn(actual.open),
     readFile: vi.fn(actual.readFile),
@@ -22,6 +23,7 @@ let dir: string;
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  vi.mocked(fs.lstat).mockImplementation(actual.lstat);
   vi.mocked(fs.mkdir).mockImplementation(actual.mkdir);
   vi.mocked(fs.open).mockImplementation(actual.open);
   vi.mocked(fs.readFile).mockImplementation(actual.readFile);
@@ -216,6 +218,32 @@ describe("work lock", () => {
     expect(await actual.readFile(join(dir, "work.lock", "owner.json"), "utf8")).toBe(foreign);
     expect(logs.some((msg) => msg.includes("no longer this worker's lock"))).toBe(true);
     await actual.rm(`${dir}-moved`, { recursive: true, force: true });
+  });
+
+  it("treats inode 0 as no proof of ownership, so a stale release never removes a successor's lock", async () => {
+    // A filesystem that reports inode 0 for every entry: the identity cannot tell A's entries from B's.
+    vi.mocked(fs.lstat).mockImplementation((async (path: string, opts?: { bigint?: boolean }) => {
+      const stats = await actual.lstat(path, opts as never);
+      return opts?.bigint ? Object.assign(stats, { ino: 0n }) : stats;
+    }) as typeof fs.lstat);
+    vi.mocked(fs.open).mockImplementation((async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      const stat = handle.stat.bind(handle);
+      return Object.assign(handle, { stat: async (opts?: { bigint?: boolean }) => Object.assign(await stat(opts as never), opts?.bigint ? { ino: 0n } : {}) });
+    }) as typeof fs.open);
+    const logs: string[] = [];
+    const first = await acquireWorkLock(dir, { log: (msg) => logs.push(msg) });
+    // A's lock goes away by hand, and B takes the lock at the same path, on the same device.
+    await actual.rm(join(dir, "work.lock"), { recursive: true });
+    const second = await acquireWorkLock(dir);
+    const ownerFile = join(dir, "work.lock", "owner.json");
+    const secondBytes = await actual.readFile(ownerFile, "utf8");
+
+    await first.release();
+
+    expect(await actual.readFile(ownerFile, "utf8")).toBe(secondBytes);
+    expect(logs.some((msg) => msg.includes("no file identity"))).toBe(true);
+    expect(second.owner?.token).toBe(JSON.parse(secondBytes).token);
   });
 
   it("rethrows a mkdir failure other than EEXIST instead of reporting the lock as busy", async () => {

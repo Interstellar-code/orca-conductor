@@ -92,7 +92,9 @@ async function identityOf(path: string): Promise<Identity> {
  * down first, so a swapped namespace or lock folder is refused, and the identity check means a cleanup or release
  * never removes another worker's lock or owner file that now sits at the same pathname.
  */
-async function stillOurs(path: string, ours: Identity, check: () => void): Promise<boolean> {
+async function stillOurs(path: string, ours: Identity | undefined, check: () => void): Promise<boolean> {
+  // No usable identity (some filesystems, Windows ones among them, can report inode 0 for every entry) is no proof.
+  if (!proves(ours)) return false;
   check();
   let now: Identity;
   try {
@@ -101,7 +103,12 @@ async function stillOurs(path: string, ours: Identity, check: () => void): Promi
     if (errorCode(error) === "ENOENT") return false;
     throw error;
   }
-  return now.dev === ours.dev && now.ino === ours.ino;
+  return proves(now) && now.dev === ours.dev && now.ino === ours.ino;
+}
+
+/** Whether an identity can tell two entries apart: a bigint device and a non-zero bigint inode. */
+function proves(identity: Identity | undefined): identity is Identity {
+  return typeof identity?.dev === "bigint" && typeof identity.ino === "bigint" && identity.ino !== 0n;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -155,6 +162,9 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
     }
 
     // Acquired the lock directory: write owner.json immediately; never retry a lock this operation created.
+    // Residual window (accepted, not designed out): if the namespace folder is moved or replaced after the mkdir
+    // above but before owner.json is written, this call still succeeds on the displaced lock. POSIX offers no
+    // atomic check for that; the folder is private to this user and only Conductor writes there.
     const owner: WorkLockOwner = {
       pid: process.pid,
       token: randomUUID(),
@@ -186,9 +196,14 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
       }
       try {
         // Remove only what this operation created and still finds at its path; anything else stays.
-        if (ownerId && (await stillOurs(ownerPath, ownerId, checkOwner))) await unlink(ownerPath);
-        if (lockId && (await stillOurs(lockPath, lockId, checkLock))) await rmdir(lockPath);
-        else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
+        // Residual window: the identity check and the unlink or rmdir are separate calls (see release).
+        if (!proves(lockId) || (ownerId !== undefined && !proves(ownerId))) {
+          log(`work-lock: left ${lockPath} in place after owner write failure: the filesystem gives no file identity to prove it is this worker's`);
+        } else {
+          if (ownerId && (await stillOurs(ownerPath, ownerId, checkOwner))) await unlink(ownerPath);
+          if (await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
+        }
       } catch (cleanupError) {
         log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
       }
@@ -196,8 +211,8 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
     }
 
     let released = false;
-    const ourLock = lockId!;
-    const ourOwner = ownerId!;
+    const ourLock = lockId;
+    const ourOwner = ownerId;
     return {
       path: lockPath,
       owner,
@@ -206,7 +221,14 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
         released = true;
         try {
           // Revalidate the chain and confirm both entries are still the ones this lock created before deleting,
-          // so a swapped namespace or a successor's lock is never removed by this release.
+          // so a swapped namespace or a successor's lock is never removed by this release. Residual window
+          // (accepted): each check and its unlink or rmdir are separate calls, because POSIX has no atomic
+          // remove-by-identity; a folder replaced between them is not detected. The folder is private to this
+          // user and only Conductor writes there.
+          if (!proves(ourLock) || !proves(ourOwner)) {
+            log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
+            return;
+          }
           if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
             await unlink(ownerPath);
           } else if (await exists(ownerPath)) {
