@@ -6,7 +6,7 @@ import { excerpt, taskOf, type Run } from "../shared/collab";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
-import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
+import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
@@ -161,10 +161,10 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
 
 /** Creates the report link on first open, preserving any link already in the lead's checkout. */
 async function runReportFile(root: string, runId: string): Promise<string> {
-  const relative = `.agents/runs/${runId}.team-run.json`;
-  await mkdir(join(root, ".agents", "runs"), { recursive: true });
-  const ignore = join(root, ".agents", ".gitignore");
-  if (!existsSync(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => undefined);
+  const relative = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
+  await mkdir(join(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join(root, PROJECT_DIR, ".gitignore");
+  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => undefined);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
   await writeFile(join(root, relative), contents, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "EEXIST") throw error;

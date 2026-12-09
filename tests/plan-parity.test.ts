@@ -43,7 +43,7 @@ K1 — the draft is overwritten — level 2 — guard: keep a copy — task 1
 none
 ## Phases
 ### Phase 1: Build
-- Team: .agents/teams/build.team.json
+- Team: .conductor/teams/build.team.json
 - Entry: none
 - Exit: The draft tests pass.
 #### 1. Save draft
@@ -57,7 +57,7 @@ none
 - Files: none
 - Done when: The reviewer finds no blocker.
 ### Phase 2: Review
-- Team: .agents/teams/review.team.json
+- Team: .conductor/teams/review.team.json
 - Entry: 1, 2
 - Exit: The reviewer finds no blocker.
 #### 3. Final review
@@ -74,8 +74,8 @@ none
 `;
 const PLAN_PATH = "docs/plans/build.md";
 const REVIEW_PATH = "docs/plans/build.review.jsonl";
-const BUILD_TEAM = ".agents/teams/build.team.json";
-const REVIEW_TEAM = ".agents/teams/review.team.json";
+const BUILD_TEAM = ".conductor/teams/build.team.json";
+const REVIEW_TEAM = ".conductor/teams/review.team.json";
 const LEAD = "structured-agent-session-ses_parity";
 const PROJECT = "p-parity";
 
@@ -181,7 +181,7 @@ beforeEach(async () => {
     roles: [{ name: "auditor", agent: "claude", surface: "terminal", instructions: "Review the run." }] });
   if (!review.ok) throw new Error(review.errors.join("; "));
   root = await realpath(await mkdtemp(join(tmpdir(), "conductor-plan-parity-")));
-  await mkdir(join(root, ".agents/teams"), { recursive: true });
+  await mkdir(join(root, ".conductor/teams"), { recursive: true });
   await mkdir(join(root, "docs/plans"), { recursive: true });
   await writeFile(join(root, BUILD_TEAM), serializeTeam(build.team));
   await writeFile(join(root, REVIEW_TEAM), serializeTeam(review.team));

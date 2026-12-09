@@ -14,7 +14,7 @@ This is the flow the factory automates, as done for the strip-Chinese work:
 
 1. A plan was written in `docs/plans/` (for features, from the Dart plan template).
 2. The plan went through the EGM review loop (five rounds) until accepted.
-3. Team files were set up for the work (`.agents/teams/plan-build.team.json`, `.agents/teams/release.team.json`).
+3. Team files were set up for the work (`.conductor/teams/plan-build.team.json`, `.conductor/teams/release.team.json`).
 4. The conductor (the agent in the owner's Orca tab, see the `orca-conductor` skill) read the plan and started a team session with a brief built from it.
 5. The Plan build team built, reviewed and opened a PR; after merge, the conductor started the Release team.
 
@@ -28,7 +28,7 @@ The factory is a set of Conductor teams, daisy-chained by the conductor inside a
 
 1. Work item: one thing the factory works on, such as a GitHub issue or a Dart feature. It carries its source link, its kind (bug, feature, chore), its current stage and its history.
 2. Department: a group of teams that handle one kind of work. Two to start with: Development and Support.
-3. Team: a Conductor team file (`.agents/teams/*.team.json`) with a lead and roles, as today.
+3. Team: a Conductor team file (`.conductor/teams/*.team.json`) with a lead and roles, as today.
 4. Workflow: the ordered stages a work item goes through in a department, each stage run by one team, with an exit condition per stage.
 5. Conductor: the orchestrator. It routes work items to departments, starts the team for each stage, checks exit conditions, and moves the item on or escalates to the owner. "Conductor" is the name of this plugin (originally forked from Ensemble).
 6. Gate: a point where the owner must approve before the item moves on (for example, approving a plan).
@@ -84,7 +84,7 @@ Mapping:
 ## 6. Changes the fork needs
 
 1. Start without chat confirmation. Team mode today waits for the owner to confirm the brief in chat (`userConfirmed` in `src/worker/collab.ts` reads the chat). For factory runs, an approved plan or a routed work item counts as the confirmation: add a pre-approved brief path, for example a flag on `orca-conductor start` that only the factory uses.
-2. Factory definition: a file (for example `.agents/factory.json`) listing departments, their workflows, the team file for each stage, exit conditions, gates and routing rules (labels, Dart statuses, issue kinds).
+2. Factory definition: a file (for example `.conductor/factory.json`) listing departments, their workflows, the team file for each stage, exit conditions, gates and routing rules (labels, Dart statuses, issue kinds).
 3. Work item state: where each item is, which session runs it, its history and evidence. Stored by the worker like runs are, under `~/.orca-conductor/`.
 4. Chaining: when a session ends, the conductor checks the stage's exit condition and starts the next team with a brief built from the item and the previous stage's result.
 5. Guardrails: retry caps per stage, escalation to the owner on repeated failure, never merge or release without the owner's gate, one item per worktree.

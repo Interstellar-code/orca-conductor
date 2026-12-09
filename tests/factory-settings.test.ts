@@ -28,8 +28,8 @@ const messages = {
   write_failed: "Cannot save factory settings at this path.",
 };
 
-const agentsPath = (root: string) => join(root, ".agents");
-const settingsPath = (root: string) => join(agentsPath(root), "factory.json");
+const projectDir = (root: string) => join(root, ".conductor");
+const settingsPath = (root: string) => join(projectDir(root), "factory.json");
 const failure = (code: keyof typeof messages, path: string) => ({
   ok: false,
   error: { code, path, message: messages[code] },
@@ -73,7 +73,7 @@ async function rootAlias() {
 }
 
 async function writeExisting(contents: string | Buffer = original) {
-  await fs.mkdir(agentsPath(root));
+  await fs.mkdir(projectDir(root));
   await fs.writeFile(file, contents);
 }
 
@@ -82,9 +82,19 @@ describe("factory settings", () => {
     const expected = { ok: true, path: file, settings, source: "defaults" };
     expect(await readFactorySettings(root)).toEqual(expected);
     expect(await fs.readdir(root)).toEqual([]);
-    await fs.mkdir(agentsPath(root));
+    await fs.mkdir(projectDir(root));
     expect(await readFactorySettings(root)).toEqual(expected);
-    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+    expect(await fs.readdir(projectDir(root))).toEqual([]);
+  });
+
+  it("ignores legacy settings and leaves their bytes in place on save", async () => {
+    const legacy = join(root, ".agents", "factory.json");
+    await fs.mkdir(join(root, ".agents"));
+    await fs.writeFile(legacy, malformed);
+    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "defaults" });
+    expect(await saveFactorySettings(root, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+    expect(await fs.readFile(legacy, "utf8")).toBe(malformed);
   });
 
   it("reads the current file, not a cached value", async () => {
@@ -164,9 +174,9 @@ describe("factory settings", () => {
     expect(await fs.readdir(root)).toEqual([]);
   });
 
-  it.each([".agents is a regular file", "factory.json is a directory"])("refuses %s at the resolved path", async (label) => {
+  it.each([".conductor is a regular file", "factory.json is a directory"])("refuses %s at the resolved path", async (label) => {
     const alias = await rootAlias();
-    if (label === ".agents is a regular file") await fs.writeFile(agentsPath(root), "sentinel");
+    if (label === ".conductor is a regular file") await fs.writeFile(projectDir(root), "sentinel");
     else await fs.mkdir(file, { recursive: true });
     expect(await readFactorySettings(alias)).toEqual(failure("read_failed", file));
     expect(await saveFactorySettings(alias, settings)).toEqual(failure("read_failed", file));
@@ -191,9 +201,9 @@ describe("factory settings", () => {
     const workspace = await fs.mkdtemp(join(root, "workspace-"));
     await writeExisting();
     if (kind === "directory") {
-      await fs.symlink(agentsPath(root), agentsPath(workspace), process.platform === "win32" ? "junction" : "dir");
+      await fs.symlink(projectDir(root), projectDir(workspace), process.platform === "win32" ? "junction" : "dir");
     } else {
-      await fs.mkdir(agentsPath(workspace));
+      await fs.mkdir(projectDir(workspace));
       await fs.symlink(file, settingsPath(workspace), "file");
     }
     const expected = failure("read_failed", settingsPath(workspace));
@@ -211,7 +221,7 @@ describe("factory settings", () => {
     });
     const result = operation === "read" ? await readFactorySettings(alias) : await saveFactorySettings(alias, settings);
     expect(result).toEqual(failure("read_failed", file));
-    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+    expect(await fs.readdir(projectDir(root))).toEqual([]);
   });
 
   it("leaves previous bytes intact on failed replacement and can save again", async () => {
@@ -219,15 +229,15 @@ describe("factory settings", () => {
     vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
     expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
     expect(await fs.readFile(file, "utf8")).toBe(original);
-    expect(await fs.readdir(agentsPath(root))).toEqual(["factory.json"]);
+    expect(await fs.readdir(projectDir(root))).toEqual(["factory.json"]);
     expect(await saveFactorySettings(root, settings)).toEqual({ ok: true, path: file, settings });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
-  it("leaves a newly created .agents directory empty on failed replacement", async () => {
+  it("leaves a newly created .conductor directory empty on failed replacement", async () => {
     vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
     expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
-    expect(await fs.readdir(agentsPath(root))).toEqual([]);
+    expect(await fs.readdir(projectDir(root))).toEqual([]);
   });
 
   it.each(["success", "failure"])("serializes overlapping alias saves after first replacement %s", async (outcome) => {

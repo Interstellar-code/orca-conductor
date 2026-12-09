@@ -9,7 +9,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - **Orca → worker:** `src/worker/main.ts` composes `OrcaAdapter`, `Store`, and `createApi`, then registers launch/prompt hooks and status listeners. `src/worker/collab.ts` drives sessions, dispatch, and turn handling; `src/worker/orchestra.ts` integrates with Orca's native orchestration. Use the adapter for live host state and operations.
 - **CLI → worker:** the launch hook puts `agent-team` on new agents' `PATH`; `orca-conductor` is the external control CLI. Both speak newline-delimited JSON over a local Unix socket or Windows named pipe. Keep socket ownership checks and `src/shared/ipc.ts` compatible with both clients. The `agent-team` protocol can run Orca commands in the caller's shell so native handoffs retain caller identity. Existing Ensemble agent sessions are not retargeted; use a separate Conductor install or checkout and start new sessions.
 - **Frames → worker:** the panel, team editor, and run report are sandboxed React frames. `src/ui/orca.ts` calls typed `api.*` handlers via `window.orca`, strips non-JSON values, and subscribes to worker `changed` events. Frames keep drafts and view state; the worker owns persisted sessions and runs.
-- **State:** the store persists runs and a session index under `~/.orca-conductor/`. The `conductor` plugin ID has its own Orca settings and presets. Project team definitions are `.agents/teams/*.team.json`; `.agents/runs/*.team-run.json` are local report links, not run records.
+- **State:** the store persists runs and a session index under `~/.orca-conductor/`. The `conductor` plugin ID has its own Orca settings and presets. Project team definitions are `.conductor/teams/*.team.json`; `.conductor/runs/*.team-run.json` are local report links, not run records. Factory settings are `.conductor/factory.json`.
 
 ## Key Directories
 
@@ -49,6 +49,10 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - `build.mjs`, `tsconfig.json` — esbuild targets and TypeScript checks. The build inlines CSS and scripts for `panel.tsx`, `team-editor.tsx`, and `run-report.tsx`; Git installs use the tracked `dist/` bundles.
 - `src/shared/collab.ts`, `src/shared/flow.ts`, `src/shared/views.ts` — run model and task-board transitions, trace events, and worker-to-UI view contracts. `src/worker/api.ts` projects worker state for clients.
 - `README.md` documents the current workflow; `docs/fork-review.md` and `docs/orca-pod-feature-integration.md` contain research and proposals, not supported features. `scripts/brand-icons.py` generates `src/shared/brand-icons.ts`.
+
+## Project folder layout
+
+Conductor keeps a project's own files under `.conductor/`, one canonical layout with no fallback to `.agents/`: `.conductor/teams/<name>.team.json` (team definitions), `.conductor/factory.json` (factory settings) and `.conductor/runs/<run>.team-run.json` (local report links, ignored by the tracked `.conductor/.gitignore`, which holds `runs/` only). A checkout is either migrated or not: the new build against an unmigrated checkout finds no teams, and the old build against a migrated checkout finds none either. The README's "Project files: `.conductor/`" section has the cutover and rollback order.
 
 ## Runtime/Tooling Preferences
 
