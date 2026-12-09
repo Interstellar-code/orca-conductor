@@ -55,7 +55,7 @@ Plans that start a plan from a record instead of a chat confirmation cite this d
 - **F8 "Workstream stages and exit checks"** — stage exit checks are a primary consumer of a pre-approved start.
 - **F9 "Gates, retry cap, escalation"** and **F10 "Unified Approvals queue"** — the approvals queue is where grants, uses, refusals and revocations are issued and recorded.
 
-A plan that cites this contract may add rules; it may not weaken rules 1 to 4.
+A plan that cites this contract may add rules; it may not weaken any of these rules.
 
 ## What F5.5 does not do
 

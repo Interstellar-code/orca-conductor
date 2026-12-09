@@ -158,6 +158,19 @@ export function traceRun(before: Run | null, after: Run, actor: FlowParty = "plu
   return events;
 }
 
+/** Board transitions shared with the persisted planning signals. */
+export function taskBoardReturn(was: BoardTask, task: BoardTask, actor: FlowParty): "release" | "reassign" | "reject" | "drop" | undefined {
+  if (was.state === task.state) return;
+  if (task.state === "dropped") return "drop";
+  if (task.state !== "todo") return;
+  if (was.state === "done") return "reject";
+  if (was.state === "doing") return was.owner && (actor === was.owner || task.returnedBy === was.owner) ? "release" : "reassign";
+}
+
+export function taskPlanReturned(was: BoardTask, task: BoardTask): boolean {
+  return was.plan?.status === "pending" && task.plan?.status === "rejected";
+}
+
 function traceTask(was: BoardTask | undefined, task: BoardTask, actor: FlowParty, emit: (component: RunComponent, action: FlowAction, direction: "in" | "out", from: FlowParty, to?: string[], subject?: string, note?: string) => void, delegation = false): void {
   const id = task.id;
   // In a delegation run a task is a packet of the split; its outcome comes back as the member's report.
@@ -171,6 +184,7 @@ function traceTask(was: BoardTask | undefined, task: BoardTask, actor: FlowParty
     return;
   }
   if (was.state !== task.state) {
+    const returned = taskBoardReturn(was, task, actor);
     if (was.state === "todo" && task.state === "doing" && task.owner) {
       // A member taking a task is a claim; the lead taking one for itself, or the plugin handing it over, is not.
       if (task.owner === actor && actor !== "plugin" && actor !== "lead") add("tasks", "claim", "out", task.owner, [task.owner], id, clip(task.title, 100));
@@ -178,12 +192,13 @@ function traceTask(was: BoardTask | undefined, task: BoardTask, actor: FlowParty
       else add("tasks", "assign", "out", actor, [task.owner], id, clip(task.title, 100));
     } else if (task.state === "done") {
       add("tasks", "done", "in", was.owner ?? actor, [], id, clip(task.result, 140));
-    } else if (was.state === "doing" && task.state === "todo") {
-      if (was.owner && (actor === was.owner || task.returnedBy === was.owner)) add("tasks", "release", "in", was.owner, [], id, clip(task.feedback, 120));
-      else add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id, clip(task.feedback, 120));
-    } else if (was.state === "done" && task.state === "todo") {
+    } else if (returned === "release") {
+      add("tasks", "release", "in", was.owner!, [], id, clip(task.feedback, 120));
+    } else if (returned === "reassign") {
+      add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id, clip(task.feedback, 120));
+    } else if (returned === "reject") {
       add("tasks", "reject", "in", actor, [], id, clip(task.feedback, 140));
-    } else if (task.state === "dropped") {
+    } else if (returned === "drop") {
       add("tasks", "drop", "in", actor, [], id, clip(task.result || task.title, 100));
     } else if (was.state === "dropped") {
       add("tasks", "reopen", "in", actor, [], id, clip(task.title, 100));
@@ -196,7 +211,7 @@ function traceTask(was: BoardTask | undefined, task: BoardTask, actor: FlowParty
   if (plan) {
     if (plan.status === "pending" && (!old || old.status !== "pending" || old.text !== plan.text)) add("plans", "submit", "in", task.owner ?? actor, [], id, clip(plan.text, 140));
     if (old?.status === "pending" && plan.status === "approved") add("plans", "approve", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 120));
-    if (old?.status === "pending" && plan.status === "rejected") add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 140));
+    if (taskPlanReturned(was, task)) add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id, clip(plan.feedback, 140));
   }
 }
 

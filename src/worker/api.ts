@@ -85,6 +85,8 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean): RunDetail {
     derivedOutcome: run.derivedOutcome,
     outcomeNote: run.outcomeNote,
     brief: run.brief,
+    plan: run.plan ?? null,
+    signals: run.signals ?? null,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
@@ -245,7 +247,7 @@ export function createApi(deps: ApiDeps) {
    * Starts the lead in a terminal or a chat, as its team says; a chat Orca refuses here falls back to a terminal. Orca's
    * launch takes the model; where it refuses one for an agent, the terminal launch's hook adds the CLI's own flags.
    */
-  async function startLead(input: { path: string; team: Team; prompt: string; chatPrompt?: string }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
+  async function startLead(input: { path: string; team: Team; prompt: string; chatPrompt?: string; terminalFallbackPrompt?: string }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
     const lead = input.team.lead;
     const wanted = surfaceOf(lead);
     const model = lead.model && lead.agent === "pi" ? await resolveModel(lead.model) : lead.model;
@@ -255,7 +257,7 @@ export function createApi(deps: ApiDeps) {
       started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, chatPrompt: input.chatPrompt, focus: true, surface: wanted });
     } catch (error) {
       if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, focus: true, surface: "terminal" });
+      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt: input.terminalFallbackPrompt ?? prompt, focus: true, surface: "terminal" });
     }
     await noteLaunchAdjustment(lead.agent, started.note);
     return started;
@@ -287,13 +289,14 @@ export function createApi(deps: ApiDeps) {
     const override = input.mode && isTeamMode(input.mode) && input.mode !== team.mode ? input.mode : null;
     const launchId = newLaunchId();
     const sourceLabel = source.kind === "file" ? source.file : source.kind === "preset" ? `the preset "${teamTitle(team)}"` : "the team chosen at start";
-    const prompt = P.leadStartPrompt(team, sourceLabel, input.request);
+    const prompt = P.leadStartPrompt(team, sourceLabel, input.request, input.brief);
     const systemPrompt = P.orchestratorPrompt(team, sourceLabel);
     const chatMarked = `${P.chatNote(adapter.teamBin)}\n\n${prompt}`;
-    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: null };
+    const base = { projectId: null, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
-    const marked = wanted === "chat" ? chatMarked : `[conductor:${launchId}]\n${prompt}`;
+    const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
+    const marked = wanted === "chat" ? chatMarked : terminalPrompt;
     if (input.newWorkspace && input.projectPath) {
       await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path: "" }, createdAt: new Date().toISOString() });
       const made = await adapter.createWorkspace({ projectPath: input.projectPath, name: input.newWorkspace.name, baseBranch: input.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: marked, chatPrompt: chatMarked, surface: wanted }).catch(async (error: unknown) => {
@@ -310,7 +313,7 @@ export function createApi(deps: ApiDeps) {
     const path = input.workspacePath ?? input.projectPath;
     if (!path) throw new Error("Pick a workspace or a project.");
     await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path }, createdAt: new Date().toISOString() });
-    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked });
+    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
     await store.updateIndex((index) => {
       const lead = index.leads[terminalId];
       index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectName: baseName(path) } as LeadSession;

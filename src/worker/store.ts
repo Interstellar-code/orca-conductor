@@ -9,6 +9,7 @@ import * as z from "zod";
 import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type PendingBrief, type Run } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
+import { diffSignals } from "../shared/plan-signals";
 import { validateStateFile } from "../shared/paths";
 import { runCounts } from "../shared/run-counts";
 import { teamTitle, type Team } from "../shared/team";
@@ -231,7 +232,8 @@ export class Store {
 
   async create(created: Run): Promise<Run> {
     if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
-    const run = logEvents(created, traceRun(null, created, actors.getStore() ?? "plugin"), created.createdAt);
+    const actor = actors.getStore() ?? "plugin";
+    const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
     this.runs.set(run.id, run);
     await this.save(run.id);
     return run;
@@ -252,7 +254,9 @@ export class Store {
       }
       const after = change(before);
       if (after === before) return before;
-      const run = options.trace === false ? after : logEvents(after, traceRun(before, after, actor), new Date().toISOString());
+      const signals = diffSignals(before, after, actor);
+      const recorded = after.signals === signals ? after : { ...after, signals };
+      const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
       this.runs.set(id, run);
       await this.save(id);
       return run;

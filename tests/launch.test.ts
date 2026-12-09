@@ -1,8 +1,16 @@
 // Launches Orca refuses: a model it can't pass at launch is retried where it works (a chat, for dsh) or without it, so a
 // member or lead still starts and the lead learns why its model was ignored; and the agents a host has, for suggestions.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { plannerPrompt } from "../src/shared/planner";
+import type { PendingBrief } from "../src/shared/collab";
+import { checkTeam } from "../src/shared/team";
 import { OrcaAdapter, launchRefusal, type OrcaWorker } from "../src/worker/adapter";
+import { createApi } from "../src/worker/api";
+import { onAgentLaunch, shellQuote } from "../src/worker/hooks";
+import { Store } from "../src/worker/store";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -90,6 +98,50 @@ describe("launch refusals", () => {
   it("keeps a chat refusal for the caller, which retries in a terminal", async () => {
     const { adapter } = launchOrca((args) => (args.includes("chat") ? chatRefusal : null));
     await expect(adapter.launch({ path: "/repo", agent: "claude", prompt: "x", surface: "chat" })).rejects.toMatchObject({ reason: "chat" });
+  });
+});
+
+describe("imported launch brief handoff", () => {
+  const pending: PendingBrief = {
+    at: "2026-12-09T10:00:00.000Z", seq: 0, roles: ["builder"], rounds: 2, reason: "", planApproval: false,
+    brief: { title: "Imported brief", goal: "The owner sees it", requirements: ["Show the board"], acceptance: ["Checked"], constraints: [], outOfScope: [] },
+    tasks: [{ title: "Save draft", role: "builder", files: ["src/draft.ts"], after: [], detail: "Done when: unit checks pass" }],
+    plan: { template: "conductor-plan v1", path: "docs/plans/feature.md", digest: `sha256:${"a".repeat(64)}`, phase: null, phases: null,
+      source: "start-plan", labels: [1], entry: null, review: "not-required" },
+  };
+
+  it.each(["terminal", "chat"] as const)("preserves the pending brief and confirmation cutoff for a %s lead", async (surface) => {
+    const root = await mkdtemp(join(tmpdir(), "conductor-plan-launch-"));
+    try {
+      const store = new Store(join(root, "store"));
+      await store.load();
+      const adapter = new OrcaAdapter(worker);
+      const settings = async () => ({ directive: false, defaultTeam: "" });
+      const api = createApi({ adapter, store, settings, problems: () => [] });
+      const checked = checkTeam({ version: 1, name: "Build", mode: "team", lead: { agent: "claude", surface },
+        roles: [{ name: "builder", agent: "claude" }] });
+      if (!checked.ok) throw new Error(checked.errors.join("; "));
+      const terminalId = surface === "chat" ? "structured-agent-session-plan" : "term_plan";
+      const launched = vi.spyOn(adapter, "launch").mockImplementation(async (input) => {
+        expect(input.prompt).toContain("Imported brief");
+        expect(input.prompt).toContain("Save draft");
+        expect(input.prompt).toMatch(/confirm[\s\S]*end your turn/i);
+        if (surface === "terminal") {
+          expect(input.prompt).toMatch(/^\[conductor:L/);
+          await onAgentLaunch({ orca: worker, store, pluginRoot: root, socket: "test", nodeBin: "node", settings },
+            { agent: "claude", workspaceId: `p::${root}`, terminalId, command: `claude ${shellQuote(input.prompt)}`, env: {} });
+          // Inspect the actual hook bind before api.start can apply its fallback.
+          expect(store.pendingBrief(terminalId)).toEqual(pending);
+        }
+        return { terminalId, surface, note: null };
+      });
+      await api.start({ workspacePath: root, team: { kind: "inline", team: checked.team }, request: "Run the imported plan.", brief: pending });
+      expect(launched).toHaveBeenCalledOnce();
+      expect(store.pendingBrief(terminalId)).toEqual(pending);
+      expect(store.allRuns()).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

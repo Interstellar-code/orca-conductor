@@ -2,6 +2,7 @@
 // mode, the shared board. Pure functions only, so the daemon handlers and the tests share them.
 import type { RunEvent } from "./flow";
 import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode } from "./modes";
+import type { PlanSignals } from "./plan-signals";
 
 export const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
 export type PostKind = (typeof POST_KINDS)[number];
@@ -154,6 +155,19 @@ export const RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
 export type EndReason = "lead-closed" | "replaced" | "lead-gone";
 
+/** Exact imported revision and the mapping from board positions to global task numbers. */
+export interface PlanProvenance {
+  template: "conductor-plan v1";
+  path: string;
+  digest: string;
+  phase: number | null;
+  phases: number | null;
+  source: "start-plan" | "lead-draft";
+  labels: number[];
+  entry: string | null;
+  review: "required-passed" | "not-required";
+}
+
 export interface Run {
   version: 1;
   id: string;
@@ -179,6 +193,9 @@ export interface Run {
   /** Team: rounds to run before the lead integrates. Delegation: always equal to `round`. */
   rounds: number;
   brief: Brief | null;
+  plan?: PlanProvenance;
+  /** Absent on runs saved before planning signals were recorded. */
+  signals?: PlanSignals;
   members: RunMember[];
   posts: BoardPost[];
   claims: Claim[];
@@ -239,7 +256,7 @@ export function memberTitle(role: string, taken: readonly string[] = []): string
   return `${name} ${n}`;
 }
 
-export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; now: string }): Run {
+export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; now: string }): Run {
   const rounds = input.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
   return {
     version: 1,
@@ -261,6 +278,7 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
     round: 1,
     rounds,
     brief: input.brief ?? null,
+    ...(input.plan ? { plan: input.plan } : {}),
     members: [],
     posts: [],
     claims: [],
@@ -1099,6 +1117,7 @@ export interface PendingBrief {
   /** The task breakdown shown with the brief; `after` holds 1-based positions in this list. */
   tasks: NewTask[];
   planApproval: boolean;
+  plan?: PlanProvenance;
   /** The end of the lead's timeline when the brief was recorded. */
   seq: number;
   /** The timeline's epoch at that point: positions are only comparable within one epoch (a daemon restart renumbers). */

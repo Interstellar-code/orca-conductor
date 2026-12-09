@@ -38,7 +38,17 @@ function detailOf(run: Run, extra: (agentId: string) => Extra): RunDetail {
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
   return {
     id: run.id, mode: run.mode, title: run.title, reason: run.reason, status: run.status, round: run.round, rounds: run.rounds, planApproval: run.planApproval, createdAt: run.createdAt, updatedAt: run.updatedAt,
+    archived: false,
+    leadAgentId: run.leadAgentId,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome,
+    outcomeNote: run.outcomeNote,
     brief: run.brief,
+    plan: run.plan ?? null,
+    signals: run.signals ?? null,
     leadReadSeq: run.leadReadSeq,
     // Runs captured before members were named after their roles carry a `#XXXX` suffix.
     members: run.members.map((member) => ({ role: member.role, agentId: member.agentId, title: member.title.replace(/#[0-9A-F]{3,4}$/i, ""), state: member.state, task: clip(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired, dispatchedAt: member.dispatchedAt, ...extra(member.agentId) })),
@@ -47,8 +57,6 @@ function detailOf(run: Run, extra: (agentId: string) => Extra): RunDetail {
     claims: run.claims.map((claim) => ({ ...claim, path: claim.path || "." })),
     events: run.events,
     batches: run.batches.map((batch) => ({ ...batch })),
-    // Not in RunDetail yet; the report focuses the lead when the worker sends it.
-    ...({ leadAgentId: run.leadAgentId } as object),
   };
 }
 
