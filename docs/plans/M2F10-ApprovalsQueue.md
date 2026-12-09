@@ -11,7 +11,7 @@ Team: .conductor/teams/plan-build.team.json
 
 G1: One worker API and CLI serve the whole Approvals queue the design draws: brief, plan gate, release gate, escalation, decision and route cards, oldest first, each with the fields, waiting time and links of its card, plus the plans team leads approve inside runs.
 G2: The queue follows the focused project and honours All projects; visible filter counts and actionable Waiting on you counts use one consistent computation.
-G3: Card actions fail honestly and are revision-bound and refused when stale. New actions use F7.5 verified authority and panel-only registration; legacy non-factory `confirm` remains unchanged.
+G3: Card actions fail honestly and are revision-bound and refused when stale. New actions use F7.5's panel-channel owner boundary and panel-only registration; legacy non-factory `confirm` remains unchanged.
 G4: The owner's last gate action can be undone until the next block starts, and not after (the design's "apLastMsg · Undo"): a Plan approval Approve grants an F7.5 `plan` record that Build's start consumes, so the window has a real end.
 G5: "Coming up" lists the items that will reach the owner later, computed from the flow ahead of each item, with the stage they reach the owner after and the team's progress.
 G6: M3 can build the Approvals tab and sidebar tab against a published, typed fixture set that the worker is tested to reproduce.
@@ -40,8 +40,8 @@ Screens (design boards, read in detail):
 6. Use one actionable predicate: a card has an enabled owner mutation, not merely an Open link. `waitingOnYou`, `oldestSince` and actionable breakdowns use it; visible `byKind` and `byFilter` count all cards, including Open-only escalations.
 7. Filters: `all`; `plans` includes brief, all gate kinds, decision and route; `ui` = ui-check; `escalations` = escalation. Filtering changes cards only.
 8. Project scope is F5.6's selector: `projectId`, `workspacePath` (mapped to its project) or `allProjects: true`. With none of them, use the focused project and the saved All projects switch, as `api.state` and `panelScope` do (`src/worker/api.ts:242`, `:480`). No focused project and no switch gives an empty view with `scope.reason: "no-focused-project"`, not an error. A card belongs to the project of its item (F5.6 project id) or its lead (`LeadSession.projectId`).
-9. Actions carry card id and revision and run only after F7.5 verifies owner authority. Send back requires a note and is omitted and refused before mutation if no `changes` edge exists. Retry applies to rework-limit and command-stopped; stage-time offers Take over only. Route actions compare the expected waiting revision under F7's mutation lock.
-10. Panel registration alone is not owner proof. F7.5 must establish a worker-verifiable host-authenticated owner principal or presence bound to the actual mutation and code-display, not self-asserted JSON, shell or route identity. S0 `api.state` proves reachability only. Disable both panel actions and dependent CLI redemption when proof is absent; block the Development pilot until the pilot Mac demonstrates owner success and untrusted refusal. Legacy non-factory `confirmBrief` remains unchanged. Plan approvals, including timeout escalations, bind the exact visit and displayed reviewed provenance; only non-Plan purposes use visit-scoped gate records.
+9. Actions carry card id and revision and run only through F7.5's owner registry (panel channel or panel-shown code). Send back requires a note and is omitted and refused before mutation if no `changes` edge exists. Retry applies to rework-limit and command-stopped; stage-time offers Take over only. Route actions compare the expected waiting revision under F7's mutation lock.
+10. Owner actions are registered only through F7.5's registry and accept only the panel channel of F7.5 Decision 3 (`caller.contributionId` is Conductor's panel contribution) or a CLI redemption of a code that channel showed; never self-asserted JSON, shell or route identity, and never the socket. Legacy non-factory `confirmBrief` remains unchanged. Plan approvals, including timeout escalations, bind the exact visit and displayed reviewed provenance; only non-Plan purposes use visit-scoped gate records.
 11. Take over stops the run, gives the owner the run's worktree path, sets `flow.takenOver` so the engine never restarts the item, and never touches the files in it (see Design, Take over). Retry on another model is not served in M2; the card carries `retryModel` as a label only.
 12. Undo of a gate Approve or Send back reopens a fresh visit only before the next block starts. Serialize reopen with start and cancel any held continuation. Plan undo revokes its unconsumed grant; Send back has no grant; optional Release passage already consumed its grant, which remains immutable audit history and is never revoked. The fresh visit needs a new grant. Terminal shipping is final; only the last action is undoable.
 13. "Coming up": items not yet waiting on the owner that will reach an approval gate later, each with the gate's name, the item, "Reaches you after <stage>", and the live run's progress ("plan-build is at 4 of 11 tasks"), nearest first; the response has `total` so "See all →" and "Coming up · 1" work. Computed from the flow ahead of each item's current block.
@@ -70,7 +70,7 @@ Screens (design boards, read in detail):
 13. F10 dispatches the authenticated Release decision and exact grant to F9; it does not choose the continuation. Only a Release-purpose gate whose approved target is a team stage may shortcut to shipped when `gates.runReleaseStage` is false; when true Development's approved Release team stage starts. Support follows its normal approved End traversal; custom command and End targets follow their graph regardless of the switch. No default Release stage autonomously publishes, tags or pushes. The non-Plan gate record is scoped to the exact visit. (applies to: 5, 10)
 14. Decisions and routes (X8): F10 adds card kinds `decision` (actions Answer yes and Answer no, which feed F8's input `decision` by `owner`) and `route` (a pick that calls F7 `routeItem` with actor `user`). A run-mode command that hits "Stop and tell me" (`command-stopped`) is an `escalation` card whose action is Retry. M2 does not support lead-decided decision blocks: the "team lead decides" fallback applies to stage exit checks only, and neither preset uses it for a decision, so no `agent-team decide` command exists. (applies to: 5, 10)
 15. Stage briefs are worker-held, not cards. Preserve legacy non-factory `confirmBrief` and socket `confirm` unchanged for legacy use only. The new `confirmBriefCard` card action first verifies F7.5 owner authority, then in one locked mutation checks the expected current brief revision and non-factory predicate, saves confirmation and its `brief-confirmed` intent. It does not mint or consume a brief grant. Report saved, notified and actually started separately; notification failure is not a started run. CLI `approvals approve` on a brief dispatches this same action through the verified challenge. (applies to: 10)
-16. F7.5 verifies the host-authenticated owner principal or presence for the actual mutation and trusted code-display; an unverified panel disables both direct actions and dependent CLI proof. The pilot Mac must provide positive owner and negative untrusted live evidence before the Development pilot; S0 reachability is not evidence of identity. CLI challenges bind the immutable normalized full action payload, including operation ID, target, visit, revision and parameters; `owner-action-request` stores it and `owner-action-redeem` accepts only request ID and code outside generic action dispatch, with no pending-code read. (applies to: 10)
+16. The owner boundary is F7.5 Decision 3's panel channel (owner decision 2026-12-09: Orca offers no host-authenticated owner signal, M2S0). CLI challenges bind the immutable normalized full action payload, including operation ID, target, visit, revision and parameters; `owner-action-request` stores it and `owner-action-redeem` accepts only request ID and code outside generic action dispatch, with no pending-code read. (applies to: 10)
 17. "Coming up" follows forward graph direction, not link names (F10-c): Support's UI branch is a forward `no` link from Route, so the walk takes every outgoing link that is not a back-edge. (applies to: 3)
 
 ## Design
@@ -85,7 +85,7 @@ export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
 /** F5.6 `awaiting.code` values of kind escalation. */
 export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "flow-problems" | "command-stopped";
 
-export interface ApprovalsQuery { filter?: ApprovalFilter; projectId?: string; workspacePath?: string; allProjects?: boolean; limit?: number /* 1..200, default 50 */ }  // F5.6 selector
+export interface ApprovalsQuery { filter?: ApprovalFilter; projectId?: string; workspacePath?: string; allProjects?: boolean; limit?: number /* 1..200, default 50 */; comingUpLimit?: number /* default 5 */ }  // F5.6 selector
 export interface ApprovalLink { kind: "plan" | "run" | "run-report" | "lead" | "item"; label: string /* "Open plan" | "Open run" | "Open run report" | "Open" */ }
 export interface ApprovalAction { name: "confirm-brief" | "approve" | "send-back" | "retry" | "take-over" | "answer-yes" | "answer-no" | "route"; label: string; enabled: boolean; why: string | null; needsNote: boolean }
 
@@ -103,10 +103,10 @@ export interface ApprovalCard {
   summary: string;               // what happened (F9 why text for gates and escalations)
   brief: { goal: string; acceptance: number; roles: string[]; tasks: number } | null;
   plan: { path: string; digest: string; phase: number | null; review: string | null } | null;
-  escalation: { reason: EscalationReason; round: number; limit: { rounds: number; used: number; next: number } | null; lastFinding: string | null } | null;
+  escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null /* F9's type, one shape for both plans */; lastFinding: string | null } | null;
   decision: { point: string | null; question: string } | null;   // decision card
   route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;   // route card
-  evidence: null;                // F21
+  evidence: { screenshots: { label: string }[] } | null;   // M2 serves null; F21 fills it; design examples carry three labels
   advice: null;                  // F22
   run: { id: string; leadAgentId: string; team: string | null; round: number; rounds: number; progress: { done: number; total: number } } | null;
   worktreePath: string | null;   // shown by Take over
@@ -122,9 +122,12 @@ export interface MemberPlanRow { taskId: string; title: string; role: string | n
 export interface MemberPlanRun { runId: string; title: string; team: string | null; item: { id: string; label: string } | null; counts: { waiting: number; sentBack: number; approved: number }; plans: MemberPlanRow[] }
 export interface ApprovalsView { scope: { projectId: string | null; allProjects: boolean; reason: "no-focused-project" | null }; filter: ApprovalFilter; cards: ApprovalCard[]; counts: ApprovalCounts; last: ApprovalLast | null; comingUp: { entries: ComingUpEntry[]; total: number }; memberPlans: MemberPlanRun[]; problems: string[]; at: string }
 export type ApprovalError = "stale" | "gone" | "note-required" | "unsupported" | "not-owner" | "final" | "grant-failed" | "host-failed" | "failed";
-export interface FactorySummary { scope: ApprovalsView["scope"]; intake: number; automations: { name: string; lastRunAt: string | null; state: "ran" | "skipped" | "error" | "never"; reason: string | null }[]; inFlight: number; shippedThisWeek: number; escalations: number; waitingOnYou: number; at: string }
+export type AutomationName = "Intake sweep" | "GitHub label trigger" | "Stage hand-off";   // F6 and F8 spec names
+export interface FactorySummary { scope: ApprovalsView["scope"]; intake: number; automations: { name: AutomationName; enabled: boolean; lastRunAt: string | null; nextAt: string | null /* from F6's sweep interval reader */; state: "ran" | "skipped" | "error" | "never"; reason: string | null; detail: string | null /* sweep-ran meta, "3 routed" */ }[]; inFlight: number; shippedThisWeek: number; escalations: number; waitingOnYou: number; at: string }
 export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | null; worktreePath?: string; workspaceId?: string; cleanupFailures?: string[]; briefConfirmation?: { saved: boolean; notified: boolean; started: boolean } } | { ok: false; error: ApprovalError; message: string };
 ```
+
+`RetryStateView` is defined once by F9 in `src/shared/views.ts` (`{ limit, extra, used, nextRound, pastLimit }`, F9 Design); F10 reuses it so the card and the run header read the same numbers. Card actions and links come from one exported table, `CARD_ACTIONS` in `src/shared/approvals-view.ts`, keyed by card kind and escalation reason; a later plan adds an entry (M4 F12.6 adds "Open in Workstreams" to `flow-problems`) without editing F11.2's card map.
 
 `worktreePath`, `retryModel`, `decision` and `route` are the only fields beyond what the boards draw (the last two are the new card kinds of Decision 14): Take over says it "gives you its worktree", and Retry's label is "Retry on Opus 5.5" in the design.
 
@@ -149,7 +152,7 @@ One pure `summarize(cards, memberPlans, approvedToday)` computes both visible co
 
 The handlers `confirmBriefCard`, `approveCard`, `sendBackCard`, `retryCard`, `takeOverCard`, `answerDecision`, `routeCard` and `undoLast` are registered panel-only by F7.5 (Decision 16); each runs, per card kind:
 
-1. Verify F7.5 host-authenticated owner authority bound to the actual mutation, including direct panel calls; reject unproven channels. Re-read the card and check revision, supported action and nonblank Send back note. Legacy non-factory confirm remains separate.
+1. Accept the call only through F7.5's registry (panel channel or redeemed code); refuse any other caller. Re-read the card and check revision, supported action and nonblank Send back note. Legacy non-factory confirm remains separate.
 2. `confirmBriefCard` performs Decision 15's locked non-factory revision check and mutation, with separate saved, notified and started results; it neither mints nor consumes a brief grant.
 3. Gate Approve resolves purpose even on timeout. A Plan card and pending request bind exact item, block, visit and displayed reviewed provenance; recheck all under the grant/decision boundary. Persist the authenticated operation-to-grant binding before issuing the grant, recover only that exact binding and pass both operation ID and approvalId to F9 consumption. Crash and same-operation replay recover idempotently; orphan grants and sibling fallback are forbidden. A changed digest on the same timed-out visit is stale and cannot grant or advance. Only non-Plan purposes use visit-scoped gate grants; F9 decides continuation under Decision 13.
 4. Send back passes expected visit, authenticated owner decision operation ID and note to F9 without a grant. If no changes edge exists, omit and refuse it before any mutation. Its durable operation intent and audit outbox replay exactly once.
@@ -164,7 +167,7 @@ The handlers `confirmBriefCard`, `approveCard`, `sendBackCard`, `retryCard`, `ta
 
 ### Take over (applies to: 7)
 
-Under the engine transition lock, validate the waiting revision and commit `flow.takenOver`, status `needs`, and durable run, lead, terminal, workspace and worktree cleanup identities before publishing any run closure. Then end the run as `taken-over`, end its lead and close only recorded terminals. Persist cleanup progress for idempotent restart and report partial failures explicitly with both `workspaceId` and `worktreePath`. Never reset, clean, checkout or delete worktree files. An immediate closure observer must already see the stop marker.
+Take over goes through one exported function, `endRunByOwner(runId, { reason: "taken-over" })` in `src/worker/approval-actions.ts`, which M4 F12.3's Stop reuses with `reason: "stopped"`. It keeps `flow.workstream`, `flow.block`, `flow.seq` and the open visit unchanged, so M4's Return to factory can re-enter the block; `flow.takenOver` is the only marker. Under the engine transition lock, validate the waiting revision and commit `flow.takenOver`, status `needs`, and durable run, lead, terminal, workspace and worktree cleanup identities before publishing any run closure. Then end the run as `taken-over`, end its lead and close only recorded terminals. Persist cleanup progress for idempotent restart and report partial failures explicitly with both `workspaceId` and `worktreePath`. Never reset, clean, checkout or delete worktree files. An immediate closure observer must already see the stop marker.
 
 ### Coming up (applies to: 3)
 
@@ -193,7 +196,9 @@ List and show use the read socket; text and `--json` expose the same scoped view
 
 ### Fixture contract for M3 (applies to: 12)
 
-`tests/fixtures/approvals-view.ts` exports separate fixed-clock M2 worker fixtures and full design examples. M2 includes sidebar and Factory variants without UI-check, decision-route, generic gate, approval-missing recovery, empty, last-action, no-focused-project, filtered-ui and summary. Full examples retain the boards' four-card sidebar and Factory UI-check samples for future F21 design work. `tests/approvals-fixtures.test.ts` asserts exact worker output only for M2 fixtures; full examples are typed design data, never asserted as M2 worker output. F11 may use both with the distinction explicit.
+`tests/fixtures/approvals-view.ts` exports separate fixed-clock M2 worker fixtures and full design examples. The clock is `2026-12-08T17:00:00Z`, the M3 harness clock, so every fixture `at` and `since` renders the boards' ages. The `factory` fixture carries `memberPlans` with a waiting, a sent-back and an approved plan plus a second run with none, and `approvedToday` with both counts above zero. M2 includes sidebar and Factory variants without UI-check, decision-route, generic gate, approval-missing recovery, empty, last-action, no-focused-project, filtered-ui and summary. Full examples retain the boards' four-card sidebar and Factory UI-check samples for future F21 design work. `tests/approvals-fixtures.test.ts` asserts exact worker output only for M2 fixtures; full examples are typed design data, never asserted as M2 worker output. F11 may use both with the distinction explicit.
+
+States M2 adds that no board draws yet, for M3 F11.2 to draw and add to the sidebar boards: the approval-missing recovery card on a Plan gate; the header wording "Waiting on you" counting actionable cards only (an Open-only escalation is shown but not counted, Decision 1, Q11); and the UI-check card, which the live M2 worker never produces, so the sidebar shows it only from the design examples.
 
 ## Constraints
 
@@ -224,7 +229,7 @@ Q2 — Should briefs, release gates, decisions and routes count in "Waiting on y
 Q3 — The design offers Undo after Retry and Take over, but the run starts or stops at once. Should those be undoable, for instance by delaying the retry start by a short grace period? — blocks: none — pick: no; Confirm and start, Retry and Take over are final (Decision 5), and the confirmation text says so
 Q4 — Which actions does a `flow-problems` escalation have, since its fix is editing the flow? — blocks: none — pick: only Open item in M2; the flow editor is F13
 Q5 — Which filter holds Release gate, decision and route cards? — blocks: none — pick: Plans, shown by kind inside it
-Q6 — After a take over, should the item stay `needs` or become `ended`? Who returns it to the factory? — blocks: none — pick: `needs` with a note, and a later "Return to factory" action (F13), so the owner's work is not lost
+Q6 — After a take over, should the item stay `needs` or become `ended`? Who returns it to the factory? — blocks: none — pick: `needs` with a note, and a later "Return to factory" action (M4 F12.6), so the owner's work is not lost
 Q7 — Can Take over also bring the worktree to the front in Orca (activate the workspace), or only return its path? The adapter has `focusTerminal` and `openFile` but no activate-workspace call. — blocks: none — pick: return the path and workspace id, and let F11 offer "Open worktree" with the existing call
 Q8 — Is the saved All projects switch (`panel.allProjects`) the right default for the CLI, or should the CLI always use the current directory's project? — blocks: none — pick: the current directory's project, else all, with `--all-projects` to override
 Q9 — Who owns command Retry? — blocks: none — pick: use F8 `retry` with the persisted continuation; F8 owns the mutation and one-start authorization.
@@ -286,7 +291,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - Role: `builder-core`
 - After: 5, 6, 7
 - Files: `src/worker/approval-grants.ts`, `src/worker/api.ts`, `src/worker/main.ts`, `tests/worker.test.ts`
-- Detail: Register `confirmBriefCard`, `answerDecision`, `routeCard` and other actions only with F7.5's verified host-authenticated principal or presence bound to mutation and code-display. Unproven panel and dependent CLI remain disabled; preserve legacy confirm and implement Decision 15's separate locked conditional brief-card mutation. Implement `openApprovalLink` using Requirement 4's scoped, revision-bound server-side target resolution for every advertised link, including Open item.
+- Detail: Register `confirmBriefCard`, `answerDecision`, `routeCard` and other actions only through F7.5's registry, which checks the panel channel of its Decision 3; preserve legacy confirm and implement Decision 15's separate locked conditional brief-card mutation. Implement `openApprovalLink` using Requirement 4's scoped, revision-bound server-side target resolution for every advertised link, including Open item.
 - Done when: tests cover proven and unproven calls, stale or factory brief refusal at mutation, and saved confirmation with notification failure reported separately from run start. Test Open plan and Open-only flow-problems Open item, wrong scope, stale and gone cards, unsupported link and host failure, with no client-supplied path. Pilot enablement also requires Gate 9.
 
 ### 9. CLI commands
@@ -300,7 +305,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - Role: `builder-tests-docs`
 - After: 6, 7, 8, 9
 - Files: `tests/approvals-owner.test.ts`
-- Done when: focused owner tests reject unproven panel and CLI paths and payload substitution, exercise actual F7 socket and `--auto` denial for owner-route waits, verify locked stale revision and preserve automatic initial routing and legacy confirmation.
+- Done when: focused owner tests take the list of owner action names from F7.5's registry (open to M4 additions such as `returnToFactory`), reject non-panel callers, socket calls and payload substitution, exercise actual F7 socket and `--auto` denial for owner-route waits, verify locked stale revision and preserve automatic initial routing and legacy confirmation.
 
 ### 11. Project scope tests
 - Role: `builder-tests-docs`
@@ -342,7 +347,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 4. Filtering changes only cards; visible kind and filter counts include Open-only escalations, while Waiting on you, oldest and actionable breakdowns exclude them.
 5. The focused project, All projects, an explicit project id or workspace path and the saved switch each give the right cards and counts (`npm test -- tests/approvals-scope.test.ts`).
 6. Approve, Send back, Retry, Take over, Answer and Pick a route work on their card kinds and are refused as stale, gone, unsupported or note-required when they should be; a refused grant leaves the gate waiting (`npm test -- tests/approval-actions.test.ts tests/approvals-owner.test.ts`).
-7. F7.5 host-authenticated owner authority binds actual mutations and code-display; panel and dependent CLI fail closed without it. Pilot Mac owner success and untrusted refusal are prerequisites to Development pilot; S0 reachability is not identity. Legacy non-factory confirm remains separate.
+7. Owner actions work from Conductor's panel and from the CLI with a panel-shown code, and are refused over the socket, through `agent-team` and from any other caller. Legacy non-factory confirm remains separate.
 8. Take over commits its stop marker and cleanup identities before closure, resumes partial cleanup, reports failures and returns workspaceId and worktreePath without git.
 9. Serialized committed journal sequences and ordered mirrors prevent late older writes from winning; Undo validates latest authority under lock before and after restart, with grant rules as in Decision 5.
 10. Release decisions pass the exact grant and operation to F9: Development's approved team target shortcuts to shipped only with `gates.runReleaseStage` false and starts Release when true; Support traverses End and custom non-team targets follow their graph with either setting (`npm test -- tests/approval-actions.test.ts`).
@@ -363,7 +368,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 6. Client and fixture tests distinguish exact M2 worker fixtures from full design examples. (proves: G6, G2)
 7. After task 12: `npm test -- tests/factory-summary.test.ts` passes with the automation last run taken from `sweep-ran` events. (proves: G7)
 8. Before any PR: the lead runs `npm test`, `npm run typecheck`, `npm run build` and `codegraph cycles` (when indexed) and commits with the regenerated `dist/`; no live Orca step is claimed. The live check (a real gate, escalation and take over on this repo, M2 exit) stays with the owner. (proves: G1, G2, G3, G4, G5, G6, G7)
-9. Before enabling F10 actions or starting the Development pilot, the owner captures F7.5's actual supported host-authenticated principal or presence on the pilot Mac, bound to mutation and code-display, and demonstrates positive owner success and negative untrusted refusal. If unavailable, both panel and dependent CLI remain disabled and Development pilot is blocked; fake tests and S0 reachability cannot pass this gate. (proves: G3)
+9. On the pilot Mac, Approve, Send back, Retry and Take over work from the panel, and the same names sent over the socket or through `agent-team` are refused with an `approval-refused` event; fake tests cover the refusals and the live check covers the panel path. (proves: G3)
 
 ## Not in scope
 

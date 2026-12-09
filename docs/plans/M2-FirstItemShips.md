@@ -194,7 +194,7 @@ Preset teams the flows name: `plan-review`, `qa-live`, `release` (from today's `
 
 1.  `orca-conductor intake add` (title, details, kind, goes to, `--open-issue`).
 2.  `intake issues` (the repository's open issues, not in / in factory), `intake send <n…>` (adds the label).
-3.  `intake pending` and `factory pending` (exit 0 when there is work: the automation precheck), `intake sweep` (claims labelled issues and manual requests, creates items with the Orca project id, routes them).
+3.  `intake pending` and `factory pending` (exit 0 when there is work: the automation precheck), `intake sweep` (claims labelled issues and manual requests, creates items with the Orca project id). F6 lands the claims with autonomous sweeping off; F7 wires routing into the sweep and switches the recurring sweep on (M2F6 G3).
 4.  Automations for the sweep and the label trigger, created by the worker or printed for the owner (S0).
 5.  Events: `github` labeled, `automation` sweep ran, `you` added a request.
 
@@ -262,7 +262,8 @@ Three lanes after F5.6: intake and routing, approval records, and preset teams. 
 1.  **Scope grew with the design walk-through**: preset teams, a commands slice, decision fallbacks, Start/End blocks, cross-workstream links and pause were not in the roadmap's M2 cards. The owner keeps Dec 16 and absorbs it (M1 finished about 36 hours early). If something has to give, F10's Coming up list and Undo are the first to move to M3.
 2.  **R5** decides whether automations are created by the worker or once by hand.
 3.  **R1** (no plugin API for quick commands): the commands slice uses its own list and a new Orca terminal, as the risks board suggests.
-4.  **Approval spoofing**: members run as the same OS user, so F7.5 must show agents can't reach the grant path.
+4.  **Approval spoofing**: members run as the same OS user, so F7.5 must show agents can't reach the grant path. The owner boundary is Conductor's own panel channel (errata 11); a process that drives the Orca UI as the owner, or a compromised host, is the accepted residual risk.
+5.  **Hardening load**: the EGM rounds added durability work to every plan (errata 15). Build the must-haves first; the hardening list moves to an M2.5 slice if Dec 16 is at risk.
 
 ## 7. Decisions and open questions
 
@@ -298,3 +299,12 @@ The feature plans in `docs/plans/M2*.md` refine this plan. Where they differ, th
 8.  **Waiting on you** counts briefs and release gates as well as plan gates (M2F10); the design's header text needs updating in F11.
 9.  **Header strip counts** come from `api.factorySummary` in F10, and the run report's factory line ("Where", "Round n of m", "waiting on checks") from F8's `RunView` fields.
 10. **F5.7** ships eight preset teams, including a generic `plan-build` and `docs-write`.
+
+Added 2026-12-09 after the EGM rounds and the final Opus review:
+
+11. **Owner boundary (owner decision):** an owner action counts when it arrives through `orca.panels.handle` from Conductor's own panel contribution (`caller.contributionId`), or as a CLI redemption of a code shown only there (M2F7.5 Decision 3). Orca 1.4.291 offers no host-authenticated owner signal (M2S0 "Mac SDK observation"), and M2 does not wait for one. The Development pilot is not blocked on it.
+12. **Retry:** an accepted Retry authorizes exactly one start past the limit; it never raises the limit. Views serve the base `limit` and an `extra` count, and the header reads "Round 3, one past the limit", "Round 4, two past the limit" (M2F5.6 "The rework rule", M2F9 `roundLabel`).
+13. **Live exit evidence:** the Support item's intake uses an owner-triggered sweep, plus one observed recurring firing if S0 shows the automation works. Unattended processing over repeated firings is recorded after M2 and is not an exit gate (M2F6).
+14. **Planning composition** (the Planning brief carries the resolved Build team and roles) moved from F5.7 to F8; F5.7 keeps the preset and importer coverage. F6 prepares intake claims and F7 switches the recurring sweep on (section 4 F6 item 3).
+15. **M2 must-have versus hardening.** Must-have for Dec 16: atomic item and flow writes under the work lock; one event per state change; stale-revision refusal on every owner action; the owner boundary (errata 11); single-use approval records; the one rework rule; pause holding new starts. Hardening, built after the must-haves and moved to an M2.5 slice if Dec 16 is at risk: outbox replay across every crash boundary (`appendOnce` recovery tests in F6, F7, F7.5, F9, F10); remote issue-create reconciliation after an ambiguous response (F6); the immutable full-payload CLI challenge beyond request id and code (F10, F7.5 Terminal grant flow); capacity-cycle detection for cross-workstream hand-offs (F5.6); resumable Take over cleanup across restarts (F10). Each plan's tasks stay as written; the order is must-haves first.
+16. **Hand-offs to M3 and M4:** the M2-1 to M2-34 items from the M3 and M4 reviews are applied in the feature plans (types and fields in F5.6, F6, F7, F7.5, F8, F9, F10; owners and later readers named). States M2 adds that no board draws yet (the Inbox "blocked" group, the approval-missing Plan card, the narrower "Waiting on you") are listed in M2F6 and M2F10 for M3 to draw.
