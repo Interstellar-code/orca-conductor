@@ -1,5 +1,5 @@
 // What the panel, the team editor and the run report get from the worker.
-import type { Run } from "./collab";
+import type { EndReason, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
@@ -106,9 +106,64 @@ export interface RunDetail extends RunEndFields {
 }
 
 export interface ArchivedRunView extends Pick<RunView, "id" | "title" | "mode" | "createdAt" | "endedAt" | "endReason" | "outcome"> {
-  projectPath: string;
-  projectName: string;
+  projectPath: string | null;
+  projectName: string | null;
+  status: "closed";
+  leadAgentId: string;
+  team: string | null;
+  outcomeBy: "plugin" | "lead" | null;
+  updatedAt: string;
+  members: { total: number; working: number; attention: number; failed: number };
   tasks: { done: number; total: number };
+}
+
+/** Which runs a list covers: the ones in memory, the archived ones, or both. */
+export type RunScope = "live" | "archived" | "all";
+
+export interface RunListQuery {
+  scope?: RunScope;
+  status?: "active" | "closed";
+  /** Outcomes to match; "unknown" is a closed run with no outcome. */
+  outcome?: (RunOutcome | "unknown")[];
+  /** A lead id, or a unique prefix of one. */
+  lead?: string;
+  /** The lead's checkout path, matched exactly. */
+  projectPath?: string;
+  /** How many entries a page holds, 1 to 200. */
+  limit?: number;
+  /** The nextCursor of the previous page. */
+  cursor?: string;
+}
+
+/** One run as a list row: what a run needs to be listed, and nothing more. */
+export interface RunListEntry {
+  id: string;
+  archived: boolean;
+  mode: CollabMode;
+  title: string;
+  status: "active" | "closed";
+  outcome: RunOutcome | null;
+  outcomeBy: "plugin" | "lead" | null;
+  endReason: EndReason | null;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+  leadAgentId: string;
+  /** The team's title, from the lead session. */
+  team: string | null;
+  /** The lead's checkout. */
+  projectPath: string | null;
+  projectName: string | null;
+  tasks: { done: number; total: number };
+  members: { total: number; working: number; attention: number; failed: number };
+}
+
+export interface RunListPage {
+  entries: RunListEntry[];
+  /** Entries matching the scope and the filters, before the cursor and the limit. */
+  total: number;
+  /** The cursor of the next page; null on the last one. */
+  nextCursor: string | null;
 }
 
 export interface PendingBriefView {

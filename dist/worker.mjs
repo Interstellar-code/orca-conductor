@@ -8847,6 +8847,29 @@ import { lstatSync as lstatSync2, mkdirSync } from "node:fs";
 import { readdir, readFile, rename as rename2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
 
+// src/shared/run-counts.ts
+function runCounts(run) {
+  let done = 0;
+  let total = 0;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") continue;
+    total += 1;
+    if (task.state === "done") done += 1;
+  }
+  let working = 0;
+  let attention = 0;
+  let failed = 0;
+  let members2 = 0;
+  for (const member of run.members) {
+    if (member.retired) continue;
+    members2 += 1;
+    if (member.state === "working") working += 1;
+    else if (member.state === "attention") attention += 1;
+    else if (member.state === "failed") failed += 1;
+  }
+  return { tasks: { done, total }, members: { total: members2, working, attention, failed } };
+}
+
 // src/worker/atomic-write.ts
 import { open as open2, rename, unlink } from "node:fs/promises";
 async function writeAtomic(file, text2) {
@@ -8868,37 +8891,47 @@ async function writeAtomic(file, text2) {
 // src/worker/store.ts
 var KEEP_CLOSED_IN_MEMORY = 80;
 var ARCHIVED_RUN_ID = /^R[0-9A-F]{8}$/;
-var archiveIndexSchema = array(object({
+var archiveRowSchema = object({
   id: string2().regex(ARCHIVED_RUN_ID),
   title: string2(),
   mode: _enum(["team", "delegation"]),
-  projectPath: string2(),
-  projectName: string2(),
+  status: literal("closed"),
+  leadAgentId: string2(),
+  team: string2().nullable(),
+  projectPath: string2().nullable(),
+  projectName: string2().nullable(),
   createdAt: string2(),
+  updatedAt: string2(),
   endedAt: string2().nullable(),
   endReason: _enum(["lead-closed", "replaced", "lead-gone"]).nullable(),
   outcome: _enum(RUN_OUTCOMES).nullable(),
-  tasks: object({ done: number2(), total: number2() })
-}));
+  outcomeBy: _enum(["plugin", "lead"]).nullable(),
+  tasks: object({ done: number2(), total: number2() }),
+  members: object({ total: number2(), working: number2(), attention: number2(), failed: number2() })
+});
+var archiveIndexSchema = object({
+  version: literal(2),
+  rows: array(archiveRowSchema)
+});
 function archiveRow(run, lead) {
-  let done = 0;
-  let total = 0;
-  for (const task of run.tasks) {
-    if (task.state === "dropped") continue;
-    total += 1;
-    if (task.state === "done") done += 1;
-  }
+  const { tasks, members: members2 } = runCounts(run);
   return {
     id: run.id,
     title: run.title,
     mode: run.mode,
-    projectPath: lead?.path ?? "",
-    projectName: lead?.projectName ?? "",
+    status: "closed",
+    leadAgentId: run.leadAgentId,
+    team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null,
+    projectPath: lead?.path ?? null,
+    projectName: lead?.projectName ?? null,
     createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
     endedAt: run.endedAt,
     endReason: run.endReason,
     outcome: run.outcome,
-    tasks: { done, total }
+    outcomeBy: run.outcomeBy,
+    tasks,
+    members: members2
   };
 }
 var actors = new AsyncLocalStorage2();
@@ -9030,8 +9063,8 @@ var Store = class {
       await rename2(join3(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
       this.runs.delete(id);
-      this.onChange(id);
       await this.saveArchiveIndex();
+      this.onChange(id);
     });
   }
   archivedRuns(projectPath) {
@@ -9053,7 +9086,8 @@ var Store = class {
     const path = join3(this.archiveDir, "index.json");
     const ids = new Set((await readdir(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
     if (validateStateFile(path)) {
-      const rows = await readFile(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
+      const parsed = await readFile(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
+      const rows = parsed?.rows;
       if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
         for (const row of rows) this.archiveIndex.set(row.id, row);
         return;
@@ -9069,7 +9103,7 @@ var Store = class {
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join3(this.archiveDir, "index.json"), JSON.stringify([...this.archiveIndex.values()].filter(Boolean), null, 2) + "\n");
+    const save = () => writeAtomic(join3(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
@@ -11072,6 +11106,158 @@ ${text2}`;
   }
 }
 
+// src/worker/runs-list.ts
+var SCOPES = ["live", "archived", "all"];
+var STATUSES = ["active", "closed"];
+var OUTCOMES = ["done", "partial", "failed", "cancelled", "unknown"];
+var DEFAULT_LIMIT = 50;
+var MAX_LIMIT = 200;
+function runEntry(run, lead) {
+  const counts = runCounts(run);
+  return {
+    id: run.id,
+    archived: false,
+    mode: run.mode,
+    title: run.title,
+    status: run.status,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    endReason: run.endReason,
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    leadAgentId: run.leadAgentId,
+    team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null,
+    projectPath: lead?.path ?? null,
+    projectName: lead?.projectName ?? null,
+    tasks: counts.tasks,
+    members: counts.members
+  };
+}
+function archivedEntry(row) {
+  return {
+    id: row.id,
+    archived: true,
+    mode: row.mode,
+    title: row.title,
+    status: "closed",
+    outcome: row.outcome,
+    outcomeBy: row.outcomeBy,
+    endReason: row.endReason,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    endedAt: row.endedAt,
+    leadAgentId: row.leadAgentId,
+    team: row.team,
+    projectPath: row.projectPath,
+    projectName: row.projectName,
+    tasks: row.tasks,
+    members: row.members
+  };
+}
+function encodeCursor(entry) {
+  return Buffer.from(JSON.stringify({ createdAt: entry.createdAt, id: entry.id })).toString("base64url");
+}
+function decodeCursor(text2) {
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(text2, "base64url").toString("utf8"));
+  } catch {
+    throw new Error("This cursor is not valid: start from the first page.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This cursor is not valid: start from the first page.");
+  const { createdAt, id } = parsed;
+  if (typeof createdAt !== "string" || !createdAt || typeof id !== "string" || !id) throw new Error("This cursor is not valid: start from the first page.");
+  return { createdAt, id };
+}
+function listRuns(liveRuns, archivedRows, leads, query = {}) {
+  const scope = readScope(query.scope);
+  const status = readStatus(query.status);
+  const outcomes = readOutcomes(query.outcome);
+  const leadText = readText(query.lead, "lead");
+  const projectPath = readText(query.projectPath, "projectPath");
+  const limit = readLimit(query.limit);
+  const cursor = query.cursor === void 0 ? null : decodeCursor(readText(query.cursor, "cursor"));
+  const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
+  const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
+  const entries = [];
+  if (scope === "live" || scope === "all") {
+    for (const run of liveRuns) entries.push(runEntry(run, leadMap.get(run.leadAgentId)));
+  }
+  if (scope === "archived" || scope === "all") {
+    const liveIds = new Set(liveRuns.map((run) => run.id));
+    for (const row of archivedRows) {
+      if (liveIds.has(row.id)) continue;
+      entries.push(archivedEntry(row));
+    }
+  }
+  const matching = entries.filter((entry) => {
+    if (status && entry.status !== status) return false;
+    if (outcomes && outcomes.length > 0) {
+      if (entry.status !== "closed") return false;
+      if (!outcomes.includes(entry.outcome ?? "unknown")) return false;
+    }
+    if (leadId && entry.leadAgentId !== leadId) return false;
+    if (projectPath && entry.projectPath !== projectPath) return false;
+    return true;
+  });
+  matching.sort((a, b) => a.createdAt === b.createdAt ? a.id < b.id ? 1 : a.id > b.id ? -1 : 0 : a.createdAt < b.createdAt ? 1 : -1);
+  const total = matching.length;
+  const after = cursor ? matching.filter((entry) => entry.createdAt < cursor.createdAt || entry.createdAt === cursor.createdAt && entry.id < cursor.id) : matching;
+  const page = after.slice(0, limit);
+  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1]) : null;
+  return { entries: page, total, nextCursor };
+}
+function readScope(value) {
+  if (value === void 0) return "live";
+  if (typeof value !== "string") throw new Error("scope must be text.");
+  if (!SCOPES.includes(value)) throw new Error(`Unknown scope "${value}": use live, archived or all.`);
+  return value;
+}
+function readStatus(value) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "string") throw new Error("status must be text.");
+  if (!STATUSES.includes(value)) throw new Error(`Unknown status "${value}": use active or closed.`);
+  return value;
+}
+function readOutcomes(value) {
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value)) throw new Error("outcome must be a list.");
+  const outcomes = [];
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error("outcome must be text.");
+    if (!OUTCOMES.includes(item)) throw new Error(`Unknown outcome "${item}": use done, partial, failed, cancelled or unknown.`);
+    outcomes.push(item);
+  }
+  return outcomes;
+}
+function readText(value, field) {
+  if (value === void 0) return "";
+  if (typeof value !== "string") throw new Error(`${field} must be text.`);
+  return value;
+}
+function readLimit(value) {
+  if (value === void 0) return DEFAULT_LIMIT;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_LIMIT) throw new Error("limit must be a whole number from 1 to 200.");
+  return value;
+}
+function resolveLead(text2, liveRuns, archivedRows, leads) {
+  if (!text2) return null;
+  const ids = /* @__PURE__ */ new Set();
+  for (const lead of leads) ids.add(lead.terminalId);
+  for (const run of liveRuns) ids.add(run.leadAgentId);
+  for (const row of archivedRows) ids.add(row.leadAgentId);
+  if (ids.has(text2)) return text2;
+  const matches = [...ids].filter((id) => id.startsWith(text2)).sort();
+  if (matches.length === 0) throw new Error(`No lead matches "${text2}".`);
+  if (matches.length > 1) {
+    const shown2 = matches.slice(0, 5).join(", ");
+    const more = matches.length > 5 ? ` and ${matches.length - 5} more` : "";
+    throw new Error(`"${text2}" matches ${matches.length} leads: ${shown2}${more}.`);
+  }
+  return matches[0];
+}
+
 // src/worker/teams.ts
 import { existsSync as existsSync2 } from "node:fs";
 import { mkdir, readdir as readdir2, readFile as readFile4, writeFile } from "node:fs/promises";
@@ -11618,6 +11804,10 @@ ${prompt}`, focus: false });
       if (kind !== void 0 && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
       return eventLog.list({ limit, before, itemId, runId, kind });
     },
+    runs: async (query = {}) => {
+      await store2.load();
+      return listRuns(store2.allRuns(), store2.archivedRuns(), store2.leads(), query);
+    },
     setMode,
     confirmBrief,
     openReport,
@@ -11868,7 +12058,7 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 
 // src/worker/client.ts
 var CLIENT_BIN = "orca-conductor";
-var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "timeout"]);
+var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 var FACTORY_FLAGS = /* @__PURE__ */ new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 function parseArgs(input, extra) {
   const raw = input;
@@ -11911,6 +12101,8 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
+  ${CLIENT_BIN} runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
+                                                 Runs of every lead, newest first
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
@@ -11965,6 +12157,13 @@ var realOr = (path) => {
 };
 var home = () => process.env.HOME ?? "";
 var expand = (path) => path.startsWith("~/") ? `${home()}${path.slice(1)}` : path;
+function age(at, now2) {
+  const s = Math.max(0, Math.round((now2 - Date.parse(at)) / 1e3));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}min`;
+  if (s < 48 * 3600) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
 function placeOf(projects, workspaces, given) {
   const path = normalized(realOr(expand(given)));
   const inside = (root) => path === normalized(root) || path.startsWith(`${normalized(root)}/`);
@@ -12095,6 +12294,67 @@ async function handleClient(request, deps) {
       const list = await leads();
       const shown2 = flags.all ? list : list.filter((entry) => !entry.ended);
       return ok2(shown2.length ? shown2.flatMap(sessionLines) : [`No team sessions. Start one with \`${CLIENT_BIN} start <path> <request>\`.`], { sessions: shown2 });
+    }
+    case "runs": {
+      const flagValue = (name2) => {
+        const raw = flags[name2];
+        if (raw === void 0) return void 0;
+        return text(raw) ?? "";
+      };
+      const query = {};
+      const scope = flagValue("scope");
+      if (scope === "") return fail2("--scope needs a value.");
+      if (scope !== void 0) query.scope = scope;
+      const status = flagValue("status");
+      if (status === "") return fail2("--status needs a value.");
+      if (status !== void 0) query.status = status;
+      const outcomeRaw = flagValue("outcome");
+      if (outcomeRaw === "") return fail2("--outcome needs a value.");
+      let outcomes;
+      if (outcomeRaw !== void 0) {
+        outcomes = outcomeRaw.split(",").map((part) => part.trim()).filter(Boolean);
+        query.outcome = outcomes;
+      }
+      const leadFlag = flagValue("lead");
+      if (leadFlag === "") return fail2("--lead needs a value.");
+      if (leadFlag !== void 0) query.lead = leadFlag;
+      const projectRaw = flagValue("project");
+      if (projectRaw === "") return fail2("--project needs a value.");
+      let projectPath;
+      if (projectRaw !== void 0) {
+        projectPath = normalized(realOr(resolve(request.cwd, expand(projectRaw))));
+        query.projectPath = projectPath;
+      }
+      const limitRaw = flagValue("limit");
+      if (limitRaw === "") return fail2("--limit needs a value.");
+      if (limitRaw !== void 0) query.limit = Number(limitRaw);
+      const cursorFlag = flagValue("cursor");
+      if (cursorFlag === "") return fail2("--cursor needs a value.");
+      if (cursorFlag !== void 0) query.cursor = cursorFlag;
+      try {
+        const page = await api.runs(query);
+        if (!page.entries.length) return ok2(["No runs match."], page);
+        const now3 = (deps.now ?? Date.now)();
+        const quote = (value) => value.includes(" ") ? JSON.stringify(value) : value;
+        const lines = page.entries.map((entry) => {
+          const label = entry.status === "active" ? "active" : entry.outcome ?? "unknown";
+          return `${entry.id}  ${label}  ${entry.title} · ${entry.team ?? "-"} · ${entry.projectName ?? "-"} · ${age(entry.endedAt ?? entry.createdAt, now3)}`;
+        });
+        if (page.nextCursor) {
+          const parts = [`${CLIENT_BIN} runs`];
+          if (scope !== void 0) parts.push("--scope", quote(scope));
+          if (status !== void 0) parts.push("--status", quote(status));
+          if (outcomes !== void 0) parts.push("--outcome", quote(outcomes.join(",")));
+          if (leadFlag !== void 0) parts.push("--lead", quote(leadFlag));
+          if (projectPath !== void 0) parts.push("--project", quote(projectPath));
+          if (limitRaw !== void 0) parts.push("--limit", quote(limitRaw));
+          parts.push("--cursor", page.nextCursor);
+          lines.push(`More: ${parts.join(" ")}`);
+        }
+        return ok2(lines, page);
+      } catch (error2) {
+        return fail2(error2 instanceof Error ? error2.message : String(error2));
+      }
     }
     case "start": {
       if (flags.language !== void 0) return fail2("--language was removed: agents always work in English.");

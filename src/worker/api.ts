@@ -8,12 +8,13 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
 import { advance, resolveModel } from "./collab";
+import { listRuns } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { readPresets, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
 import { modelChoices } from "./model-choices";
@@ -478,6 +479,10 @@ export function createApi(deps: ApiDeps) {
       if (runId !== undefined && typeof runId !== "string") throw new Error("runId must be a string.");
       if (kind !== undefined && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
       return eventLog.list({ limit, before, itemId, runId, kind });
+    },
+    runs: async (query: RunListQuery = {}) => {
+      await store.load();
+      return listRuns(store.allRuns(), store.archivedRuns(), store.leads(), query);
     },
     setMode,
     confirmBrief,

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
-import type { LeadView, ProjectView, StartInput } from "../src/shared/views";
+import type { LeadView, ProjectView, RunListEntry, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 
@@ -37,16 +37,26 @@ const lead = (over: Partial<LeadView> = {}): LeadView => ({
 });
 
 const project: ProjectView = { id: "p1", name: "app", path: "/code/app", kind: "git", hostId: "local", teams: [{ file: ".agents/teams/web.team.json", title: "web", errors: [], mode: "auto" }, { file: ".agents/teams/docs.team.json", title: "docs", errors: [], mode: "delegation" }] };
+/** A page the `runs` stub returns: two entries, the second page behind `c1`. */
+const runsPage: RunListPage = {
+  entries: [
+    { id: "R00000002", archived: false, mode: "team", title: "Dark mode", status: "active", outcome: null, outcomeBy: null, endReason: null, createdAt: "2026-12-08T11:58:00Z", updatedAt: "2026-12-08T11:58:00Z", endedAt: null, leadAgentId: "lead1", team: "web", projectPath: "/code/app", projectName: "app", tasks: { done: 1, total: 2 }, members: { total: 2, working: 1, attention: 0, failed: 0 } },
+    { id: "R00000001", archived: true, mode: "delegation", title: "Fix login", status: "closed", outcome: "failed", outcomeBy: "plugin", endReason: "lead-closed", createdAt: "2026-12-07T09:00:00Z", updatedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:00:00Z", leadAgentId: "lead2", team: null, projectPath: null, projectName: null, tasks: { done: 0, total: 1 }, members: { total: 1, working: 0, attention: 0, failed: 1 } },
+  ] as RunListEntry[],
+  total: 2,
+  nextCursor: "c1",
+};
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null; cwd?: string } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
+  const queries: RunListQuery[] = [];
   const states = options.states ?? [];
   let clock = 0;
   let stateCalls = 0;
   let sessionCalls = 0;
   let detailCalls = 0;
-  const queries: { items: ItemsQuery[]; events: EventsQuery[] } = { items: [], events: [] };
+  const factory: { items: ItemsQuery[]; events: EventsQuery[] } = { items: [], events: [] };
   const api = {
     state: async () => ({ leads: options.leads ?? [], projects: options.projects ?? [project], presets: [
       { id: "p-9", team: { ...team, name: "Fast pair", candidates: [{ name: "", agent: "codex", model: "gpt-5.5", notes: "" }] }, updatedAt: "" },
@@ -62,9 +72,14 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
     setMode: async () => ({ ok: true }),
     runDetail: async () => (options.members ? { members: options.members[Math.min(detailCalls++, options.members.length - 1)]!.map((member, index) => ({ ...member, title: `m${index}`, retired: false })) } : null),
     openReport: async () => ({ ok: true }),
-    items: async (query: ItemsQuery = {}) => (queries.items.push(query), options.items ?? []),
-    events: async (query: EventsQuery = {}) => (queries.events.push(query), { events: options.events ?? [], nextBefore: options.nextBefore ?? null }),
+    items: async (query: ItemsQuery = {}) => (factory.items.push(query), options.items ?? []),
+    events: async (query: EventsQuery = {}) => (factory.events.push(query), { events: options.events ?? [], nextBefore: options.nextBefore ?? null }),
     endSession: async () => ({ ok: true }),
+    runs: async (query: RunListQuery) => {
+      if (options.runsError) throw options.runsError;
+      queries.push(query);
+      return options.page ?? runsPage;
+    },
   } as unknown as Api;
   const deps: ClientDeps = {
     api,
@@ -75,10 +90,10 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
     sleep: async (ms) => {
       clock += ms;
     },
-    now: () => clock,
+    now: () => options.now ?? clock,
   };
   const run = (command: string, ...args: string[]) => handleClient({ command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: options.cwd ?? "/", client: true }, deps);
-  return { run, started, sent, queries };
+  return { run, started, sent, queries, factory };
 }
 
 describe("orca-conductor's arguments", () => {
@@ -233,6 +248,104 @@ describe("talking to a session", () => {
     expect((await run("projects")).text).toContain("team docs (.agents/teams/docs.team.json) · delegation");
     expect((await run("help")).text).toContain("orca-conductor start <path>");
     expect((await run("nonsense")).isError).toBe(true);
+  });
+});
+
+describe("listing runs across leads", () => {
+  it("prints one line per entry and the cursor to pass next, and gives the page as data", async () => {
+    const { run, queries } = harness({ now: Date.parse("2026-12-08T12:00:00Z") });
+    const answer = await run("runs");
+
+    expect(answer.isError).toBe(false);
+    expect(answer.text).toBe([
+      "R00000002  active  Dark mode · web · app · 2min",
+      "R00000001  failed  Fix login · - · - · 26h",
+      "More: orca-conductor runs --cursor c1",
+    ].join("\n"));
+    expect(queries).toEqual([{}]);
+    expect(answer.data).toEqual(runsPage);
+  });
+
+  it("repeats the flags it was given, in a fixed order, on the More line", async () => {
+    const { run } = harness();
+    const answer = await run("runs", "--scope", "all", "--outcome", "failed,partial");
+
+    expect(answer.text).toContain("More: orca-conductor runs --scope all --outcome failed,partial --cursor c1");
+  });
+
+  it("passes a lead prefix through as the query's lead, for the list to resolve", async () => {
+    const { run, queries } = harness();
+    await run("runs", "--lead", "lead");
+
+    expect(queries).toEqual([{ lead: "lead" }]);
+  });
+
+  it("splits --outcome on commas, trims each part and drops the empty ones", async () => {
+    const { run, queries } = harness();
+    await run("runs", "--outcome", " failed , partial ,");
+
+    expect(queries).toEqual([{ outcome: ["failed", "partial"] }]);
+  });
+
+  it("sends an empty query when no flag is given, so no limit key is added", async () => {
+    const { run, queries } = harness();
+    await run("runs");
+
+    expect(queries[0]).toEqual({});
+    expect(Object.keys(queries[0]!)).not.toContain("limit");
+  });
+
+  it("resolves --project against the request's working directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conductor-runs-"));
+    mkdirSync(join(dir, "sub"));
+    try {
+      const { run, queries } = harness({ cwd: dir });
+      await run("runs", "--project", "sub");
+
+      expect(queries).toEqual([{ projectPath: join(realpathSync(dir), "sub") }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes --limit through as a number, NaN included, for the list to reject", async () => {
+    const { run, queries } = harness();
+    await run("runs", "--limit", "10");
+    await run("runs", "--limit", "10x");
+
+    expect(queries[0]).toEqual({ limit: 10 });
+    expect(Number.isNaN(queries[1]!.limit)).toBe(true);
+  });
+
+  it("fails a valued flag that was given with no value", async () => {
+    const { run, queries } = harness();
+
+    expect((await run("runs", "--lead")).text).toBe("--lead needs a value.");
+    expect((await run("runs", "--scope")).text).toBe("--scope needs a value.");
+    expect(queries).toEqual([]);
+  });
+
+  it("reports an error from the worker as the command's error", async () => {
+    const { run } = harness({ runsError: new Error("x") });
+    const answer = await run("runs");
+
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toBe("x");
+  });
+
+  it("says no runs match when the page is empty, and still gives the page", async () => {
+    const { run } = harness({ page: { entries: [], total: 0, nextCursor: null } });
+    const answer = await run("runs", "--scope", "archived");
+
+    expect(answer.text).toBe("No runs match.");
+    expect(answer.data).toEqual({ entries: [], total: 0, nextCursor: null });
+  });
+
+  it("lists itself in the help", async () => {
+    const { run } = harness();
+
+    expect((await run("help")).text).toContain("orca-conductor runs [--scope live|archived|all]");
+    expect((await run("help")).text).toContain("Runs of every lead, newest first");
   });
 });
 
@@ -394,7 +507,7 @@ describe("the factory read commands", () => {
   const line = (text: string) => text.split("\n");
 
   it("prints items in the documented shape and sends only the filters given", async () => {
-    const { run, queries } = harness({ items: [item({ label: "#51", status: "working", title: "Fix login", currentStage: "Build", projectName: "app", runCount: 2 })] });
+    const { run, factory: queries } = harness({ items: [item({ label: "#51", status: "working", title: "Fix login", currentStage: "Build", projectName: "app", runCount: 2 })] });
     const answer = await run("items", "--status", "working", "--limit", "5");
     expect(answer.isError).toBe(false);
     expect(line(answer.text)).toEqual(["#51  working  Fix login · Build · app · 2 runs"]);
@@ -403,7 +516,7 @@ describe("the factory read commands", () => {
   });
 
   it("prints events with a POSIX-quoted continuation, and empty pages say so", async () => {
-    const { run, queries } = harness({ events: [event({ kind: "team", text: "Built it", meta: "ready", itemId: "W00000001", runId: "--json" })], nextBefore: "2026-12-000001" });
+    const { run, factory: queries } = harness({ events: [event({ kind: "team", text: "Built it", meta: "ready", itemId: "W00000001", runId: "--json" })], nextBefore: "2026-12-000001" });
     const answer = await run("events", "--limit", "1", "--kind", "team", "--item", "W00000001");
     const [eventLine, blank, more] = line(answer.text);
     expect(eventLine).toBe("team  Built it · ready · W00000001 · --json");
@@ -417,7 +530,7 @@ describe("the factory read commands", () => {
 
   it("resolves a relative project against the caller's cwd, keeps exact ids, and replays the continuation line", async () => {
     const cwd = "/work/place";
-    const { run, queries } = harness({ cwd, events: [event()], nextBefore: "2026-12-000001" });
+    const { run, factory: queries } = harness({ cwd, events: [event()], nextBefore: "2026-12-000001" });
     await run("items", "--project", "src/../app", "--kind", "bug");
     expect(queries.items).toEqual([{ kind: "bug", projectPath: "/work/place/app" }]);
     const answer = await run("events", "--limit", "2", "--before", "2026-12-000009", "--item", "W00000001", "--run=id with spaces' quote", "--kind=team");
@@ -443,7 +556,7 @@ describe("the factory read commands", () => {
   });
 
   it("fails a valued flag with no value and keeps the parser local to the new commands", async () => {
-    const { run, queries } = harness();
+    const { run, factory: queries } = harness();
     expect((await run("items", "--limit")).text).toBe("--limit needs a value.");
     expect((await run("events", "--before", "")).text).toBe("--before needs a value.");
     expect((await run("events", "--kind", "--json")).text).toBe("--kind needs a value.");

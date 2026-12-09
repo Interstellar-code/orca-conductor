@@ -71,6 +71,7 @@ orca-conductor wait <lead>          # until the lead replies, a brief waits for 
 orca-conductor say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
 orca-conductor confirm <lead>       # confirm a team-mode brief (as the panel's Confirm)
 orca-conductor report <lead>        # the run: brief, tasks, what each member did
+orca-conductor runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
 orca-conductor items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
 orca-conductor events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
 orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
@@ -78,6 +79,7 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 
 `start` takes `--preset` (a preset team, by name, id or a unique start of its name; it works in any project, even one without a team file), or `--team` (a team file of the project; a preset name also works when no team file has it), plus `--mode` and `--worktree <name>` (a new worktree). Without either it uses the project's only team, else the "Default team for @team" setting; `<lead>` is the id `start` prints, and a prefix is enough. Add `--json` to any command for JSON. Sessions started this way are ordinary sessions: they show in the Conductor panel and the run report. The command needs Orca running on the same host.
 
+`runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
 ### How it works

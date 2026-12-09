@@ -10,7 +10,8 @@ import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type PendingBrief, type
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { validateStateFile } from "../shared/paths";
-import type { Team } from "../shared/team";
+import { runCounts } from "../shared/run-counts";
+import { teamTitle, type Team } from "../shared/team";
 import { writeAtomic } from "./atomic-write";
 
 /** Where a session's team comes from: a team file of the project (re-read on every status), a preset, or a copy. */
@@ -105,31 +106,49 @@ interface Index {
 
 const KEEP_CLOSED_IN_MEMORY = 80;
 const ARCHIVED_RUN_ID = /^R[0-9A-F]{8}$/;
-const archiveIndexSchema = z.array(z.object({
+const archiveRowSchema = z.object({
   id: z.string().regex(ARCHIVED_RUN_ID),
   title: z.string(),
   mode: z.enum(["team", "delegation"]),
-  projectPath: z.string(),
-  projectName: z.string(),
+  status: z.literal("closed"),
+  leadAgentId: z.string(),
+  team: z.string().nullable(),
+  projectPath: z.string().nullable(),
+  projectName: z.string().nullable(),
   createdAt: z.string(),
+  updatedAt: z.string(),
   endedAt: z.string().nullable(),
   endReason: z.enum(["lead-closed", "replaced", "lead-gone"]).nullable(),
   outcome: z.enum(RUN_OUTCOMES).nullable(),
+  outcomeBy: z.enum(["plugin", "lead"]).nullable(),
   tasks: z.object({ done: z.number(), total: z.number() }),
-}));
-type ArchivedRunRow = z.infer<typeof archiveIndexSchema>[number];
+  members: z.object({ total: z.number(), working: z.number(), attention: z.number(), failed: z.number() }),
+});
+const archiveIndexSchema = z.object({
+  version: z.literal(2),
+  rows: z.array(archiveRowSchema),
+});
+type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
 
 function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
-  let done = 0;
-  let total = 0;
-  for (const task of run.tasks) {
-    if (task.state === "dropped") continue;
-    total += 1;
-    if (task.state === "done") done += 1;
-  }
+  const { tasks, members } = runCounts(run);
   return {
-    id: run.id, title: run.title, mode: run.mode, projectPath: lead?.path ?? "", projectName: lead?.projectName ?? "",
-    createdAt: run.createdAt, endedAt: run.endedAt, endReason: run.endReason, outcome: run.outcome, tasks: { done, total },
+    id: run.id,
+    title: run.title,
+    mode: run.mode,
+    status: "closed",
+    leadAgentId: run.leadAgentId,
+    team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined) : null,
+    projectPath: lead?.path ?? null,
+    projectName: lead?.projectName ?? null,
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+    endedAt: run.endedAt,
+    endReason: run.endReason,
+    outcome: run.outcome,
+    outcomeBy: run.outcomeBy,
+    tasks,
+    members,
   };
 }
 
@@ -281,8 +300,8 @@ export class Store {
       await rename(join(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
       this.runs.delete(id);
-      this.onChange(id);
       await this.saveArchiveIndex();
+      this.onChange(id);
     });
   }
 
@@ -308,8 +327,9 @@ export class Store {
     const ids = new Set((await readdir(this.archiveDir)).filter((name) => name.endsWith(".json"))
       .map((name) => name.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
     if (validateStateFile(path)) {
-      const rows = await readFile(path, "utf8")
+      const parsed = await readFile(path, "utf8")
         .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
+      const rows = parsed?.rows;
       if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
         for (const row of rows) this.archiveIndex.set(row.id, row);
         return;
@@ -326,7 +346,7 @@ export class Store {
   }
 
   private saveArchiveIndex(): Promise<void> {
-    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify([...this.archiveIndex.values()].filter(Boolean), null, 2) + "\n");
+    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;

@@ -259,8 +259,59 @@ describe("factory read API", () => {
     await expect(api.events({ before: "2026-12-nope" })).rejects.toThrow(/before/);
     expect(Object.keys(api).sort()).toEqual([
       "state", "openTeamFile", "planTeam", "createTeam", "session", "runDetail", "leadRuns", "archivedRuns", "setMode", "confirmBrief", "openReport", "start", "adopt", "focus", "endSession", "nudge", "agentModels", "installedAgents", "validateTeam", "saveTeam", "teamFiles", "presets", "savePreset", "updatePreset", "renamePreset", "deletePreset",
-      "items", "item", "events",
+      "items", "item", "events", "runs",
     ].sort());
+  });
+});
+
+describe("the runs list across leads", () => {
+  const runId = (index: number): string => `R${index.toString(16).padStart(8, "0").toUpperCase()}`;
+
+  it("lists the runs of every lead, including an ended lead and archived runs, and keeps leadRuns per lead", async () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    const other = { ...lead("team"), terminalId: "lead2", path: join(root, "other"), projectName: "other" };
+    await store.setLead(lead("team"));
+    await store.setLead(other);
+    await store.patchLead("lead2", { endedAt: "2026-12-01T00:05:00.000Z" });
+
+    const live = createRun({ id: runId(1), leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Live A", now: at });
+    const endedLeadRun = createRun({ id: runId(2), leadAgentId: "lead2", workspaceId: "w", mode: "delegation", title: "Ended lead", now: at });
+    const archived = endRun(createRun({ id: runId(3), leadAgentId: "lead2", workspaceId: "w", mode: "team", title: "Archived", now: "2026-11-01T00:00:00.000Z" }), { endReason: "lead-closed", now: "2026-11-02T00:00:00.000Z" });
+    for (const run of [live, endedLeadRun, archived]) await store.create(run);
+    await store.archiveRun(archived.id);
+
+    const { api } = factoryApi();
+    const page = await api.runs({ scope: "all" });
+
+    expect(page.entries.map((entry) => entry.id)).toEqual([runId(2), runId(1), runId(3)]);
+    expect(page.entries.map((entry) => [entry.id, entry.leadAgentId, entry.archived])).toEqual([
+      [runId(2), "lead2", false],
+      [runId(1), "lead1", false],
+      [runId(3), "lead2", true],
+    ]);
+    expect(page.entries[0]).toMatchObject({ mode: "delegation", projectName: "other" });
+    expect(page.entries[2]).toMatchObject({ status: "closed", archived: true, team: "notes" });
+    expect(page.total).toBe(3);
+
+    const onlyLead1 = await api.leadRuns({ terminalId: "lead1" });
+    expect(onlyLead1.map((entry) => entry.id)).toEqual([runId(1)]);
+    const onlyLead2 = await api.leadRuns({ terminalId: "lead2" });
+    expect(onlyLead2.map((entry) => entry.id)).toEqual([runId(2)]);
+  });
+
+  it("filters api.runs the same way the list does", async () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    await store.setLead(lead("team"));
+    const active = createRun({ id: runId(1), leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Active", now: at });
+    const closed = endRun(createRun({ id: runId(2), leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Closed", now: at }), { endReason: "lead-closed", now: at });
+    await store.create(active);
+    await store.create(closed);
+
+    const { api } = factoryApi();
+
+    expect((await api.runs({ status: "active" })).entries.map((entry) => entry.id)).toEqual([runId(1)]);
+    expect((await api.runs({ status: "closed" })).entries.map((entry) => entry.id)).toEqual([runId(2)]);
+    await expect(api.runs({ scope: "x" as never })).rejects.toThrow('Unknown scope "x": use live, archived or all.');
   });
 });
 
