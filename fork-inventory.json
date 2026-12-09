@@ -1877,26 +1877,118 @@
       ],
       "upstreamable": false,
       "files": [
-        {"path": "dev/build-teams-harness.mjs", "status": "modified", "risk": "low", "change": "builds a synthetic Session and Archive panel harness alongside the Teams harness"},
-        {"path": "dev/fake-orca.js", "status": "modified", "risk": "low", "change": "serves synthetic outcome and paged Archive fixtures to the panel and report harnesses"},
-        {"path": "dev/make-fixtures.ts", "status": "modified", "risk": "low", "change": "adds synthetic report fixtures for run outcomes, lead overrides, and archived runs"},
-        {"path": "dev/teams-harness.tsx", "status": "modified", "risk": "low", "change": "adds Session and Archive fixture states, including cursor retry and an in-flight next page"},
-        {"path": "dist/panel.html", "status": "modified", "risk": "medium", "change": "regenerated with Session outcome details and the Archive tab"},
-        {"path": "dist/run-report.html", "status": "modified", "risk": "medium", "change": "regenerated with run outcomes, end details, and the archived read-only notice"},
-        {"path": "docs/designs/project/PanelArchive.dc.html", "status": "added", "risk": "none"},
-        {"path": "docs/designs/project/PanelSession.dc.html", "status": "added", "risk": "none"},
-        {"path": "docs/designs/project/RunReportOutcome.dc.html", "status": "added", "risk": "none"},
-        {"path": "docs/designs/project/canvas.json", "status": "added", "risk": "none"},
-        {"path": "docs/plans/M1F2-RunOutcomeArchive.md", "status": "added", "risk": "none"},
-        {"path": "fork-inventory.json", "status": "added", "risk": "none"},
-        {"path": "src/ui/orca.ts", "status": "modified", "risk": "medium", "change": "infers frame call inputs from both required and optional handler parameters"},
-        {"path": "src/ui/panel.tsx", "status": "modified", "risk": "medium", "change": "adds the Archive tab beside Session, Start, and Teams"},
-        {"path": "src/ui/panel/archive.tsx", "status": "added", "risk": "none"},
-        {"path": "src/ui/panel/session.tsx", "status": "modified", "risk": "medium", "change": "shows closed run outcome, actual end time, and lead override details"},
-        {"path": "src/ui/run-report.tsx", "status": "modified", "risk": "medium", "change": "shows run end metadata and archived read-only state, and uses the actual end time for closed duration"},
-        {"path": "src/ui/run/run-end.tsx", "status": "added", "risk": "none"},
-        {"path": "src/ui/strings.ts", "status": "modified", "risk": "low", "change": "adds labels and messages for run outcomes, end reasons, overrides, and Archive"},
-        {"path": "src/ui/styles.css", "status": "modified", "risk": "low", "change": "adds token-based layout and focus styles for run end metadata and Archive"}
+        {
+          "path": "dev/build-teams-harness.mjs",
+          "status": "modified",
+          "risk": "low",
+          "change": "builds a synthetic Session and Archive panel harness alongside the Teams harness"
+        },
+        {
+          "path": "dev/fake-orca.js",
+          "status": "modified",
+          "risk": "low",
+          "change": "serves synthetic outcome and paged Archive fixtures to the panel and report harnesses"
+        },
+        {
+          "path": "dev/make-fixtures.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "adds synthetic report fixtures for run outcomes, lead overrides, and archived runs"
+        },
+        {
+          "path": "dev/teams-harness.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "adds Session and Archive fixture states, including cursor retry and an in-flight next page"
+        },
+        {
+          "path": "dist/panel.html",
+          "status": "modified",
+          "risk": "medium",
+          "change": "regenerated with Session outcome details and the Archive tab"
+        },
+        {
+          "path": "dist/run-report.html",
+          "status": "modified",
+          "risk": "medium",
+          "change": "regenerated with run outcomes, end details, and the archived read-only notice"
+        },
+        {
+          "path": "docs/designs/project/PanelArchive.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/PanelSession.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/RunReportOutcome.dc.html",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/designs/project/canvas.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M1F2-RunOutcomeArchive.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "fork-inventory.json",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/ui/orca.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "infers frame call inputs from both required and optional handler parameters"
+        },
+        {
+          "path": "src/ui/panel.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "adds the Archive tab beside Session, Start, and Teams"
+        },
+        {
+          "path": "src/ui/panel/archive.tsx",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/ui/panel/session.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "shows closed run outcome, actual end time, and lead override details"
+        },
+        {
+          "path": "src/ui/run-report.tsx",
+          "status": "modified",
+          "risk": "medium",
+          "change": "shows run end metadata and archived read-only state, and uses the actual end time for closed duration"
+        },
+        {
+          "path": "src/ui/run/run-end.tsx",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "src/ui/strings.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "adds labels and messages for run outcomes, end reasons, overrides, and Archive"
+        },
+        {
+          "path": "src/ui/styles.css",
+          "status": "modified",
+          "risk": "low",
+          "change": "adds token-based layout and focus styles for run end metadata and Archive"
+        }
       ],
       "notes": "Completes the approved UI pass in the existing panel and standalone report. Archive uses only the shipped F3 cursor API; worker persistence and the shipped README are unchanged. The plan is the exact owner-approved snapshot."
     },
@@ -1905,7 +1997,9 @@
       "title": "Release 0.7.5 (F3, F5, F2 UI)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": ["b3826be"],
+      "commits": [
+        "b3826be"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -2137,7 +2231,9 @@
       "title": "M2F5.5: plan and signals in the run report (Phase 2)",
       "kind": "feature",
       "added": "2026-12-09",
-      "commits": ["837e96275e"],
+      "commits": [
+        "837e96275e"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -2204,7 +2300,9 @@
       "title": "Release 0.8.0 (M2 F5.5)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": ["52b7a82"],
+      "commits": [
+        "52b7a82"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -2238,6 +2336,210 @@
         }
       ],
       "notes": "Version bump, changelog and release notes for v0.8.0 (PR #26)."
+    },
+    {
+      "id": "F033",
+      "title": "Playwright browser tests for the run report UI",
+      "kind": "tooling",
+      "added": "2026-12-09",
+      "commits": [
+        "7bf5abc",
+        "5d128b7"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "playwright.config.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/harness.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/run-report.pw.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-feedback-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-feedback-light-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-feedback-narrow-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-feedback-open-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-feedback.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-legacy-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-legacy.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-non-template-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-non-template.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-zero-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/f55-zero.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-active-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-active.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-archived-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-archived.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-cancelled-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-cancelled.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-done-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-done.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-failed-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-failed.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-legacy-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-legacy.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-long-note-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-long-note.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-override-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-override.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-partial-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/outcome-partial.aria.yml",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "devDependency @playwright/test; test:ui script"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "@playwright/test and its dependencies"
+        },
+        {
+          "path": ".gitignore",
+          "status": "modified",
+          "risk": "low",
+          "change": "ignore dev/playwright-report/ and dev/playwright-results/"
+        },
+        {
+          "path": "AGENTS.md",
+          "status": "added",
+          "risk": "low",
+          "change": "test:ui command and the Playwright UI test rules"
+        },
+        {
+          "path": ".agents/teams/ui-build.team.json",
+          "status": "added",
+          "risk": "low",
+          "change": "builder-ui writes Playwright tests per UI state; ui-verifier runs npm run test:ui and reviews changed screenshots instead of driving Orca's browser"
+        }
+      ],
+      "notes": "Headless Playwright tests of the run-report harness states (F5.5 plan panel, F2 outcome and archive, missing run): text, ARIA structure, macOS screenshot references and narrow-width overflow. The ui-build team uses them instead of Orca-browser screenshots."
     }
   ]
 }

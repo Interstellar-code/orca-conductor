@@ -1,0 +1,15 @@
+- banner:
+  - heading "Dark mode for the settings page" [level=1]
+  - text: /Team · MA-\d+ Closed Round 2 of 2 plans need approval Unknown Updated just now/
+  - button "Refresh"
+  - term: Run
+  - definition: outcome-legacy
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Nov \d+, \d+:\d+ AM/
+  - term: Last change
+  - definition: 2 h ago
+  - term: Lasted
+  - definition: 1 h

@@ -8,6 +8,11 @@ dev/fixtures.js
 dev/sidebar.js
 dev/*-harness.html
 dev/teams.js
+# Playwright output (npm run test:ui): HTML report and per-test results
+tests/ui/.output/
+# Playwright's default output folders, in case a run bypasses playwright.config.ts
+test-results/
+playwright-report/
 # Frame scripts: build intermediates, inlined into dist/*.html
 build/frames/
 dist/*.js

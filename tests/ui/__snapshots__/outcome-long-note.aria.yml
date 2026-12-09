@@ -1,0 +1,21 @@
+- banner:
+  - heading "Dark mode for the settings page" [level=1]
+  - text: /Team · MA-\d+ Closed Round 2 of 2 plans need approval Partly done/
+  - button "(set by the lead)"
+  - text: Updated just now
+  - button "Refresh"
+  - term: Run
+  - definition: outcome-long-note
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Nov \d+, \d+:\d+ AM/
+  - term: Ended
+  - definition:
+    - time: /Nov \d+, \d+:\d+ AM/
+  - term: End reason
+  - definition: Closed by the lead
+  - term: Lasted
+  - definition: /\d+ min/
+  - text: "Note from the lead Export to PDF still missing: the acceptance criteria said the report could be saved as a PDF file, and the run only wrote a Markdown summary next to it, so the last task was sent back and the run ended with one task unfinished."

@@ -1,0 +1,15 @@
+- banner:
+  - heading "Dark mode for the settings page" [level=1]
+  - text: /Team · MA-\d+ Active Round 2 of 2 plans need approval Updated just now/
+  - button "Refresh"
+  - term: Run
+  - definition: outcome-active
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Nov \d+, \d+:\d+ AM/
+  - term: Last change
+  - definition: /\d+[hmsp]+ ago/
+  - term: Running for
+  - definition: 1 h
