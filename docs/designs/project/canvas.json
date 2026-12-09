@@ -100,6 +100,30 @@
       "h": 880,
       "page": "roadmap",
       "title": "Roadmap · risks and decisions"
+    },
+    "PanelSession.dc.html": {
+      "h": 2102,
+      "page": "panel",
+      "title": "Panel · Session tab: run outcome and end time",
+      "w": 400,
+      "x": 1800,
+      "y": 0
+    },
+    "PanelArchive.dc.html": {
+      "h": 1874,
+      "page": "panel",
+      "title": "Panel · Archive tab: archived runs",
+      "w": 400,
+      "x": 2280,
+      "y": 0
+    },
+    "RunReportOutcome.dc.html": {
+      "h": 2287,
+      "page": "report",
+      "title": "Run report · outcome, end time and read-only",
+      "w": 900,
+      "x": 0,
+      "y": 0
     }
   },
   "createdOnFiles": {
@@ -118,7 +142,8 @@
     "sfTitle",
     "sfWidth",
     "rmTitle",
-    "rmDash"
+    "rmDash",
+    "outcomeNote"
   ],
   "notes": {
     "factoryNote": {
@@ -131,7 +156,7 @@
     },
     "panelNote": {
       "page": "panel",
-      "text": "Recreated from src/ui/panel.tsx, panel/session.tsx, start.tsx, teams.tsx and styles.css (dark theme, Orca fallback tokens). Data is the README demo run.",
+      "text": "Recreated from src/ui/panel.tsx, panel/session.tsx, start.tsx, teams.tsx and styles.css (dark theme, Orca fallback tokens). Data is the README demo run. PanelSession.dc.html and PanelArchive.dc.html add the run outcome, the end time and the Archive tab (M1 F2).",
       "w": 320,
       "x": 1440,
       "y": 0
@@ -178,6 +203,14 @@
       "y": 0,
       "w": 340,
       "text": "Editable version: the Factory roadmap dashboard keeps statuses, dates, notes and history up to date.\n\nhttps://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW\n\nThese three boards are the Dec 8 snapshot."
+    },
+    "outcomeNote": {
+      "fill": "blue",
+      "page": "report",
+      "text": "M1 F2 outcome and archive. The panel's Session tab shows a closed run's outcome badge and its actual end time; a lead override says \"set by the lead\" with the derived outcome on hover and keyboard focus. The Archive tab lists archived runs 50 at a time with Load more, and the run report header gains the outcome, the end reason, the end time and, for an archived run, a read-only notice. Boards: PanelSession (Session outcome), PanelArchive (Archive and paging), RunReportOutcome (report header). The factory's own Archive tab (F12) builds on the same data later and replaces the panel's.",
+      "w": 340,
+      "x": 1000,
+      "y": 0
     }
   },
   "order": [
@@ -192,7 +225,10 @@
     "SidebarRuns.dc.html",
     "RoadmapTimeline.dc.html",
     "RoadmapFeatures.dc.html",
-    "RoadmapRisks.dc.html"
+    "RoadmapRisks.dc.html",
+    "PanelSession.dc.html",
+    "PanelArchive.dc.html",
+    "RunReportOutcome.dc.html"
   ],
   "pages": [
     {
@@ -214,6 +250,10 @@
     {
       "id": "roadmap",
       "name": "Roadmap"
+    },
+    {
+      "id": "report",
+      "name": "Run report"
     }
   ],
   "title": "Conductor Software Factory UI: current design and design system"
