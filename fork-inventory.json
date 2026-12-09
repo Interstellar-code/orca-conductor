@@ -2342,7 +2342,9 @@
       "title": "Playwright browser tests for the run report UI",
       "kind": "tooling",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "7bf5abc"
+      ],
       "upstreamable": false,
       "files": [
         {
