@@ -90,5 +90,5 @@ export const MEMBER_TOOLS = {
 
 /** Prefix of every message the plugin types into an agent, so they can be told from the user's own. */
 export const PLUGIN_MESSAGE_PREFIX = "[conductor]";
-/** The original, pre-Ensemble plugin notice prefix. */
+/** The plugin's first notice prefix, before it had a product name; old sessions can still hold it. */
 export const LEGACY_MESSAGE_PREFIX = "[agent-team]";

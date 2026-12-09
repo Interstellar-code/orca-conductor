@@ -17,7 +17,7 @@ playwright-report/
 build/frames/
 dist/*.js
 .codegraph/
-# Conductor evidence for Ensemble teams (orca-conductor skill)
+# Conductor evidence for Conductor teams (orca-conductor skill)
 .inbox/
 # Local Claude Code files (briefs, handoffs, settings)
 .claude/

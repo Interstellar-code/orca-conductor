@@ -151,12 +151,6 @@ orca plugin install https://github.com/Interstellar-code/orca-conductor
 
 or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build.
 
-If you already use Ensemble, disable it in Orca before enabling Conductor. Install Conductor separately, or use a separate development checkout, then start new agent sessions. Existing agents are not retargeted: their shells may still resolve `agent-team` from the old installation or checkout.
-
-Conductor starts fresh under plugin ID `conductor`: it does not read or import `~/.orca-ensemble`, and its Orca settings and presets start fresh. Keep using checked-in team files. Existing Ensemble report links stay on disk but cannot reopen Ensemble runs in Conductor.
-
-Update scripts to call `orca-conductor` instead of `orca-ensemble` and use `ORCA_CONDUCTOR_SOCKET` if they set a socket override. The separate `orca-conductor` skill is not this executable; update that skill outside this repository before running any of its automations that still invoke `orca-ensemble`.
-
 From a folder (development):
 
 ```sh

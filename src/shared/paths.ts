@@ -91,7 +91,7 @@ export function isWslPath(path: string | null | undefined): boolean {
 /** Orca installs each version under plugins/<publisher>.conductor/<sha-256 in hex>. */
 const VERSION_FOLDER = /^[0-9a-f]{64}$/;
 
-/** The folder Orca installs this plugin's versions in: the publisher (duegin upstream, interstellar-code on the fork), then the id. */
+/** The folder Orca installs this plugin's versions in: the publisher (interstellar-code for this repo's releases), then the id. */
 const PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
 
 /** The folder Orca keeps a plugin's versions in, when `pluginRoot` is one of them; null for any other folder. */

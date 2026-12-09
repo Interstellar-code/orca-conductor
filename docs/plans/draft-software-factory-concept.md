@@ -22,13 +22,13 @@ Steps 4 and 5 are where the factory takes over: the conductor did them by hand, 
 
 ## 3. Core idea
 
-The factory is a set of Ensemble teams, daisy-chained by the conductor inside a loop. Each team does one kind of work. When a team finishes and its exit condition holds (for example, a PR exists and its checks pass), the conductor starts the next team in that workflow. Guardrails from the fork decide what may move forward without the owner.
+The factory is a set of Conductor teams, daisy-chained by the conductor inside a loop. Each team does one kind of work. When a team finishes and its exit condition holds (for example, a PR exists and its checks pass), the conductor starts the next team in that workflow. Guardrails from the fork decide what may move forward without the owner.
 
 ### 3.1 Terms
 
 1. Work item: one thing the factory works on, such as a GitHub issue or a Dart feature. It carries its source link, its kind (bug, feature, chore), its current stage and its history.
 2. Department: a group of teams that handle one kind of work. Two to start with: Development and Support.
-3. Team: an Ensemble team file (`.agents/teams/*.team.json`) with a lead and roles, as today.
+3. Team: a Conductor team file (`.agents/teams/*.team.json`) with a lead and roles, as today.
 4. Workflow: the ordered stages a work item goes through in a department, each stage run by one team, with an exit condition per stage.
 5. Conductor: the orchestrator. It routes work items to departments, starts the team for each stage, checks exit conditions, and moves the item on or escalates to the owner. "Conductor" is also the planned new name of this fork (rebrand from Ensemble).
 6. Gate: a point where the owner must approve before the item moves on (for example, approving a plan).
@@ -83,7 +83,7 @@ Mapping:
 
 ## 6. Changes the fork needs
 
-1. Start without chat confirmation. Team mode today waits for the owner to confirm the brief in chat (`userConfirmed` in `src/worker/collab.ts` reads the chat). For factory runs, an approved plan or a routed work item counts as the confirmation: add a pre-approved brief path, for example a flag on `orca-ensemble start` that only the factory uses.
+1. Start without chat confirmation. Team mode today waits for the owner to confirm the brief in chat (`userConfirmed` in `src/worker/collab.ts` reads the chat). For factory runs, an approved plan or a routed work item counts as the confirmation: add a pre-approved brief path, for example a flag on `orca-conductor start` that only the factory uses.
 2. Factory definition: a file (for example `.agents/factory.json`) listing departments, their workflows, the team file for each stage, exit conditions, gates and routing rules (labels, Dart statuses, issue kinds).
 3. Work item state: where each item is, which session runs it, its history and evidence. Stored by the worker like runs are, under `~/.orca-ensemble/` (later the Conductor folder).
 4. Chaining: when a session ends, the conductor checks the stage's exit condition and starts the next team with a brief built from the item and the previous stage's result.
@@ -93,7 +93,7 @@ Mapping:
 ## 7. Open questions
 
 1. Is the conductor an agent (the `orca-conductor` skill in a chat) or code in the plugin worker? Inferred direction: routing and chaining as code, judgment calls (triage, plan drafting) by agents.
-2. Does `orca-ensemble start` work when an automation's agent calls it instead of the owner's chat? Not verified.
+2. Does `orca-conductor start` work when an automation's agent calls it instead of the owner's chat? Not verified.
 3. Can a bot run from a project folder with this repo's team files? Not verified.
 4. How many items may run at once, and on which host (Mac or the Ubuntu server)?
 5. How is a QA stage's evidence recorded, and where does evidence live once `.inbox/` is gone?

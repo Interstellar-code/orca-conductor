@@ -195,17 +195,17 @@ describe("the Orca profile the worker aims at", () => {
 
 describe("the agent-team socket", () => {
   it("is a named pipe on Windows and a Unix socket in the user's ~/.orca-conductor elsewhere", () => {
-    const key = rootKey("/plugins/ensemble");
-    expect(socketPath("/plugins/ensemble", "win32")).toBe(`\\\\.\\pipe\\orca-conductor-${key}`);
-    expect(socketPath("/plugins/ensemble", "darwin", "/Users/me")).toBe(`/Users/me/.orca-conductor/${key}.sock`);
+    const key = rootKey("/plugins/conductor");
+    expect(socketPath("/plugins/conductor", "win32")).toBe(`\\\\.\\pipe\\orca-conductor-${key}`);
+    expect(socketPath("/plugins/conductor", "darwin", "/Users/me")).toBe(`/Users/me/.orca-conductor/${key}.sock`);
   });
 
   it("names the same pipe however the plugin folder's path is cased on Windows, where paths ignore case", () => {
-    expect(socketPath("C:\\Users\\Me\\Plugins\\Ensemble", "win32")).toBe(socketPath("c:\\users\\me\\plugins\\ensemble", "win32"));
+    expect(socketPath("C:\\Users\\Me\\Plugins\\Conductor", "win32")).toBe(socketPath("c:\\users\\me\\plugins\\conductor", "win32"));
     expect(socketPath("/Users/Me/plugins", "darwin")).not.toBe(socketPath("/users/me/plugins", "darwin"));
   });
 
-  const testPath = () => (process.platform === "win32" ? `\\\\.\\pipe\\ensemble-test-${randomUUID()}` : join(root, `${randomUUID().slice(0, 8)}.sock`));
+  const testPath = () => (process.platform === "win32" ? `\\\\.\\pipe\\conductor-test-${randomUUID()}` : join(root, `${randomUUID().slice(0, 8)}.sock`));
   const held = async (path: string): Promise<Server> => {
     const holder = createServer();
     await new Promise<void>((resolve) => holder.listen(path, resolve));
@@ -316,7 +316,7 @@ it.skipIf(process.platform !== "win32")("uses the actual installed wrapper in na
 
 describe("the plugin's state folder", () => {
   it("is one folder however the plugin folder's path is cased on Windows, as the pipe is", () => {
-    expect(dataDir("C:\\Users\\Me\\Plugins\\Ensemble", "win32")).toBe(dataDir("c:\\users\\me\\plugins\\ensemble", "win32"));
+    expect(dataDir("C:\\Users\\Me\\Plugins\\Conductor", "win32")).toBe(dataDir("c:\\users\\me\\plugins\\conductor", "win32"));
     expect(dataDir("/Users/Me/plugins", "darwin")).not.toBe(dataDir("/users/me/plugins", "darwin"));
   });
 });
@@ -391,28 +391,28 @@ describe("the launch hook on Windows", () => {
     store = new Store(join(root, ".data"));
     await store.load();
   });
-  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "C:\\plugins\\ensemble", socket: "\\\\.\\pipe\\orca-ensemble-x", nodeBin: "C:\\Orca\\Orca.exe", platform: "win32", settings: async () => ({ directive: true, defaultTeam: "" }) });
+  const deps = (): HookDeps => ({ orca: worker, store, pluginRoot: "C:\\plugins\\conductor", socket: "\\\\.\\pipe\\orca-conductor-x", nodeBin: "C:\\Orca\\Orca.exe", platform: "win32", settings: async () => ({ directive: true, defaultTeam: "" }) });
 
   it("puts agent-team first on PATH with Windows' separator", async () => {
     const event = await onAgentLaunch(deps(), { agent: "codex", workspaceId: "p::C:\\repo", terminalId: "t1", command: "codex", env: {} });
-    expect(event.env.PATH?.startsWith("C:\\plugins\\ensemble\\bin;")).toBe(true);
-    expect(event.env.AGENT_TEAM_SOCKET).toBe("\\\\.\\pipe\\orca-ensemble-x");
+    expect(event.env.PATH?.startsWith("C:\\plugins\\conductor\\bin;")).toBe(true);
+    expect(event.env.AGENT_TEAM_SOCKET).toBe("\\\\.\\pipe\\orca-conductor-x");
   });
 
   it("keeps one path key, whatever its case, and what an earlier hook put on it", async () => {
     const event = await onAgentLaunch(deps(), { agent: "codex", workspaceId: "p::C:\\repo", terminalId: "t1", command: "codex", env: { Path: "C:\\tools" } });
     expect(Object.keys(event.env).filter((key) => key.toLowerCase() === "path")).toEqual(["Path"]);
-    expect(event.env.Path).toBe("C:\\plugins\\ensemble\\bin;C:\\tools");
+    expect(event.env.Path).toBe("C:\\plugins\\conductor\\bin;C:\\tools");
   });
 
   it("sends one path key when earlier hooks set it twice, in different case", async () => {
     const launch = (env: Record<string, string>) => onAgentLaunch(deps(), { agent: "codex", workspaceId: "p::C:\\repo", terminalId: "t1", command: "codex", env });
     const upper = await launch({ PATH: "C:\\b", Path: "C:\\a" });
     expect(Object.keys(upper.env).filter((key) => key.toLowerCase() === "path")).toEqual(["PATH"]);
-    expect(upper.env.PATH).toBe("C:\\plugins\\ensemble\\bin;C:\\b");
+    expect(upper.env.PATH).toBe("C:\\plugins\\conductor\\bin;C:\\b");
     const mixed = await launch({ Path: "C:\\a", PATH: "C:\\b" });
     expect(Object.keys(mixed.env).filter((key) => key.toLowerCase() === "path")).toEqual(["Path"]);
-    expect(mixed.env.Path).toBe("C:\\plugins\\ensemble\\bin;C:\\a");
+    expect(mixed.env.Path).toBe("C:\\plugins\\conductor\\bin;C:\\a");
   });
 
   it("doesn't make a WSL agent a lead when its prompt starts with @team after start, as the launch doesn't", async () => {
@@ -422,8 +422,8 @@ describe("the launch hook on Windows", () => {
   });
 
   it("knows WSL paths only on Windows: on macOS and Linux a // path is a local one", async () => {
-    const event = await onAgentLaunch({ ...deps(), platform: "linux", pluginRoot: "/plugins/ensemble" }, { agent: "codex", workspaceId: "p:://wsl.localhost/project", terminalId: "t1", command: "codex", env: {} });
-    expect(event.env.PATH?.startsWith("/plugins/ensemble/bin:")).toBe(true);
+    const event = await onAgentLaunch({ ...deps(), platform: "linux", pluginRoot: "/plugins/conductor" }, { agent: "codex", workspaceId: "p:://wsl.localhost/project", terminalId: "t1", command: "codex", env: {} });
+    expect(event.env.PATH?.startsWith("/plugins/conductor/bin:")).toBe(true);
   });
 
   it("leaves a WSL launch exactly as it was: the desktop's paths, pipe and command rewrites mean nothing there", async () => {

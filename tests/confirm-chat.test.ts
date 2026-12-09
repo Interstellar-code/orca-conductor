@@ -213,7 +213,7 @@ beforeEach(async () => {
   fake = new ChatOrca();
   store = new Store(join(root, ".data"));
   await store.load();
-  initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/ensemble/bin/agent-team");
+  initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
   await store.setLead(lead());
 });
 
