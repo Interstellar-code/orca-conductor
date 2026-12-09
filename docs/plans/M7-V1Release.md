@@ -1,11 +1,11 @@
 # M7: v1.0 release (milestone plan)
 
 *   **Author:** Rohit Sharma (drafted with Claude)
-*   **Status:** Approved by the owner 2026-12-09 (all ten recommendations in section 7 accepted). Nothing here is built yet; F23.1, F23.2, F23.4 and F23.5 each still need their own reviewed plan. M6 lines stay marked "to confirm" until the M6 umbrella is approved.
+*   **Status:** Approved by the owner 2026-12-09 (all ten recommendations in section 7 accepted). Nothing here is built yet. All five features have first-draft plans (`M7F23.1` to `M7F23.5`, F23.3 included although decision 10 said it needed none), each awaiting EGM review. The M6 lines were confirmed against the approved M6 umbrella on 2026-12-09.
 *   **Roadmap:** milestone M7 "v1.0 release", reached by Dec 31, one card: F23 "Real-backlog run, fixes, v1.0" (Dec 27 to 31): "This repo's own issues go through the factory end to end; what breaks gets fixed, then docs and the v1.0 release. Design: Everything. Needs: F1 to F22" ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
 *   **Covers:** F23, split into five features (section 4), plus every item the earlier plans leave without an owner that the v1.0 bar touches (section 2.2).
 *   **Grounded in:** every board on the design canvas (`docs/designs/project/`): the Factory board with its nine tabs and Settings sections (`Factory.dc.html`, `docs/designs/src/wsflow/app.tsx`), the four sidebar boards, `RunReportOutcome`, the preset flows in `WorkstreamFlow.js`, the `boardHidden` note in `canvas.json`, and the risks board's settled decisions ("Target: v1.0, fully working and polished, by Dec 31, 2026"; "The factory never merges or releases on its own"; "Telegram moves to v2"; "Jev in v1, ships switched off until the TypeSafe API is connected").
-*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. The M6 umbrella ("Evidence and Jev": F20 Run command, F21 UI testing stage and evidence, F22 Jev decisions, undo, log) is being drafted in parallel; this plan reads M6 from its roadmap cards and section 2.1 marks every M6 line "to confirm" until that umbrella is approved. M7 edits none of those plans.
+*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. The M6 umbrella ("Evidence and Jev": F20 Run command, F21 UI testing stage and evidence, F22 Jev decisions, undo, log) is approved (PR 56); this plan reads M6 from its roadmap cards and the M6 lines in sections 1.2 and 2.1 were confirmed against it on 2026-12-09. M7 edits none of those plans.
 
 --------------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ v1.0 ships when all eight hold. Each line names how it is proven; F23.1 turns th
 | M3 | One Support and one Development item driven from the sidebar alone, including pause, resume, and Undo of a Plan approval while paused. |
 | M4 | A workstream edited on the canvas, a wizard-made team with a "Starts when" role used by a stage, Settings changes that the next item follows, Archive search, follow-up run and Markdown export, Activity filtered to one item. |
 | M5 | An out-of-credits swap, quiet hours, a slot wait, a stall-watch nudge and escalation, the 18:00 digest, a missing-skill warning. |
-| M6 (to confirm) | A command run from a run's worktree and as a Command block; a UI check stage with screenshots and a recording at the gate; Jev in the state it ships in (section 7, decision 5). |
+| M6 | A command run from a run's worktree and as a Command block; a UI check stage with screenshots and a recording at the gate; Jev in the state it ships in (section 7, decision 5). Matches M6 exit steps 1 to 4. |
 
 A step that cannot happen naturally on the backlog in the week (a usage limit, a stall) may be provoked on purpose, the way M5's S2 fakes a limit line, and the run log says so.
 
@@ -55,7 +55,7 @@ M7 builds no factory feature. It needs each earlier milestone's exit met by Dec 
 | M3 | Sidebar Overview, Inbox, Approvals, Runs; the run report's factory line | F23.2, A1 |
 | M4 | The full board, Workstreams canvas edit and display, Teams editor and wizard, role start conditions, Settings shell and sections, Archive, Activity | F23.2, A1 |
 | M5 | Limit detection and fallback chains, capacity, quiet hours, stall watch, notifications and the daily digest, skills scan | F23.2 (the nights), A4 |
-| M6 (to confirm) | F20 commands in `factory.json` run in a run's worktree and as Command blocks (this repo's `unit`, `typecheck`, `e2e` checks); F21 UI check stage evidence for UI items; F22 Jev with its off state, log and Undo | F23.2, A1 |
+| M6 | F20 commands in `factory.json` run in a run's worktree and as Command blocks (this repo's `unit`, `typecheck`, `e2e` checks); F21 UI check stage evidence for UI items; F22 Jev with its off state, log and Undo | F23.2, A1 |
 
 **Gaps for M7 in the earlier plans** (each is small; M7 does not edit those plans, so Rohit's next EGM round on them picks it up):
 
