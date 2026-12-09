@@ -1159,6 +1159,64 @@ describe("run outcomes, end paths and archived views", () => {
     expect(await api.openReport({ runId: run.id })).toEqual({ ok: false, error: "This run's workspace no longer exists." });
   });
 
+  describe("openReport when the lead's workspace folder was deleted", () => {
+    const setup = async () => {
+      const gone = join(root, "gone-worktree");
+      mkdirSync(gone, { recursive: true });
+      await store.setLead({ ...lead("team"), path: gone, projectId: "proj-1" });
+      const run = createRun({ id: "R00000401", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Report", now: "2026-01-01T00:00:00Z" });
+      await store.create(run);
+      rmSync(gone, { recursive: true, force: true });
+      return { run, gone };
+    };
+    const row = (id: string, path: string, extra: Record<string, unknown> = {}) => ({ id, kind: "worktree" as const, name: id, project: "p", projectId: "proj-1", path, branch: null, hostId: null, ...extra });
+
+    it("opens it in the repo's main checkout and writes the link there", async () => {
+      const { run } = await setup();
+      const main = join(root, "main-checkout");
+      mkdirSync(main, { recursive: true });
+      const other = join(root, "other-repo");
+      mkdirSync(other, { recursive: true });
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row("w-other", other, { projectId: "proj-2" }), row("w-main", main, { kind: "folder" })]);
+      const host = vi.spyOn(worker.host, "call");
+      const { api } = factoryApi();
+      expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
+      expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w-main", path: `.agents/runs/${run.id}.team-run.json` });
+      expect(readFileSync(join(main, ".agents", "runs", `${run.id}.team-run.json`), "utf8")).toContain(run.id);
+    });
+
+    it("keeps a link already in the fallback checkout", async () => {
+      const { run } = await setup();
+      const main = join(root, "main-checkout");
+      mkdirSync(join(main, ".agents", "runs"), { recursive: true });
+      const file = join(main, ".agents", "runs", `${run.id}.team-run.json`);
+      writeFileSync(file, "original");
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row("w-main", main, { kind: "folder" })]);
+      const { api } = factoryApi();
+      expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
+      expect(readFileSync(file, "utf8")).toBe("original");
+    });
+
+    it("falls back to the focused workspace when Orca knows no workspace of the repo", async () => {
+      const { run } = await setup();
+      const focused = join(root, "focused");
+      mkdirSync(focused, { recursive: true });
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row("w-focus", focused, { projectId: "proj-9" })]);
+      vi.spyOn(fake, "focusedWorkspace").mockResolvedValue({ workspaceId: "w-focus", branch: "x", displayName: "x", terminals: [] });
+      const { api } = factoryApi();
+      expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
+      expect(readFileSync(join(focused, ".agents", "runs", `${run.id}.team-run.json`), "utf8")).toContain(run.id);
+    });
+
+    it("fails only when there is neither a main checkout nor a focused workspace", async () => {
+      const { run } = await setup();
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([]);
+      vi.spyOn(fake, "focusedWorkspace").mockResolvedValue(null);
+      const { api } = factoryApi();
+      expect(await api.openReport({ runId: run.id })).toEqual({ ok: false, error: "This run's workspace no longer exists." });
+    });
+  });
+
   it("ends orphaned runs through main.ts's registered workspace.removed handler and liveness timer", async () => {
     const fakeHome = mkdtempSync(join(tmpdir(), "o-"));
     const prevHome = process.env.HOME;
