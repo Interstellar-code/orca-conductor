@@ -162,7 +162,7 @@ function App() {
         ) : null}
       </div>
       <div className="pad">
-        {tab === "session" ? <SessionTab leads={sessionLeads} focusedPath={state.focused?.path ?? null} noFocusedProject={!allProjects && projectId === null} selected={selected} onSelect={setSelected} onStart={() => setTab("start")} refresh={refresh} /> : null}
+        {tab === "session" ? <SessionTab leads={sessionLeads} projectNames={allProjects ? new Map(state.projects.map((project) => [project.id, project.name])) : null} focusedPath={state.focused?.path ?? null} noFocusedProject={!allProjects && projectId === null} selected={selected} onSelect={setSelected} onStart={() => setTab("start")} refresh={refresh} /> : null}
         {tab === "start" ? <StartTab state={state} onStarted={(terminalId) => { setSelected(terminalId); setTab("session"); refresh(); }} /> : null}
         {tab === "teams" ? <TeamsTab state={state} refresh={refresh} onEditPreset={setEditingPreset} /> : null}
         {tab === "archive" ? <ArchiveTab key={allProjects ? "all" : `project:${projectId ?? ""}`} projectId={allProjects ? null : projectId} allProjects={allProjects} /> : null}

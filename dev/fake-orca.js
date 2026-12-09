@@ -94,7 +94,7 @@
     return {
       focused,
       leads: session === "all-ended" ? [ended(1), ended(2)] : session === "scope" || session === "scope-paged" ? scopedLeads : session === "sibling" ? [scopedLeads[1]] : [],
-      planners: [], projects: [], presets: [], settings: { directive: false, defaultTeam: "" },
+      planners: [], projects: session === "scope" || session === "scope-paged" || session === "sibling" ? [{ id: "project", name: "Settings", path: focusedPath, kind: "git" }, { id: "other-project", name: "Other", path: "/project/other", kind: "git" }] : [], presets: [], settings: { directive: false, defaultTeam: "" },
       pluginReady: { cli: true, problems: [] },
     };
   };
