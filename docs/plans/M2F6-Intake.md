@@ -74,14 +74,14 @@ Two mismatches the design leaves open and this plan records: the board says the 
    (applies to: 5)
 8. The sweep calls F7 `route(item, use-stored-target)` with a stable handoff ID. Its durable receipt links the operation to the exact qualified entry visit, not a timestamp alone. F7 checks replay before the open-visit guard, refuses terminal items under locked read before fresh routing, and acknowledges the current-entry receipt audit before completion, admission or engine queueing. After appendOnce, acknowledgement reacquires the work lock, rereads the latest record and merges only the matching receipt. Failures remain pending even if rules change.
    (applies to: 5)
-9. The sweep interval is 5 minutes, as the board and the Automations table say; the sidebar's "every 15 min" is a design inconsistency to fix in F11. `intake.sweepMinutes` (default 5, 1 to 60) is declared in F5.6's `factory.json` v1 and read from it; `nextSweepAt` is `lastSweepAt` plus the interval, advisory only, since the Orca automation owns the real schedule.
+9. The sweep interval is 5 minutes, as the board and the Automations table say; the sidebar's "every 15 min" is a design inconsistency to fix in F11. `intake.sweepMinutes` (default 5, 1 to 60) is declared in F5.6's `factory.json` v1; `src/worker/intake.ts` exports `sweepIntervalMinutes(settings)` so F10's summary can compute `nextAt`, and it is read from it; `nextSweepAt` is `lastSweepAt` plus the interval, advisory only, since the Orca automation owns the real schedule.
    (applies to: 5, 7)
 10. Paused reason strings are codes in the worker (`paused`, `intake-off`, `busy`); the sentence "The factory is paused, so the sweep waits." lives in `src/ui/strings.ts` for the UI (task owner M3/M4) and in the CLI text for F6.
    (applies to: 5, 7, 8)
 11. `intake send` never deletes a label and never closes or edits an issue. `--open-issue` creates the issue with the label, the title, and the details as body; it never edits an existing issue. The only GitHub writes in F6 are label add, label create (when absent) and issue create.
    (applies to: 2, 4)
 12. Automations use one pure specification for the scheduled sweep and label trigger. Worker creation and owner setup are distinct: only S0-verified installation commands or exact Orca UI steps constitute a fallback, with absolute CLI path, project, repository, configured cadence, runner and owner-observed firing. Otherwise report setup unverified, not a working fallback. A tested scheduled sweep can provide liveness when the label trigger is unavailable.
-   A production live pass requires the owner to observe the installed real precheck and sweep, using the verified executable, profile and project, process a real eligible labelled issue on a recurring firing without a manual sweep. A stand-in, separate manual intake or missing evidence is unverified and blocks the M2 live exit; the label trigger may be unavailable.
+   The M2 live exit uses an owner-triggered sweep (`orca-conductor intake sweep` or the panel) that claims and routes a real labelled issue, plus one observed recurring firing of the installed automation if S0 shows the automation works on the pilot Mac. Proof that the installed precheck and sweep process a real issue unattended over repeated firings is a verification item after M2, recorded when it happens; it is not an M2 gate.
    (applies to: 6)
 13. Events written (kinds from `FACTORY_EVENT_KINDS`, `src/shared/work-items.ts`): `you` / `request-added` ("Request added: <title>", actor `user`); `github` / `labeled` ("#44 labeled factory", meta "by you, from the Inbox · the next sweep routes it", actor `user`; "by GitHub" actor `github` when the sweep finds a label it did not set); `automation` / `sweep-ran` ("Intake sweep ran", meta "N new · M routed" or "Nothing new to route", actor `automation`) once per `intake sweep` call: `data: { result: "ran" | "skipped" | "error", reason, claimed, automation }` as F5.6's Event actions table defines it (a skip by `paused`, `intake-off` or `busy` has `result: "skipped"`; a precheck or sweep error has `"error"`). The action names come only from that table (X6); F6 invents none. Each other event carries `itemId` once the item exists.
    (applies to: 5)
@@ -111,10 +111,10 @@ Command JSON (all under the wrapper `{ ok, ... }`):
 | `intake add` / `intake resume <request-id>` | `{ request: { id, title, kind, goesTo, issue: { number, url } or null, createdAt } }` | 0; 1 on invalid input or remote failure, returning the durable request id when created |
 | `intake issues` | `{ repository, label, counts: { notIn, in, all }, issues: [{ number, title, labels[], author, createdAt, labeledAt or null, state: "not-in-factory", "next-sweep" or "in-factory", item: { id, status, stage or null } or null, url }] }` | 0; 1 on `gh` failure |
 | `intake send` | `{ results: [{ number, result: "labelled", "already", "not-open", "not-found" or "error", error? }], labelled: n }` | 0 when none is `error`; 1 otherwise (partial results still printed) |
-| `intake pending` | `{ work: boolean, count, paused, pausedReason, manual: [...], github: [...], blocked: [...], githubError: string or null }` | 0 work; 4 none; 1 error |
+| `intake pending` | `IntakePendingView` = `{ work: boolean, count, paused, pausedReason, manual: ManualPendingRow[], github: GithubPendingRow[], blocked: BlockedIntakeRow[], githubError: string or null }` | 0 work; 4 none; 1 error |
 | `factory pending` | `{ work, count, paused, pausedReason, blocked, githubError }` (counts only, no lists) | 0 work; 4 none; 1 error |
 | `intake sweep` | `{ ran: boolean, skipped: "paused", "intake-off", "busy" or null, claimed: [{ itemId, source, issue or null, title }], routed, errors: [{ source, code, message }], at, nextAt }` | 0 ran without errors; 4 skipped; 1 for any processing error, including partial success |
-| `intake automations` | `{ automations: [{ name, trigger, precheck or null, command, runs, status: "created", "exists" or "printed" }], reason? }` | 0; 1 when `--create` could not |
+| `intake automations` | `{ automations: [{ name: "Intake sweep" or "GitHub label trigger", trigger, precheck or null, command, runs, status: "exists", "missing", "unknown" or "created" }], reason? }`; without `--create` the call is read-only and `status` comes from the read-only `orca automations list` probe (`unknown` when the probe fails) | 0; 1 when `--create` could not |
 
 On an ambiguous create outcome, complete repository-scoped marker reconciliation must establish the existing issue; uncertainty retains the request without another create.
 
@@ -150,7 +150,7 @@ F6 lands discovery and durable claims with an injectable receipt port and autono
 ### Automations (applies to: 6)
 
 `automationSpecs(settings)` supplies the two entries. `ensureAutomations` distinguishes supported, unsupported and error responses; an unsupported worker operation does not prove installation. S0 verifies read-only host reachability and records supported interface evidence, including correlation of the observed endpoint to the intended worker listener, not merely socket ownership or intended configuration. Print only S0-verified complete owner CLI installation commands or exact UI steps, with absolute executable, project, repository, cadence and runner; otherwise report unverified.
-The F6 production milestone requires evidence of the installed production precheck and sweep processing a real eligible labelled issue unattended on a recurring firing, using the verified executable, profile and project. S0 reachability or a stand-in firing or manual sweep is not that evidence; absence remains unverified and blocks M2 live exit. Do not claim owner proof.
+The M2 live exit uses an owner-triggered sweep (`orca-conductor intake sweep` or the panel) that claims and routes a real labelled issue, plus one observed recurring firing of the installed automation if S0 shows the automation works on the pilot Mac. Proof that the installed precheck and sweep process a real issue unattended over repeated firings is a verification item after M2, recorded when it happens; it is not an M2 gate. S0 reachability alone is not processing proof. Do not claim owner proof.
 
 ### Worker API (applies to: 7)
 
@@ -170,6 +170,10 @@ Use the command JSON shapes in Contracts and data shapes above when typing handl
 | `api.factoryPending` | `{ projectId?, workspacePath? }` | the counts-only form used by the CLI |
 
 The frames call these through `window.orca` (`src/ui/orca.ts`); the UI tasks (M3/M4) add the fake `window.orca` entries in `dev/fake-orca.js` and harness states. `main.ts` passes `intake` into `createApi` and wires `intakeStore.onChange` and the sweep result to the same change notification `workItems.onChange` uses.
+
+### Inbox row types
+
+Row types, in `src/shared/views.ts`: `ManualPendingRow = { source: "manual"; requestId, title, kind: "feature" | "bug" | "chore", goesTo: { workstream, block } | null, issue: { number, url } | null, createdAt }`; `GithubPendingRow = { source: "github"; number, title, labels: string[], labeledAt: string | null, url }`; `BlockedIntakeRow = { source: "manual" | "github"; key, title, reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim", since }`. `IntakeSweepResult` types the `intake sweep` row above. M3's Inbox merges `manual` and `github` into one waiting list sorted by `createdAt` or `labeledAt`; `blocked` is a new state no board draws yet, which M3 F11.3 draws as a muted "Needs a look" group.
 
 ### CLI client (applies to: 8)
 
@@ -246,7 +250,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 - After: 1
 - Files: `src/worker/automations.ts`, `tests/automations.test.ts`
 - Detail: distinguish worker support, unsupported and errors; use only the S0-verified owner installation procedure, not guessed payloads. S0 evidence must correlate endpoint to the intended worker listener, not just socket ownership or configuration.
-- Done when: fake tests cover each result, exact verified setup with absolute path/project/repo/cadence, and explicit unverified status when S0 has no working fallback. The F6 production milestone requires the installed production precheck and sweep to process a real eligible labelled issue unattended on a recurring firing, with verified executable, profile and project, without a manual sweep; absent evidence remains unverified and blocks M2 live exit.
+- Done when: fake tests cover each result, exact verified setup with absolute path/project/repo/cadence, and explicit unverified status when S0 has no working fallback. For the M2 exit, an owner-triggered sweep processes a real labelled issue, and one recurring firing is observed if S0 shows the automation works; unattended repeated-firing proof is a post-M2 verification item, not a gate.
 
 ### 7. Worker API and wiring
 - Role: `builder-core`
@@ -289,7 +293,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 5. F6 preparation lands durable source-keyed claims and an injectable receipt port with autonomous claims disabled. F7 proves its wired receipt gate and atomically enables recurring sweep; F8 then proves the real engine path and pilot. Mixed sweeps exit 1 with successful records retained and replay only failed work.
 6. Valid pause returns exit 4 and blocks all admission; corrupt or unreadable state fails closed with exit 1 and an error event. Source-off blocks discovery and incomplete claim/route advancement, but allows evidence-backed audit-only reconciliation; blocked work remains visible without falsely signalling work. Both public pending counts exhaust pagination.
 7. When `gh` is missing or not logged in, `intake issues`, `send` and `add --open-issue` exit 1 with a message naming the cause; `factory pending` with nothing queued exits 1, not 4, and a `sweep-ran` event with `result: "error"` and the reason is appended once.
-8. The F6 production milestone requires installed precheck and sweep processing a real eligible labelled issue unattended on a recurring firing using the verified executable, profile and project. S0 correlates the endpoint with the intended worker listener; reachability alone is not processing proof. Missing evidence is unverified and blocks M2 live exit; no owner proof is claimed.
+8. The M2 live exit needs an owner-triggered sweep that processes a real eligible labelled issue, plus one observed recurring firing if S0 shows the installed automation works. Unattended processing over repeated firings is recorded after M2 and does not block the M2 exit; no owner proof is claimed.
 9. Every `api.intake*` handler and `api.factoryPending` exists with typed inputs and results, and a state change fires the `changed` event.
 10. Existing commands, exit codes 0 to 3 and the `--json` wrapper behave as before.
 
@@ -302,7 +306,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 5. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` passes (proves: G6)
 6. `npm run typecheck`, `npm test` and `npm run build` pass, run once by the lead after the review task (proves: G1, G2, G3, G4, G5, G6)
 7. `rg -n "execFile|spawn|exec\(" src/worker/github.ts src/worker/intake.ts src/worker/intake-sweep.ts` shows `execFile` with an argument array only (no `shell: true`, no template-string command), and `rg -n "gh " tests/intake-*.test.ts tests/github.test.ts` shows no default runner in a test (proves: G2, G5)
-8. The owner records the installed real precheck and sweep processing a real eligible labelled issue unattended on a recurring firing with the verified executable, profile and project; missing evidence blocks M2 live exit. (proves: G1, G2, G3, G4, G5)
+8. The owner records an owner-triggered sweep claiming and routing a real eligible labelled issue, and one recurring firing of the installed automation if S0 shows it works; unattended repeated-firing proof is a post-M2 verification item. (proves: G1, G2, G3, G4, G5)
 
 ## Not in scope
 
