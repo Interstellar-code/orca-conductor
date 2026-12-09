@@ -839,9 +839,19 @@
           "path": "docs/plans/draft-conductor-plan-template.md",
           "status": "added",
           "risk": "none"
+        },
+        {
+          "path": "docs/plans/M2F5.5-PlanTemplate.md",
+          "status": "added",
+          "risk": "none"
+        },
+        {
+          "path": "docs/plans/M2F5.5-PlanTemplate.review.jsonl",
+          "status": "added",
+          "risk": "none"
         }
       ],
-      "notes": "Concept doc for a plan template that maps onto the lead's brief and task plan (agent-team brief), for plans written by the owner and plans the lead makes in intake, with planning-quality signals per run. Also adds F5.5 to milestone M2 in RoadmapFeatures.dc.html and RoadmapTimeline.dc.html (F012), linking the draft. Proposal, not a supported feature."
+      "notes": "Concept doc and reviewed F5.5 implementation plan with its review ledger. The plan maps onto the lead's brief and task plan (agent-team brief), with planning-quality signals per run. Adds F5.5 to milestone M2 in RoadmapFeatures.dc.html and RoadmapTimeline.dc.html (F012). Proposal, not a supported feature."
     },
     {
       "id": "F014",
