@@ -2204,7 +2204,7 @@
       "title": "Release 0.8.0 (M2 F5.5)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": ["52b7a82"],
       "upstreamable": false,
       "files": [
         {
