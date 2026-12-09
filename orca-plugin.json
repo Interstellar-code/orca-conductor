@@ -13,17 +13,17 @@
   "icon": "assets/icon.png",
   "repository": "https://github.com/Interstellar-code/orca-conductor",
   "cover": {
-    "path": "docs/images/run-report-team.png",
-    "alt": "Run report of a team run: members and the live data flow to the brief, task board, plan approval, team board and file claims"
+    "path": "assets/images/run-report.png",
+    "alt": "Run report of a real team run: members and the live data flow to the brief, task board, plan approval, team board and file claims"
   },
   "screenshots": [
     {
-      "path": "docs/images/run-report-team.png",
-      "alt": "Run report of a team run: members, the live data-flow diagram and the latest flows"
+      "path": "assets/images/run-report.png",
+      "alt": "Run report of a real team run: members, plan and signals, the live data-flow diagram and the latest flows"
     },
     {
-      "path": "docs/images/team-editor.png",
-      "alt": "Team editor: collaboration mode cards, the lead's agent and model, and fixed roles"
+      "path": "assets/images/team-editor.png",
+      "alt": "Team editor: the team's goal, collaboration mode cards, the lead's agent and model, and fixed roles"
     }
   ],
   "engines": {

@@ -2,7 +2,7 @@
 
 # Conductor for Orca
 
-![Run report of a team run: members, the live data-flow diagram from the lead and members to the brief, task board, plan approval, team board and file claims, and the latest flows](docs/images/run-report-team.png)
+![Run report of a real team run: the five members and their agents, the plan and signals, and the live data flow from the lead and members to the brief, task board, plan approval, team board and file claims](assets/images/run-report.png)
 
 ---
 
@@ -17,25 +17,27 @@
 
 Everything the team does is recorded as a **data flow**: who wrote into which part of the mode (the brief, the task board, plan approval, the board, file claims; or the split, the sub-agent contexts, the reports and the summary) and what each part handed to whom. The plugin shows it live.
 
-### Screenshots
+### Planned: Software Factory (designs)
 
-**Task board** of a team run (Kanban by state, role filter, plans and sent-back tasks, the task's history):
+The next milestone turns Conductor into a software factory: issues and ideas come in, the conductor routes each one through a workstream of team stages, and stops at the gates that need you. These are designs from the design canvas, not shipped features; the [roadmap](docs/designs/project/RoadmapFeatures.dc.html) tracks what is built.
 
-![Task board in Kanban columns To do, In progress, Done and Dropped, with plan approval and sent-back badges](docs/images/task-board.png)
+**Factory overview**: intake, the conductor, the teams per workstream, and what waits on you:
 
-**Delegation run**: task split, sub-agent contexts, reports and the lead's summary:
+![Software factory overview design: GitHub and manual intake, the conductor with its Orca automation, team stages grouped by workstream, and the items waiting on you](assets/images/factory-overview.png)
 
-![Delegation run report: three isolated sub-agents, the data flow into task split, sub-agent contexts, reports and summary](docs/images/run-report-delegation.png)
+**Runs**: every team run with its run report, data flow, brief, task board, team board and file claims:
 
-**Conductor panel** in the right sidebar: the Session, Start, Teams and History tabs with project scoping, the active session's members and data flow, and a page per component (task board, team board with read progress):
+![Software factory Runs tab design: a list of live runs by team and stage, and the selected run's report with its data flow](assets/images/factory-runs.png)
 
-![Sidebar views: Conductor panel Session tab with History tab and All projects switch, active members and data-flow cards, the task board page, and the team board timeline with inbox progress](docs/images/sidebar.png)
+**Workstreams**: each workstream as a flow of team stages, decisions and approval gates:
 
-**Team editor** for `.agents/teams/*.team.json`:
+![Software factory Workstreams tab design: a canvas of team stages joined by yes/no decisions and approval gates](assets/images/factory-workstreams.png)
 
-![Visual team editor: collaboration mode cards, the lead's agent, model and effort, and fixed role cards with folders and instructions](docs/images/team-editor.png)
+**Sidebar and panel**: the factory at a glance next to your code, and the Session tab with a brief waiting for your confirmation:
 
-<sub>Some screenshots show a generated demo run.</sub>
+<p><img src="assets/images/sidebar-overview-tab.png" width="320" alt="Sidebar Overview tab design: intake, in-flight, shipped and escalation counts, items waiting on you, live teams by group and recent activity"> <img src="assets/images/panel-session-tab.png" width="320" alt="Panel Session tab design: the lead, the collaboration mode, a brief waiting for confirmation, members and data-flow cards"></p>
+
+More designs (every factory tab, the sidebar tabs, the design system and the roadmap) are in [assets/images](assets/images).
 
 ### What you get in Orca
 
