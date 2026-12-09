@@ -2599,7 +2599,9 @@
       "title": "Share the state folder across the fork's installed versions",
       "kind": "fix",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "cf55e54"
+      ],
       "upstreamable": false,
       "files": [
         {
