@@ -481,6 +481,7 @@ export const STRINGS = {
    "active": "Active",
    "closed": "Closed",
    "archivedReadOnly": "This run is in the archive. It is read only: it cannot be reopened or changed.",
+   "archivedBadge": "Archived · read only",
    "modeTag": {
     "team": "Team · MA-08",
     "delegation": "Delegation · MA-04"

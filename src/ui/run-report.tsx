@@ -155,6 +155,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
             <Badge>{run.mode === "team" ? t("session.round", { round: run.round, rounds: run.rounds }) : t("session.batch", { round: run.round })}</Badge>
             {run.planApproval ? <Badge tone="var(--c-plans)"><Icon name="clipboard" size={11} />{t("session.planApprovalOn")}</Badge> : null}
             {active ? null : <RunOutcomeBadge outcome={run.outcome} />}
+            {run.archived ? <Badge>{t("report.archivedBadge")}</Badge> : null}
             {trigger}
           </div>
         </div>

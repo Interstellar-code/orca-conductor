@@ -112,6 +112,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .run-end-note { overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 340px) {
   .run-end-meta { display: grid; grid-template-columns: max-content 1fr; justify-items: start; }
+  .run-end-meta .run-end-override { grid-column: 1 / -1; }
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--muted-fg)); flex: none; }
 .dot.live { animation: pulse 1.3s ease-in-out infinite; }
