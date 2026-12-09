@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openArchive } from "./harness";
 
-// Browser checks of the panel's Archive tab (F2 UI, PR #24) on the panel harness: dev/fake-orca.js serves 128 archived
+// Browser checks of the panel's History tab (F2 UI, PR #24) on the panel harness: dev/fake-orca.js serves 128 archived
 // runs in pages of 50 through api.runs and opens a report through api.openReport. Sidebar width, 480 px.
 
 const rows = (page: Page) => page.getByRole("button", { name: /^(Done|Partly done|Cancelled|Failed|Unknown) / });
@@ -57,7 +57,7 @@ test("no archived runs: the empty message", async ({ page }) => {
 
 test("the first page fails, then Retry loads it", async ({ page }) => {
   await openArchive(page, "initial-error");
-  await expect(page.getByRole("alert")).toHaveText("Could not load the archive: the worker did not answer.");
+  await expect(page.getByRole("alert")).toHaveText("Could not load history: the worker did not answer.");
   await expect(rows(page)).toHaveCount(0);
   await expectLook(page, page.locator("body"), "archive-error.png");
   await page.getByRole("button", { name: "Retry" }).last().click();
@@ -76,7 +76,7 @@ test("the next page fails, keeps the first page, then Retry loads it", async ({ 
 
 test("while the first page loads, it says so and shows no rows", async ({ page }) => {
   await openArchive(page, "loading");
-  await expect(status(page)).toHaveText("Loading the archive…");
+  await expect(status(page)).toHaveText("Loading history…");
   await expect(rows(page)).toHaveCount(0);
   await expect(page.getByText("No closed runs yet")).toHaveCount(0);
 });

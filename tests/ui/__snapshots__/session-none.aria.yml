@@ -4,6 +4,6 @@
   - tab "Session" [selected]
   - tab "Start"
   - tab "Teams"
-  - tab "Archive"
+  - tab "History"
 - text: No team session in this workspace yet.
 - button "Start a team session"

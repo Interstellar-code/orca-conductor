@@ -33,7 +33,7 @@
   window.__setPanelRun = (project) => { stateOf = project; };
   window.__focused = [];
 
-  // Open the panel harness and choose Archive. Fail-once scenarios recover through its real Retry button.
+  // Open the panel harness and choose History. Fail-once scenarios recover through its real Retry button.
   const archive = params.get("archive") || "paged";
   const archiveRequests = [];
   window.__archiveRequests = archiveRequests;
@@ -86,7 +86,7 @@
     archiveRequests.push({ ...input });
     const { scope, status, limit, cursor } = input;
     const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
-    if (scope !== "all" || status !== "closed" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid Archive page request");
+    if (scope !== "all" || status !== "closed" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid History page request");
     if (archive === "loading") return new Promise(() => {});
     if (archive === "hold-next" && offset === 50) {
       // Real keyboard input releases the pending page after the verifier captures Load more disabled.

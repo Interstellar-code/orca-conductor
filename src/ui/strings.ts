@@ -471,13 +471,13 @@ export const STRINGS = {
    "derived": "Derived from the board: {{outcome}}"
   },
   "archive": {
-   "loading": "Loading the archive…",
+   "loading": "Loading history…",
    "empty": "No closed runs yet.",
    "more": "Load more",
    "count": "{{count}} of {{total}} closed runs",
    "tasks": "{{done}}/{{total}} done",
    "ended": "ended",
-   "initialError": "Could not load the archive: {{error}}",
+   "initialError": "Could not load history: {{error}}",
    "pageError": "Could not load more closed runs.",
    "openError": "Could not open the run report."
   },
@@ -595,7 +595,7 @@ export const STRINGS = {
     "session": "Session",
     "start": "Start",
     "teams": "Teams",
-    "archive": "Archive"
+    "archive": "History"
    },
    "noSession": "No team session in this workspace yet.",
    "noOpenSession": "No open team session. {{count}} ended.",
