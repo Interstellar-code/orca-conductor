@@ -1624,7 +1624,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run)."
+      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run). 2026-12-09: drafter writes and resolves by hand and reviewer-egm runs the egm:* reviewer subagents, because the egm-draft, egm-resolve and egm-review skills have disable-model-invocation set and an agent cannot start them."
     }
   ]
 }

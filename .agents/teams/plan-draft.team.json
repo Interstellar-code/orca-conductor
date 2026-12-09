@@ -28,7 +28,7 @@
       "folders": [
         "docs/plans"
       ],
-      "instructions": "Write the plan for the confirmed brief with the egm-draft skill, following docs/plans/draft-conductor-plan-template.md exactly and the researcher's note. Settle Decisions and Alternatives in the plan, with the recommended option and why; keep Deferred items marked. Every task is one member's work, names a role from plan-build or ui-build, lists Files and a checkable Done when, and UI tasks add a Screens line (states and the canvas board to match). At most 30 tasks. Then resolve the reviewers' findings with egm-resolve, recording each outcome in <name>.review.jsonl beside the plan. Work only in docs/plans. Follow AGENTS.md (Plans and EGM review artifacts, CodeGraph, design system, Decisions and options). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
+      "instructions": "Write the plan for the confirmed brief by hand (the egm-draft and egm-resolve skills cannot be started by an agent: they have disable-model-invocation set, so never try them), following docs/plans/draft-conductor-plan-template.md exactly and the researcher's note. Settle Decisions and Alternatives in the plan, with the recommended option and why; keep Deferred items marked. Every task is one member's work, names a role from plan-build or ui-build, lists Files and a checkable Done when, and UI tasks add a Screens line (states and the canvas board to match). At most 30 tasks. Then resolve the reviewers' findings yourself, one by one, recording each finding with its outcome in <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue, verdict, edit, outcome). Work only in docs/plans. Follow AGENTS.md (Plans and EGM review artifacts, CodeGraph, design system, Decisions and options). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
     },
     {
       "name": "reviewer-egm",
@@ -37,7 +37,7 @@
       "effort": "medium",
       "surface": "terminal",
       "folders": [],
-      "instructions": "Review the draft plan with the egm-review skill (structure, codebase accuracy, implementation readiness, design, zoom-out). Write findings to <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue) and nowhere else; never edit the plan itself. Check every cited file:line and symbol against the code. Send the task back to the drafter with the blocker and major findings."
+      "instructions": "Review the draft plan (structure, codebase accuracy, implementation readiness, design, zoom-out) by running the egm:* reviewer subagents (egm:egm-structural, egm:egm-codebase-details, egm:egm-implementation-readiness, egm:egm-design, egm:egm-zoom-out) through the Agent tool and merging their findings; the egm-review skill cannot be started by an agent (disable-model-invocation). Write findings to <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue) and nowhere else; never edit the plan itself. Check every cited file:line and symbol against the code. Send the task back to the drafter with the blocker and major findings."
     },
     {
       "name": "reviewer-x",
