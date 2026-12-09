@@ -1914,7 +1914,7 @@ function confirmsBrief(conversation, after, quote) {
   });
 }
 
-// node_modules/zod/v4/core/util.js
+// ../../../node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -2770,7 +2770,7 @@ function constantCatch(value) {
   return fn;
 }
 
-// node_modules/zod/v4/core/core.js
+// ../../../node_modules/zod/v4/core/core.js
 var _a;
 var _zodDesc = { value: void 0, enumerable: false };
 var _E = "captureStackTrace" in Error ? Error : null;
@@ -2888,7 +2888,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// node_modules/zod/v4/core/errors.js
+// ../../../node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -3003,7 +3003,7 @@ function formatError(error2, mapper = (issue2) => issue2.message) {
   return fieldErrors;
 }
 
-// node_modules/zod/v4/core/parse.js
+// ../../../node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -3151,7 +3151,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
   return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 
-// node_modules/zod/v4/core/regexes.js
+// ../../../node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][0-9a-z]{6,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
@@ -3209,7 +3209,7 @@ var boolean = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// node_modules/zod/v4/core/checks.js
+// ../../../node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -3529,7 +3529,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// node_modules/zod/v4/core/doc.js
+// ../../../node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = [], closed = {}) {
     this.content = [];
@@ -3570,14 +3570,14 @@ ${content.join("\n")}
   }
 };
 
-// node_modules/zod/v4/core/versions.js
+// ../../../node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 6,
   patch: 7
 };
 
-// node_modules/zod/v4/core/schemas.js
+// ../../../node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -4989,7 +4989,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// node_modules/zod/v4/core/memoizer.js
+// ../../../node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
   constructor() {
     super(`Cannot parse a reference cycle that closes through a transform`);
@@ -5263,7 +5263,7 @@ function isBackEdge(ctx, value) {
   return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// node_modules/zod/v4/locales/en.js
+// ../../../node_modules/zod/v4/locales/en.js
 var error = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -5388,7 +5388,7 @@ function en_default() {
   };
 }
 
-// node_modules/zod/v4/core/registries.js
+// ../../../node_modules/zod/v4/core/registries.js
 var _a2;
 var $ZodRegistry = class {
   constructor() {
@@ -5436,7 +5436,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// node_modules/zod/v4/core/api.js
+// ../../../node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -5944,7 +5944,7 @@ function _check(fn, params) {
   return ch;
 }
 
-// node_modules/zod/v4/core/to-json-schema.js
+// ../../../node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
     for (const key2 of Reflect.ownKeys(source)) {
@@ -6474,7 +6474,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// node_modules/zod/v4/core/json-schema-processors.js
+// ../../../node_modules/zod/v4/core/json-schema-processors.js
 var narrowMin = (agg, key2, value) => {
   if (agg[key2] === void 0 || value > agg[key2])
     agg[key2] = value;
@@ -7222,7 +7222,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// node_modules/zod/v4/classic/errors.js
+// ../../../node_modules/zod/v4/classic/errors.js
 var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key2, make) {
   Object.defineProperty(proto, key2, {
@@ -7267,7 +7267,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
   Parent: Error
 });
 
-// node_modules/zod/v4/classic/parse.js
+// ../../../node_modules/zod/v4/classic/parse.js
 var parse = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -7281,7 +7281,7 @@ var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// node_modules/zod/v4/classic/schemas.js
+// ../../../node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
   if (!globalConfig.localeError)
     config(en_default());
@@ -8424,6 +8424,7 @@ function orchestratorPrompt(team, source) {
     "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
   ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
 }
+var LAUNCH_PROMPT_END = "with their confirming words.";
 function leadStartPrompt(team, source, request, pending) {
   const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
   if (pending) {
@@ -8437,7 +8438,7 @@ ${request.trim()}`,
       pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
    ${task.detail}` : ""}`).join("\n"),
       `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
-      `After the owner replies to confirm, run \`${T.kickoff}\` with their confirming words.`
+      `After the owner replies to confirm, run \`${T.kickoff}\` ${LAUNCH_PROMPT_END}`
     ].join("\n\n");
   }
   return request.trim() ? `${head}
@@ -8888,7 +8889,7 @@ var boards = {
   "PanelArchive.dc.html": {
     h: 9893,
     page: "panel",
-    title: "Panel · Archive tab: archived runs",
+    title: "Panel · History tab: closed runs",
     w: 400,
     x: 2280,
     y: 0
@@ -10401,6 +10402,39 @@ function lastReplyFromScreen(lines) {
   const end = tail.findIndex((line, index) => index > 0 && /^\s*(❯|›|>)\s/.test(line));
   return (end > 0 ? tail.slice(0, end) : tail).filter((line) => !/^\s*(✻|⏵⏵|\? for shortcuts|esc to interrupt)/.test(line)).map((line) => line.replace(/^\s*[⏺●•]\s?/, "")).join("\n").trim();
 }
+var PROMPT_LINE = /^\s*(?:❯|›)\s/;
+var squeeze = (text2) => text2.toLowerCase().replace(/\s+/g, "");
+function typedAfterBriefShown(lines, goal) {
+  const needle = squeeze(goal).slice(0, 40);
+  if (needle.length < 8) return [];
+  const marker = squeeze(LAUNCH_PROMPT_END);
+  let all = "";
+  const ends = [];
+  lines.forEach((line, index) => {
+    if (!CHROME.test(line)) all += squeeze(line);
+    ends[index] = all.length;
+  });
+  const at = all.lastIndexOf(marker);
+  if (at < 0) return [];
+  const launchEnd = ends.findIndex((end) => end >= at + marker.length);
+  if (launchEnd < 0) return [];
+  let output = "";
+  const spans = [];
+  let inPrompt = false;
+  for (let index = launchEnd + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (PROMPT_LINE.test(line)) inPrompt = true;
+    else if (inPrompt && /^\s{2,}\S/.test(line) && !/^\s*[⏺●•✻]/.test(line)) continue;
+    else inPrompt = false;
+    if (inPrompt || CHROME.test(line)) continue;
+    output += squeeze(line);
+    spans.push({ end: output.length, line: index });
+  }
+  const found = output.lastIndexOf(needle);
+  if (found < 0) return [];
+  const shown2 = spans.find((span) => span.end >= found + needle.length);
+  return shown2 ? typedAfter(lines.slice(shown2.line + 1), []) : [];
+}
 function typedAfter(lines, before) {
   const anchor2 = before.filter((line) => line.trim() && !CHROME.test(line)).slice(-3);
   let from = 0;
@@ -10554,7 +10588,7 @@ async function userConfirmed(leadId, pending, quote) {
   const screen = await orca().readTerminal(leadId, 400);
   if (atLaunch) {
     const shown2 = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
-    return shown2 >= 0 && confirmsBrief(typedAfter(screen.slice(shown2 + 1), []), 0, quote);
+    return confirmsBrief(shown2 >= 0 ? typedAfter(screen.slice(shown2 + 1), []) : typedAfterBriefShown(screen, pending.brief.goal), 0, quote);
   }
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
 }
@@ -12622,13 +12656,13 @@ async function leadView(deps, lead) {
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
   };
 }
-async function runReportFile(lead, runId) {
+async function runReportFile(root, runId) {
   const relative3 = `.agents/runs/${runId}.team-run.json`;
-  await mkdir2(join9(lead.path, ".agents", "runs"), { recursive: true });
-  const ignore = join9(lead.path, ".agents", ".gitignore");
+  await mkdir2(join9(root, ".agents", "runs"), { recursive: true });
+  const ignore = join9(root, ".agents", ".gitignore");
   if (!existsSync4(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile2(join9(lead.path, relative3), contents, { flag: "wx" }).catch((error2) => {
+  await writeFile2(join9(root, relative3), contents, { flag: "wx" }).catch((error2) => {
     if (error2.code !== "EEXIST") throw error2;
   });
   return relative3;
@@ -12833,10 +12867,18 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const run = store2.get(input.runId) ?? await store2.readArchived(input.runId);
     const lead = run ? store2.lead(run.leadAgentId) : void 0;
     if (!run || !lead) return { ok: false, error: "The run was not found." };
-    if (!existsSync4(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
-    const file = await runReportFile(lead, run.id);
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id) => !!id))];
+    let root = lead.path;
+    let ids;
+    if (existsSync4(lead.path)) {
+      ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id) => !!id))];
+    } else {
+      const fallback = await reportFallback(lead, workspaces);
+      if (!fallback) return { ok: false, error: "This run's workspace no longer exists." };
+      root = fallback.path;
+      ids = [fallback.id];
+    }
+    const file = await runReportFile(root, run.id);
     for (const workspaceId of ids) {
       try {
         await adapter.openFile(workspaceId, file);
@@ -12845,6 +12887,17 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       }
     }
     return { ok: false, error: "Orca could not open the run report." };
+  }
+  async function reportFallback(lead, workspaces) {
+    const at = lead.workspaceId?.indexOf("::") ?? -1;
+    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const sameProject = (row2) => projectId ? row2.projectId === projectId : !!lead.projectName && row2.project === lead.projectName;
+    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync4(row2.path) && sameProject(row2));
+    const main = live.find((row2) => row2.isMainWorktree === true) ?? live.find((row2) => row2.kind === "folder") ?? live.find((row2) => row2.branch === "main" || row2.branch === "master");
+    if (main) return { id: main.id, path: main.path };
+    const focused = await adapter.focusedWorkspace().catch(() => null);
+    const row = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
+    return row ? { id: row.id, path: row.path } : null;
   }
   async function openFileAt(root, file) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);

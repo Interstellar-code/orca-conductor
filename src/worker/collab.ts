@@ -27,7 +27,7 @@ import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orc
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
 import { asActor, newLaunchId, type LeadSession, type SessionRole, type Store } from "./store";
 import { readPresets } from "./teams";
-import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, userMessagesAfter } from "./transcripts";
+import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
 const BOARD_LIMIT = 24_000;
 
@@ -154,7 +154,8 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
   const screen = await orca().readTerminal(leadId, 400);
   if (atLaunch) {
     const shown = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
-    return shown >= 0 && confirmsBrief(typedAfter(screen.slice(shown + 1), []), 0, quote);
+    // Replies without a marker (OMP and other TUIs): the brief counts as shown where its goal appears in agent output.
+    return confirmsBrief(shown >= 0 ? typedAfter(screen.slice(shown + 1), []) : typedAfterBriefShown(screen, pending.brief.goal), 0, quote);
   }
   return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
 }

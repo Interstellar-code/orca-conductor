@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ChatMessage } from "../shared/collab";
+import { LAUNCH_PROMPT_END } from "../shared/prompt";
 
 /** Claude's project folder for a working directory: every non-alphanumeric character becomes "-". */
 function claudeProjectDirs(cwd: string): string[] {
@@ -103,6 +104,49 @@ export function lastReplyFromScreen(lines: readonly string[]): string {
     .map((line) => line.replace(/^\s*[⏺●•]\s?/, ""))
     .join("\n")
     .trim();
+}
+
+const PROMPT_LINE = /^\s*(?:❯|›)\s/;
+const squeeze = (text: string) => text.toLowerCase().replace(/\s+/g, "");
+
+/**
+ * What the user typed after the lead showed the brief, for a terminal agent whose replies carry no ⏺ ● • marker (OMP,
+ * other TUIs). The launch prompt holds the whole brief as typed input over several paragraphs: it is found by its
+ * closing words and skipped. After it, the brief counts as shown at the LAST place agent output (not a typed prompt
+ * line) holds the start of its goal; only owner typing below that place counts. Whitespace is ignored so terminal
+ * wrapping doesn't hide the goal. Nothing when the launch prompt, the goal or any agent output isn't found (fails closed).
+ */
+export function typedAfterBriefShown(lines: readonly string[], goal: string): ChatMessage[] {
+  const needle = squeeze(goal).slice(0, 40);
+  if (needle.length < 8) return [];
+  const marker = squeeze(LAUNCH_PROMPT_END);
+  let all = "";
+  const ends: number[] = [];
+  lines.forEach((line, index) => {
+    if (!CHROME.test(line)) all += squeeze(line);
+    ends[index] = all.length;
+  });
+  const at = all.lastIndexOf(marker);
+  if (at < 0) return [];
+  const launchEnd = ends.findIndex((end) => end >= at + marker.length);
+  if (launchEnd < 0) return [];
+  // Agent output after the launch prompt: not a typed prompt line, nor the lines wrapped under one.
+  let output = "";
+  const spans: { end: number; line: number }[] = [];
+  let inPrompt = false;
+  for (let index = launchEnd + 1; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    if (PROMPT_LINE.test(line)) inPrompt = true;
+    else if (inPrompt && /^\s{2,}\S/.test(line) && !/^\s*[⏺●•✻]/.test(line)) continue;
+    else inPrompt = false;
+    if (inPrompt || CHROME.test(line)) continue;
+    output += squeeze(line);
+    spans.push({ end: output.length, line: index });
+  }
+  const found = output.lastIndexOf(needle);
+  if (found < 0) return [];
+  const shown = spans.find((span) => span.end >= found + needle.length);
+  return shown ? typedAfter(lines.slice(shown.line + 1), []) : [];
 }
 
 /** What the user typed on the screen below the line `after`: each prompt line (❯ / ›) with its wrapped continuation. */

@@ -10,7 +10,7 @@ import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
-import type { OrcaAdapter } from "./adapter";
+import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
 import { advance, resolveModel } from "./collab";
@@ -154,13 +154,13 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
 }
 
 /** Creates the report link on first open, preserving any link already in the lead's checkout. */
-async function runReportFile(lead: LeadSession, runId: string): Promise<string> {
+async function runReportFile(root: string, runId: string): Promise<string> {
   const relative = `.agents/runs/${runId}.team-run.json`;
-  await mkdir(join(lead.path, ".agents", "runs"), { recursive: true });
-  const ignore = join(lead.path, ".agents", ".gitignore");
+  await mkdir(join(root, ".agents", "runs"), { recursive: true });
+  const ignore = join(root, ".agents", ".gitignore");
   if (!existsSync(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => undefined);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile(join(lead.path, relative), contents, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+  await writeFile(join(root, relative), contents, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "EEXIST") throw error;
   });
   return relative;
@@ -393,10 +393,20 @@ export function createApi(deps: ApiDeps) {
     const run = store.get(input.runId) ?? await store.readArchived(input.runId);
     const lead = run ? store.lead(run.leadAgentId) : undefined;
     if (!run || !lead) return { ok: false, error: "The run was not found." };
-    if (!existsSync(lead.path)) return { ok: false, error: "This run's workspace no longer exists." };
-    const file = await runReportFile(lead, run.id);
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id): id is string => !!id))];
+    let root = lead.path;
+    let ids: string[];
+    if (existsSync(lead.path)) {
+      ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id): id is string => !!id))];
+    } else {
+      // The lead's folder is gone (a worktree removed after a merge): the run is still in the store, so open its report in
+      // the repo's main checkout when Orca knows it, else in the focused workspace.
+      const fallback = await reportFallback(lead, workspaces);
+      if (!fallback) return { ok: false, error: "This run's workspace no longer exists." };
+      root = fallback.path;
+      ids = [fallback.id];
+    }
+    const file = await runReportFile(root, run.id);
     for (const workspaceId of ids) {
       try {
         await adapter.openFile(workspaceId, file);
@@ -406,6 +416,23 @@ export function createApi(deps: ApiDeps) {
       }
     }
     return { ok: false, error: "Orca could not open the run report." };
+  }
+
+  /**
+   * Where a report opens when the lead's own folder is gone: the main worktree of the lead's project, else the focused
+   * workspace when it belongs to that project; null otherwise, so a report link never lands in another repo.
+   */
+  async function reportFallback(lead: LeadSession, workspaces: WorkspaceRow[]): Promise<{ id: string; path: string } | null> {
+    // Leads adopted from a running agent have no projectId: it is the front of the workspace id, "<projectId>::<path>".
+    const at = lead.workspaceId?.indexOf("::") ?? -1;
+    const projectId = lead.projectId ?? (lead.workspaceId && at > 0 ? lead.workspaceId.slice(0, at) : null);
+    const sameProject = (row: WorkspaceRow) => (projectId ? row.projectId === projectId : !!lead.projectName && row.project === lead.projectName);
+    const live = (workspaces ?? []).filter((row) => row.path !== lead.path && existsSync(row.path) && sameProject(row));
+    const main = live.find((row) => row.isMainWorktree === true) ?? live.find((row) => row.kind === "folder") ?? live.find((row) => row.branch === "main" || row.branch === "master");
+    if (main) return { id: main.id, path: main.path };
+    const focused = await adapter.focusedWorkspace().catch(() => null);
+    const row = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : undefined;
+    return row ? { id: row.id, path: row.path } : null;
   }
 
   /** Opens a file of the checkout at `root` in Orca (a team file opens in the team editor). */

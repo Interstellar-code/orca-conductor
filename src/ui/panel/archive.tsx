@@ -69,7 +69,10 @@ export function ArchiveTab() {
             <button type="button" className="archive-row card click row" onClick={() => void openReport(run.id)}>
               <RunOutcomeBadge outcome={run.outcome} />
               <span className="archive-summary stack grow">
-                <span className="strong ellipsis" title={run.title}>{run.title}</span>
+                <span className="archive-title row">
+                  <span className="strong ellipsis" title={run.title}>{run.title}</span>
+                  {run.archived ? <span className="archive-tag tiny muted">{t("archive.archivedTag")}</span> : null}
+                </span>
                 {project || run.endedAt ? (
                   <span className="tiny muted">
                     {project}{project && run.endedAt ? " · " : null}

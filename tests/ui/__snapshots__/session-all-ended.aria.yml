@@ -4,7 +4,7 @@
   - tab "Session" [selected]
   - tab "Start"
   - tab "Teams"
-  - tab "Archive"
+  - tab "History"
 - text: No open team session. 2 ended.
 - checkbox "Show ended"
 - text: Show ended

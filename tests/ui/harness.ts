@@ -24,13 +24,13 @@ const panelFile = resolve("dev/panel-harness.html");
  * answers, a next page held until the key "g" is pressed, and three runs where one's workspace is gone. */
 export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "workspace-missing";
 
-/** Opens the panel at sidebar width (480 px) and switches to its Archive tab. */
+/** Opens the panel at sidebar width (480 px) and switches to its History tab. */
 export async function openArchive(page: Page, scenario: ArchiveScenario = "paged"): Promise<void> {
   if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
   await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
   await page.setViewportSize({ width: 480, height: 1000 });
   await page.goto(`${pathToFileURL(panelFile).href}?archive=${scenario}`);
-  await page.getByRole("tab", { name: "Archive" }).click();
+  await page.getByRole("tab", { name: "History" }).click();
 }
 
 export type SessionScenario = "none" | "all-ended";
