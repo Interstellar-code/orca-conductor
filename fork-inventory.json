@@ -1706,6 +1706,153 @@
     },
     {
       "id": "F027",
+      "title": "M1F5: work items and event log",
+      "kind": "feature",
+      "added": "2026-12-09",
+      "commits": [
+        "f6fb627",
+        "c670e0f",
+        "260a8ca",
+        "b56bca6"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "src/shared/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "optional Run.itemId; normalizeRun defaults it to null"
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "work item and event view types; itemId on RunView and RunDetail"
+        },
+        {
+          "path": "src/shared/paths.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "validateFactoryPaths chain check and item, event and lock path helpers"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "items, item and events read handlers; two stores in ApiDeps; itemId in runView and detailView"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "builds WorkItems and EventLog and gives both the store's batched changed hook"
+        },
+        {
+          "path": "src/worker/client.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "read-only items and events commands; parseArgs takes extra valued flags"
+        },
+        {
+          "path": "src/ui/run/common.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "overviewOf projects itemId"
+        },
+        {
+          "path": "dev/make-fixtures.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "detailOf projects itemId"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "createApi gains the two stores; handler, validation and run link cases"
+        },
+        {
+          "path": "tests/client.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "items and events command cases; harness cwd and api stubs"
+        },
+        {
+          "path": "tests/json.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "createApi gains the two stores, casts removed"
+        },
+        {
+          "path": "tests/windows.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "createApi gains the two stores, cast removed"
+        },
+        {
+          "path": "tests/updates.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "two-worker overlap held at an in-lock barrier, change notification and managed path cases (folders and leaf files); test-only bundle entry"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "items and events commands, state folder records and manual lock recovery"
+        },
+        {
+          "path": "src/shared/work-items.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/work-lock.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/work-items.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/event-log.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/work-items.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/work-lock.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/event-log.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "dist/worker.mjs",
+          "status": "modified",
+          "risk": "high",
+          "change": "rebuilt"
+        },
+        {
+          "path": "dist/run-report.html",
+          "status": "modified",
+          "risk": "high",
+          "change": "rebuilt"
+        }
+      ],
+      "notes": "F5: durable work items, an append-only monthly event log, a per-write mkdir lock with no automatic stale recovery, three read handlers and two read-only CLI commands. No new UI; no write surface. F024 is reserved for the parallel F3 build."
+    },
+    {
+      "id": "F028",
       "title": "M1F2: run outcome and Archive UI",
       "kind": "feature",
       "added": "2026-12-09",
