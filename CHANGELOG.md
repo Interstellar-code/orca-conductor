@@ -4,6 +4,16 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] - 2026-12-09
+### Fixed
+- State kept across updates: the fork's install folder (`plugins/interstellar-code.conductor`) was not recognised, so each installed version kept its own `~/.orca-conductor` folder and an update started with no sessions or runs. All versions now share one folder, and the first start adopts the old per-version folders (session indexes merged, old folders kept) ([#29](https://github.com/Interstellar-code/orca-ensemble/pull/29)).
+- Leads whose terminal has closed now end: Orca reports a closed terminal without a status, so leads stayed open, their runs stayed active, and the panel showed the lead and members as "unknown". A lead ends after two missed liveness checks; members of an ended lead show "ended" (#29).
+- Dependent tasks no longer stall: a task a member released while it could not start yet barred the only member of its role for good, so rounds finished with ready tasks left to do and runs ended partial. A sole member now gets a self-released task back once, never after being stopped or after a lead take-off (#29).
+### Changed
+- The lead drops every task it will not finish, with a reason, before closing a run, so the outcome is honest; a replaced run records the run that superseded it (`supersededBy`) (#29).
+- Playwright tests for the panel's Archive tab, and the ui-build team's builder picks the harness opener per screen (#29).
+See the [0.8.1 release notes](docs/releases/0.8.1.md).
+
 ## [0.8.0] - 2026-12-09
 ### Added
 - Conductor plan template (`conductor-plan v1`) import via `orca-conductor start --plan` and `agent-team plan`, with single- and multi-phase support, `--phase` / `--entry` validation, `Review: egm-required` digest-bound verdict checks, level-5 risk stops, and blocking open-question checks (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
