@@ -4,6 +4,14 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.2] - 2026-12-09
+### Fixed
+- The panel's **Archive** tab lists every closed run, live and archived, newest first. Runs reach the on-disk archive only after 80 newer closed runs, so the tab used to stay empty ([#31](https://github.com/Interstellar-code/orca-conductor/pull/31)).
+- The **Session** tab no longer hides ended sessions when none is open: it shows "No open team session. N ended." with the **Show ended** toggle, and ended sessions in other workspaces can be picked (#31).
+### Changed
+- The fork repository is renamed to [Interstellar-code/orca-conductor](https://github.com/Interstellar-code/orca-conductor); links in the docs, manifest and team files point to it (GitHub redirects the old URL) (#31).
+See the [0.8.2 release notes](docs/releases/0.8.2.md).
+
 ## [0.8.1] - 2026-12-09
 ### Fixed
 - State kept across updates: the fork's install folder (`plugins/interstellar-code.conductor`) was not recognised, so each installed version kept its own `~/.orca-conductor` folder and an update started with no sessions or runs. All versions now share one folder, and the first start adopts the old per-version folders (session indexes merged, old folders kept) ([#29](https://github.com/Interstellar-code/orca-conductor/pull/29)).
