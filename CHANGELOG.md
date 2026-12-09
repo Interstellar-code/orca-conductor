@@ -4,6 +4,12 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.4] - 2026-12-09
+### Changed
+- With **All projects** on, the Session tab's dropdown prefixes each session with its project name; an unknown project shows "Unknown project" ([#37](https://github.com/Interstellar-code/orca-conductor/pull/37)).
+- README and catalog screenshots replaced with current Conductor screens; remaining Ensemble wording removed from the docs ([#36](https://github.com/Interstellar-code/orca-conductor/pull/36)).
+See the [0.8.4 release notes](docs/releases/0.8.4.md).
+
 ## [0.8.3] - 2026-12-09
 ### Fixed
 - A `start --plan` brief typed on a lead without a prompt marker (non-Claude agents) is confirmed ([#34](https://github.com/Interstellar-code/orca-conductor/pull/34)).
