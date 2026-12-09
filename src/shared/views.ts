@@ -5,7 +5,7 @@ import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
-type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote">;
+type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 
 export interface RunView extends RunEndFields {
   id: string;

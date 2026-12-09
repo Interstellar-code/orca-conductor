@@ -103,6 +103,10 @@ export interface BoardTask {
   feedback: string;
   /** The member that last gave it back unfinished; the plugin doesn't hand it straight back to that member. */
   returnedBy: string | null;
+  /** How it came back: "self" (the member released it), "lead" (the lead took it off), "stopped" (the member failed, was stopped or retired). Only "self" lets the plugin hand it back, and only when no other member of the role exists. */
+  returnedHow?: "self" | "lead" | "stopped" | null;
+  /** How often a member released it while it was ready; a sole member gets it back once. */
+  returns?: number;
   /** "lead", or the role of the member that added it. */
   createdBy: string;
   updatedAt: string;
@@ -186,6 +190,8 @@ export interface Run {
   outcomeBy: "plugin" | "lead" | null;
   derivedOutcome: RunOutcome | null;
   outcomeNote: string;
+  /** The run that replaced this one, when it ended with endReason "replaced". */
+  supersededBy?: string | null;
   /** The Orca Run this team run rides on (Orca's orchestration), when it has one. */
   orcaRunId?: string | null;
   itemId?: string | null;
@@ -306,13 +312,14 @@ export function normalizeRun(run: Run): Run {
     outcomeBy: run.outcomeBy ?? null,
     derivedOutcome: run.derivedOutcome ?? null,
     outcomeNote: run.outcomeNote ?? "",
+    supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
     events: Array.isArray(run.events) ? run.events : [],
     batches: Array.isArray(run.batches) ? run.batches : [],
     eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
-    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null })),
+    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
     members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 })),
   };
 }
@@ -617,7 +624,7 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
   // lead or whose verdict hasn't reached it yet: that stays with it, files claimed, and it is woken with the verdict.
   const held = heldTasks(next, agentId);
   if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => (held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now } : task)) };
+    next = { ...next, tasks: next.tasks.map((task) => (held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now } : task)) };
     const ids = held.map((task) => task.id).join(", ");
     next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now).run;
   }
@@ -685,6 +692,8 @@ export function addTasks(run: Run, tasks: readonly NewTask[], createdBy: string,
       plan: null,
       feedback: "",
       returnedBy: null,
+      returnedHow: null,
+      returns: 0,
       createdBy,
       updatedAt: now,
     });
@@ -714,7 +723,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
     if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result.run;
   }
-  const taken = { ...task, state: "doing" as const, owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, updatedAt: now };
+  const taken = { ...task, state: "doing" as const, owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now };
   return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? taken : entry)) }, task: taken };
 }
 
@@ -735,7 +744,10 @@ export function releaseTask(run: Run, agentId: string, id: string, now: string):
   const task = taskOf(run, id);
   if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now } : entry)) } };
+  // A task held while a dependency was not done (the lead reopened it) was never ready: giving it back is no refusal.
+  const ready = waitingOn(run, task).length === 0;
+  const marks = ready ? { returnedBy: agentId, returnedHow: "self" as const, returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now } : entry)) } };
 }
 
 export interface TaskChange {
@@ -791,7 +803,10 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
       feedback: change.feedback !== undefined ? change.feedback.trim() : task.feedback,
       // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
       // lead's next say). Reassigned to another role: anyone of it.
+      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
       returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
+      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
+      returns: reopen || reassigned ? 0 : task.returns ?? 0,
       updatedAt: now,
     };
     next = { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? updated : entry)) };
@@ -818,7 +833,12 @@ export function dispatchPlan(run: Run): Assignment[] {
   const assignments: Assignment[] = [];
   for (const task of run.tasks) {
     if (!taskReady(run, task)) continue;
-    const fits = (member: RunMember) => !used.has(member.agentId) && member.agentId !== task.returnedBy && (task.files.length === 0 || claimPaths(run, member.agentId, task.files, run.updatedAt).conflicts.length === 0);
+    // The member that gave a task back is passed over while another member could take it. When it is the role's only
+    // member, a task it released itself (while ready) goes back to it once; one it stopped on, or that the lead took off
+    // it, waits for the lead (set it todo again, or reassign it).
+    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
+    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
+    const fits = (member: RunMember) => !used.has(member.agentId) && (member.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member.agentId, task.files, run.updatedAt).conflicts.length === 0);
     const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : undefined);
     if (!member) continue;
     used.add(member.agentId);
@@ -851,7 +871,7 @@ export function rejectTask(run: Run, id: string, feedback: string, now: string):
   if (!task) return { run, error: `There is no task ${id}.` };
   if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
   if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
-  const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
+  const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reopened : entry)) }, task: reopened };
 }
 
@@ -964,7 +984,7 @@ export function retireMember(run: Run, agentId: string, now: string): Run {
     ...run,
     updatedAt: now,
     members: run.members.map((member) => (member.agentId === agentId ? { ...member, retired: true } : member)),
-    tasks: run.tasks.map((task) => (task.owner === agentId && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now } : task)),
+    tasks: run.tasks.map((task) => (task.owner === agentId && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now } : task)),
     claims: run.claims.filter((claim) => claim.agentId !== agentId),
   };
 }

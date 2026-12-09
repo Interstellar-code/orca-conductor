@@ -2628,6 +2628,99 @@
         }
       ],
       "notes": "The fork installs as plugins/interstellar-code.conductor, which versionsFolder did not recognise, so each installed version keyed its own ~/.orca-conductor folder and every update started with no sessions or runs (and found no older version to bridge to). The first start after the fix copies the per-version folders, newest index first, into the shared folder when it is empty; a folder with an unsafe file is refused and the old folders stay on disk."
+    },
+    {
+      "id": "F036",
+      "title": "Closed terminals end their lead session",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/worker/adapter.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "terminalAlive treats a terminal that has exited, or is neither connected nor writable, as gone (Orca reports closed terminals without a status)"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "members of an ended lead whose terminal is gone show 'ended' instead of 'unknown'"
+        },
+        {
+          "path": "tests/terminal-alive.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "the liveness sweep ends a lead only after two consecutive misses"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "liveness sweep test runs two sweeps"
+        }
+      ],
+      "notes": "Orca returns a closed terminal as ok with orphaned: true, connected: false, writable: false and no status, so the liveness sweep never ended the lead, its run stayed active and the panel showed the lead and members as unknown."
+    },
+    {
+      "id": "F037",
+      "title": "Dependent tasks reach the sole member of a role; honest run outcomes",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/shared/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "tasks record how they were returned (returnedHow: self, lead, stopped) and a returns count; dispatchPlan hands a self-released task back to a sole member once, never after a stop or a lead take-off; Run gains supersededBy"
+        },
+        {
+          "path": "src/shared/prompt.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "the lead drops every task it will not finish before closing, and sets a held task to todo to hand it back"
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "RunEndFields carries supersededBy"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "run views expose supersededBy"
+        },
+        {
+          "path": "src/worker/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "closeActive returns the closed run id; a replaced run records supersededBy"
+        },
+        {
+          "path": "tests/task-board.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "sole-member re-dispatch and supersededBy normalisation tests"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "replaced run records supersededBy; sole-member retire expectation updated"
+        }
+      ],
+      "notes": "Members released tasks they could not start yet (a dependency was reopened); returnedBy then barred the only member of the role for good, so rounds finished with ready tasks left todo and runs ended partial (R5B6AAC50, RAAC67280, R2A6125AD)."
     }
   ]
 }

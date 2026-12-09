@@ -1038,6 +1038,28 @@ describe("run outcomes, end paths and archived views", () => {
     expect(savedOverride.endedAt).toBeTruthy();
   });
 
+  it("still starts the new run when recording the replaced run's successor fails", async () => {
+    await store.setLead(lead("team"));
+    const first = await finishedDelegation("R00000104");
+    const brief = { title: "Second", goal: "Build v2", requirements: ["Ship it"], acceptance: ["Passes"], constraints: [], outOfScope: [] };
+    await store.setPendingBrief("lead1", { brief, roles: ["writer"], rounds: 1, reason: "", tasks: [], planApproval: false, seq: 0, at: new Date().toISOString(), confirmedBy: "panel" });
+    const original = store.mutate.bind(store);
+    const failing = vi.spyOn(store, "mutate").mockImplementation(async (id, update) => {
+      if (id === first.id && (update(first) as { supersededBy?: string | null }).supersededBy) throw new Error("disk full");
+      return original(id, update);
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const kicked = await shim("lead1", "kickoff", { userConfirmation: "Confirmed" });
+      expect(kicked.isError).toBe(false);
+      expect(store.leadRun("lead1", true)?.id).toBeTruthy();
+      expect(quiet).toHaveBeenCalled();
+    } finally {
+      failing.mockRestore();
+      quiet.mockRestore();
+    }
+  });
+
   it("records replaced when a new run closes the lead's previous active run", async () => {
     await store.setLead(lead("team"));
     const first = await finishedDelegation("R00000103");
@@ -1055,6 +1077,11 @@ describe("run outcomes, end paths and archived views", () => {
       derivedOutcome: "done",
     });
     expect(saved.endedAt).toBeTruthy();
+    const replacing = store.leadRun("lead1", true);
+    expect(replacing?.id).toBeTruthy();
+    expect(replacing?.id).not.toBe(first.id);
+    expect(saved.supersededBy).toBe(replacing?.id);
+    expect(replacing?.supersededBy ?? null).toBeNull();
   });
 
   it("ends orphaned runs whose lead ended by liveness timer, workspace removal, or before start, while leaving working runs active", async () => {
@@ -1200,8 +1227,12 @@ describe("run outcomes, end paths and archived views", () => {
       // Wait for its async patchLead to persist, then run the real liveness timer callback.
       await new Promise((resolve) => setTimeout(resolve, 40));
       livenessTick!();
+      await new Promise((resolve) => setTimeout(resolve, 150));
 
       const readDisk = (id: string): Run => JSON.parse(readFileSync(join(namespace, "runs", `${id}.json`), "utf8")) as Run;
+      // One miss is not enough to end lead_timer: only the removed workspace's run has closed.
+      expect([readDisk("R00000401").status, readDisk("R00000402").status].filter((status) => status === "closed")).toHaveLength(1);
+      livenessTick!();
       const deadline = Date.now() + 2_000;
       while (Date.now() < deadline) {
         if (readDisk("R00000401").status === "closed" && readDisk("R00000402").status === "closed") break;

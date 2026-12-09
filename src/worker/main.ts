@@ -232,12 +232,26 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   const stopSweep = startSweep();
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
+  // A lead ends after two sweeps in a row that find its terminal gone (it may be starting or reattaching).
+  const misses = new Map<string, number>();
   const liveness = setInterval(() => {
     void (async () => {
       for (const lead of store.leads().filter((entry) => !entry.endedAt)) {
         const seen = adapter.agents.get(lead.terminalId);
-        if (seen && Date.now() - seen.at < 120_000) continue;
-        if (!(await adapter.terminalAlive(lead.terminalId))) await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
+        if (seen && Date.now() - seen.at < 120_000) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        if (await adapter.terminalAlive(lead.terminalId)) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        const count = (misses.get(lead.terminalId) ?? 0) + 1;
+        if (count < 2) misses.set(lead.terminalId, count);
+        else {
+          misses.delete(lead.terminalId);
+          await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
+        }
       }
       await endOrphanedRuns();
       await store.archiveEnded(new Date().toISOString());

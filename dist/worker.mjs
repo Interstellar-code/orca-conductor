@@ -966,7 +966,9 @@ var OrcaAdapter = class _OrcaAdapter {
     if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
     try {
       const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      return result.terminal.status !== "exited";
+      const { status, connected, writable } = result.terminal;
+      if (status === "exited") return false;
+      return !(connected === false && writable === false);
     } catch (error2) {
       return !/not.found|unknown|no terminal|exited/i.test(String(error2.message));
     }
@@ -1289,13 +1291,14 @@ function normalizeRun(run) {
     outcomeBy: run.outcomeBy ?? null,
     derivedOutcome: run.derivedOutcome ?? null,
     outcomeNote: run.outcomeNote ?? "",
+    supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
     events: Array.isArray(run.events) ? run.events : [],
     batches: Array.isArray(run.batches) ? run.batches : [],
     eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
-    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null })),
+    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
     members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
   };
 }
@@ -1503,7 +1506,7 @@ function finishMember(run, agentId, outcome, lastMessage2, now2) {
   }
   const held = heldTasks(next, agentId);
   if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now2 } : task) };
+    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
     const ids = held.map((task) => task.id).join(", ");
     next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
   }
@@ -1556,6 +1559,8 @@ function addTasks(run, tasks, createdBy, now2) {
       plan: null,
       feedback: "",
       returnedBy: null,
+      returnedHow: null,
+      returns: 0,
       createdBy,
       updatedAt: now2
     });
@@ -1581,7 +1586,7 @@ function claimTask(run, agentId, id, now2) {
     if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result.run;
   }
-  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, updatedAt: now2 };
+  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
 function completeTask(run, agentId, id, result, now2) {
@@ -1598,7 +1603,9 @@ function releaseTask(run, agentId, id, now2) {
   const task = taskOf(run, id);
   if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, updatedAt: now2 } : entry) } };
+  const ready = waitingOn(run, task).length === 0;
+  const marks = ready ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
 }
 function updateTasks(run, changes, now2) {
   const errors = [];
@@ -1641,7 +1648,10 @@ function updateTasks(run, changes, now2) {
       feedback: change.feedback !== void 0 ? change.feedback.trim() : task.feedback,
       // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
       // lead's next say). Reassigned to another role: anyone of it.
+      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
       returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
+      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
+      returns: reopen || reassigned ? 0 : task.returns ?? 0,
       updatedAt: now2
     };
     next = { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? updated : entry) };
@@ -1657,7 +1667,9 @@ function dispatchPlan(run) {
   const assignments = [];
   for (const task of run.tasks) {
     if (!taskReady(run, task)) continue;
-    const fits = (member2) => !used.has(member2.agentId) && member2.agentId !== task.returnedBy && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
+    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
+    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
+    const fits = (member2) => !used.has(member2.agentId) && (member2.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
     const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : void 0);
     if (!member) continue;
     used.add(member.agentId);
@@ -1683,7 +1695,7 @@ function rejectTask(run, id, feedback, now2) {
   if (!task) return { run, error: `There is no task ${id}.` };
   if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
   if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
-  const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
+  const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened : entry) }, task: reopened };
 }
 function submitPlan(run, agentId, id, text2, now2) {
@@ -8352,7 +8364,7 @@ function formingRules() {
     "- Fixed roles stay available next to the candidates. When you split work, say in one line which candidate gets what and why, citing its description."
   ];
 }
-var outcomeRule = "If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.";
+var outcomeRule = 'Before you close, drop every task you will not finish, each with a one-line reason (`state` "dropped" and `feedback`), so the outcome recorded from the board is honest. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.';
 function delegationRules(team) {
   const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";
   return [
@@ -8377,7 +8389,7 @@ function teamRules() {
     `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
     `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
-    `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
+    `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
     `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`
   ];
@@ -10763,13 +10775,17 @@ async function memberTurnEnded(terminalId, member) {
 var canEndRun = (run) => run.members.length === 0 || roundComplete(run);
 async function closeActive(leadId) {
   const active = store.leadRun(leadId, true);
-  if (!active) return null;
+  if (!active) return { error: null, closedId: null };
   const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
     const working = workingMembers(closed).map((member) => member.title).join(", ");
-    return `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
+    return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
   }
-  return null;
+  return { error: null, closedId: closed.id };
+}
+async function markSuperseded(oldId, newId) {
+  if (!oldId) return;
+  await store.mutate(oldId, (run) => run.supersededBy === newId ? run : { ...run, supersededBy: newId }).catch((error2) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error2));
 }
 async function endOrphanedRuns() {
   for (const run of store.activeRuns()) {
@@ -11448,9 +11464,11 @@ function buildTools() {
         byRole.set(key(spec.name), group);
       });
       let run = store.leadRun(agent.id, true);
+      let replacedRunId = null;
       if (run && run.mode !== "delegation") {
-        const blocked = await closeActive(agent.id);
-        if (blocked) return fail(blocked);
+        const closing = await closeActive(agent.id);
+        if (closing.error) return fail(closing.error);
+        replacedRunId = closing.closedId;
         run = void 0;
       }
       if (run) {
@@ -11464,6 +11482,7 @@ function buildTools() {
       } else {
         const first = tasks[0].task;
         run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason: reason2, now: now() }));
+        await markSuperseded(replacedRunId, run.id);
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
       const warnings = overlaps.map(([a, b]) => `${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`);
@@ -11627,11 +11646,12 @@ ${check.errors.map((error2) => `- ${error2}`).join("\n")}`);
       const tasks = pending.tasks ?? [];
       const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
       if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
-      const blocked = await closeActive(agent.id);
-      if (blocked) return fail(blocked);
+      const closing = await closeActive(agent.id);
+      if (closing.error) return fail(closing.error);
       await lockIfAuto(ctx, agent.id, "team");
       const full = { ...pending.brief, userConfirmation: userConfirmation.trim() };
       let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
+      await markSuperseded(closing.closedId, run.id);
       await store.setPendingBrief(agent.id, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
         title: `${spec.name}: its part of the brief`,
@@ -12509,6 +12529,7 @@ function runView(run, memberOf2 = () => void 0) {
     outcome: run.outcome,
     outcomeBy: run.outcomeBy,
     derivedOutcome: run.derivedOutcome,
+    supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
@@ -12543,6 +12564,7 @@ function detailView(run, deps, archived) {
     outcome: run.outcome,
     outcomeBy: run.outcomeBy,
     derivedOutcome: run.derivedOutcome,
+    supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     brief: run.brief,
     plan: run.plan ?? null,
@@ -12594,7 +12616,7 @@ async function leadView(deps, lead) {
     createdAt: lead.createdAt,
     ended: lead.endedAt !== null,
     roles: lead.roles.map((role) => ({ name: role.name, candidate: role.candidate, agent: role.agent, model: role.model })),
-    members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? "unknown" })),
+    members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
     pendingBrief: pendingView(lead),
     run: run ? runView(run, (agentId) => deps.store.member(agentId)) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
@@ -14479,12 +14501,25 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, ownSocket) {
     return handleShim(request, caller);
   };
   const stopSweep = startSweep();
+  const misses = /* @__PURE__ */ new Map();
   const liveness = setInterval(() => {
     void (async () => {
       for (const lead of store2.leads().filter((entry) => !entry.endedAt)) {
         const seen = adapter.agents.get(lead.terminalId);
-        if (seen && Date.now() - seen.at < 12e4) continue;
-        if (!await adapter.terminalAlive(lead.terminalId)) await store2.patchLead(lead.terminalId, { endedAt: (/* @__PURE__ */ new Date()).toISOString() });
+        if (seen && Date.now() - seen.at < 12e4) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        if (await adapter.terminalAlive(lead.terminalId)) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        const count = (misses.get(lead.terminalId) ?? 0) + 1;
+        if (count < 2) misses.set(lead.terminalId, count);
+        else {
+          misses.delete(lead.terminalId);
+          await store2.patchLead(lead.terminalId, { endedAt: (/* @__PURE__ */ new Date()).toISOString() });
+        }
       }
       await endOrphanedRuns();
       await store2.archiveEnded((/* @__PURE__ */ new Date()).toISOString());

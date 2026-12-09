@@ -272,7 +272,8 @@ describe("review fixes", () => {
     run = releaseTask(claimTask(run, "a", "T1", T).run, "a", "T1", T).run;
     run = idle(run, "a", "a2", "u");
     expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toEqual({ taskId: "T1", agentId: "a2" });
-    expect(dispatchPlan(retireMember(run, "a2", T)).find((entry) => entry.taskId === "T1")).toBeUndefined();
+    // With a2 gone, a is the role's only member: the task goes back to it, or it would stay open for good.
+    expect(dispatchPlan(retireMember(run, "a2", T)).find((entry) => entry.taskId === "T1")).toEqual({ taskId: "T1", agentId: "a" });
     expect(claimTask(run, "a", "T1", T).task?.returnedBy).toBeNull();
   });
 
@@ -394,13 +395,81 @@ describe("a member whose turn ends before its work does", () => {
   it("doesn't hand a task the lead took off its stalled owner straight back to that owner", () => {
     let run = holding();
     run = updateMember(run, "a", { reminders: MAX_REMINDERS }, T);
+    run = upsertMember(run, { role: "api", agentId: "a2", title: "api#2", task: "" }, T);
     run = updateTasks(run, [{ id: "T1", state: "todo" }], T).run;
     expect(taskOf(run, "T1")).toMatchObject({ state: "todo", owner: null, returnedBy: "a" });
+    // Another member of the role exists but is busy: the task waits for it rather than going back to a.
     expect(dispatchPlan(run)).toEqual([]);
+    expect(dispatchPlan(idle(run, "a2"))).toEqual([{ taskId: "T1", agentId: "a2" }]);
+    run = retireMember(run, "a2", T);
     // Given to another role, anyone of it may take it.
     run = updateTasks(run, [{ id: "T1", role: "ui" }], T).run;
     expect(taskOf(run, "T1")?.returnedBy).toBeNull();
     expect(dispatchPlan(run)).toEqual([{ taskId: "T1", agentId: "u" }]);
+  });
+
+  it("hands a task back to the member that returned it when no other member of its role exists", () => {
+    // A dependent task whose dependency finished stayed open forever when its only role member had given it back.
+    let run = completeTask(claimTask(team(), "a", "T1", T).run, "a", "T1", "Done.", T).run;
+    run = idle(releaseTask(claimTask(run, "a", "T2", T).run, "a", "T2", T).run, "a");
+    expect(taskOf(run, "T2")).toMatchObject({ state: "todo", returnedBy: "a" });
+    expect(taskReady(run, taskOf(run, "T2")!)).toBe(true);
+    expect(dispatchPlan(run)).toEqual([{ taskId: "T2", agentId: "a" }]);
+    const assigned = assignTasks(run, dispatchPlan(run), T);
+    expect(taskOf(assigned, "T2")).toMatchObject({ state: "doing", owner: "a", returnedBy: null });
+  });
+
+  it("still passes over the member that returned a task while another of its role could take it", () => {
+    let run = upsertMember(team(), { role: "api", agentId: "a2", title: "api#2", task: "" }, T);
+    run = completeTask(claimTask(run, "a", "T1", T).run, "a", "T1", "Done.", T).run;
+    run = releaseTask(claimTask(run, "a", "T2", T).run, "a", "T2", T).run;
+    run = idle(run, "a", "a2");
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T2")).toEqual({ taskId: "T2", agentId: "a2" });
+  });
+
+  it("doesn't restart a sole member the user stopped on its task", () => {
+    const run = idle(finishMember(claimTask(team(), "a", "T1", T).run, "a", "canceled", "", T), "a");
+    expect(taskOf(run, "T1")).toMatchObject({ state: "todo", returnedBy: "a", returnedHow: "stopped" });
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toBeUndefined();
+  });
+
+  it("keeps a task the lead took off its sole member away from it until the lead sets it todo again", () => {
+    let run = idle(claimTask(team(), "a", "T1", T).run, "a");
+    run = updateTasks(run, [{ id: "T1", state: "todo" }], T).run;
+    expect(taskOf(run, "T1")).toMatchObject({ returnedBy: "a", returnedHow: "lead" });
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toBeUndefined();
+    run = updateTasks(run, [{ id: "T1", state: "todo" }], T).run;
+    expect(taskOf(run, "T1")).toMatchObject({ returnedBy: null, returnedHow: null });
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toEqual({ taskId: "T1", agentId: "a" });
+  });
+
+  it("gives a sole member's self-released task back once, then waits for the lead", () => {
+    let run = idle(releaseTask(claimTask(team(), "a", "T1", T).run, "a", "T1", T).run, "a");
+    expect(taskOf(run, "T1")).toMatchObject({ returnedHow: "self", returns: 1 });
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toEqual({ taskId: "T1", agentId: "a" });
+    run = idle(releaseTask(assignTasks(run, dispatchPlan(run), T), "a", "T1", T).run, "a");
+    expect(taskOf(run, "T1")?.returns).toBe(2);
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toBeUndefined();
+    run = updateTasks(run, [{ id: "T1", state: "todo" }], T).run;
+    expect(taskOf(run, "T1")?.returns).toBe(0);
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T1")).toEqual({ taskId: "T1", agentId: "a" });
+  });
+
+  it("puts no hold on a task released while a dependency was reopened", () => {
+    // T2 was taken while T1 was done; the lead sent T1 back, so T2 isn't ready: giving it back is no refusal.
+    let run = completeTask(claimTask(team(), "a", "T1", T).run, "a", "T1", "Done.", T).run;
+    run = claimTask(run, "a", "T2", T).run;
+    run = rejectTask(run, "T1", "Redo it.", T).run;
+    run = releaseTask(run, "a", "T2", T).run;
+    expect(taskOf(run, "T2")).toMatchObject({ state: "todo", returnedBy: null, returnedHow: null, returns: 0 });
+    run = idle(completeTask(claimTask(run, "a", "T1", T).run, "a", "T1", "Fixed.", T).run, "a");
+    expect(dispatchPlan(run).find((entry) => entry.taskId === "T2")).toEqual({ taskId: "T2", agentId: "a" });
+  });
+
+  it("records which run replaced a run, and defaults it for older runs", () => {
+    const old = normalizeRun(createRun({ id: "R1", leadAgentId: "l", workspaceId: "w", mode: "team", title: "t", now: T }));
+    expect(old.supersededBy).toBeNull();
+    expect(normalizeRun({ ...old, supersededBy: "R2" }).supersededBy).toBe("R2");
   });
 
   it("still gives its tasks back when it failed or was stopped", () => {

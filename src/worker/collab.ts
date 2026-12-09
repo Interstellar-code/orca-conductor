@@ -474,15 +474,22 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
 const canEndRun = (run: Run) => run.members.length === 0 || roundComplete(run);
 
 /** Closes the lead's active run so a new one can start; refuses while its members still work. */
-async function closeActive(leadId: string): Promise<string | null> {
+async function closeActive(leadId: string): Promise<{ error: string | null; closedId: string | null }> {
   const active = store.leadRun(leadId, true);
-  if (!active) return null;
+  if (!active) return { error: null, closedId: null };
   const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
     const working = workingMembers(closed).map((member) => member.title).join(", ");
-    return `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`;
+    return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
   }
-  return null;
+  return { error: null, closedId: closed.id };
+}
+
+/** Records on a run that ended as "replaced" which run replaced it. */
+async function markSuperseded(oldId: string | null, newId: string): Promise<void> {
+  if (!oldId) return;
+  // The new run exists already: a failure here must not fail the tool (a retry would start a second run).
+  await store.mutate(oldId, (run) => (run.supersededBy === newId ? run : { ...run, supersededBy: newId })).catch((error) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error));
 }
 
 /** End runs whose leads are gone, once their members stop working. Leave the members' terminals alone. */
@@ -1300,9 +1307,11 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         byRole.set(key(spec.name), group);
       });
       let run = store.leadRun(agent.id, true);
+      let replacedRunId: string | null = null;
       if (run && run.mode !== "delegation") {
-        const blocked = await closeActive(agent.id);
-        if (blocked) return fail(blocked);
+        const closing = await closeActive(agent.id);
+        if (closing.error) return fail(closing.error);
+        replacedRunId = closing.closedId;
         run = undefined;
       }
       if (run) {
@@ -1316,6 +1325,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       } else {
         const first = tasks[0]!.task;
         run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason, now: now() }));
+        await markSuperseded(replacedRunId, run.id);
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
       const warnings = overlaps.map(([a, b]) => `${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`);
@@ -1482,11 +1492,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const tasks = pending.tasks ?? [];
       const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
       if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
-      const blocked = await closeActive(agent.id);
-      if (blocked) return fail(blocked);
+      const closing = await closeActive(agent.id);
+      if (closing.error) return fail(closing.error);
       await lockIfAuto(ctx, agent.id, "team");
       const full: Brief = { ...pending.brief, userConfirmation: userConfirmation.trim() };
       let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
+      await markSuperseded(closing.closedId, run.id);
       await store.setPendingBrief(agent.id, null);
       const plan = tasks.length ? tasks : specs.map((spec) => ({
         title: `${spec.name}: its part of the brief`,
