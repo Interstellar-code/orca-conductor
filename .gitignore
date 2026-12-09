@@ -8,6 +8,9 @@ dev/fixtures.js
 dev/sidebar.js
 dev/*-harness.html
 dev/teams.js
+# Playwright output (npm run test:ui)
+dev/playwright-report/
+dev/playwright-results/
 # Frame scripts: build intermediates, inlined into dist/*.html
 build/frames/
 dist/*.js

@@ -1,0 +1,18 @@
+- region "Plan and signals":
+  - heading "Plan and signals" [level=2]
+  - paragraph: Not from a plan template
+  - term: Seeded
+  - definition: "4"
+  - term: Added
+  - definition: 2 member · 1 lead
+  - term: Sent back
+  - definition: 3 · 2 distinct tasks
+  - term: Plan returns
+  - definition: "1"
+  - term: Board changes
+  - definition: 1 drop · 2 reassignments · 1 role change
+  - term: Stalled
+  - definition: "1"
+  - term: Rounds
+  - definition: 2 entered · 2 planned
+  - group: Send-back feedback (2)

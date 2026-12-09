@@ -1,0 +1,27 @@
+- region "Plan and signals":
+  - heading "Plan and signals" [level=2]
+  - term: Plan path
+  - definition: docs/plans/M2F5.5-PlanTemplate.md
+  - term: Digest
+  - definition: 4c0ffee91b62
+  - term: Phase
+  - definition: 2 of 2
+  - term: Source
+  - definition: Lead draft
+  - term: Review
+  - definition: Required review passed
+  - term: Seeded
+  - definition: "4"
+  - term: Added
+  - definition: 2 member · 1 lead
+  - term: Sent back
+  - definition: 3 · 2 distinct tasks
+  - term: Plan returns
+  - definition: "1"
+  - term: Board changes
+  - definition: 1 drop · 2 reassignments · 1 role change
+  - term: Stalled
+  - definition: "1"
+  - term: Rounds
+  - definition: 2 entered · 2 planned
+  - group: Send-back feedback (2)

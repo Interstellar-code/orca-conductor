@@ -32,6 +32,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 | `npm run watch` | Rebuild for a development-loaded plugin |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`); no lint script is defined |
 | `npm test` | Run Vitest; scope with `npm test -- tests/task-board.test.ts` |
+| `npm run test:ui` | Build, build the run-report harness, then run the Playwright browser tests in `tests/ui/`; a missing reference fails; refresh with `-- --update-snapshots=changed` after a reviewed UI change |
 | `./bin/orca-conductor help` | Inspect the control CLI; requires Orca and the plugin running |
 
 ## Code Conventions & Common Patterns
@@ -59,6 +60,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - Add or update behavior assertions beside the matching suite: `tests/task-board.test.ts` for domain transitions, `tests/worker.test.ts` for team/delegation flows with fake Orca, and `tests/socket.test.ts`, `tests/client.test.ts`, or `tests/windows.test.ts` for transport and platform behavior.
 - Use fixed inputs for shared logic, inject fake Orca dependencies for worker tests, and clean up temporary storage, sockets, and environment stubs. Run focused tests and `npm run typecheck` for source changes. No coverage threshold is configured.
 - For UI changes, build first, then run `node dev/build-harness.mjs` (report/sidebar), `node dev/build-teams-harness.mjs` (Teams tab), or `node dev/make-team-harness.mjs` (editor) and open the generated HTML. Harnesses do not prove live Orca integration; exercise the plugin in Orca for changes to host behavior. Run-report fixtures can include local run data; don't commit generated harness output.
+- Run-report UI states have Playwright tests in `tests/ui/*.pw.ts` (Vitest ignores them): each opens a harness state with `openRun` from `tests/ui/harness.ts` on a fixed clock, then checks text, structure (`toMatchAriaSnapshot`), look (`toHaveScreenshot`) and narrow-width overflow. Add a test for every new UI state. References live in `tests/ui/__snapshots__/`; screenshots are macOS-only (`-darwin.png`, skipped on other systems by `expectLook`, while ARIA snapshots run everywhere), so refresh them on the Mac and review every changed PNG before committing it. A new host needs `npx playwright install chromium` once.
 
 ## Fork & Upstream
 
