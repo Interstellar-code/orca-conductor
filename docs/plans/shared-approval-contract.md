@@ -30,6 +30,20 @@ An approval is a single record:
 
 The concrete authentication mechanism and the `authority` vocabulary are decided by the plan that implements the contract (F8/F9). The fields, the binding rules and the failure behaviour below are fixed.
 
+## Record kinds (amended for F7.5)
+
+The record above is the `plan` kind. M2 adds two kinds that follow the same rules (single use, fail closed, audit, authenticated principal) and replace `planDigest` with the identity named here:
+
+| Kind | Granted at | Scope | Bound to | Consumed by |
+|---|---|---|---|---|
+| `plan` | the Plan approval gate's Approve, or a direct grant | `{ repo, planPath, phase }` | `planDigest` | the start of the stage that builds from the plan |
+| `gate` | the Release gate's Approve | `{ repo, itemId, blockId, visitAt }` | the item's visit of that block (`visitAt`), no plan digest | the gate's own resolution; it cannot be used for another item, block or visit |
+| `brief` | the one-off "Brief to confirm" card | `{ repo, itemId?, briefDigest }` | `briefDigest` | the one-off run's kickoff |
+
+A `gate` record has no clock expiry: it is valid for the visit it names and dies when that visit ends. A `plan` record granted at a gate lasts longer than a direct grant, so a stage that waits behind another item does not expire (the lengths are F7.5's).
+
+**Worker-held stage briefs are not approvals.** A stage of a factory workstream starts from a brief the worker itself holds, marked `factory: { itemId, blockId, briefDigest }` on the pending launch. Agents cannot set that mark, and kickoff checks the digest. The owner is asked only at gates, so Triage, Fix, QA and the other stages do not each wait for the owner. This does not weaken rule 4: a start with a `factory` mark that fails the digest check, or that names an item the worker is not driving, fails closed.
+
 ## Binding identity
 
 The approval binds to the **F5.5 provenance** of the imported plan: `path`, `digest` and `phase` (see "Provenance and signals" in [M2F5.5-PlanTemplate.md](./M2F5.5-PlanTemplate.md)). Those three values are the identity of a plan revision.
@@ -66,4 +80,4 @@ F5.5 specifies this contract and implements none of it:
 - `Status:` in a plan header is informational and never authorizes anything.
 - The F5.5 importer and kickoff check the exact bytes of the imported plan (digest binding, review evidence bound to the same digest) and the owner confirmation. Those checks are not an implementation of this contract and are not a substitute for it.
 
-Implementation happens in the F8/F9 plans, each of which must state its own authentication mechanism and audit format.
+Implementation happens in [M2F7.5-ApprovalRecords.md](./M2F7.5-ApprovalRecords.md) (records, grants, consume, audit), with F8 (starting stages), F9 (gates) and F10 (the Approvals queue) as its consumers. Each of those plans must state which rules it implements and how its typed errors and audit entries look; the authentication mechanism and audit format are F7.5's.
