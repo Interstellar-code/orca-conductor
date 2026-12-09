@@ -2731,7 +2731,9 @@
       "title": "Release 0.8.1 (state across updates, liveness, task hand-back)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "5eec3ca"
+      ],
       "upstreamable": false,
       "files": [
         {
