@@ -11,6 +11,8 @@ import { LAUNCH_MARKER, onAgentLaunch, parseDirective, shellQuote, shellTokens, 
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { Store, type LeadSession } from "../src/worker/store";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir } from "../src/shared/paths";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
@@ -162,6 +164,14 @@ const lead = (mode: Team["mode"]): LeadSession => ({
 
 const shim = (terminalId: string, command: string, input: unknown = {}) => handleShim({ command, input, terminalId, workspaceId: "w", userDataPath: null, cwd: root });
 
+function factoryApi(runStore = store) {
+  const dir = join(root, ".data");
+  const workItems = new WorkItems(dir);
+  const eventLog = new EventLog(dir);
+  const api = createApi({ adapter: fake, store: runStore, workItems, eventLog, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+  return { api, workItems, eventLog };
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "oat-"));
   fake = new FakeOrca();
@@ -183,7 +193,7 @@ it("opens an existing report link without changing its bytes", async () => {
     await store.create(run);
     mkdirSync(join(root, ".agents", "runs"), { recursive: true });
     writeFileSync(file, original);
-    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const { api } = factoryApi();
     expect(await api.openReport({ runId: run.id })).toEqual({ ok: true });
     expect(host).toHaveBeenCalledWith("editor.open", { workspaceId: "w", path: relative });
     expect(readFileSync(file)).toEqual(original);
@@ -191,6 +201,67 @@ it("opens an existing report link without changing its bytes", async () => {
     host.mockRestore();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+describe("factory read API", () => {
+  const at = "2026-12-08T18:00:00Z";
+
+  it("lists matching items before limiting, counts distinct runs, and pages seeded events", async () => {
+    const { api, workItems, eventLog } = factoryApi();
+    const input = { kind: "feature", source: "manual", projectPath: root } as const;
+    const rand = vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5).mockReturnValueOnce(0.75);
+    const other = await workItems.create({ ...input, title: "Earlier id" }, at);
+    const seeded = await workItems.create({ ...input, title: "Higher id", sourceRef: { kind: "github", id: "51", label: null, url: null } }, at);
+    await workItems.create({ ...input, kind: "bug", title: "Excluded", projectPath: "/other" }, "2026-12-08T20:00:00Z");
+    rand.mockRestore();
+    await workItems.setStage(seeded.id, { workstream: "Delivery", stage: "Plan", runId: "R11111111" }, at);
+    const staged = await workItems.setStage(seeded.id, { workstream: "Delivery", stage: "Build", runId: "R11111111" }, "2026-12-08T19:00:00+01:00");
+    expect((await api.items()).map((item) => item.title)).toEqual(["Excluded", "Higher id", "Earlier id"]);
+    expect(await api.items({ kind: "feature", status: "working", projectPath: root, limit: 1 })).toEqual([{
+      id: seeded.id, label: "#51", title: "Higher id", kind: "feature", status: "working", currentStage: "Build", projectName: null, runCount: 1, updatedAt: staged.updatedAt,
+    }]);
+    expect(await api.item({ id: seeded.id })).toEqual({ ...staged, runCount: 1, currentStage: "Build" });
+    expect(await api.item({ id: "WFFFFFFFF" })).toBeNull();
+    const first = await eventLog.append({ kind: "team", action: "stage-started", text: "Planning", itemId: other.id, actor: "lead" }, at);
+    const next = await eventLog.append({ kind: "team", action: "stage-started", text: "Building", meta: "Ready", itemId: seeded.id, runId: "R11111111", actor: "lead" }, at);
+    expect(await api.events({ limit: 1 })).toEqual({ events: [next], nextBefore: next.id });
+    expect(await api.events({ before: next.id })).toEqual({ events: [first], nextBefore: null });
+  });
+
+  it("loads a legacy run with a null item link and projects the live link both ways", async () => {
+    const run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    await store.create(run);
+    expect(JSON.parse(readFileSync(join(root, ".data", "runs", `${run.id}.json`), "utf8"))).not.toHaveProperty("itemId");
+    const fresh = new Store(join(root, ".data"));
+    await fresh.load();
+    const { api } = factoryApi(fresh);
+    expect(fresh.get(run.id)?.itemId).toBeNull();
+    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null });
+    await fresh.mutate(run.id, (live) => ({ ...live, itemId: "WABCDEF01" }));
+    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: "WABCDEF01" });
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
+  });
+
+  it("rejects malformed filters and exposes only the intended new read handlers", async () => {
+    const { api } = factoryApi();
+    for (const limit of [1.5, "10", 0, 201]) {
+      await expect(api.items({ limit: limit as number })).rejects.toThrow(/limit/);
+      await expect(api.events({ limit: limit as number })).rejects.toThrow(/limit/);
+    }
+    await expect(api.items({ status: "idle" as never })).rejects.toThrow(/status/);
+    await expect(api.items({ kind: "epic" as never })).rejects.toThrow(/kind/);
+    await expect(api.items({ projectPath: 10 as never })).rejects.toThrow(/projectPath/);
+    await expect(api.item({ id: "../W00000000" })).rejects.toThrow(/id/);
+    await expect(api.events({ itemId: 10 as never })).rejects.toThrow(/itemId/);
+    await expect(api.events({ runId: 10 as never })).rejects.toThrow(/runId/);
+    await expect(api.events({ kind: "team" as never })).rejects.toThrow(/kind/);
+    await expect(api.events({ kind: ["invalid"] as never })).rejects.toThrow(/kind/);
+    await expect(api.events({ before: "2026-12-nope" })).rejects.toThrow(/before/);
+    expect(Object.keys(api).sort()).toEqual([
+      "state", "openTeamFile", "planTeam", "createTeam", "session", "runDetail", "leadRuns", "archivedRuns", "setMode", "confirmBrief", "openReport", "start", "adopt", "focus", "endSession", "nudge", "agentModels", "installedAgents", "validateTeam", "saveTeam", "teamFiles", "presets", "savePreset", "updatePreset", "renamePreset", "deletePreset",
+      "items", "item", "events", "runs",
+    ].sort());
+  });
 });
 
 describe("the runs list across leads", () => {
@@ -209,7 +280,7 @@ describe("the runs list across leads", () => {
     for (const run of [live, endedLeadRun, archived]) await store.create(run);
     await store.archiveRun(archived.id);
 
-    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const { api } = factoryApi();
     const page = await api.runs({ scope: "all" });
 
     expect(page.entries.map((entry) => entry.id)).toEqual([runId(2), runId(1), runId(3)]);
@@ -236,7 +307,7 @@ describe("the runs list across leads", () => {
     await store.create(active);
     await store.create(closed);
 
-    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const { api } = factoryApi();
 
     expect((await api.runs({ status: "active" })).entries.map((entry) => entry.id)).toEqual([runId(1)]);
     expect((await api.runs({ status: "closed" })).entries.map((entry) => entry.id)).toEqual([runId(2)]);
@@ -1043,7 +1114,7 @@ describe("run outcomes, end paths and archived views", () => {
     await store.create(run);
     await store.archiveRun(run.id);
 
-    const api = createApi({ adapter: fake, store, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const { api } = factoryApi();
     const detail = await api.runDetail({ runId: run.id });
     expect(detail).toMatchObject({
       id: run.id,

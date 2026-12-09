@@ -4,10 +4,12 @@ import type { RunEvent } from "./flow";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 
+import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote">;
 
 export interface RunView extends RunEndFields {
   id: string;
+  itemId: string | null;
   mode: CollabMode;
   title: string;
   status: "active" | "closed";
@@ -26,8 +28,61 @@ export interface RunView extends RunEndFields {
   batches: { round: number; title: string; packets: number; warnings: number; followUp: boolean; summarized: boolean }[];
 }
 
+/** A work item as the board lists it: the plugin's id, its label and its state. */
+export interface WorkItemSummary {
+  id: string;
+  label: string;
+  title: string;
+  kind: WorkItemKind;
+  status: WorkItemStatus;
+  /** The stage the item is in now, or null when it is in none. */
+  currentStage: string | null;
+  projectName: string | null;
+  /** The number of distinct runs that served the item's stages. */
+  runCount: number;
+  updatedAt: string;
+}
+
+/** A work item in full, with the stage it is in and the runs that served it. */
+export interface WorkItemView extends WorkItem {
+  currentStage: string | null;
+  runCount: number;
+}
+
+/** What the items list is asked for. */
+export interface ItemsQuery {
+  status?: WorkItemStatus;
+  kind?: WorkItemKind;
+  /** Exact match on the item's project path. */
+  projectPath?: string;
+  /** 1 to 200, default 50. */
+  limit?: number;
+}
+
+/** What the event log is asked for. */
+export interface EventsQuery {
+  /** An integer from 1 to 200, default 50. */
+  limit?: number;
+  /** The id of the last event of the previous page; the next page is strictly older. */
+  before?: string;
+  /** An exact item id. */
+  itemId?: string;
+  /** An exact run id. */
+  runId?: string;
+  /** One or more of the seven kinds. An empty array matches nothing. */
+  kind?: FactoryEventKind[];
+}
+
+/** One page of factory events, newest first. */
+export interface FactoryEventPage {
+  events: FactoryEvent[];
+  /** The id to page from next, or null when the page is the last one. */
+  nextBefore: string | null;
+}
+
 export interface RunDetail extends RunEndFields {
   id: string;
+  itemId: string | null;
   archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;

@@ -174,6 +174,7 @@ export interface Run {
   outcomeNote: string;
   /** The Orca Run this team run rides on (Orca's orchestration), when it has one. */
   orcaRunId?: string | null;
+  itemId?: string | null;
   /** Team: the round in progress. Delegation: the batch of tasks in progress. */
   round: number;
   /** Team: rounds to run before the lead integrates. Delegation: always equal to `round`. */
@@ -280,6 +281,7 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
 export function normalizeRun(run: Run): Run {
   return {
     ...run,
+    itemId: run.itemId ?? null,
     endedAt: run.endedAt ?? null,
     endReason: run.endReason ?? null,
     outcome: run.outcome ?? null,

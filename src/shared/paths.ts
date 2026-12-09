@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { isEventMonth, isWorkItemId } from "./work-items";
 
 /** A short stable id for a plugin folder: its socket's name, and its state folder's (see dataDir). */
 export function rootKey(pluginRoot: string): string {
@@ -182,6 +183,68 @@ export function validateStorePaths(dir: string): string[] {
     if (validateStateFile(file)) files.push(file);
   }
   return files;
+}
+
+export type FactoryManagedDir = "items" | "events" | "work.lock";
+
+/**
+ * Validates the F5 managed path chain: the state root (when given), the namespace folder, an optional managed
+ * subfolder (`items`, `events`, `work.lock`) and an optional regular single-link file inside it. A missing
+ * directory or file is not an error and returns false; an unsafe path throws.
+ */
+export function validateFactoryPaths(
+  stateRoot: string | undefined,
+  dir: string,
+  folder?: FactoryManagedDir,
+  file?: string,
+): boolean {
+  if (stateRoot !== undefined) {
+    const rel = relative(stateRoot, dir);
+    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
+    const rootStat = stateDirectory(stateRoot);
+    if (rootStat) {
+      const uid = process.getuid?.();
+      if (uid !== undefined && (rootStat.uid !== uid || (rootStat.mode & 0o077) !== 0)) throw unsafeStatePath(stateRoot);
+      try {
+        accessSync(stateRoot, constants.R_OK | constants.X_OK);
+      } catch {
+        throw unsafeStatePath(stateRoot);
+      }
+    } else {
+      return false;
+    }
+  }
+  if (!stateDirectory(dir)) return false;
+  if (!folder) return true;
+  const folderPath = join(dir, folder);
+  if (!stateDirectory(folderPath)) return false;
+  if (file === undefined) return true;
+  if (!file || file === "." || file === ".." || file.includes("/") || file.includes("\\")) {
+    throw unsafeStatePath(join(folderPath, file));
+  }
+  return validateStateFile(join(folderPath, file));
+}
+
+/** Canonical path for a work item file; rejects a non-canonical id before building a path. */
+export function workItemFile(dir: string, id: string): string {
+  if (!isWorkItemId(id)) throw new Error(`Invalid work item id: ${id}`);
+  return join(dir, "items", `${id}.json`);
+}
+
+/** Canonical path for an event month file; rejects a non-canonical month before building a path. */
+export function eventMonthFile(dir: string, month: string): string {
+  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
+  return join(dir, "events", `${month}.jsonl`);
+}
+
+/** The managed lock directory inside a state namespace. */
+export function workLockDir(dir: string): string {
+  return join(dir, "work.lock");
+}
+
+/** The lock's owner record inside a state namespace. */
+export function workLockOwnerFile(dir: string): string {
+  return join(dir, "work.lock", "owner.json");
 }
 
 /** Where the running worker writes its socket and folder down, for commands that can't derive them (current.json). */
