@@ -2547,7 +2547,8 @@
       "kind": "tooling",
       "added": "2026-12-09",
       "commits": [
-        "9685ea3"
+        "9685ea3",
+        "aa5ae1a"
       ],
       "upstreamable": false,
       "files": [
