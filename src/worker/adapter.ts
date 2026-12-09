@@ -379,8 +379,12 @@ export class OrcaAdapter {
   async terminalAlive(terminalId: string): Promise<boolean> {
     if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
     try {
-      const result = await this.runCli<{ terminal: { status: string } }>(["terminal", "show", "--terminal", terminalId], 15_000);
-      return result.terminal.status !== "exited";
+      const result = await this.runCli<{ terminal: { status?: string; connected?: boolean; writable?: boolean } }>(["terminal", "show", "--terminal", terminalId], 15_000);
+      const { status, connected, writable } = result.terminal;
+      // A closed terminal (worktree removed, process killed) still shows, with no status and neither connected nor writable.
+      // "orphaned" alone is not enough: live terminals can carry it while connected and writable.
+      if (status === "exited") return false;
+      return !(connected === false && writable === false);
     } catch (error) {
       return !/not.found|unknown|no terminal|exited/i.test(String((error as Error).message));
     }

@@ -2540,6 +2540,191 @@
         }
       ],
       "notes": "Headless Playwright tests of the run-report harness states (F5.5 plan panel, F2 outcome and archive, missing run): text, ARIA structure, macOS screenshot references and narrow-width overflow. The ui-build team uses them instead of Orca-browser screenshots."
+    },
+    {
+      "id": "F034",
+      "title": "Playwright tests for the panel's Archive tab",
+      "kind": "tooling",
+      "added": "2026-12-09",
+      "commits": [
+        "9685ea3",
+        "aa5ae1a"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "tests/ui/archive.pw.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/archive-first-page-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/__snapshots__/archive-error-darwin.png",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/ui/harness.ts",
+          "status": "added",
+          "risk": "low",
+          "change": "openArchive helper for the panel harness"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "test:ui also builds the panel harness"
+        },
+        {
+          "path": "AGENTS.md",
+          "status": "added",
+          "risk": "low",
+          "change": "UI testing coverage note"
+        },
+        {
+          "path": ".agents/teams/ui-build.team.json",
+          "status": "added",
+          "risk": "low",
+          "change": "builder-ui picks the harness opener per screen (openRun, openArchive) and adds an opener plus its harness build for new screens"
+        }
+      ],
+      "notes": "Archive tab on the panel harness at 480 px: first page and count, outcome labels, paging with the worker's cursors, Load more disabled while loading, empty, first-page and next-page errors with Retry, loading, opening a read-only report, and a run whose workspace is gone."
+    },
+    {
+      "id": "F035",
+      "title": "Share the state folder across the fork's installed versions",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [
+        "cf55e54"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "src/shared/paths.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "versionsFolder accepts any <publisher>.conductor install folder (was duegin.conductor only); adds legacyDataDirs for the per-version folders"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "adopts the legacy per-version state folders into the shared one at activation"
+        },
+        {
+          "path": "src/worker/adopt-state.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/adopt-state.test.ts",
+          "status": "added",
+          "risk": "low"
+        }
+      ],
+      "notes": "The fork installs as plugins/interstellar-code.conductor, which versionsFolder did not recognise, so each installed version keyed its own ~/.orca-conductor folder and every update started with no sessions or runs (and found no older version to bridge to). The first start after the fix copies the per-version folders, newest index first, into the shared folder when it is empty; a folder with an unsafe file is refused and the old folders stay on disk."
+    },
+    {
+      "id": "F036",
+      "title": "Closed terminals end their lead session",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [
+        "4268e36"
+      ],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/worker/adapter.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "terminalAlive treats a terminal that has exited, or is neither connected nor writable, as gone (Orca reports closed terminals without a status)"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "members of an ended lead whose terminal is gone show 'ended' instead of 'unknown'"
+        },
+        {
+          "path": "tests/terminal-alive.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "the liveness sweep ends a lead only after two consecutive misses"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "liveness sweep test runs two sweeps"
+        }
+      ],
+      "notes": "Orca returns a closed terminal as ok with orphaned: true, connected: false, writable: false and no status, so the liveness sweep never ended the lead, its run stayed active and the panel showed the lead and members as unknown."
+    },
+    {
+      "id": "F037",
+      "title": "Dependent tasks reach the sole member of a role; honest run outcomes",
+      "kind": "fix",
+      "added": "2026-12-09",
+      "commits": [
+        "4268e36"
+      ],
+      "upstreamable": true,
+      "files": [
+        {
+          "path": "src/shared/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "tasks record how they were returned (returnedHow: self, lead, stopped) and a returns count; dispatchPlan hands a self-released task back to a sole member once, never after a stop or a lead take-off; Run gains supersededBy"
+        },
+        {
+          "path": "src/shared/prompt.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "the lead drops every task it will not finish before closing, and sets a held task to todo to hand it back"
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "RunEndFields carries supersededBy"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "run views expose supersededBy"
+        },
+        {
+          "path": "src/worker/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "closeActive returns the closed run id; a replaced run records supersededBy"
+        },
+        {
+          "path": "tests/task-board.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "sole-member re-dispatch and supersededBy normalisation tests"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "replaced run records supersededBy; sole-member retire expectation updated"
+        }
+      ],
+      "notes": "Members released tasks they could not start yet (a dependency was reopened); returnedBy then barred the only member of the role for good, so rounds finished with ready tasks left todo and runs ended partial (R5B6AAC50, RAAC67280, R2A6125AD)."
     }
   ]
 }

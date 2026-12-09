@@ -1,0 +1,98 @@
+import { expect, test, type Page } from "@playwright/test";
+import { expectLook, expectNoSideScroll, openArchive } from "./harness";
+
+// Browser checks of the panel's Archive tab (F2 UI, PR #24) on the panel harness: dev/fake-orca.js serves 128 archived
+// runs in pages of 50 through api.runs and opens a report through api.openReport. Sidebar width, 480 px.
+
+const rows = (page: Page) => page.getByRole("button", { name: /^(Done|Partly done|Cancelled|Failed|Unknown) / });
+const status = (page: Page) => page.getByRole("status");
+const requests = (page: Page) => page.evaluate(() => (window as unknown as { __archiveRequests: unknown[] }).__archiveRequests);
+
+test("first page: 50 newest runs, the count, and Load more", async ({ page }) => {
+  await openArchive(page);
+  await expect(status(page)).toHaveText("50 of 128 archived runs");
+  await expect(rows(page)).toHaveCount(50);
+  await expect(rows(page).first()).toHaveAccessibleName(/^Done Rebrand Ensemble to Conductor Conductor · ended Dec 8, 04:35 PM 1\/1 done$/);
+  await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+  await expectNoSideScroll(page);
+  await expectLook(page, page.locator("body"), "archive-first-page.png");
+});
+
+test("every outcome has its label", async ({ page }) => {
+  await openArchive(page);
+  for (const label of ["Done", "Partly done", "Cancelled", "Failed", "Unknown"]) {
+    await expect(page.getByRole("button", { name: new RegExp(`^${label} `) }).first()).toBeVisible();
+  }
+});
+
+test("Load more pages through all 128 runs with the worker's cursors", async ({ page }) => {
+  await openArchive(page);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(status(page)).toHaveText("100 of 128 archived runs");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(status(page)).toHaveText("128 of 128 archived runs");
+  await expect(rows(page)).toHaveCount(128);
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+  expect(await requests(page)).toEqual([
+    { scope: "archived", limit: 50 },
+    { scope: "archived", limit: 50, cursor: "fixture-middle" },
+    { scope: "archived", limit: 50, cursor: "fixture-tail" },
+  ]);
+});
+
+test("Load more is disabled while the next page loads", async ({ page }) => {
+  await openArchive(page, "hold-next");
+  await expect(status(page)).toHaveText("50 of 128 archived runs");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("button", { name: /Load/ })).toBeDisabled();
+  await page.keyboard.press("g");
+  await expect(status(page)).toHaveText("100 of 128 archived runs");
+});
+
+test("no archived runs: the empty message", async ({ page }) => {
+  await openArchive(page, "empty");
+  await expect(page.getByText("No archived runs yet. Closed runs move here once there are more than 80.")).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test("the first page fails, then Retry loads it", async ({ page }) => {
+  await openArchive(page, "initial-error");
+  await expect(page.getByRole("alert")).toHaveText("Could not load the archive: the worker did not answer.");
+  await expect(rows(page)).toHaveCount(0);
+  await expectLook(page, page.locator("body"), "archive-error.png");
+  await page.getByRole("button", { name: "Retry" }).last().click();
+  await expect(status(page)).toHaveText("50 of 128 archived runs");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("the next page fails, keeps the first page, then Retry loads it", async ({ page }) => {
+  await openArchive(page, "next-error");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Could not load more archived runs.");
+  await expect(rows(page)).toHaveCount(50);
+  await page.getByRole("button", { name: "Retry" }).last().click();
+  await expect(status(page)).toHaveText("100 of 128 archived runs");
+});
+
+test("while the first page loads, it says so and shows no rows", async ({ page }) => {
+  await openArchive(page, "loading");
+  await expect(status(page)).toHaveText("Loading the archive…");
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.getByText("No archived runs yet")).toHaveCount(0);
+});
+
+test("opening an archived run shows its read-only report", async ({ page }) => {
+  await openArchive(page);
+  await rows(page).first().click();
+  await expect(page).toHaveURL(/run-harness\.html\?run=RARC001/);
+  await expect(page.getByRole("banner")).toContainText("Archived · read only");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Rebrand Ensemble to Conductor");
+});
+
+test("a run whose workspace is gone says so and stays in the list", async ({ page }) => {
+  await openArchive(page, "workspace-missing");
+  await expect(status(page)).toHaveText("3 of 3 archived runs");
+  await page.getByRole("button", { name: /^Done Retry flaky e2e specs once Conductor/ }).click();
+  await expect(page.getByText("This run's workspace no longer exists.")).toBeVisible();
+  await expect(page).toHaveURL(/panel-harness\.html/);
+});

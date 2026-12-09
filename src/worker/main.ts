@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import { conductorStateRoot, currentFile, dataDir, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
+import { adoptLegacyState } from "./adopt-state";
+import { conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest } from "../shared/ipc";
 import type { Caller } from "./caller";
 import type { AppState } from "../shared/views";
@@ -39,6 +40,7 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const namespace = dataDir(pluginRoot, process.platform, home);
+  adoptLegacyState(namespace, legacyDataDirs(pluginRoot, process.platform, home), (message) => orca.log(message));
   const validate = () => {
     conductorStateRoot(home);
     validateStorePaths(namespace);
@@ -230,12 +232,26 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   const stopSweep = startSweep();
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
+  // A lead ends after two sweeps in a row that find its terminal gone (it may be starting or reattaching).
+  const misses = new Map<string, number>();
   const liveness = setInterval(() => {
     void (async () => {
       for (const lead of store.leads().filter((entry) => !entry.endedAt)) {
         const seen = adapter.agents.get(lead.terminalId);
-        if (seen && Date.now() - seen.at < 120_000) continue;
-        if (!(await adapter.terminalAlive(lead.terminalId))) await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
+        if (seen && Date.now() - seen.at < 120_000) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        if (await adapter.terminalAlive(lead.terminalId)) {
+          misses.delete(lead.terminalId);
+          continue;
+        }
+        const count = (misses.get(lead.terminalId) ?? 0) + 1;
+        if (count < 2) misses.set(lead.terminalId, count);
+        else {
+          misses.delete(lead.terminalId);
+          await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
+        }
       }
       await endOrphanedRuns();
       await store.archiveEnded(new Date().toISOString());

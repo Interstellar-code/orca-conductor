@@ -88,8 +88,11 @@ export function isWslPath(path: string | null | undefined): boolean {
   return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
 }
 
-/** Orca installs each version under plugins/duegin.conductor/<sha-256 in hex>. */
+/** Orca installs each version under plugins/<publisher>.conductor/<sha-256 in hex>. */
 const VERSION_FOLDER = /^[0-9a-f]{64}$/;
+
+/** The folder Orca installs this plugin's versions in: the publisher (duegin upstream, interstellar-code on the fork), then the id. */
+const PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
 
 /** The folder Orca keeps a plugin's versions in, when `pluginRoot` is one of them; null for any other folder. */
 export function versionsFolder(pluginRoot: string, os: NodeJS.Platform = process.platform): string | null {
@@ -97,7 +100,7 @@ export function versionsFolder(pluginRoot: string, os: NodeJS.Platform = process
   const parent = path.dirname(pluginRoot);
   const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot)];
   const [plugins, plugin, version] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
-  return plugins === "plugins" && plugin === "duegin.conductor" && VERSION_FOLDER.test(version) ? parent : null;
+  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version) ? parent : null;
 }
 
 /** The other versions of the plugin Orca keeps installed beside `pluginRoot` (an update keeps the one it replaced). */
@@ -122,6 +125,20 @@ export function otherVersions(pluginRoot: string, os: NodeJS.Platform = process.
  */
 export function dataDir(pluginRoot: string, os: NodeJS.Platform = process.platform, home: string = homedir()): string {
   return join(home, STATE_FOLDER, folderKey(versionsFolder(pluginRoot, os) ?? pluginRoot, os));
+}
+
+/**
+ * The state folders installed versions kept before they shared one (each version used to key its own when the plugin
+ * folder was not recognised): this version's own and its siblings', those that exist, newest index first. Empty for a
+ * folder that is not one of Orca's installed versions.
+ */
+export function legacyDataDirs(pluginRoot: string, os: NodeJS.Platform = process.platform, home: string = homedir()): string[] {
+  if (!versionsFolder(pluginRoot, os)) return [];
+  const mtime = (dir: string) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return [pluginRoot, ...otherVersions(pluginRoot, os)]
+    .map((root) => join(home, STATE_FOLDER, folderKey(root, os)))
+    .filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+    .sort((a, b) => mtime(b) - mtime(a));
 }
 
 const unsafeStatePath = (path: string) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);

@@ -32,7 +32,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 | `npm run watch` | Rebuild for a development-loaded plugin |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`); no lint script is defined |
 | `npm test` | Run Vitest; scope with `npm test -- tests/task-board.test.ts` |
-| `npm run test:ui` | Build, build the run-report harness, then run the Playwright browser tests in `tests/ui/`; a missing reference fails; refresh with `-- --update-snapshots=changed` after a reviewed UI change |
+| `npm run test:ui` | Build, build the run-report and panel harnesses, then run the Playwright browser tests in `tests/ui/`; a missing reference fails; refresh with `-- --update-snapshots=changed` after a reviewed UI change |
 | `./bin/orca-conductor help` | Inspect the control CLI; requires Orca and the plugin running |
 
 ## Code Conventions & Common Patterns
@@ -68,7 +68,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 - **Harnesses.** A harness is a test page under `dev/` that runs the real built page with a stand-in `window.orca` (`dev/fake-orca.js`, `dev/fake-team-orca.js`) answering from sample data (`dev/make-fixtures.ts` → `dev/fixtures.js`). It opens in any browser (`file://…/dev/run-harness.html?run=<fixture id>&theme=dark|light`) and in Playwright. Harness pages are generated and gitignored; harnesses exist for the run report and sidebar (`node dev/build-harness.mjs`), the panel and Teams tab (`node dev/build-teams-harness.mjs`) and the team editor (`node dev/make-team-harness.mjs`).
 - **Three checks, three different proofs.** (1) Playwright on a harness (`npm run test:ui`) proves what the screen shows and how it behaves for each state, with sample data. (2) Vitest with a fake Orca (`npm test`) proves the worker logic behind it. (3) A live check in Orca (desktop app, or Orca's web interface, not yet verified with Conductor) proves the real worker, real runs and the frame wiring; it stays with the user.
 - **Rule for new UI.** Every new screen or state (including the Software Factory board and sidebar tabs) ships with its harness state, the sample data and any new fake `window.orca` calls it needs, and Playwright tests for each state in `tests/ui/*.pw.ts`. Playwright output goes to `tests/ui/.output/` (gitignored); references to `tests/ui/__snapshots__/`.
-- **Not covered yet.** Only the run report has Playwright tests. The sidebar, panel (Session, Archive), Teams tab and team editor harnesses are still checked by hand; add tests when touching them.
+- **Covered so far.** The run report (`tests/ui/run-report.pw.ts`, `openRun`) and the panel's Archive tab (`tests/ui/archive.pw.ts`, `openArchive`, scenarios chosen with `?archive=` in `dev/fake-orca.js`). Not covered yet: the sidebar, the panel's Session and Start tabs, the Teams tab and the team editor; add tests when touching them.
 
 ## Fork & Upstream
 
