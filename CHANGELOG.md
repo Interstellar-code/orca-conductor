@@ -4,6 +4,16 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-09
+### Added
+- Conductor plan template (`conductor-plan v1`) import via `orca-conductor start --plan` and `agent-team plan`, with single- and multi-phase support, `--phase` / `--entry` validation, `Review: egm-required` digest-bound verdict checks, level-5 risk stops, and blocking open-question checks (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
+- Plan provenance (`path`, `digest`, `phase`, `source`) and persisted planning signals (seeded/added tasks, send-backs and retained feedback, plan returns, drops, reassigns, role changes, stalls, rounds) on live and archived runs (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
+- **Plan and signals** panel in the standalone run report showing plan provenance, signal counters, retained send-back feedback disclosure, and distinct zero, legacy (not recorded), and non-template states (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
+- Published `docs/plans/conductor-plan-template.md` and `docs/plans/shared-approval-contract.md` ([#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
+### Changed
+- Updated `docs/designs/project/RoadmapFeatures.dc.html` to link F5.5 to its merged plan (`d3b7ecf`).
+See the [0.8.0 release notes](docs/releases/0.8.0.md).
+
 ## [0.7.5] - 2026-12-09
 ### Added
 - Cross-lead runs list (`api.runs` and `orca-conductor runs`) listing live and archived runs with filters and cursor paging (F3, [#22](https://github.com/Interstellar-code/orca-ensemble/pull/22)).
