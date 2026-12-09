@@ -1898,7 +1898,7 @@
       "title": "M2F5.5: plan and signals in the run report (Phase 2)",
       "kind": "feature",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": ["837e96275e"],
       "upstreamable": false,
       "files": [
         {
