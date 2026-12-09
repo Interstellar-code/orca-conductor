@@ -7,6 +7,7 @@ import { handleShim, initCollaboration } from "../src/worker/collab";
 import { Store, type LeadSession } from "../src/worker/store";
 import { isOrcaMail, orcaConversation, ownerWords, typedAfterBriefShown, userMessagesAfter, type ConversationMessage } from "../src/worker/transcripts";
 import { confirmsBrief } from "../src/shared/collab";
+import { LAUNCH_PROMPT_END } from "../src/shared/prompt";
 import { checkTeam, type Team } from "../src/shared/team";
 
 // The note Orca puts in front of the owner's words in a bot's chat (Orca 1.4.294), with its item lines as data.
@@ -223,18 +224,43 @@ afterEach(() => {
 
 describe("a terminal lead without reply markers confirms a start --plan brief", () => {
   const goal = "Build the notes importer";
-  const shown = ["› Start the plan and show me the brief.", "", "  Brief: Build the notes importer", "  Requirements: parse files", "", "› "];
-  it("takes a typed reply after the screen shows the brief's goal", () => {
-    const screen = [...shown.slice(0, -1), "› go ahead"];
-    expect(confirmsBrief(typedAfterBriefShown(screen, goal), 0, "go ahead")).toBe(true);
+  // The launch prompt as the terminal shows it: typed input over several paragraphs, the brief inside it.
+  const launch = [
+    "› [conductor:abc] You are the lead of the agent team \"notes\".",
+    "  Run status now.",
+    "",
+    "  An imported plan is already recorded. Show this brief and end your turn.",
+    "",
+    "  Brief: Build the notes importer",
+    "  Requirements: parse files",
+    "",
+    "  After the owner replies to confirm, run agent-team kickoff " + LAUNCH_PROMPT_END,
+  ];
+  const brief = ["", "  Here is the brief for you to confirm.", "  Goal: Build the notes importer", "  Requirements: parse files", ""];
+  const typed = (lines: string[]) => confirmsBrief(typedAfterBriefShown(lines, goal), 0, "go ahead");
+
+  it("takes a typed reply after the lead shows the brief", () => {
+    expect(typed([...launch, ...brief, "› go ahead"])).toBe(true);
   });
-  it("refuses a reply typed before the brief appears, and the launch request itself", () => {
-    expect(confirmsBrief(typedAfterBriefShown(["› Build the notes importer go ahead", "  Working..."], goal), 0, "go ahead")).toBe(false);
-    expect(confirmsBrief(typedAfterBriefShown(["› Start", "› go ahead", "", "  Brief: Build the notes importer"], goal), 0, "go ahead")).toBe(false);
+  it("refuses an early reply while the multi-paragraph launch prompt is the only place the goal appears", () => {
+    expect(typed([...launch, "", "  Working...", "› go ahead"])).toBe(false);
   });
-  it("fails closed when the goal never shows or is too short to tell", () => {
-    expect(typedAfterBriefShown(["  Working", "› go ahead"], goal)).toEqual([]);
-    expect(typedAfterBriefShown(["  x", "› go"], "x")).toEqual([]);
+  it("refuses when the launch prompt wraps under-indented lines", () => {
+    const wrapped = [launch[0]!, " Run status now.", "", " Brief: Build the notes", "importer", "", " After the owner replies to confirm, run agent-team kickoff", LAUNCH_PROMPT_END];
+    expect(typed([...wrapped, "  Working...", "› go ahead"])).toBe(false);
+    expect(typed([...wrapped, ...brief, "› go ahead"])).toBe(true);
+  });
+  it("refuses a reply typed before the brief when the lead echoed the plan first and showed the brief later", () => {
+    expect(typed([...launch, "  Reading the plan: Build the notes importer", "› go ahead", ...brief])).toBe(false);
+    expect(typed([...launch, "  Reading the plan: Build the notes importer", "› go ahead", ...brief, "› go ahead"])).toBe(true);
+  });
+  it("finds a goal the terminal hard-wrapped", () => {
+    expect(typed([...launch, "", "  Goal: Build the notes im", "  porter", "› go ahead"])).toBe(true);
+  });
+  it("fails closed when the launch prompt, the goal or the reply is missing", () => {
+    expect(typedAfterBriefShown([...brief, "› go ahead"], goal)).toEqual([]);
+    expect(typedAfterBriefShown([...launch, "  Working", "› go ahead"], "x")).toEqual([]);
+    expect(typed([...launch, ...brief])).toBe(false);
   });
 });
 

@@ -137,6 +137,9 @@ export function orchestratorPrompt(team: Team, source: string): string {
     .join("\n");
 }
 
+/** The closing words of a start --plan launch prompt: a terminal screen is read for them to find where that typed prompt ends. */
+export const LAUNCH_PROMPT_END = "with their confirming words.";
+
 /** The lead's first message: who it is, and the user's request when there is one. */
 export function leadStartPrompt(team: Team, source: string, request: string, pending?: PendingBrief): string {
   const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
@@ -149,7 +152,7 @@ export function leadStartPrompt(team: Team, source: string, request: string, pen
       "Task plan:",
       pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `\n   ${task.detail}` : ""}`).join("\n"),
       `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
-      `After the owner replies to confirm, run \`${T.kickoff}\` with their confirming words.`,
+      `After the owner replies to confirm, run \`${T.kickoff}\` ${LAUNCH_PROMPT_END}`,
     ].join("\n\n");
   }
   return request.trim()
