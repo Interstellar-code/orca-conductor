@@ -1591,7 +1591,9 @@
       "title": "M1F5: work items and event log",
       "kind": "feature",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "f6fb627"
+      ],
       "upstreamable": false,
       "files": [
         {
