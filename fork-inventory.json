@@ -2583,6 +2583,12 @@
           "status": "added",
           "risk": "low",
           "change": "UI testing coverage note"
+        },
+        {
+          "path": ".agents/teams/ui-build.team.json",
+          "status": "added",
+          "risk": "low",
+          "change": "builder-ui picks the harness opener per screen (openRun, openArchive) and adds an opener plus its harness build for new screens"
         }
       ],
       "notes": "Archive tab on the panel harness at 480 px: first page and count, outcome labels, paging with the worker's cursors, Load more disabled while loading, empty, first-page and next-page errors with Retry, loading, opening a read-only report, and a run whose workspace is gone."
