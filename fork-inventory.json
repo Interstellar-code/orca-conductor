@@ -1895,7 +1895,7 @@
       "title": "Release 0.7.5 (F3, F5, F2 UI)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": ["b3826be"],
       "upstreamable": false,
       "files": [
         {
