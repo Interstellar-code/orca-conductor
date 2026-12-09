@@ -9,7 +9,7 @@ var __export = (target, all) => {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync4, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname4, join as join9 } from "node:path";
+import { dirname as dirname4, join as join11 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -75,7 +75,250 @@ var LEGACY_MESSAGE_PREFIX = "[agent-team]";
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+
+// src/shared/work-items.ts
+var WORK_ITEM_KINDS = ["feature", "bug", "chore"];
+var WORK_ITEM_SOURCES = ["manual", "github", "dart"];
+var WORK_ITEM_STATUSES = ["open", "working", "waiting", "needs", "escalated", "shipped", "ended"];
+var FACTORY_EVENT_KINDS = ["conductor", "decision", "command", "automation", "github", "team", "you"];
+var WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
+var EVENT_MONTH = /^\d{4}-\d{2}$/;
+var EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
+var TIMESTAMP_WITH_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
+function daysInMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+function timestampOf(value) {
+  if (typeof value !== "string") return null;
+  const match = TIMESTAMP_WITH_OFFSET.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const ms = match[7] ? Number(match[7].slice(0, 3).padEnd(3, "0")) : 0;
+  if (year < 1970 || year > 9999) return null;
+  if (month < 1 || month > 12) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  let offsetMinutes = 0;
+  if (match[8] !== "Z") {
+    const sign = match[8].startsWith("-") ? -1 : 1;
+    const offsetHour = Number(match[8].slice(1, 3));
+    const offsetMinute = Number(match[8].slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return null;
+    offsetMinutes = sign * (offsetHour * 60 + offsetMinute);
+  }
+  const instant = Date.UTC(year, month - 1, day, hour, minute, second, ms) - offsetMinutes * 6e4;
+  const utcYear = new Date(instant).getUTCFullYear();
+  if (utcYear < 1970 || utcYear > 9999) return null;
+  return instant;
+}
+function isTimestamp(value) {
+  return timestampOf(value) !== null;
+}
+function eventFileName(at) {
+  const instant = timestampOf(at);
+  if (instant === null) throw new Error(`Invalid timestamp: ${at}`);
+  const date2 = new Date(instant);
+  return `${date2.getUTCFullYear()}-${String(date2.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+function currentVisit(item) {
+  for (let index = item.visits.length - 1; index >= 0; index -= 1) {
+    const visit = item.visits[index];
+    if (visit.leftAt === null) return visit;
+  }
+  return null;
+}
+function itemLabel(item) {
+  const reference = item.sourceRef;
+  return reference && reference.kind === "github" ? `#${reference.id}` : item.id;
+}
+function newWorkItemId(random = Math.random) {
+  return `W${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
+}
+function isWorkItemId(value) {
+  return typeof value === "string" && WORK_ITEM_ID.test(value);
+}
+function isEventMonth(value) {
+  return typeof value === "string" && EVENT_MONTH.test(value);
+}
+function isKind(value) {
+  return typeof value === "string" && WORK_ITEM_KINDS.includes(value);
+}
+function isSource(value) {
+  return typeof value === "string" && WORK_ITEM_SOURCES.includes(value);
+}
+function isStatus(value) {
+  return typeof value === "string" && WORK_ITEM_STATUSES.includes(value);
+}
+function isEventKind(value) {
+  return typeof value === "string" && FACTORY_EVENT_KINDS.includes(value);
+}
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function normalizeSourceRef(value) {
+  if (value === void 0 || value === null) return null;
+  if (!isPlainObject(value)) return void 0;
+  if (!isSource(value.kind)) return void 0;
+  if (typeof value.id !== "string" || value.id.trim() === "") return void 0;
+  if (value.url !== void 0 && value.url !== null && typeof value.url !== "string") return void 0;
+  if (value.label !== void 0 && value.label !== null && typeof value.label !== "string") return void 0;
+  return { ...value, kind: value.kind, id: value.id, url: value.url ?? null, label: value.label ?? null };
+}
+function normalizeVisits(value) {
+  if (value === void 0) return [];
+  if (!Array.isArray(value)) return null;
+  const visits = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry)) return null;
+    if (typeof entry.workstream !== "string") return null;
+    if (typeof entry.stage !== "string" || entry.stage.trim() === "") return null;
+    if (!isTimestamp(entry.at)) return null;
+    if (entry.leftAt !== void 0 && entry.leftAt !== null && typeof entry.leftAt !== "string") return null;
+    if (entry.runId !== void 0 && entry.runId !== null && typeof entry.runId !== "string") return null;
+    if (entry.note !== void 0 && typeof entry.note !== "string") return null;
+    visits.push({
+      ...entry,
+      workstream: entry.workstream,
+      stage: entry.stage,
+      at: entry.at,
+      leftAt: entry.leftAt ?? null,
+      runId: entry.runId ?? null,
+      note: typeof entry.note === "string" ? entry.note : ""
+    });
+  }
+  return visits;
+}
+function normalizeWorkItem(value) {
+  if (!isPlainObject(value)) return null;
+  if (value.version !== 1) return null;
+  if (!isWorkItemId(value.id)) return null;
+  if (typeof value.title !== "string" || value.title.trim() === "") return null;
+  if (!isKind(value.kind)) return null;
+  if (!isSource(value.source)) return null;
+  if (!isStatus(value.status)) return null;
+  if (value.details !== void 0 && typeof value.details !== "string") return null;
+  if (value.projectPath !== void 0 && value.projectPath !== null && typeof value.projectPath !== "string") return null;
+  if (value.projectName !== void 0 && value.projectName !== null && typeof value.projectName !== "string") return null;
+  if (!isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt)) return null;
+  const sourceRef = normalizeSourceRef(value.sourceRef);
+  if (sourceRef === void 0) return null;
+  const visits = normalizeVisits(value.visits);
+  if (visits === null) return null;
+  return {
+    ...value,
+    version: 1,
+    id: value.id,
+    title: value.title,
+    details: typeof value.details === "string" ? value.details : "",
+    kind: value.kind,
+    source: value.source,
+    sourceRef,
+    status: value.status,
+    projectPath: value.projectPath ?? null,
+    projectName: value.projectName ?? null,
+    visits,
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt
+  };
+}
+function parseEventLine(line) {
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed)) return null;
+  if (typeof parsed.id !== "string" || !EVENT_ID.test(parsed.id)) return null;
+  if (!isTimestamp(parsed.at)) return null;
+  if (!isEventKind(parsed.kind)) return null;
+  if (typeof parsed.action !== "string" || parsed.action.trim() === "") return null;
+  if (typeof parsed.text !== "string" || parsed.text.trim() === "") return null;
+  if (parsed.meta !== void 0 && typeof parsed.meta !== "string") return null;
+  if (parsed.itemId !== void 0 && parsed.itemId !== null && typeof parsed.itemId !== "string") return null;
+  if (parsed.runId !== void 0 && parsed.runId !== null && typeof parsed.runId !== "string") return null;
+  if (typeof parsed.actor !== "string" || parsed.actor.trim() === "") return null;
+  return {
+    ...parsed,
+    id: parsed.id,
+    at: parsed.at,
+    kind: parsed.kind,
+    action: parsed.action,
+    text: parsed.text,
+    meta: typeof parsed.meta === "string" ? parsed.meta : "",
+    itemId: parsed.itemId ?? null,
+    runId: parsed.runId ?? null,
+    actor: parsed.actor
+  };
+}
+function normalizeCreateInput(input) {
+  if (typeof input?.title !== "string" || input.title.trim() === "") return { ok: false, error: "title must not be blank." };
+  if (input.details !== void 0 && typeof input.details !== "string") return { ok: false, error: "details must be a string." };
+  if (!isKind(input.kind)) return { ok: false, error: `kind must be one of ${WORK_ITEM_KINDS.join(", ")}.` };
+  if (!isSource(input.source)) return { ok: false, error: `source must be one of ${WORK_ITEM_SOURCES.join(", ")}.` };
+  const sourceRef = normalizeSourceRef(input.sourceRef);
+  if (sourceRef === void 0) return { ok: false, error: "sourceRef must be null or an object with a kind, an id and optional url and label." };
+  if (input.projectPath !== void 0 && input.projectPath !== null && typeof input.projectPath !== "string") return { ok: false, error: "projectPath must be a string or null." };
+  if (input.projectName !== void 0 && input.projectName !== null && typeof input.projectName !== "string") return { ok: false, error: "projectName must be a string or null." };
+  return {
+    ok: true,
+    value: {
+      title: input.title,
+      details: input.details ?? "",
+      kind: input.kind,
+      source: input.source,
+      sourceRef,
+      projectPath: input.projectPath ?? null,
+      projectName: input.projectName ?? null
+    }
+  };
+}
+function normalizeStageInput(input) {
+  if (typeof input?.workstream !== "string") return { ok: false, error: "workstream must be a string." };
+  if (typeof input.stage !== "string" || input.stage.trim() === "") return { ok: false, error: "stage must not be blank." };
+  if (input.runId !== void 0 && input.runId !== null && typeof input.runId !== "string") return { ok: false, error: "runId must be a string or null." };
+  if (input.note !== void 0 && typeof input.note !== "string") return { ok: false, error: "note must be a string." };
+  if (input.status !== void 0 && !isStatus(input.status)) return { ok: false, error: `status must be one of ${WORK_ITEM_STATUSES.join(", ")}.` };
+  return {
+    ok: true,
+    value: {
+      workstream: input.workstream,
+      stage: input.stage,
+      runId: input.runId ?? null,
+      note: input.note ?? "",
+      status: input.status ?? "working"
+    }
+  };
+}
+function normalizeEventInput(input) {
+  if (!isEventKind(input?.kind)) return { ok: false, error: `kind must be one of ${FACTORY_EVENT_KINDS.join(", ")}.` };
+  if (typeof input.action !== "string" || input.action.trim() === "") return { ok: false, error: "action must not be blank." };
+  if (typeof input.text !== "string" || input.text.trim() === "") return { ok: false, error: "text must not be blank." };
+  if (input.meta !== void 0 && typeof input.meta !== "string") return { ok: false, error: "meta must be a string." };
+  if (input.itemId !== void 0 && input.itemId !== null && typeof input.itemId !== "string") return { ok: false, error: "itemId must be a string or null." };
+  if (input.runId !== void 0 && input.runId !== null && typeof input.runId !== "string") return { ok: false, error: "runId must be a string or null." };
+  if (typeof input.actor !== "string" || input.actor.trim() === "") return { ok: false, error: "actor must not be blank." };
+  return {
+    ok: true,
+    value: {
+      kind: input.kind,
+      action: input.action,
+      text: input.text,
+      meta: input.meta ?? "",
+      itemId: input.itemId ?? null,
+      runId: input.runId ?? null,
+      actor: input.actor
+    }
+  };
+}
+
+// src/shared/paths.ts
 function rootKey(pluginRoot2) {
   return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
 }
@@ -176,6 +419,47 @@ function validateStorePaths(dir) {
     if (validateStateFile(file)) files.push(file);
   }
   return files;
+}
+function validateFactoryPaths(stateRoot, dir, folder, file) {
+  if (stateRoot !== void 0) {
+    const rel = relative(stateRoot, dir);
+    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
+    const rootStat = stateDirectory(stateRoot);
+    if (rootStat) {
+      const uid = process.getuid?.();
+      if (uid !== void 0 && (rootStat.uid !== uid || (rootStat.mode & 63) !== 0)) throw unsafeStatePath(stateRoot);
+      try {
+        accessSync(stateRoot, constants.R_OK | constants.X_OK);
+      } catch {
+        throw unsafeStatePath(stateRoot);
+      }
+    } else {
+      return false;
+    }
+  }
+  if (!stateDirectory(dir)) return false;
+  if (!folder) return true;
+  const folderPath = join(dir, folder);
+  if (!stateDirectory(folderPath)) return false;
+  if (file === void 0) return true;
+  if (!file || file === "." || file === ".." || file.includes("/") || file.includes("\\")) {
+    throw unsafeStatePath(join(folderPath, file));
+  }
+  return validateStateFile(join(folderPath, file));
+}
+function workItemFile(dir, id) {
+  if (!isWorkItemId(id)) throw new Error(`Invalid work item id: ${id}`);
+  return join(dir, "items", `${id}.json`);
+}
+function eventMonthFile(dir, month) {
+  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
+  return join(dir, "events", `${month}.jsonl`);
+}
+function workLockDir(dir) {
+  return join(dir, "work.lock");
+}
+function workLockOwnerFile(dir) {
+  return join(dir, "work.lock", "owner.json");
 }
 function currentFile(home2 = homedir()) {
   return join(home2, STATE_FOLDER, "current.json");
@@ -443,7 +727,7 @@ var OrcaAdapter = class _OrcaAdapter {
     const cli = this.cli;
     if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
     const run = cliCommand(cli, [...args, "--json"], this.profilePath);
-    return new Promise((resolve2, reject) => {
+    return new Promise((resolve3, reject) => {
       try {
         execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => {
           let parsed = null;
@@ -451,7 +735,7 @@ var OrcaAdapter = class _OrcaAdapter {
             parsed = JSON.parse(stdout);
           } catch {
           }
-          if (parsed?.ok) return resolve2(parsed.result);
+          if (parsed?.ok) return resolve3(parsed.result);
           const message = parsed?.error?.message ?? error2?.message ?? (String(stdout).trim() || "orca CLI failed");
           reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
         });
@@ -469,8 +753,8 @@ var OrcaAdapter = class _OrcaAdapter {
     const cli = this.cli;
     if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
     const run = cliCommand(cli, args, this.profilePath);
-    return new Promise((resolve2, reject) => {
-      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => error2 ? reject(error2) : resolve2(String(stdout)));
+    return new Promise((resolve3, reject) => {
+      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error2, stdout) => error2 ? reject(error2) : resolve3(String(stdout)));
     });
   }
   // ----- Agents and terminals
@@ -772,8 +1056,8 @@ var OrcaAdapter = class _OrcaAdapter {
     let models = agent === "omp" ? await this.ompModelSelectors() : null;
     if (models === null) {
       const run = listModelsCommand(agent);
-      models = await new Promise((resolve2) => {
-        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve2(error2 && !stdout ? [] : parsePiModels(String(stdout))));
+      models = await new Promise((resolve3) => {
+        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve3(error2 && !stdout ? [] : parsePiModels(String(stdout))));
       });
     }
     this.modelLists.set(agent, { at: Date.now(), models });
@@ -782,8 +1066,8 @@ var OrcaAdapter = class _OrcaAdapter {
   /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
   ompModelSelectors() {
     const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
-    return new Promise((resolve2) => {
-      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve2(error2 ? null : parseOmpModels(String(stdout))));
+    return new Promise((resolve3) => {
+      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error2, stdout) => resolve3(error2 ? null : parseOmpModels(String(stdout))));
     });
   }
   installed = null;
@@ -894,6 +1178,7 @@ function createRun(input) {
 function normalizeRun(run) {
   return {
     ...run,
+    itemId: run.itemId ?? null,
     endedAt: run.endedAt ?? null,
     endReason: run.endReason ?? null,
     outcome: run.outcome ?? null,
@@ -1558,7 +1843,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -1800,7 +2085,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -1817,7 +2102,7 @@ function isPlainObject(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -2006,7 +2291,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -2028,7 +2313,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3396,9 +3681,9 @@ var asciiTabOrNewline = /[\t\n\r]/g;
 function stripTabAndNewline(value) {
   return value.replace(asciiTabOrNewline, "");
 }
-function urlHostnameOk(url, hostname) {
-  hostname.lastIndex = 0;
-  return hostname.test(url.hostname);
+function urlHostnameOk(url, hostname2) {
+  hostname2.lastIndex = 0;
+  return hostname2.test(url.hostname);
 }
 function urlProtocolOk(url, protocol) {
   protocol.lastIndex = 0;
@@ -4191,7 +4476,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject(a) && isPlainObject(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key2) => bKeys.indexOf(key2) !== -1);
     const newObj = { ...a, ...b };
@@ -4607,7 +4892,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve2) {
+function isRecursive(inst, stack, resolve3) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -4617,7 +4902,7 @@ function isRecursive(inst, stack, resolve2) {
   let result = NONE;
   const check = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve2);
+      const answer = isRecursive(child, stack, resolve3);
       if (answer > result)
         result = answer;
     }
@@ -4628,7 +4913,7 @@ function isRecursive(inst, stack, resolve2) {
       const desc = Object.getOwnPropertyDescriptor(sh, key2);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve2) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve3) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -4692,7 +4977,7 @@ function isRecursive(inst, stack, resolve2) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve2 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve3 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -8149,9 +8434,9 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run) {
   if (run.mode === "team") {
-    const open3 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open5 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open3 ? ` with ${open3} task${open3 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open5 ? ` with ${open5} task${open5 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -8347,7 +8632,7 @@ function traceTask(was, task, actor, emit, delegation = false) {
 
 // src/worker/collab.ts
 import { readFile as readFile3 } from "node:fs/promises";
-import { isAbsolute, join as join5 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join5 } from "node:path";
 
 // src/worker/orchestra.ts
 var supported = null;
@@ -9040,11 +9325,11 @@ var now = () => (/* @__PURE__ */ new Date()).toISOString();
 var ok = (text2, structuredContent) => ({ text: text2, ...structuredContent === void 0 ? {} : { structuredContent } });
 var fail = (text2) => ({ isError: true, text: text2 });
 var key = (value) => value.trim().toLowerCase();
-var sleep = (ms, signal) => new Promise((resolve2) => {
-  const timer = setTimeout(resolve2, ms);
+var sleep = (ms, signal) => new Promise((resolve3) => {
+  const timer = setTimeout(resolve3, ms);
   signal?.addEventListener("abort", () => {
     clearTimeout(timer);
-    resolve2();
+    resolve3();
   }, { once: true });
 });
 function defineTool(tool) {
@@ -9665,8 +9950,8 @@ async function onAgentStatus(payload) {
   const planner = store.planner(terminalId);
   if (planner && planner.status === "planning" && payload.state === "done") await finishPlanner(terminalId);
   if (lead && payload.state === "done") {
-    for (const delay of [0, 1500, 4e3, 9e3]) {
-      if (delay) await sleep(delay);
+    for (const delay2 of [0, 1500, 4e3, 9e3]) {
+      if (delay2) await sleep(delay2);
       if (await trySummarize(terminalId)) break;
     }
     const led = store.leadRun(terminalId, true);
@@ -9677,8 +9962,8 @@ async function finishPlanner(terminalId) {
   const job = store.planner(terminalId);
   if (!job || job.status !== "planning") return;
   const since = Date.parse(job.startedAt);
-  for (const delay of [0, 1500, 4e3]) {
-    if (delay) await sleep(delay);
+  for (const delay2 of [0, 1500, 4e3]) {
+    if (delay2) await sleep(delay2);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
     const parsed = parseTeam(await readFile3(join5(job.root, job.file), "utf8").catch(() => ""));
@@ -10425,11 +10710,11 @@ ${page.text}`));
           }, () => void 0);
         }
       }
-      const open3 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open3.map((task) => task.id).join(", ");
+      const open5 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open5.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
       const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
-      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open3.length ? ` ${open3.length} task${open3.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open5.length ? ` ${open5.length} task${open5.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -10728,7 +11013,7 @@ async function handleShim(request, caller = null) {
   if (request.command.trim().toLowerCase() === "check-team") {
     const given = String(request.input?.file ?? request.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute(given) ? given : join5(request.cwd, given);
+    const path = isAbsolute2(given) ? given : join5(request.cwd, given);
     const parsed2 = parseTeam(await readFile3(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error2) => `- ${error2}`).join("\n")}` };
@@ -10800,14 +11085,14 @@ async function saveTeamFile(root, team, file) {
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
   await mkdir(join6(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
-  let relative = file;
-  if (!relative) {
+  let relative2 = file;
+  if (!relative2) {
     const base = teamFileName(teamTitle(checked.team));
-    relative = `${TEAMS_DIR}/${base}`;
-    for (let index = 2; existsSync2(join6(root, relative)); index += 1) relative = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
+    relative2 = `${TEAMS_DIR}/${base}`;
+    for (let index = 2; existsSync2(join6(root, relative2)); index += 1) relative2 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
   }
-  await writeFile(join6(root, relative), serializeTeam(checked.team));
-  return relative;
+  await writeFile(join6(root, relative2), serializeTeam(checked.team));
+  return relative2;
 }
 var PRESETS_KEY = "presets";
 async function readPresets(orca2) {
@@ -10920,6 +11205,7 @@ var OrcaModels = class {
 function runView(run, memberOf2 = () => void 0) {
   return {
     id: run.id,
+    itemId: run.itemId ?? null,
     mode: run.mode,
     title: run.title,
     status: run.status,
@@ -10950,6 +11236,7 @@ function runView(run, memberOf2 = () => void 0) {
 function detailView(run, deps, archived) {
   return {
     id: run.id,
+    itemId: run.itemId ?? null,
     archived,
     leadAgentId: run.leadAgentId,
     mode: run.mode,
@@ -11022,18 +11309,26 @@ async function leadView(deps, lead) {
   };
 }
 async function runReportFile(lead, runId) {
-  const relative = `.agents/runs/${runId}.team-run.json`;
+  const relative2 = `.agents/runs/${runId}.team-run.json`;
   await mkdir2(join7(lead.path, ".agents", "runs"), { recursive: true });
   const ignore = join7(lead.path, ".agents", ".gitignore");
   if (!existsSync3(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile2(join7(lead.path, relative), contents, { flag: "wx" }).catch((error2) => {
+  await writeFile2(join7(lead.path, relative2), contents, { flag: "wx" }).catch((error2) => {
     if (error2.code !== "EEXIST") throw error2;
   });
-  return relative;
+  return relative2;
+}
+function validateLimit(limit) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
+}
+function itemProgress(item) {
+  const runs = /* @__PURE__ */ new Set();
+  for (const visit of item.visits) if (visit.runId !== null) runs.add(visit.runId);
+  return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
 }
 function createApi(deps) {
-  const { adapter, store: store2 } = deps;
+  const { adapter, store: store2, workItems, eventLog } = deps;
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   async function projects() {
@@ -11283,6 +11578,35 @@ ${prompt}`, focus: false });
     },
     leadRuns: async ({ terminalId }) => store2.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store2.member(agentId))),
     archivedRuns: async ({ projectPath } = {}) => store2.archivedRuns(projectPath),
+    items: async ({ status, kind, projectPath, limit = 50 } = {}) => {
+      validateLimit(limit);
+      if (status !== void 0 && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
+      if (kind !== void 0 && !WORK_ITEM_KINDS.includes(kind)) throw new Error("Invalid kind.");
+      if (projectPath !== void 0 && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
+      const matches = [];
+      for (const item of await workItems.all()) {
+        if (status !== void 0 && item.status !== status) continue;
+        if (kind !== void 0 && item.kind !== kind) continue;
+        if (projectPath !== void 0 && item.projectPath !== projectPath) continue;
+        const { id, title, projectName, updatedAt } = item;
+        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, updatedAt });
+        if (matches.length === limit) break;
+      }
+      return matches;
+    },
+    item: async (input) => {
+      if (!isWorkItemId(input?.id)) throw new Error("Invalid work item id.");
+      const item = await workItems.get(input.id);
+      return item ? { ...item, ...itemProgress(item) } : null;
+    },
+    events: async ({ limit = 50, before, itemId, runId, kind } = {}) => {
+      validateLimit(limit);
+      if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
+      if (itemId !== void 0 && typeof itemId !== "string") throw new Error("itemId must be a string.");
+      if (runId !== void 0 && typeof runId !== "string") throw new Error("runId must be a string.");
+      if (kind !== void 0 && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
+      return eventLog.list({ limit, before, itemId, runId, kind });
+    },
     setMode,
     confirmBrief,
     openReport,
@@ -11355,9 +11679,187 @@ ${prompt}`, focus: false });
 
 // src/worker/client.ts
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
+// src/worker/hooks.ts
+import { posix as posix3, win32 as win323 } from "node:path";
+function shellTokens(command) {
+  const words = [];
+  let current = "";
+  let start = -1;
+  let quote = null;
+  const end = (at) => {
+    if (start >= 0) words.push({ value: current, source: command.slice(start, at) });
+    current = "";
+    start = -1;
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index];
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else current += char;
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+      else if (char === "\\" && index + 1 < command.length && '"\\$`\n'.includes(command[index + 1])) current += command[++index];
+      else current += char;
+    } else if (/\s/.test(char)) {
+      end(index);
+    } else {
+      if (start < 0) start = index;
+      if (char === "'" || char === '"') quote = char;
+      else if (char === "\\" && index + 1 < command.length) current += command[++index];
+      else current += char;
+    }
+  }
+  end(command.length);
+  return words;
+}
+function shellQuote(word) {
+  return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+var LAUNCH_MARKER = /^\[conductor:(L[0-9A-F]{8})\]\n?/;
+var TEAM_DIRECTIVE = /^@team(?:[ \t]+([^\n]*))?(?:\n|$)/i;
+function parseDirective(prompt) {
+  const match = prompt.match(TEAM_DIRECTIVE);
+  if (!match) return null;
+  const words = (match[1] ?? "").trim().split(/\s+/).filter(Boolean);
+  const mode = words.length && isTeamMode(words.at(-1).toLowerCase()) ? words.pop().toLowerCase() : null;
+  return { name: words.join(" "), mode, request: prompt.slice(match[0].length).trim() };
+}
+function workspaceParts(workspaceId) {
+  if (!workspaceId) return { projectId: null, path: null };
+  const at = workspaceId.indexOf("::");
+  return at < 0 ? { projectId: null, path: null } : { projectId: workspaceId.slice(0, at), path: workspaceId.slice(at + 2) };
+}
+async function nativeLead(deps, input) {
+  const settings = await deps.settings();
+  const found = await resolveNamedTeam(deps.orca, input.path, input.directive.name, settings.defaultTeam);
+  let team;
+  let source;
+  let note = "";
+  if (found) {
+    team = found.team;
+    source = found.source;
+  } else {
+    team = { ...blankTeam(input.directive.name || "ad hoc"), lead: { agent: input.agent, model: void 0, effort: void 0 }, candidates: [{ name: input.agent, agent: input.agent, model: void 0, effort: void 0, notes: "" }] };
+    source = { kind: "inline" };
+    note = input.directive.name ? `No team or preset named "${input.directive.name}" was found; the lead works with one candidate, ${input.agent}.` : "No team was chosen (this project has no single team file and no default team); the lead works with one candidate.";
+  }
+  const override = input.directive.mode && input.directive.mode !== team.mode ? input.directive.mode : null;
+  const parts = workspaceParts(input.workspaceId);
+  const session = {
+    terminalId: input.terminalId,
+    workspaceId: input.workspaceId,
+    path: input.path,
+    projectId: parts.projectId,
+    projectName: baseName(input.path),
+    source,
+    team,
+    mode: override,
+    locked: null,
+    roles: [],
+    brief: null,
+    agentSessionId: null,
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    endedAt: null
+  };
+  return { session, note };
+}
+function withBinOnPath(env, bin, os) {
+  if (os !== "win32") return { ...env, PATH: `${bin}:${env.PATH ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}` };
+  const keys = Object.keys(env).filter((key3) => key3.toUpperCase() === "PATH");
+  const key2 = keys[0] ?? "PATH";
+  const rest = Object.fromEntries(Object.entries(env).filter(([name2]) => name2.toUpperCase() !== "PATH"));
+  return { ...rest, [key2]: `${bin};${env[key2] ?? process.env.PATH ?? ""}` };
+}
+var warnedNoFullAccess = /* @__PURE__ */ new Set();
+var sourceText2 = (session) => session.source.kind === "file" ? session.source.file : session.source.kind === "preset" ? `the preset "${teamTitle(session.team)}"` : "the team chosen at start";
+async function onAgentLaunch(deps, event) {
+  const os = deps.platform ?? process.platform;
+  if (os === "win32" && isWslPath(workspaceParts(event.workspaceId).path)) return event;
+  const bin = (os === "win32" ? win323 : posix3).join(deps.pluginRoot, "bin");
+  const env = { ...withBinOnPath(event.env, bin, os), [ENV.socket]: deps.socket, [ENV.bin]: bin, [ENV.node]: deps.nodeBin };
+  let tokens;
+  try {
+    tokens = shellTokens(event.command);
+  } catch {
+    return { ...event, env };
+  }
+  const words = tokens.map((token) => token.value);
+  const promptIndex = words.findIndex((word2, index) => index > 0 && (LAUNCH_MARKER.test(word2) || TEAM_DIRECTIVE.test(word2)));
+  if (promptIndex < 0 || !event.terminalId) return { ...event, env };
+  const word = words[promptIndex];
+  let prompt = word;
+  let systemPrompt = "";
+  const marker = word.match(LAUNCH_MARKER);
+  let cliArgs = [];
+  let member = false;
+  if (marker) {
+    const launch = deps.store.takeLaunch(marker[1]);
+    prompt = word.replace(LAUNCH_MARKER, "");
+    cliArgs = cliModelArgs(event.agent, launch?.model, launch?.effort) ?? [];
+    member = launch?.kind === "member";
+    if (launch) {
+      systemPrompt = launch.systemPrompt;
+      if (launch.kind === "member" && launch.member) await deps.store.setMember({ terminalId: event.terminalId, ...launch.member, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
+      if (launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
+      if (launch.kind === "planner" && launch.planner) await deps.store.setPlanner({ terminalId: event.terminalId, ...launch.planner, status: "planning", errors: [], startedAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
+    }
+  } else {
+    const settings = await deps.settings();
+    const directive = settings.directive ? parseDirective(word) : null;
+    const parts = workspaceParts(event.workspaceId);
+    if (directive && parts.path) {
+      const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: event.workspaceId, path: parts.path, agent: event.agent, directive });
+      if (made) {
+        await deps.store.setLead(made.session);
+        prompt = leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
+
+${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
+        systemPrompt = orchestratorPrompt(made.session.team, sourceText2(made.session));
+      }
+    }
+  }
+  const dashes = words.indexOf("--", 1);
+  const optionsEnd = dashes > 0 && dashes < promptIndex ? dashes : promptIndex;
+  const added = (...values) => values.map((value) => ({ value }));
+  let next = [...tokens];
+  next[promptIndex] = { value: prompt };
+  next.splice(optionsEnd, 0, ...added(...cliArgs));
+  let at = optionsEnd + cliArgs.length;
+  if (systemPrompt && event.agent === "claude" && !next.some((token) => token.value === "--append-system-prompt")) {
+    next.splice(optionsEnd, 0, ...added("--append-system-prompt", systemPrompt));
+    at += 2;
+  }
+  if (member) {
+    if (!FULL_ACCESS_ARGS[event.agent] && !warnedNoFullAccess.has(event.agent)) {
+      warnedNoFullAccess.add(event.agent);
+      deps.orca.log(`${PLUGIN_MESSAGE_PREFIX} ${event.agent} has no known full-access flag: its members may wait on a permission prompt.`);
+    }
+    next = withFullAccess(event.agent, next, at, { text: (token) => token.value, make: (value) => ({ value }) }).words;
+  }
+  return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote(token.value))).join(" ") };
+}
+async function onAgentPrompt(deps, event, lookup) {
+  if (deps.store.lead(event.terminalId) || deps.store.member(event.terminalId)) return null;
+  const settings = await deps.settings();
+  const directive = settings.directive ? parseDirective(event.prompt) : null;
+  if (!directive) return null;
+  const place = await lookup(event.terminalId);
+  if (!place || (deps.platform ?? process.platform) === "win32" && isWslPath(place.path)) return null;
+  const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: place.workspaceId, path: place.path, agent: event.agent ?? "claude", directive });
+  if (!made) return null;
+  await deps.store.setLead(made.session);
+  return { ...event, prompt: leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
+
+${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
+}
+
+// src/worker/client.ts
 var CLIENT_BIN = "orca-conductor";
 var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "timeout"]);
-function parseArgs(input) {
+var FACTORY_FLAGS = /* @__PURE__ */ new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
+function parseArgs(input, extra) {
   const raw = input;
   const list = Array.isArray(raw?.args) ? raw.args.filter((item) => typeof item === "string") : typeof raw?.text === "string" ? [raw.text] : [];
   const words = [];
@@ -11376,12 +11878,13 @@ function parseArgs(input) {
     const [, name2, value] = match;
     const next = list[index + 1];
     if (value !== void 0) flags[name2] = value;
-    else if (next !== void 0 && !next.startsWith("--") && (VALUED.has(name2) || name2 === "wait" && /^\d+$/.test(next))) flags[name2] = list[++index];
+    else if (next !== void 0 && !next.startsWith("--") && (VALUED.has(name2) || extra?.has(name2) || name2 === "wait" && /^\d+$/.test(next))) flags[name2] = list[++index];
     else flags[name2] = true;
   }
   return { words, flags };
 }
 var text = (value) => typeof value === "string" && value.trim() ? value.trim() : void 0;
+var isBlankFlag = (value) => value === true || typeof value === "string" && value.trim() === "";
 var ok2 = (lines, data) => ({ isError: false, text: lines.filter((line) => typeof line === "string").join("\n"), data });
 var fail2 = (message) => ({ isError: true, text: message, data: { error: message } });
 var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca, from any shell.
@@ -11403,6 +11906,10 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
+  ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
+                                                 Work items: label, status, title, stage, project, runs
+  ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
+                                                 Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
   ${CLIENT_BIN} end <lead>                       End the session (its agents keep running in Orca)
 
@@ -11505,10 +12012,10 @@ function reportLines(run) {
 }
 async function handleClient(request, deps) {
   const { api } = deps;
-  const sleep2 = deps.sleep ?? ((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)));
+  const sleep2 = deps.sleep ?? ((ms) => new Promise((resolve3) => setTimeout(resolve3, ms)));
   const now2 = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
-  const { words, flags } = parseArgs(request.input);
+  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : void 0);
   const leads = async () => (await api.state()).leads;
   const lead = async (given) => pickLead(await leads(), given);
   const waitFor = async (terminalId, seconds) => {
@@ -11673,6 +12180,42 @@ async function handleClient(request, deps) {
       if (flags.open) await api.openReport({ runId: run.id });
       return ok2(reportLines(run), { run });
     }
+    case "items": {
+      for (const flag of ["status", "kind", "project", "limit"]) if (isBlankFlag(flags[flag])) return fail2(`--${flag} needs a value.`);
+      const query = {};
+      if (flags.limit !== void 0) query.limit = Number(text(flags.limit));
+      if (typeof flags.status === "string") query.status = flags.status;
+      if (typeof flags.kind === "string") query.kind = flags.kind;
+      if (typeof flags.project === "string") query.projectPath = normalized(realOr(resolve(request.cwd, expand(flags.project))));
+      let items;
+      try {
+        items = await api.items(query);
+      } catch (error2) {
+        return fail2(error2 instanceof Error ? error2.message : String(error2));
+      }
+      return ok2(items.length ? items.map((item) => `${item.label}  ${item.status}  ${item.title} · ${item.currentStage ?? "-"} · ${item.projectName ?? "-"} · ${item.runCount} runs`) : ["No items match."], { items });
+    }
+    case "events": {
+      for (const flag of ["limit", "item", "run", "kind", "before"]) if (isBlankFlag(flags[flag])) return fail2(`--${flag} needs a value.`);
+      const query = {};
+      if (flags.limit !== void 0) query.limit = Number(text(flags.limit));
+      if (typeof flags.item === "string") query.itemId = flags.item;
+      if (typeof flags.run === "string") query.runId = flags.run;
+      if (typeof flags.kind === "string") query.kind = [flags.kind];
+      if (typeof flags.before === "string") query.before = flags.before;
+      let page;
+      try {
+        page = await api.events(query);
+      } catch (error2) {
+        return fail2(error2 instanceof Error ? error2.message : String(error2));
+      }
+      const lines = page.events.length ? page.events.map((event) => `${event.kind}  ${event.text} · ${event.meta || "-"} · ${event.itemId ?? "-"} · ${event.runId ?? "-"}`) : ["No events match."];
+      if (page.nextBefore !== null) {
+        const given = [["limit", flags.limit], ["item", flags.item], ["run", flags.run], ["kind", flags.kind]].filter(([, value]) => typeof value === "string").map(([name2, value]) => shellQuote(`--${name2}=${value}`));
+        lines.push("", `More: ${[CLIENT_BIN, "events", ...given, "--before", shellQuote(page.nextBefore)].join(" ")}`);
+      }
+      return ok2(lines, { events: page.events, nextBefore: page.nextBefore });
+    }
     case "end": {
       const found = await lead(words[0]);
       if (typeof found === "string") return fail2(found);
@@ -11688,7 +12231,7 @@ ${CLIENT_HELP}`);
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync2, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join8, resolve } from "node:path";
+import { dirname as dirname2, join as join8, resolve as resolve2 } from "node:path";
 function clientPathsFile(home2) {
   return join8(dirname2(currentFile(home2)), "client-paths");
 }
@@ -11714,8 +12257,8 @@ function replaceFile(file, text2, pid, mode) {
 function writeCurrent(home2, info, log = console.warn) {
   mkdirSync2(conductorStateRoot(home2), { recursive: true, mode: 448 });
   const { socket, pluginRoot: pluginRoot2, node: node2, pid } = info;
-  const launcher = resolve(pluginRoot2, "bin", CLIENT_BIN);
-  const fallback = resolve(node2);
+  const launcher = resolve2(pluginRoot2, "bin", CLIENT_BIN);
+  const fallback = resolve2(node2);
   const paths = clientPathsFile(home2);
   replaceFile(paths, `${pid}
 
@@ -11732,7 +12275,7 @@ ${launcher}
 ${fallback}
 `, pid, 384);
 }
-var shellQuote = (text2) => `'${text2.replaceAll("'", "'\\''")}'`;
+var shellQuote2 = (text2) => `'${text2.replaceAll("'", "'\\''")}'`;
 var windowsMetadataCheck = String.raw`
 $ErrorActionPreference = 'Stop'
 try {
@@ -11784,13 +12327,13 @@ function clientScript(file) {
   return [
     "#!/bin/sh",
     "# Installed by Conductor. Runs the public CLI of the plugin currently published by Orca.",
-    `info=${shellQuote(metadata)}`,
+    `info=${shellQuote2(metadata)}`,
     "root=${info%/*}",
     'unsafe() { echo "orca-conductor: unsafe launcher metadata path" >&2; exit 1; }',
     'absent() { echo "orca-conductor: start the plugin in Orca first" >&2; exit 2; }',
     ...windows ? [
       'CONDUCTOR_STATE_ROOT="$root" CONDUCTOR_CLIENT_PATHS="$info" MSYS2_ENV_CONV_EXCL=CONDUCTOR_STATE_ROOT\\;CONDUCTOR_CLIENT_PATHS MSYS2_ARG_CONV_EXCL="*" \\',
-      `  powershell.exe -NoProfile -NonInteractive -Command ${shellQuote(windowsMetadataCheck)} >/dev/null 2>&1`,
+      `  powershell.exe -NoProfile -NonInteractive -Command ${shellQuote2(windowsMetadataCheck)} >/dev/null 2>&1`,
       'case "$?" in 0) ;; 2) absent ;; *) unsafe ;; esac'
     ] : [
       '[ ! -L "$root" ] || unsafe',
@@ -11841,195 +12384,244 @@ function installClientCommand(home2) {
   const dir = join8(home2, ".local", "bin");
   mkdirSync2(dir, { recursive: true });
   const path = join8(dir, CLIENT_BIN);
-  replaceFile(path, clientScript(resolve(clientPathsFile(home2))), process.pid, 493);
+  replaceFile(path, clientScript(resolve2(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
-// src/worker/hooks.ts
-import { posix as posix3, win32 as win323 } from "node:path";
-function shellTokens(command) {
-  const words = [];
-  let current = "";
-  let start = -1;
-  let quote = null;
-  const end = (at) => {
-    if (start >= 0) words.push({ value: current, source: command.slice(start, at) });
-    current = "";
-    start = -1;
-  };
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index];
-    if (quote === "'") {
-      if (char === "'") quote = null;
-      else current += char;
-    } else if (quote === '"') {
-      if (char === '"') quote = null;
-      else if (char === "\\" && index + 1 < command.length && '"\\$`\n'.includes(command[index + 1])) current += command[++index];
-      else current += char;
-    } else if (/\s/.test(char)) {
-      end(index);
-    } else {
-      if (start < 0) start = index;
-      if (char === "'" || char === '"') quote = char;
-      else if (char === "\\" && index + 1 < command.length) current += command[++index];
-      else current += char;
-    }
-  }
-  end(command.length);
-  return words;
-}
-function shellQuote2(word) {
-  return `'${word.replace(/'/g, `'\\''`)}'`;
-}
-var LAUNCH_MARKER = /^\[conductor:(L[0-9A-F]{8})\]\n?/;
-var TEAM_DIRECTIVE = /^@team(?:[ \t]+([^\n]*))?(?:\n|$)/i;
-function parseDirective(prompt) {
-  const match = prompt.match(TEAM_DIRECTIVE);
-  if (!match) return null;
-  const words = (match[1] ?? "").trim().split(/\s+/).filter(Boolean);
-  const mode = words.length && isTeamMode(words.at(-1).toLowerCase()) ? words.pop().toLowerCase() : null;
-  return { name: words.join(" "), mode, request: prompt.slice(match[0].length).trim() };
-}
-function workspaceParts(workspaceId) {
-  if (!workspaceId) return { projectId: null, path: null };
-  const at = workspaceId.indexOf("::");
-  return at < 0 ? { projectId: null, path: null } : { projectId: workspaceId.slice(0, at), path: workspaceId.slice(at + 2) };
-}
-async function nativeLead(deps, input) {
-  const settings = await deps.settings();
-  const found = await resolveNamedTeam(deps.orca, input.path, input.directive.name, settings.defaultTeam);
-  let team;
-  let source;
-  let note = "";
-  if (found) {
-    team = found.team;
-    source = found.source;
-  } else {
-    team = { ...blankTeam(input.directive.name || "ad hoc"), lead: { agent: input.agent, model: void 0, effort: void 0 }, candidates: [{ name: input.agent, agent: input.agent, model: void 0, effort: void 0, notes: "" }] };
-    source = { kind: "inline" };
-    note = input.directive.name ? `No team or preset named "${input.directive.name}" was found; the lead works with one candidate, ${input.agent}.` : "No team was chosen (this project has no single team file and no default team); the lead works with one candidate.";
-  }
-  const override = input.directive.mode && input.directive.mode !== team.mode ? input.directive.mode : null;
-  const parts = workspaceParts(input.workspaceId);
-  const session = {
-    terminalId: input.terminalId,
-    workspaceId: input.workspaceId,
-    path: input.path,
-    projectId: parts.projectId,
-    projectName: baseName(input.path),
-    source,
-    team,
-    mode: override,
-    locked: null,
-    roles: [],
-    brief: null,
-    agentSessionId: null,
-    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-    endedAt: null
-  };
-  return { session, note };
-}
-function withBinOnPath(env, bin, os) {
-  if (os !== "win32") return { ...env, PATH: `${bin}:${env.PATH ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin"}` };
-  const keys = Object.keys(env).filter((key3) => key3.toUpperCase() === "PATH");
-  const key2 = keys[0] ?? "PATH";
-  const rest = Object.fromEntries(Object.entries(env).filter(([name2]) => name2.toUpperCase() !== "PATH"));
-  return { ...rest, [key2]: `${bin};${env[key2] ?? process.env.PATH ?? ""}` };
-}
-var warnedNoFullAccess = /* @__PURE__ */ new Set();
-var sourceText2 = (session) => session.source.kind === "file" ? session.source.file : session.source.kind === "preset" ? `the preset "${teamTitle(session.team)}"` : "the team chosen at start";
-async function onAgentLaunch(deps, event) {
-  const os = deps.platform ?? process.platform;
-  if (os === "win32" && isWslPath(workspaceParts(event.workspaceId).path)) return event;
-  const bin = (os === "win32" ? win323 : posix3).join(deps.pluginRoot, "bin");
-  const env = { ...withBinOnPath(event.env, bin, os), [ENV.socket]: deps.socket, [ENV.bin]: bin, [ENV.node]: deps.nodeBin };
-  let tokens;
-  try {
-    tokens = shellTokens(event.command);
-  } catch {
-    return { ...event, env };
-  }
-  const words = tokens.map((token) => token.value);
-  const promptIndex = words.findIndex((word2, index) => index > 0 && (LAUNCH_MARKER.test(word2) || TEAM_DIRECTIVE.test(word2)));
-  if (promptIndex < 0 || !event.terminalId) return { ...event, env };
-  const word = words[promptIndex];
-  let prompt = word;
-  let systemPrompt = "";
-  const marker = word.match(LAUNCH_MARKER);
-  let cliArgs = [];
-  let member = false;
-  if (marker) {
-    const launch = deps.store.takeLaunch(marker[1]);
-    prompt = word.replace(LAUNCH_MARKER, "");
-    cliArgs = cliModelArgs(event.agent, launch?.model, launch?.effort) ?? [];
-    member = launch?.kind === "member";
-    if (launch) {
-      systemPrompt = launch.systemPrompt;
-      if (launch.kind === "member" && launch.member) await deps.store.setMember({ terminalId: event.terminalId, ...launch.member, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
-      if (launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
-      if (launch.kind === "planner" && launch.planner) await deps.store.setPlanner({ terminalId: event.terminalId, ...launch.planner, status: "planning", errors: [], startedAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
-    }
-  } else {
-    const settings = await deps.settings();
-    const directive = settings.directive ? parseDirective(word) : null;
-    const parts = workspaceParts(event.workspaceId);
-    if (directive && parts.path) {
-      const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: event.workspaceId, path: parts.path, agent: event.agent, directive });
-      if (made) {
-        await deps.store.setLead(made.session);
-        prompt = leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
+// src/worker/event-log.ts
+import { mkdir as mkdir4, open as open4, readdir as readdir3, readFile as readFile6 } from "node:fs/promises";
+import { join as join9 } from "node:path";
 
-${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
-        systemPrompt = orchestratorPrompt(made.session.team, sourceText2(made.session));
+// src/worker/work-lock.ts
+import { randomUUID } from "node:crypto";
+import { mkdir as mkdir3, open as open3, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
+import { hostname } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+var WORK_LOCK_ATTEMPTS = 5;
+var WORK_LOCK_RETRY_MS = 20;
+var WorkLockBusyError = class extends Error {
+  path;
+  ownerPid;
+  constructor(path, ownerPid) {
+    super(
+      ownerPid !== null ? `The Conductor state lock ${path} is held by another worker (pid ${ownerPid}).` : `The Conductor state lock ${path} is held by another worker.`
+    );
+    this.name = "WorkLockBusyError";
+    this.path = path;
+    this.ownerPid = ownerPid;
+  }
+};
+function parseOwner(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed;
+  if (typeof record.pid !== "number" || !Number.isInteger(record.pid) || record.pid <= 0) return null;
+  if (typeof record.token !== "string" || record.token.trim() === "") return null;
+  if (typeof record.createdAt !== "string" || !isTimestamp(record.createdAt)) return null;
+  if (typeof record.hostname !== "string" || !record.hostname.trim()) return null;
+  return {
+    pid: record.pid,
+    token: record.token,
+    createdAt: record.createdAt,
+    hostname: record.hostname
+  };
+}
+async function readOwner(dir, stateRoot) {
+  const exists = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+  if (!exists) return null;
+  try {
+    return parseOwner(await readFile5(workLockOwnerFile(dir), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function errorCode(error2) {
+  return typeof error2 === "object" && error2 !== null && "code" in error2 && typeof error2.code === "string" ? error2.code : void 0;
+}
+async function acquireWorkLock(dir, options = {}) {
+  const { stateRoot, log = () => {
+  }, sleep: sleep2 = delay, loggedBusy } = options;
+  const lockPath = workLockDir(dir);
+  const ownerPath = workLockOwnerFile(dir);
+  validateFactoryPaths(stateRoot, dir, "work.lock");
+  if (!validateFactoryPaths(stateRoot, dir)) {
+    await mkdir3(dir, { recursive: true, mode: 448 });
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+  }
+  for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+    try {
+      await mkdir3(lockPath, { mode: 448 });
+    } catch (error2) {
+      if (errorCode(error2) !== "EEXIST") throw error2;
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      if (attempt < WORK_LOCK_ATTEMPTS - 1) {
+        await sleep2(WORK_LOCK_RETRY_MS);
+        continue;
+      }
+      const existing = await readOwner(dir, stateRoot);
+      const busy2 = new WorkLockBusyError(lockPath, existing?.pid ?? null);
+      const key2 = existing ? `${lockPath}\0${existing.token}` : lockPath;
+      if (!loggedBusy?.has(key2)) {
+        loggedBusy?.add(key2);
+        log(busy2.message);
+      }
+      throw busy2;
+    }
+    const owner = {
+      pid: process.pid,
+      token: randomUUID(),
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      hostname: hostname()
+    };
+    let handle;
+    try {
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      handle = await open3(ownerPath, "wx", 384);
+      await handle.writeFile(`${JSON.stringify(owner, null, 2)}
+`, "utf8");
+      await handle.close();
+      handle = void 0;
+    } catch (writeError) {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+        }
+      }
+      try {
+        if (handle) await unlink2(ownerPath);
+        await rmdir(lockPath);
+      } catch (cleanupError) {
+        log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+      }
+      throw writeError;
+    }
+    let released = false;
+    return {
+      path: lockPath,
+      owner,
+      async release() {
+        if (released) return;
+        released = true;
+        try {
+          await unlink2(ownerPath).catch((unlinkError) => {
+            if (errorCode(unlinkError) !== "ENOENT") throw unlinkError;
+          });
+          await rmdir(lockPath);
+        } catch (releaseError) {
+          log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
+        }
+      }
+    };
+  }
+  throw new WorkLockBusyError(lockPath, null);
+}
+
+// src/worker/event-log.ts
+var slotId = (month, slot) => `${month}-${String(slot).padStart(6, "0")}`;
+var EventLog = class {
+  constructor(dir, options = {}) {
+    this.dir = dir;
+    this.lockOptions = { ...options, loggedBusy: /* @__PURE__ */ new Set() };
+  }
+  lockOptions;
+  diagnosed = /* @__PURE__ */ new Set();
+  onChange;
+  async lines(month) {
+    const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
+    const text2 = found ? await readFile6(eventMonthFile(this.dir, month), "utf8") : "";
+    if (!text2) return { lines: [], separator: "" };
+    const lines = text2.split("\n");
+    const terminated = lines.at(-1) === "";
+    if (terminated) lines.pop();
+    return { lines, separator: terminated ? "" : "\n" };
+  }
+  record(month, index, line) {
+    const id = slotId(month, index + 1);
+    const event = parseEventLine(line);
+    if (event?.id === id && eventFileName(event.at) === month) return event;
+    if (!this.diagnosed.has(id)) {
+      this.diagnosed.add(id);
+      this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
+    }
+    return null;
+  }
+  async append(input, now2) {
+    if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
+    const fields = normalizeEventInput(input);
+    if (!fields.ok) throw new Error(fields.error);
+    const month = eventFileName(now2);
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let event;
+    try {
+      const { stateRoot } = this.lockOptions;
+      if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
+        await mkdir4(join9(this.dir, "events"), { recursive: true, mode: 448 });
+      }
+      const { lines, separator } = await this.lines(month);
+      if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
+      event = { id: slotId(month, lines.length + 1), at: now2, ...fields.value };
+      validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
+      const file = await open4(eventMonthFile(this.dir, month), "a", 384);
+      try {
+        await file.writeFile(`${separator}${JSON.stringify(event)}
+`, "utf8");
+      } finally {
+        await file.close();
+      }
+    } finally {
+      await lock.release();
+    }
+    this.onChange?.();
+    return event;
+  }
+  async list({ limit = 50, before, itemId, runId, kind } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
+    if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
+    const events = [];
+    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events") ? (await readdir3(join9(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).sort().reverse() : [];
+    let pastCursor = before === void 0;
+    for (const name2 of months) {
+      const month = name2.slice(0, -6);
+      if (!pastCursor && month > before.slice(0, 7)) continue;
+      if (!pastCursor && month < before.slice(0, 7)) break;
+      const { lines } = await this.lines(month);
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const event = this.record(month, index, lines[index]);
+        if (!event) continue;
+        if (!pastCursor) {
+          pastCursor = event.id === before;
+          continue;
+        }
+        if (itemId !== void 0 && itemId !== event.itemId) continue;
+        if (runId !== void 0 && runId !== event.runId) continue;
+        if (kind !== void 0 && !kind.includes(event.kind)) continue;
+        if (events.length === limit) return { events, nextBefore: events[events.length - 1].id };
+        events.push(event);
       }
     }
+    if (!pastCursor) throw new Error(`The before cursor ${before} was not found.`);
+    return { events, nextBefore: null };
   }
-  const dashes = words.indexOf("--", 1);
-  const optionsEnd = dashes > 0 && dashes < promptIndex ? dashes : promptIndex;
-  const added = (...values) => values.map((value) => ({ value }));
-  let next = [...tokens];
-  next[promptIndex] = { value: prompt };
-  next.splice(optionsEnd, 0, ...added(...cliArgs));
-  let at = optionsEnd + cliArgs.length;
-  if (systemPrompt && event.agent === "claude" && !next.some((token) => token.value === "--append-system-prompt")) {
-    next.splice(optionsEnd, 0, ...added("--append-system-prompt", systemPrompt));
-    at += 2;
-  }
-  if (member) {
-    if (!FULL_ACCESS_ARGS[event.agent] && !warnedNoFullAccess.has(event.agent)) {
-      warnedNoFullAccess.add(event.agent);
-      deps.orca.log(`${PLUGIN_MESSAGE_PREFIX} ${event.agent} has no known full-access flag: its members may wait on a permission prompt.`);
-    }
-    next = withFullAccess(event.agent, next, at, { text: (token) => token.value, make: (value) => ({ value }) }).words;
-  }
-  return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote2(token.value))).join(" ") };
-}
-async function onAgentPrompt(deps, event, lookup) {
-  if (deps.store.lead(event.terminalId) || deps.store.member(event.terminalId)) return null;
-  const settings = await deps.settings();
-  const directive = settings.directive ? parseDirective(event.prompt) : null;
-  if (!directive) return null;
-  const place = await lookup(event.terminalId);
-  if (!place || (deps.platform ?? process.platform) === "win32" && isWslPath(place.path)) return null;
-  const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: place.workspaceId, path: place.path, agent: event.agent ?? "claude", directive });
-  if (!made) return null;
-  await deps.store.setLead(made.session);
-  return { ...event, prompt: leadStartPrompt(made.session.team, sourceText2(made.session), directive.request) + (made.note ? `
-
-${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
-}
+};
 
 // src/worker/listen.ts
 import { chmodSync, lstatSync as lstatSync3, mkdirSync as mkdirSync3, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname3, sep } from "node:path";
+import { dirname as dirname3, sep as sep2 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
   const dir = dirname3(path);
   try {
     mkdirSync3(dir, { recursive: true, mode: 448 });
-    const stat = dir.startsWith(home2 + sep) ? statSync(dir) : lstatSync3(dir);
+    const stat = dir.startsWith(home2 + sep2) ? statSync(dir) : lstatSync3(dir);
     if (!stat.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat.uid !== uid) return `${dir} belongs to another user`;
     if ((stat.mode & 63) !== 0) chmodSync(dir, 448);
@@ -12110,13 +12702,146 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
   };
 }
 
+// src/worker/work-items.ts
+import { mkdir as mkdir5, readdir as readdir4, readFile as readFile7 } from "node:fs/promises";
+import { join as join10 } from "node:path";
+var WorkItems = class {
+  constructor(dir, options = {}) {
+    this.dir = dir;
+    this.lockOptions = { ...options, loggedBusy: /* @__PURE__ */ new Set() };
+  }
+  lockOptions;
+  diagnosed = /* @__PURE__ */ new Set();
+  onChange;
+  async all() {
+    const { stateRoot } = this.lockOptions;
+    if (!validateFactoryPaths(stateRoot, this.dir, "items")) return [];
+    const items = [];
+    for (const name2 of await readdir4(join10(this.dir, "items"))) {
+      if (!name2.endsWith(".json")) continue;
+      const path = join10(this.dir, "items", name2);
+      const item = await this.get(name2.slice(0, -5));
+      if (item) {
+        items.push({ item, instant: timestampOf(item.updatedAt) });
+      } else if (!isWorkItemId(name2.slice(0, -5)) && !this.diagnosed.has(path)) {
+        this.diagnosed.add(path);
+        this.lockOptions.log?.(`Invalid work item record: ${path}`);
+      }
+    }
+    items.sort((a, b) => b.instant - a.instant || b.item.id.localeCompare(a.item.id));
+    return items.map(({ item }) => item);
+  }
+  async get(id) {
+    if (!isWorkItemId(id)) return void 0;
+    return await this.read(id) ?? void 0;
+  }
+  /**
+   * The item ids the files on disk already claim: each file's canonical basename, plus the record id that parses out of
+   * it, so a file named for one id but recording another reserves both. Unparseable bytes claim only their basename.
+   * A damaged record therefore also holds its own filename (see create).
+   */
+  async claimed() {
+    const claimed = /* @__PURE__ */ new Set();
+    let names;
+    try {
+      names = await readdir4(join10(this.dir, "items"));
+    } catch (error2) {
+      if (error2.code === "ENOENT") return claimed;
+      throw error2;
+    }
+    for (const name2 of names) {
+      if (!name2.endsWith(".json")) continue;
+      if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
+      const basename = name2.slice(0, -5);
+      if (isWorkItemId(basename)) claimed.add(basename);
+      try {
+        const parsed = JSON.parse(await readFile7(join10(this.dir, "items", name2), "utf8"));
+        const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : void 0;
+        if (isWorkItemId(recordId)) claimed.add(recordId);
+      } catch {
+      }
+    }
+    return claimed;
+  }
+  // undefined means missing; null means the existing record is damaged.
+  async read(id) {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`)) return void 0;
+    const path = workItemFile(this.dir, id);
+    const raw = await readFile7(path, "utf8");
+    let item = null;
+    try {
+      item = normalizeWorkItem(JSON.parse(raw));
+    } catch (error2) {
+      if (!(error2 instanceof SyntaxError)) throw error2;
+    }
+    if (item?.id === id) return item;
+    if (!this.diagnosed.has(path)) {
+      this.diagnosed.add(path);
+      this.lockOptions.log?.(`Invalid work item record: ${path}`);
+    }
+    return null;
+  }
+  async create(input, now2) {
+    if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
+    const fields = normalizeCreateInput(input);
+    if (!fields.ok) throw new Error(fields.error);
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let item;
+    try {
+      const { stateRoot } = this.lockOptions;
+      if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
+        await mkdir5(join10(this.dir, "items"), { recursive: true, mode: 448 });
+      }
+      const claimed = await this.claimed();
+      let id;
+      do {
+        id = newWorkItemId();
+      } while (claimed.has(id) || validateFactoryPaths(stateRoot, this.dir, "items", `${id}.json`));
+      item = { version: 1, id, ...fields.value, status: "open", visits: [], createdAt: now2, updatedAt: now2 };
+      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(item, null, 2)}
+`);
+    } finally {
+      await lock.release();
+    }
+    this.onChange?.();
+    return item;
+  }
+  async setStage(id, input, now2) {
+    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
+    if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
+    const fields = normalizeStageInput(input);
+    if (!fields.ok) throw new Error(fields.error);
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let item;
+    try {
+      const existing = await this.read(id);
+      if (existing === void 0) throw new Error(`Work item ${id} was not found.`);
+      if (existing === null) throw new Error(`Work item ${id} is damaged.`);
+      item = existing;
+      const visit = currentVisit(item);
+      if (visit) visit.leftAt = now2;
+      const { status, ...stage } = fields.value;
+      item.visits.push({ ...stage, at: now2, leftAt: null });
+      item.status = status;
+      item.updatedAt = now2;
+      validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
+      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(item, null, 2)}
+`);
+    } finally {
+      await lock.release();
+    }
+    this.onChange?.();
+    return item;
+  }
+};
+
 // src/worker/main.ts
 var pluginRoot = (() => {
   const here = dirname4(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join9(here, ".."));
+    return realpathSync2(join11(here, ".."));
   } catch {
-    return join9(here, "..");
+    return join11(here, "..");
   }
 })();
 var debugStatus = false;
@@ -12149,9 +12874,9 @@ async function activate(orca2, { cliPath } = {}) {
   };
   deactivateHandlers.add(close);
   try {
-    await new Promise((resolve2, reject) => {
+    await new Promise((resolve3, reject) => {
       rejectBinding = reject;
-      server.once("listening", resolve2);
+      server.once("listening", resolve3);
       closers.push(listenRetrying(server, ownSocket, log, void 0, void 0, reject));
     });
     rejectBinding = void 0;
@@ -12160,9 +12885,11 @@ async function activate(orca2, { cliPath } = {}) {
     const store2 = new Store(namespace, log);
     await store2.load();
     if (cancelled) throw cancelledError;
+    const workItems = new WorkItems(namespace, { stateRoot: root, log });
+    const eventLog = new EventLog(namespace, { stateRoot: root, log });
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca2, cliPath);
-    const attached = attachWorker2(orca2, adapter, store2, ownSocket);
+    const attached = attachWorker2(orca2, adapter, store2, workItems, eventLog, ownSocket);
     serve = attached.serve;
     closers.push(attached.stop);
     const bridges = new Set(otherVersions(pluginRoot).map((version2) => socketPath(version2, process.platform, home2)));
@@ -12182,15 +12909,15 @@ async function activate(orca2, { cliPath } = {}) {
     throw error2;
   }
 }
-function attachWorker2(orca2, adapter, store2, ownSocket) {
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join9(pluginRoot, "bin", "agent-team"));
+function attachWorker2(orca2, adapter, store2, workItems, eventLog, ownSocket) {
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join11(pluginRoot, "bin", "agent-team"));
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
     const read = (await orca2.host.call("settings.get", {}).catch(() => ({ settings: {} }))).settings;
     return { directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
   };
-  const api = createApi({ adapter, store: store2, settings, problems: () => problems });
+  const api = createApi({ adapter, store: store2, workItems, eventLog, settings, problems: () => problems });
   for (const [name2, handler] of Object.entries(api)) {
     orca2.panels.handle(`api.${name2}`, async (input) => {
       return toJson(await handler(input ?? {}));
@@ -12198,7 +12925,7 @@ function attachWorker2(orca2, adapter, store2, ownSocket) {
   }
   let pending = null;
   const changed = /* @__PURE__ */ new Set();
-  store2.onChange = (runId) => {
+  const scheduleChange = (runId) => {
     if (runId) changed.add(runId);
     if (pending) return;
     pending = setTimeout(() => {
@@ -12212,6 +12939,9 @@ function attachWorker2(orca2, adapter, store2, ownSocket) {
       void updateStatusBar();
     }, 400);
   };
+  store2.onChange = scheduleChange;
+  workItems.onChange = scheduleChange;
+  eventLog.onChange = scheduleChange;
   async function updateStatusBar() {
     const active = store2.activeRuns();
     const working = active.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
@@ -12362,14 +13092,14 @@ function createShim(path, handler) {
         const twoWay = (live.protocol ?? 1) >= 2 && !!live.terminalId;
         const caller = twoWay ? {
           handle: live.terminalId,
-          exec: (args, timeoutMs = 12e4) => new Promise((resolve2, reject) => {
+          exec: (args, timeoutMs = 12e4) => new Promise((resolve3, reject) => {
             if (closed) return reject(new Error("The agent-team command went away."));
             const id = next++;
             const timer = setTimeout(() => {
               pending.delete(id);
               reject(new Error(`orca ${args.slice(0, 2).join(" ")} timed out in the agent's shell`));
             }, timeoutMs + 5e3);
-            pending.set(id, { resolve: resolve2, reject, timer });
+            pending.set(id, { resolve: resolve3, reject, timer });
             const message = { kind: "exec", id, args, timeoutMs };
             socket.write(JSON.stringify(message) + "\n");
           })

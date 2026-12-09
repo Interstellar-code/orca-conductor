@@ -1,0 +1,175 @@
+// Cross-process write lock under a Conductor state namespace: atomic mkdir acquisition, owner record,
+// bounded retry with typed busy error, single-use release, and no automatic stale-lock stealing.
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rmdir, unlink, type FileHandle } from "node:fs/promises";
+import { hostname } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { validateFactoryPaths, workLockDir, workLockOwnerFile } from "../shared/paths";
+import { isTimestamp } from "../shared/work-items";
+
+export const WORK_LOCK_ATTEMPTS = 5;
+export const WORK_LOCK_RETRY_MS = 20;
+
+export interface WorkLockOwner {
+  pid: number;
+  token: string;
+  createdAt: string;
+  hostname: string;
+}
+
+export interface WorkLock {
+  readonly path: string;
+  readonly owner: WorkLockOwner | null;
+  release(): Promise<void>;
+}
+
+export interface WorkLockOptions {
+  stateRoot?: string;
+  log?: (message: string) => void;
+  /** Injectable wait for deterministic tests; defaults to a real timer. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Per-store deduplication set so a held lock instance is logged once, not on every retry or call. */
+  loggedBusy?: Set<string>;
+}
+
+export class WorkLockBusyError extends Error {
+  readonly path: string;
+  readonly ownerPid: number | null;
+
+  constructor(path: string, ownerPid: number | null) {
+    super(
+      ownerPid !== null
+        ? `The Conductor state lock ${path} is held by another worker (pid ${ownerPid}).`
+        : `The Conductor state lock ${path} is held by another worker.`,
+    );
+    this.name = "WorkLockBusyError";
+    this.path = path;
+    this.ownerPid = ownerPid;
+  }
+}
+
+function parseOwner(raw: string): WorkLockOwner | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.pid !== "number" || !Number.isInteger(record.pid) || record.pid <= 0) return null;
+  if (typeof record.token !== "string" || record.token.trim() === "") return null;
+  if (typeof record.createdAt !== "string" || !isTimestamp(record.createdAt)) return null;
+  if (typeof record.hostname !== "string" || !record.hostname.trim()) return null;
+  return {
+    pid: record.pid,
+    token: record.token,
+    createdAt: record.createdAt,
+    hostname: record.hostname,
+  };
+}
+
+async function readOwner(dir: string, stateRoot: string | undefined): Promise<WorkLockOwner | null> {
+  // Unsafe owner paths (symlink, hardlink, directory) are an error in their own right, not a busy outcome.
+  const exists = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+  if (!exists) return null;
+  try {
+    return parseOwner(await readFile(workLockOwnerFile(dir), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
+export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}): Promise<WorkLock> {
+  const { stateRoot, log = () => {}, sleep = delay, loggedBusy } = options;
+  const lockPath = workLockDir(dir);
+  const ownerPath = workLockOwnerFile(dir);
+
+  // Validate the namespace chain before touching the filesystem, and ensure the namespace folder exists.
+  validateFactoryPaths(stateRoot, dir, "work.lock");
+  if (!validateFactoryPaths(stateRoot, dir)) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+  }
+
+  for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+    try {
+      await mkdir(lockPath, { mode: 0o700 });
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+      // Validate lock dir and owner file on contention; an unsafe owner path throws rather than reporting busy.
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      if (attempt < WORK_LOCK_ATTEMPTS - 1) {
+        await sleep(WORK_LOCK_RETRY_MS);
+        continue;
+      }
+      const existing = await readOwner(dir, stateRoot);
+      const busy = new WorkLockBusyError(lockPath, existing?.pid ?? null);
+      const key = existing ? `${lockPath}\0${existing.token}` : lockPath;
+      if (!loggedBusy?.has(key)) {
+        loggedBusy?.add(key);
+        log(busy.message);
+      }
+      throw busy;
+    }
+
+    // Acquired the lock directory: write owner.json immediately; never retry a lock this operation created.
+    const owner: WorkLockOwner = {
+      pid: process.pid,
+      token: randomUUID(),
+      createdAt: new Date().toISOString(),
+      hostname: hostname(),
+    };
+    let handle: FileHandle | undefined;
+    try {
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      handle = await open(ownerPath, "wx", 0o600);
+      await handle.writeFile(`${JSON.stringify(owner, null, 2)}\n`, "utf8");
+      await handle.close();
+      handle = undefined;
+    } catch (writeError) {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+          // Keep the original write error.
+        }
+      }
+      try {
+        if (handle) await unlink(ownerPath);
+        await rmdir(lockPath);
+      } catch (cleanupError) {
+        log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+      }
+      throw writeError;
+    }
+
+    let released = false;
+    return {
+      path: lockPath,
+      owner,
+      async release(): Promise<void> {
+        if (released) return;
+        released = true;
+        try {
+          await unlink(ownerPath).catch((unlinkError) => {
+            if (errorCode(unlinkError) !== "ENOENT") throw unlinkError;
+          });
+          await rmdir(lockPath);
+        } catch (releaseError) {
+          log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
+        }
+      },
+    };
+  }
+
+  // Unreachable because the final attempt either acquires or throws WorkLockBusyError.
+  throw new WorkLockBusyError(lockPath, null);
+}

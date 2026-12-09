@@ -8,7 +8,8 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput } from "../shared/views";
+import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
@@ -18,6 +19,8 @@ import { readPresets, saveTeamFile, teamFiles, teamOfLead, writePresets } from "
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
+import type { EventLog } from "./event-log";
+import type { WorkItems } from "./work-items";
 
 export interface ApiDeps {
   /** An agent's state, events first, then a probe of its terminal. */
@@ -26,6 +29,8 @@ export interface ApiDeps {
   /** Orca's own model lists (tests pass their own). */
   models?: OrcaModels;
   store: Store;
+  workItems: WorkItems;
+  eventLog: EventLog;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
@@ -35,6 +40,7 @@ export interface ApiDeps {
 export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined): RunView {
   return {
     id: run.id,
+    itemId: run.itemId ?? null,
     mode: run.mode,
     title: run.title,
     status: run.status,
@@ -66,6 +72,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
 function detailView(run: Run, deps: ApiDeps, archived: boolean): RunDetail {
   return {
     id: run.id,
+    itemId: run.itemId ?? null,
     archived,
     leadAgentId: run.leadAgentId,
     mode: run.mode,
@@ -154,8 +161,18 @@ async function runReportFile(lead: LeadSession, runId: string): Promise<string> 
   return relative;
 }
 
+function validateLimit(limit: number): void {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
+}
+
+function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runCount"> {
+  const runs = new Set<string>();
+  for (const visit of item.visits) if (visit.runId !== null) runs.add(visit.runId);
+  return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
+}
+
 export function createApi(deps: ApiDeps) {
-  const { adapter, store } = deps;
+  const { adapter, store, workItems, eventLog } = deps;
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
 
@@ -433,6 +450,35 @@ export function createApi(deps: ApiDeps) {
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
     archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
+    items: async ({ status, kind, projectPath, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
+      validateLimit(limit);
+      if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
+      if (kind !== undefined && !WORK_ITEM_KINDS.includes(kind)) throw new Error("Invalid kind.");
+      if (projectPath !== undefined && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
+      const matches: WorkItemSummary[] = [];
+      for (const item of await workItems.all()) {
+        if (status !== undefined && item.status !== status) continue;
+        if (kind !== undefined && item.kind !== kind) continue;
+        if (projectPath !== undefined && item.projectPath !== projectPath) continue;
+        const { id, title, projectName, updatedAt } = item;
+        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, updatedAt });
+        if (matches.length === limit) break;
+      }
+      return matches;
+    },
+    item: async (input: { id: string }): Promise<WorkItemView | null> => {
+      if (!isWorkItemId(input?.id)) throw new Error("Invalid work item id.");
+      const item = await workItems.get(input.id);
+      return item ? { ...item, ...itemProgress(item) } : null;
+    },
+    events: async ({ limit = 50, before, itemId, runId, kind }: EventsQuery = {}): Promise<FactoryEventPage> => {
+      validateLimit(limit);
+      if (before !== undefined && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
+      if (itemId !== undefined && typeof itemId !== "string") throw new Error("itemId must be a string.");
+      if (runId !== undefined && typeof runId !== "string") throw new Error("runId must be a string.");
+      if (kind !== undefined && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
+      return eventLog.list({ limit, before, itemId, runId, kind });
+    },
     setMode,
     confirmBrief,
     openReport,

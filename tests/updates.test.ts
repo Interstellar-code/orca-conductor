@@ -11,7 +11,7 @@ import { createRun } from "../src/shared/collab";
 import type { ShimResponse } from "../src/shared/ipc";
 import { currentFile, dataDir, otherVersions, rootKey, socketPath, versionsFolder } from "../src/shared/paths";
 import { checkTeam } from "../src/shared/team";
-import type { RunDetail } from "../src/shared/views";
+import type { FactoryEventPage, RunDetail, WorkItemSummary, WorkItemView } from "../src/shared/views";
 import { listenWhenFree } from "../src/worker/listen";
 import { Store } from "../src/worker/store";
 
@@ -115,8 +115,18 @@ describe.skipIf(process.platform === "win32")("Conductor activation and replacem
   beforeAll(async () => {
     bundleDir = mkdtempSync(join(tmpdir(), "cu-bundle-"));
     fixturePath = join(bundleDir, "host.mjs");
+    // A test-only entry: it re-exports the worker and the store classes, so the fixture holds the very
+    // classes the worker uses. No production seam, and no way to reach a write handler.
+    const entry = join(bundleDir, "entry.ts");
+    writeFileSync(entry, [
+      `export { default, deactivate } from ${JSON.stringify(join(__dirname, "../src/worker/main.ts"))};`,
+      `export { WorkItems } from ${JSON.stringify(join(__dirname, "../src/worker/work-items.ts"))};`,
+      `export { EventLog } from ${JSON.stringify(join(__dirname, "../src/worker/event-log.ts"))};`,
+      `export { acquireWorkLock } from ${JSON.stringify(join(__dirname, "../src/worker/work-lock.ts"))};`,
+      "",
+    ].join("\n"));
     await build({
-      entryPoints: [join(__dirname, "../src/worker/main.ts")], outfile: join(bundleDir, "worker.mjs"),
+      entryPoints: [entry], outfile: join(bundleDir, "worker.mjs"),
       bundle: true, platform: "node", format: "esm", target: "node20", logLevel: "silent",
       banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
     });
@@ -124,7 +134,7 @@ describe.skipIf(process.platform === "win32")("Conductor activation and replacem
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const [workerFile, path, cliPath, events, fault] = process.argv.slice(2);
 if (fault === "folder") {
@@ -143,13 +153,26 @@ if (fault === "bind") {
     return this;
   };
 }
-const { default: activate, deactivate } = await import(pathToFileURL(workerFile));
+const { default: activate, deactivate, WorkItems, EventLog, acquireWorkLock } = await import(pathToFileURL(workerFile));
 const api = new Map(), hooks = new Map(), commands = new Map(), eventsOn = new Map();
 const register = (map) => (name, fn) => {
   map.set(name, fn);
   return { dispose() { map.delete(name); } };
 };
-const logs = [], launches = [], processing = new Set();
+const logs = [], launches = [], processing = new Set(), posted = [];
+// The worker's own store instances: wrap the two read methods before activation, then capture "this" when the
+// fixture's first api.items / api.events call runs them. No production seam, and no write handler either.
+let stores = null;
+const capture = (prototype, method, key) => {
+  const read = prototype[method];
+  prototype[method] = async function (...args) {
+    stores = { ...stores, [key]: this };
+    return read.apply(this, args);
+  };
+};
+capture(WorkItems.prototype, "all", "workItems");
+capture(EventLog.prototype, "list", "eventLog");
+const held = new Map();
 const workspaceId = "project::" + path;
 const host = {
   api: { major: 1, minor: 9 },
@@ -164,7 +187,7 @@ const host = {
   commands: { register: register(commands) },
   events: { on: register(eventsOn) },
   hooks: { on: register(hooks) },
-  panels: { handle: register(api), post() {} },
+  panels: { handle: register(api), post: (name, payload) => { posted.push({ name, payload }); } },
   storage: { get: async () => null, set: async () => {} },
   settings: { get: async () => null },
   log(message) { logs.push(message); },
@@ -187,14 +210,42 @@ const scan = setInterval(() => {
 }, 10);
 let status = "starting";
 void activate(host, { cliPath }).then(() => { status = "ready"; }, (error) => { status = String(error); });
-process.on("message", async ({ method, input }) => {
+process.on("message", async ({ method, input, id }) => {
   try {
     if (method === "cancel") deactivate();
-    const value = method === "inspect" ? { status, logs, launches, registrations: api.size + hooks.size + commands.size + eventsOn.size }
+    if (method === "hold") {
+      held.set("lock", await acquireWorkLock(input.dir));
+      process.send({ id, value: { path: held.get("lock").path } });
+      return;
+    }
+    if (method === "release") {
+      const lock = held.get("lock");
+      held.delete("lock");
+      await lock.release();
+      process.send({ id, value: null });
+      return;
+    }
+    // Writes go through the worker's own stores: a read primes the capture, then the write uses that instance.
+    if (method === "create") {
+      await api.get("api.items")({ limit: 1 });
+      process.send({ id, value: await stores.workItems.create(input.fields, input.now) });
+      return;
+    }
+    if (method === "stage") {
+      await api.get("api.items")({ limit: 1 });
+      process.send({ id, value: await stores.workItems.setStage(input.id, input.fields, input.now) });
+      return;
+    }
+    if (method === "append") {
+      await api.get("api.events")({ limit: 1 });
+      process.send({ id, value: await stores.eventLog.append(input.fields, input.now) });
+      return;
+    }
+    const value = method === "inspect" ? { status, logs, launches, posted, registrations: api.size + hooks.size + commands.size + eventsOn.size }
       : method === "cancel" ? null : await api.get("api." + method)(input);
-    process.send({ value });
+    process.send({ id, value });
   } catch (error) {
-    process.send({ error: String(error.stack ?? error) });
+    process.send({ id, error: String(error.stack ?? error) });
   }
 });
 process.on("disconnect", () => {
@@ -262,16 +313,26 @@ if (args[0] === "agent" && args[1] === "launch") {
       execArgv: [], env: { HOME: home, PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }, stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
     children.add(child);
+    child.on("message", (record: { id?: number; value?: unknown; error?: string }) => {
+      if (record.id !== undefined) pendingRpc.get(record.id)?.(record);
+    });
     return { child, cli };
   }
 
-  type Inspection = { status: string; logs: string[]; launches: { terminalId: string; args: string[] }[]; registrations: number };
+  type Inspection = { status: string; logs: string[]; launches: { terminalId: string; args: string[] }[]; posted: { name: string; payload: unknown }[]; registrations: number };
+  let rpcSequence = 0;
+  const pendingRpc = new Map<number, (record: { id?: number; value?: unknown; error?: string }) => void>();
+  // Replies carry the request id, so concurrent calls to one child never take each other's answer.
   async function rpc<T>(child: ChildProcess, method: string, input = {}): Promise<T> {
-    const response = once(child, "message", { signal: AbortSignal.timeout(12_000) });
-    child.send({ method, input });
-    const [record]: [{ value: T; error?: string }] = await response as [{ value: T; error?: string }];
+    const id = ++rpcSequence;
+    const response = new Promise<{ id?: number; value?: unknown; error?: string }>((resolve, reject) => {
+      pendingRpc.set(id, resolve);
+      setTimeout(() => { pendingRpc.delete(id); reject(new Error(`No reply to ${method}`)); }, 12_000).unref?.();
+    });
+    child.send({ id, method, input });
+    const record = await response;
     if (record.error) throw new Error(record.error);
-    return record.value;
+    return record.value as T;
   }
   const inspect = (child: ChildProcess) => rpc<Inspection>(child, "inspect");
   async function ready(child: ChildProcess, timeout = 5_000) {
@@ -489,7 +550,120 @@ if (args[0] === "agent" && args[1] === "launch") {
     if (kind !== "current") expect(existsSync(currentFile(home))).toBe(false);
     if (kind !== "client-paths") expect(existsSync(join(state, "client-paths"))).toBe(false);
   });
-});
+
+  // F5: two installed versions share one state folder, so the factory records need a cross-process lock.
+  const factoryNamespace = (root: string) => dataDir(root, process.platform, home);
+  const itemFields = { title: "Shared item", kind: "feature", source: "manual" };
+  const eventFields = { kind: "conductor", action: "routed", text: "Routed to Build", actor: "conductor" };
+  const at = "2026-12-08T18:00:00.000Z";
+
+  it("never reuses an event id and never loses an item update when two workers write at once", async () => {
+    const one = start(version("a"));
+    const two = start(version("b"));
+    await ready(one.child);
+    await ready(two.child);
+    // Two installed versions share one state folder, and each keeps its own socket.
+    const namespace = factoryNamespace(version("a"));
+    expect(factoryNamespace(version("b"))).toBe(namespace);
+    // Both workers write through their own stores, into the one namespace they share.
+    const [first, second] = await Promise.all([
+      rpc<{ id: string }>(one.child, "create", { fields: itemFields, now: at }),
+      rpc<{ id: string }>(two.child, "create", { fields: itemFields, now: at }),
+    ]);
+    expect(first.id).not.toBe(second.id);
+    const [staged, other] = await Promise.all([
+      rpc<{ visits: unknown[] }>(one.child, "stage", { id: first.id, fields: { workstream: "web", stage: "Build" }, now: at }),
+      rpc<{ visits: unknown[] }>(two.child, "stage", { id: first.id, fields: { workstream: "web", stage: "QA" }, now: at }),
+    ]);
+    // Neither update is lost: the item on disk carries both stage visits.
+    const reread = await rpc<WorkItemView | null>(two.child, "item", { id: first.id });
+    expect(reread?.visits.map((visit) => visit.stage).sort()).toEqual(["Build", "QA"]);
+    expect(staged.visits.length + other.visits.length).toBe(3);
+    const [eventA, eventB] = await Promise.all([
+      rpc<{ id: string }>(one.child, "append", { fields: eventFields, now: at }),
+      rpc<{ id: string }>(two.child, "append", { fields: eventFields, now: at }),
+    ]);
+    expect(eventA.id).not.toBe(eventB.id);
+    const page = await rpc<FactoryEventPage>(one.child, "events", { limit: 50 });
+    expect(page.events.map((event) => event.id)).toEqual(expect.arrayContaining([eventA.id, eventB.id]));
+    const ids = page.events.map((event) => event.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const items = await rpc<WorkItemSummary[]>(one.child, "items", { limit: 50 });
+    expect(items.map((item) => item.id)).toEqual(expect.arrayContaining([first.id, second.id]));
+  }, 30_000);
+
+  it("resolves reads with the pre-write data while another worker holds the lock", async () => {
+    const one = start(version("a"));
+    const two = start(version("b"));
+    await ready(one.child);
+    await ready(two.child);
+    const namespace = factoryNamespace(version("a"));
+    const item = await rpc<{ id: string }>(one.child, "create", { fields: itemFields, now: at });
+    await rpc<{ id: string }>(one.child, "append", { fields: eventFields, now: at });
+    // The second worker takes the lock and keeps it: F5's reads never wait for it.
+    await rpc<{ path: string }>(two.child, "hold", { dir: namespace });
+    const [items, viewed, events] = await Promise.all([
+      rpc<WorkItemSummary[]>(one.child, "items", { limit: 50 }),
+      rpc<WorkItemView | null>(one.child, "item", { id: item.id }),
+      rpc<FactoryEventPage>(one.child, "events", { limit: 50 }),
+    ]);
+    expect(items.map((entry) => entry.id)).toEqual([item.id]);
+    expect(viewed?.id).toBe(item.id);
+    expect(viewed?.status).toBe("open");
+    expect(events.events).toHaveLength(1);
+    await rpc(two.child, "release");
+  }, 30_000);
+
+  it("posts a fresh changed for an item write and for an event append", async () => {
+    const root = version("a");
+    const one = start(root);
+    await ready(one.child);
+    const before = (await inspect(one.child)).posted.filter((post) => post.name === "changed").length;
+    const item = await rpc<{ id: string }>(one.child, "create", { fields: itemFields, now: at });
+    await expect.poll(async () => (await inspect(one.child)).posted.filter((post) => post.name === "changed").length, { timeout: 5_000, interval: 50 }).toBe(before + 1);
+    await rpc(one.child, "append", { fields: eventFields, now: at });
+    await expect.poll(async () => (await inspect(one.child)).posted.filter((post) => post.name === "changed").length, { timeout: 5_000, interval: 50 }).toBe(before + 2);
+    const posts = (await inspect(one.child)).posted.filter((post) => post.name === "changed");
+    // The batched payload is the one the frames already get.
+    expect(posts.at(-1)?.payload).toEqual({ runs: [] });
+    expect(item.id).toMatch(/^W[0-9A-F]{8}$/);
+  }, 30_000);
+
+  // Each case drives the operation that reads or writes that path: reads never take the lock, so the lock
+  // cases need a write. The swap happens after activation, so only a point-of-use check can catch it.
+  const factoryCases = [
+    ["items", "file", "items"], ["items", "symlink", "items"],
+    ["events", "file", "events"], ["events", "symlink", "events"],
+    ["work.lock", "file", "create"], ["work.lock", "symlink", "create"],
+    ["work.lock/owner.json", "directory", "create"], ["work.lock/owner.json", "symlink", "create"],
+    ["namespace", "symlink", "items"], ["namespace", "symlink", "events"],
+  ] as const;
+  it.each(factoryCases)("refuses an unsafe %s (%s) after activation, with the external sentinel bytes unchanged", async (kind, shape, operation) => {
+    const root = version("a");
+    const one = start(root);
+    await ready(one.child);
+    const namespace = factoryNamespace(root);
+    const external = join(home, ".orca-ensemble");
+    mkdirSync(external, { recursive: true, mode: 0o700 });
+    const sentinel = join(external, "legacy.json");
+    const bytes = JSON.stringify({ external: true });
+    writeFileSync(sentinel, bytes);
+    const target = kind === "namespace" ? namespace : join(namespace, ...kind.split("/"));
+    // The owner record only exists while a lock is held, so the fixture leaves the lock folder behind.
+    if (kind === "work.lock/owner.json") mkdirSync(join(namespace, "work.lock"), { recursive: true, mode: 0o700 });
+    rmSync(target, { recursive: true, force: true });
+    if (shape === "symlink") symlinkSync(kind.endsWith(".json") ? sentinel : external, target);
+    else if (shape === "file") writeFileSync(target, JSON.stringify({ id: "W00000000" }));
+    else mkdirSync(target, { recursive: true });
+    const failed = await rpc<unknown>(one.child, operation, operation === "items" || operation === "events" ? { limit: 50 } : { fields: itemFields, now: at })
+      .then(() => null, (error: Error) => error.message);
+    // The unsafe path is an error in its own right, not a busy outcome.
+    expect(failed).toContain("Unsafe Conductor state path");
+    expect(failed).not.toContain("held by another worker");
+    // Nothing outside the state folder was touched.
+    expect(text(sentinel)).toBe(bytes);
+  }, 30_000);
+ });
 
 describe.skipIf(process.platform === "win32")("serving an earlier version's socket", () => {
   const ask = (path: string) =>

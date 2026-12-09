@@ -131,6 +131,7 @@ const clip = (text: string, max: number) => (text.length <= max ? text : `${text
 export function overviewOf(run: RunDetail): RunView {
   return {
     id: run.id,
+    itemId: run.itemId ?? null,
     mode: run.mode,
     title: run.title,
     status: run.status,

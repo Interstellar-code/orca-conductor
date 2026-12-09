@@ -5,6 +5,8 @@ import { toJson } from "../src/shared/json";
 import { checkTeam } from "../src/shared/team";
 import type { OrcaWorker } from "../src/worker/adapter";
 import { readPresets, writePresets } from "../src/worker/teams";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems } from "../src/worker/work-items";
 
 const orcaJson = z.json();
 
@@ -76,7 +78,8 @@ describe("renaming a preset", () => {
       settings: { get: async () => null },
       log() {},
     } as unknown as OrcaWorker;
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] } as never);
+    const dir = mkdtempSync(join(tmpdir(), "ensemble-presets-"));
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string) => ({ ...draft, name });
     expect((await api.savePreset({ preset: { team: team("common") as never } })).ok).toBe(true);
     expect((await api.savePreset({ preset: { team: team("GPT领导") as never } })).ok).toBe(true);
@@ -115,7 +118,8 @@ describe("editing a preset", () => {
       settings: { get: async () => null },
       log() {},
     } as unknown as OrcaWorker;
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(mkdtempSync(join(tmpdir(), "ensemble-presets-"))), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] } as never);
+    const dir = mkdtempSync(join(tmpdir(), "ensemble-presets-"));
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string, role?: string) => ({ ...draft, name, ...(role ? { roles: [{ name: role, agent: "claude", folders: [], instructions: "" }] } : {}) });
     await api.savePreset({ preset: { team: team("common") as never } });
     await api.savePreset({ preset: { team: team("GPT领导") as never } });

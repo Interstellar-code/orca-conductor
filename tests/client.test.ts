@@ -5,8 +5,11 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
+import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import type { LeadView, ProjectView, StartInput } from "../src/shared/views";
+import type { FactoryEvent } from "../src/shared/work-items";
+import type { EventsQuery, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 
 const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const, lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [] };
 
@@ -35,14 +38,15 @@ const lead = (over: Partial<LeadView> = {}): LeadView => ({
 
 const project: ProjectView = { id: "p1", name: "app", path: "/code/app", kind: "git", hostId: "local", teams: [{ file: ".agents/teams/web.team.json", title: "web", errors: [], mode: "auto" }, { file: ".agents/teams/docs.team.json", title: "docs", errors: [], mode: "delegation" }] };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][] } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null; cwd?: string } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
+  const states = options.states ?? [];
   let clock = 0;
   let stateCalls = 0;
   let sessionCalls = 0;
   let detailCalls = 0;
-  const states = options.states ?? [];
+  const queries: { items: ItemsQuery[]; events: EventsQuery[] } = { items: [], events: [] };
   const api = {
     state: async () => ({ leads: options.leads ?? [], projects: options.projects ?? [project], presets: [
       { id: "p-9", team: { ...team, name: "Fast pair", candidates: [{ name: "", agent: "codex", model: "gpt-5.5", notes: "" }] }, updatedAt: "" },
@@ -58,6 +62,8 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
     setMode: async () => ({ ok: true }),
     runDetail: async () => (options.members ? { members: options.members[Math.min(detailCalls++, options.members.length - 1)]!.map((member, index) => ({ ...member, title: `m${index}`, retired: false })) } : null),
     openReport: async () => ({ ok: true }),
+    items: async (query: ItemsQuery = {}) => (queries.items.push(query), options.items ?? []),
+    events: async (query: EventsQuery = {}) => (queries.events.push(query), { events: options.events ?? [], nextBefore: options.nextBefore ?? null }),
     endSession: async () => ({ ok: true }),
   } as unknown as Api;
   const deps: ClientDeps = {
@@ -71,8 +77,8 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; states
     },
     now: () => clock,
   };
-  const run = (command: string, ...args: string[]) => handleClient({ command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/", client: true }, deps);
-  return { run, started, sent };
+  const run = (command: string, ...args: string[]) => handleClient({ command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: options.cwd ?? "/", client: true }, deps);
+  return { run, started, sent, queries };
 }
 
 describe("orca-conductor's arguments", () => {
@@ -379,5 +385,65 @@ describe.skipIf(process.platform === "win32")("the installed Unix command", () =
     expect(readFileSync(target, "utf8")).toBe("untouched");
     expect(readFileSync(tmp, "utf8")).toBe("untouched");
     expect(lstatSync(tmp).nlink).toBe(2);
+  });
+});
+
+describe("the factory read commands", () => {
+  const item = (over: Partial<WorkItemSummary> = {}): WorkItemSummary => ({ id: "W00000001", label: "W00000001", title: "Ship F5", kind: "feature", status: "open", currentStage: null, projectName: null, runCount: 0, updatedAt: "2026-12-08T18:00:00Z", ...over });
+  const event = (over: Partial<FactoryEvent> = {}): FactoryEvent => ({ id: "2026-12-000001", at: "2026-12-08T18:00:00Z", kind: "conductor", action: "routed", text: "Routed it", meta: "", itemId: null, runId: null, actor: "conductor", ...over });
+  const line = (text: string) => text.split("\n");
+
+  it("prints items in the documented shape and sends only the filters given", async () => {
+    const { run, queries } = harness({ items: [item({ label: "#51", status: "working", title: "Fix login", currentStage: "Build", projectName: "app", runCount: 2 })] });
+    const answer = await run("items", "--status", "working", "--limit", "5");
+    expect(answer.isError).toBe(false);
+    expect(line(answer.text)).toEqual(["#51  working  Fix login · Build · app · 2 runs"]);
+    expect(answer.data).toEqual({ items: [item({ label: "#51", status: "working", title: "Fix login", currentStage: "Build", projectName: "app", runCount: 2 })] });
+    expect(queries.items).toEqual([{ status: "working", limit: 5 }]);
+  });
+
+  it("prints events with a POSIX-quoted continuation, and empty pages say so", async () => {
+    const { run, queries } = harness({ events: [event({ kind: "team", text: "Built it", meta: "ready", itemId: "W00000001", runId: "--json" })], nextBefore: "2026-12-000001" });
+    const answer = await run("events", "--limit", "1", "--kind", "team", "--item", "W00000001");
+    const [eventLine, blank, more] = line(answer.text);
+    expect(eventLine).toBe("team  Built it · ready · W00000001 · --json");
+    expect(blank).toBe("");
+    expect(more).toBe("More: orca-conductor events '--limit=1' '--item=W00000001' '--kind=team' --before '2026-12-000001'");
+    expect(answer.data).toEqual({ events: [event({ kind: "team", text: "Built it", meta: "ready", itemId: "W00000001", runId: "--json" })], nextBefore: "2026-12-000001" });
+    expect(queries.events).toEqual([{ limit: 1, itemId: "W00000001", kind: ["team"] }]);
+    expect((await harness().run("events")).text).toBe("No events match.");
+    expect((await harness().run("items")).text).toBe("No items match.");
+  });
+
+  it("resolves a relative project against the caller's cwd, keeps exact ids, and replays the continuation line", async () => {
+    const cwd = "/work/place";
+    const { run, queries } = harness({ cwd, events: [event()], nextBefore: "2026-12-000001" });
+    await run("items", "--project", "src/../app", "--kind", "bug");
+    expect(queries.items).toEqual([{ kind: "bug", projectPath: "/work/place/app" }]);
+    const answer = await run("events", "--limit", "2", "--before", "2026-12-000009", "--run=id with spaces' quote", "--kind=--json");
+    expect(answer.isError).toBe(false);
+    expect(queries.events.at(-1)).toEqual({ limit: 2, before: "2026-12-000009", runId: "id with spaces' quote", kind: ["--json"] });
+    // Exact ids keep their surrounding whitespace, so the replay sends the same query.
+    await run("events", "--item= W00000009 ", "--run= R11111111 ");
+    expect(queries.events.at(-1)).toEqual({ itemId: " W00000009 ", runId: " R11111111 " });
+    const more = line(answer.text).at(-1)!;
+    expect(more).toBe("More: orca-conductor events '--limit=2' '--run=id with spaces'\\'' quote' '--kind=--json' --before '2026-12-000001'");
+    const replayed = parseArgs({ args: shellWords(more.replace(/^More: orca-conductor events /, "")) }, new Set(["limit", "item", "run", "kind", "before"]));
+    expect(replayed).toEqual({ words: [], flags: { limit: "2", run: "id with spaces' quote", kind: "--json", before: "2026-12-000001" } });
+    expect(more).not.toContain("2026-12-000009");
+  });
+
+  it("fails a valued flag with no value and keeps the parser local to the new commands", async () => {
+    const { run, queries } = harness();
+    expect((await run("items", "--limit")).text).toBe("--limit needs a value.");
+    expect((await run("events", "--before", "")).text).toBe("--before needs a value.");
+    expect((await run("events", "--kind", "--json")).text).toBe("--kind needs a value.");
+    expect((await run("events", "--run=--json")).isError).toBe(false);
+    expect((await run("events", "--item", "   ")).text).toBe("--item needs a value.");
+    expect((await run("items", "--project=")).text).toBe("--project needs a value.");
+    expect(queries.events).toEqual([{ runId: "--json" }]);
+    expect(parseArgs({ args: ["lead1", "--kind", "draft"] })).toEqual({ words: ["lead1", "draft"], flags: { kind: true } });
+    expect(parseArgs({ args: ["--kind", "draft"] }, new Set(["kind"]))).toEqual({ words: [], flags: { kind: "draft" } });
+    expect((await run("nothing-like-this")).text).toContain("Unknown command");
   });
 });

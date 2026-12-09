@@ -3,10 +3,13 @@
 // with a request, waits for the lead, confirms a brief, talks to the lead and reads the run. The panel's own actions
 // do the work, so a session started here is the same as one started in the panel.
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, StartInput } from "../shared/views";
+import type { EventsQuery, ItemsQuery } from "../shared/views";
+import { shellQuote } from "./hooks";
 import type { Api } from "./api";
 
 export const CLIENT_BIN = "orca-conductor";
@@ -27,9 +30,10 @@ type Args = { words: string[]; flags: Record<string, string | true> };
 
 /** Flags that take a value: `--team web`. The rest (`--open`, `--all`, `--wait`) are switches. */
 const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "timeout"]);
+const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
-export function parseArgs(input: unknown): Args {
+export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
   const raw = input as { args?: unknown; text?: unknown } | null;
   const list: string[] = Array.isArray(raw?.args) ? raw.args.filter((item): item is string => typeof item === "string") : typeof raw?.text === "string" ? [raw.text] : [];
   const words: string[] = [];
@@ -49,13 +53,15 @@ export function parseArgs(input: unknown): Args {
     const next = list[index + 1];
     if (value !== undefined) flags[name!] = value;
     // Only these flags take the next word; `--wait` takes it when it is a number of seconds.
-    else if (next !== undefined && !next.startsWith("--") && (VALUED.has(name!) || (name === "wait" && /^\d+$/.test(next)))) flags[name!] = list[++index]!;
+    else if (next !== undefined && !next.startsWith("--") && (VALUED.has(name!) || extra?.has(name!) || (name === "wait" && /^\d+$/.test(next)))) flags[name!] = list[++index]!;
     else flags[name!] = true;
   }
   return { words, flags };
 }
 
 const text = (value: string | true | undefined): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+/** A valued flag given with no value, or with only whitespace: `--kind` and `--kind=` both fail. */
+const isBlankFlag = (value: string | true | undefined): boolean => value === true || (typeof value === "string" && value.trim() === "");
 const ok = (lines: (string | null | false | undefined)[], data: unknown): ShimResponse => ({ isError: false, text: lines.filter((line): line is string => typeof line === "string").join("\n"), data });
 const fail = (message: string): ShimResponse => ({ isError: true, text: message, data: { error: message } });
 
@@ -78,6 +84,10 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
+  ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
+                                                 Work items: label, status, title, stage, project, runs
+  ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
+                                                 Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
   ${CLIENT_BIN} end <lead>                       End the session (its agents keep running in Orca)
 
@@ -90,7 +100,6 @@ A typical run, for an agent driving it:
   # team mode: the lead first asks questions and records a brief; answer with \`say\`, confirm with \`confirm\`
   ${CLIENT_BIN} wait <lead>        # until the lead reports
   ${CLIENT_BIN} report <lead>      # what each member did`;
-
 type PresetEntry = { id: string; team: { name?: string; mode: string; lead: { agent: string; model?: string }; roles: unknown[]; candidates: { agent: string; model?: string }[] } };
 
 /** The preset a name or id names: its id, its name (any case), else a name it alone starts with. */
@@ -203,7 +212,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
-  const { words, flags } = parseArgs(request.input);
+  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : undefined);
 
   const leads = async () => (await api.state()).leads;
   const lead = async (given: string | undefined) => pickLead(await leads(), given);
@@ -395,7 +404,46 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       if (flags.open) await api.openReport({ runId: run.id });
       return ok(reportLines(run), { run });
     }
+    case "items": {
+      for (const flag of ["status", "kind", "project", "limit"] as const) if (isBlankFlag(flags[flag])) return fail(`--${flag} needs a value.`);
+      const query: ItemsQuery = {};
+      if (flags.limit !== undefined) query.limit = Number(text(flags.limit));
+      if (typeof flags.status === "string") query.status = flags.status as ItemsQuery["status"];
+      if (typeof flags.kind === "string") query.kind = flags.kind as ItemsQuery["kind"];
+      if (typeof flags.project === "string") query.projectPath = normalized(realOr(resolve(request.cwd, expand(flags.project))));
+      let items;
+      try {
+        items = await api.items(query);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+      return ok(items.length ? items.map((item) => `${item.label}  ${item.status}  ${item.title} · ${item.currentStage ?? "-"} · ${item.projectName ?? "-"} · ${item.runCount} runs`) : ["No items match."], { items });
+    }
 
+    case "events": {
+      for (const flag of ["limit", "item", "run", "kind", "before"] as const) if (isBlankFlag(flags[flag])) return fail(`--${flag} needs a value.`);
+      const query: EventsQuery = {};
+      if (flags.limit !== undefined) query.limit = Number(text(flags.limit));
+      // Exact ids keep the caller's spelling, so the continuation line replays the same query.
+      if (typeof flags.item === "string") query.itemId = flags.item;
+      if (typeof flags.run === "string") query.runId = flags.run;
+      if (typeof flags.kind === "string") query.kind = [flags.kind as NonNullable<EventsQuery["kind"]>[number]];
+      if (typeof flags.before === "string") query.before = flags.before;
+      let page;
+      try {
+        page = await api.events(query);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+      const lines = page.events.length ? page.events.map((event) => `${event.kind}  ${event.text} · ${event.meta || "-"} · ${event.itemId ?? "-"} · ${event.runId ?? "-"}`) : ["No events match."];
+      if (page.nextBefore !== null) {
+        const given = [["limit", flags.limit], ["item", flags.item], ["run", flags.run], ["kind", flags.kind]]
+          .filter(([, value]) => typeof value === "string")
+          .map(([name, value]) => shellQuote(`--${name}=${value}`));
+        lines.push("", `More: ${[CLIENT_BIN, "events", ...given, "--before", shellQuote(page.nextBefore)].join(" ")}`);
+      }
+      return ok(lines, { events: page.events, nextBefore: page.nextBefore });
+    }
     case "end": {
       const found = await lead(words[0]);
       if (typeof found === "string") return fail(found);

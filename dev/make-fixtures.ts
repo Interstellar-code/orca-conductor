@@ -38,6 +38,7 @@ function detailOf(run: Run, extra: (agentId: string) => Extra): RunDetail {
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
   return {
     id: run.id, mode: run.mode, title: run.title, reason: run.reason, status: run.status, round: run.round, rounds: run.rounds, planApproval: run.planApproval, createdAt: run.createdAt, updatedAt: run.updatedAt,
+    itemId: run.itemId ?? null,
     brief: run.brief,
     leadReadSeq: run.leadReadSeq,
     // Runs captured before members were named after their roles carry a `#XXXX` suffix.
