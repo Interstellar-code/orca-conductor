@@ -62,7 +62,7 @@ Owner column: the M4 feature that builds it, or the later feature and milestone.
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Board in an Orca editor tab, opened by "Open factory" in the sidebar and a palette command; the page scales to fit the window | F12.1 (**new**: how the tab is opened, decision 1) | A link file and a `customEditors` entry, like the run report (S1) |
+| Board in an Orca editor tab, opened by "Open factory" in the sidebar and a palette command; the page is fluid and fills the window | F12.1 (**new**: how the tab is opened, decision 1) | A link file and a `customEditors` entry, like the run report (S1) |
 | "Software factory", project chip (`orca-conductor`), running or paused label | F12.1 | F9 pause state, F5.6 project id |
 | "6 in flight" | F12.1 | F8 counts via F10 `factorySummary` |
 | "6 of 6 slots" | Hidden until F17 (M5) | F17 |
@@ -76,7 +76,6 @@ Owner column: the M4 feature that builds it, or the later feature and milestone.
 | Strip: Intake (GitHub label · Manual), Automations, In flight, Shipped this week, Escalations | F12.1 | F10 `factorySummary`, F6 automations |
 | Links between tabs with a back chip ("← Activity"): an Activity row opens its run, a stage opens its block, a team opens its page | F12.1 (**new**: one board router) | none |
 | Project scope and All projects (the panel's 0.8.3 switch), project picker on the canvas under All projects | F12.1, F13.1 | F5.6 selector |
-| Item state icons ▶ ◷ ! ▲ ✓ legend | F12.1 | `WorkItemStatus` |
 
 ### 3.2 Overview
 
@@ -145,7 +144,7 @@ The sidebar Inbox (F11.3) and the board Inbox draw the same data. The board show
 | ✦ Plan with AI (an agent writes a team file, opens at Review) | Hidden in M4 (decision 5); later candidate | none |
 | Read-only team page: Name, Goal, Collaboration, Lead, Fixed roles, Candidates blocks with Edit links into the wizard; problems and warnings; "✓ Valid" | F14.1 | `src/shared/team.ts` validation |
 | ☆ Save as preset, ▷ Start a session, Copy as new team, Delete (off while a stage uses the team) | F14.1 | existing presets and start path, F8 usage |
-| Wizard: Start (blank, preset or copy), Goal, Collaboration (modes, agent language), Lead, Fixed roles, Candidates (optional), Review; edit mode with "changed" marks, unsaved bar, discard confirm | F14.1 | existing team schema |
+| Wizard: Start (blank, preset or copy), Goal, Collaboration (modes), Lead, Fixed roles, Candidates (optional), Review; edit mode with "changed" marks, unsaved bar, discard confirm | F14.1 | existing team schema |
 | Wizard step "UI testing" (only when a role has UI testing on) | Hidden until F21 (M6) | F21 |
 | "Enhance with AI" on Goal and instructions (Use this, Try again, Keep mine) | Hidden in M4 (decision 5) | none |
 | Role panel: name, agent, model, effort, opens as (Chat or Terminal), folders, instructions; Duplicate, Remove, Apply, Discard | F14.1 | existing schema |
@@ -159,7 +158,7 @@ The sidebar Inbox (F11.3) and the board Inbox draw the same data. The board show
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| "Live runs, and runs that ended in the last day, newest first. After a day an ended run moves to Archive." Filters All, Needs you, Working | F12.3 | F3 `api.runs` |
+| "Live runs, and runs that ended in the last day, newest first. Older ended runs are in Archive." Filters All, Needs you, Working | F12.3 | F3 `api.runs` |
 | Run rows: team, status icon and text, title, meta (item, stage, age) | F12.3 | F3, F11.5 factory fields |
 | + Start a run modal: team files and presets, request, Where, Branch, Language (team's default or English), Mode (Team, Auto, Delegation, None) | F12.3 (reuses F11.1's Start card logic) | existing start path |
 | "Where: New worktree · Ubuntu server" | F12.3 shows the Mac choices (Here, New worktree). The Ubuntu host is dropped (M2 decision 2) | none |
@@ -178,13 +177,13 @@ Replaces the panel's History tab (M1 F2, 0.8.2) on the board; the factory's Arch
 | --- | --- | --- |
 | Search (item, title, team, stage, notes), workstream filter, team filter, outcome chips, date range (7, 30, 90 days, any time), sort (newest, oldest, highest cost) | F12.4. Cost sort hidden (decision 7) | F2 archive, F3 paging, archive index with `itemId` and factory fields (F11.5 Q5) |
 | Group by work item | F12.4 | `itemId` in the index |
-| Rows: outcome chip, title, day and end time, item, workstream › stage, team, duration, tasks done, review rounds, cost, PR | F12.4. Cost hidden (decision 7) | F2, F8 factory fields |
+| Rows: outcome chip, title, day and end time, item, workstream › stage, team, duration, tasks done, review rounds, cost | F12.4. Cost hidden (decision 7) | F2, F8 factory fields |
 | Load older runs | F12.4 | F3 paging |
 | Selected run: header, Open full report, ▷ Follow-up run (same team and brief, linked to the old run), Reopen item (back to the Inbox; off when the item has moved on, with the reason) | F12.4 (follow-up and reopen are **new** worker actions) | F5 items, F6 Inbox |
 | Export menu: Markdown summary, JSON | F12.4 | run record |
 | Export screenshots | Hidden until F21 | F21 |
 | What happened (closing note), Journey (all runs of the item), Brief against result (criteria) | F12.4. Criteria show a tick only where the lead recorded a verdict (decision 7) | F2 closing note, F5 visits |
-| Tabs Members, Tasks, Decisions and checks (gates, commands; screenshots later), Changes (PR, files), Timeline | F12.4 | run record, F8 command events, F7.5 approval records. Jev rows F22, screenshots F21 |
+| Tabs Members, Tasks, Decisions and checks (gates, commands; screenshots later), Changes (files), Timeline | F12.4 | run record, F8 command events, F7.5 approval records. Jev rows F22, screenshots F21 |
 | "#52 is live again: round 2 is in Runs" (where the item is now) | F12.4 | F5 items |
 | A muted "Archived" tag and read-only notice on the report | exists (M1 F2) | none |
 
@@ -235,7 +234,7 @@ One spike, one design pass and fourteen features. Each feature gets its own plan
 
 1.  Board host: a `customEditors` entry for a `.factory-board.json` link file under `.conductor/runs/` (already ignored), opened by `adapter.openFile` like the run report. Does a second editor tab for the same file reuse the first?
 2.  React Flow (`@xyflow/react`) inside a sandboxed, self-contained frame: bundle size, CSS layer, no network.
-3.  R3: does `claude --strict-mcp-config` give a member only its listed MCP servers? R2: can "Only these" skills be held for Claude at launch?
+3.  R3 (MCP): does `claude --strict-mcp-config` give a member only its listed MCP servers? R2 (skills): can "Only these" skills be held for Claude at launch? They take different launch paths, so enforcement is terminal-only and each is answered on its own.
 4.  How the board frame asks the sidebar frame to switch tab, and the reverse (both go through the worker's `changed` events, or a new `navigate` event).
 
 Output: `docs/plans/M4S1-BoardSpike.findings.md`.
@@ -334,11 +333,11 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 ### Collision points and file ownership
 
 1.  **New folders, owned by M4 only:** `src/ui/board/` (shell and tabs, one subfolder per tab), `src/ui/board/workstreams/` (F13), `src/ui/board/settings/` (F15), `src/ui/factory-board.tsx`, `dev/board-fixtures.ts`, `dev/fake-board-orca.js`, `dev/build-board-harness.mjs`, `tests/ui/board-*.pw.ts`. No M2 or M3 plan names these paths.
-2.  **`src/ui/panel/` belongs to M3.** M4 edits it only in three small, late tasks: "Open factory" and links (F12.1), removing History (F12.4) and Teams (F14.1). Each starts after the M3 feature that owns the file merges.
+2.  **`src/ui/panel/` belongs to M3.** M4 edits it only in seven small, late tasks, in this order, each after the M3 feature that owns the file merges: (1) F12.1 fills `open-factory.tsx` (M3 F11.1's empty slot; `panel.tsx` is not edited); (2) F12.3 adds `start-form.ts` and repoints the pinned End from `api.endSession` to a real stop; (3) F12.5 adds the Activity link in `overview.tsx`; (4) F12.6 uses the exports M3 adds to F11.2 and F11.3 (`UndoBanner`, `ComingUpList`, `useSweep`, `showSweep`, `footerExtra`), with at most one-line fills; (5) F13.1 adds the Workstreams links in `overview.tsx` and the approval cards; (6) F12.4 removes History from More; (7) F14.1 removes Teams from More. None is a "fourth exception"; they are the list.
 3.  **`src/ui/team/` belongs to F14.** No M2 or M3 plan touches it. `src/shared/team.ts` is edited by F5.7 first, then F13.5, then F14.2, in that order.
 4.  **Shared hot files** (`src/shared/views.ts`, `src/worker/api.ts`, `src/ui/orca.ts`, `src/ui/strings.ts`, `dev/fake-orca.js`, `dev/make-fixtures.ts`, `build.mjs`, `orca-plugin.json`, `src/ui/kit.tsx`): M4 puts its view types in `src/shared/board-views.ts`, its handlers in `src/worker/board-api.ts` joined into `createApi` with one line, its strings under a `board` key appended at the end of `strings.ts`, and its fakes in its own files. Only F12.1 edits `build.mjs` and `orca-plugin.json`. New kit pieces wait until M3's kit additions merge.
 5.  **`Factory.dc.html` and `app.tsx`:** M3 makes small fixes there (F11.2, F11.3, F11.5). M4 makes its changes in D4, after those merge, and feature plans add states only.
-6.  **`src/worker/collab.ts`** is edited by F7.5, F8 and F10. Only F13.5 and F12.3 (Stop) touch it in M4, after F8 and F10 merge.
+6.  **`src/worker/collab.ts`** is edited by F7.5, F8 and F10. Only F13.5, F12.3 (Stop) and F12.4 (the close tool's closing note and `criteria`, and kickoff's copy of `followUpOf`) touch it in M4, after F8 and F10 merge.
 7.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
 ### Order
