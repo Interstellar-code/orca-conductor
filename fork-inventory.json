@@ -2773,7 +2773,9 @@
       "title": "Fork repository renamed to orca-conductor",
       "kind": "docs",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "40966b9"
+      ],
       "upstreamable": false,
       "files": [
         {
@@ -2851,7 +2853,9 @@
       "title": "Archive tab lists closed runs; Session tab reaches ended sessions",
       "kind": "fix",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "78445bd"
+      ],
       "upstreamable": true,
       "files": [
         {
