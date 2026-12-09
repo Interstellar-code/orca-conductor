@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "targetFile": "docs/plans/M2S0-AutomationsSpike.md",
+  "targetDigest": "sha256:0686b2836fb1670d673999745086c07a39efe82bc3488e83cc203f4d1e8c6cf7",
+  "reviewedRevision": "9c12987",
+  "semanticTarget": "full file",
+  "reviewers": [
+    "implementation_readiness",
+    "codebase_details"
+  ],
+  "standards": {
+    "implementation_readiness": "implementation-readiness-standard",
+    "codebase_details": "implementation-readiness-standard"
+  },
+  "goldfishContext": [
+    "docs/plans/M2-FirstItemShips.md",
+    "docs/plans/conductor-plan-template.md",
+    "docs/plans/shared-approval-contract.md",
+    "docs/designs/project/Factory.dc.html",
+    "docs/designs/project/RoadmapTimeline.dc.html",
+    "docs/plans/M2F6-Intake.md",
+    "src/worker/adapter.ts",
+    "src/worker/main.ts"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "lines": "1-186",
+      "reviewerStatus": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blocker": 0,
+      "major": 2,
+      "nit": 0,
+      "resolution": "Owner approved all 2 proposed fixes; applied to the plan text. Round 1 findings remain recorded and are eligible to recur.",
+      "resolvedTargetDigest": "sha256:33c0629a8fbfbb582ac585ea67d3fdc465f2de69eda31685671aebccbf8464b3",
+      "appliedFindingIds": [
+        "r1-1",
+        "r1-2"
+      ]
+    },
+    {
+      "round": 2,
+      "lines": "1-186",
+      "targetDigest": "sha256:33c0629a8fbfbb582ac585ea67d3fdc465f2de69eda31685671aebccbf8464b3",
+      "reviewerStatus": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blocker": 1,
+      "major": 4,
+      "nit": 0,
+      "contested": 0,
+      "resolution": "Owner approved all 5 proposed fixes; applied to the plan text. Round 2 was not clean and fixed issues can recur.",
+      "resolvedTargetDigest": "sha256:6fdd4e2b6c5c8867d3284918b95b7f1f0201a040c2935ce35e0fa4d2e62c998d",
+      "appliedFindingIds": [
+        "codebase_details-2-1",
+        "implementation_readiness-2-1",
+        "codebase_details-2-2",
+        "implementation_readiness-2-2",
+        "codebase_details-2-3"
+      ]
+    },
+    {
+      "round": 3,
+      "lines": "1-186",
+      "targetDigest": "sha256:6fdd4e2b6c5c8867d3284918b95b7f1f0201a040c2935ce35e0fa4d2e62c998d",
+      "reviewerStatus": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blocker": 1,
+      "major": 4,
+      "nit": 1,
+      "resolution": "Owner approved all 6 proposed fixes; applied to the plan text. Round 3 was not clean and fixed issues can recur.",
+      "resolvedTargetDigest": "sha256:6240eb3a5899fcddb6789a1fcd6a1c3c92224f64caae2d29da88f28763a857e0",
+      "appliedFindingIds": [
+        "implementation_readiness-3-1",
+        "codebase_details-3-1",
+        "codebase_details-3-2",
+        "implementation_readiness-3-2",
+        "implementation_readiness-3-3",
+        "codebase_details-3-3"
+      ]
+    },
+    {
+      "round": 4,
+      "lines": "1-189",
+      "targetDigest": "sha256:6240eb3a5899fcddb6789a1fcd6a1c3c92224f64caae2d29da88f28763a857e0",
+      "reviewerStatus": {
+        "implementation_readiness": "completed",
+        "codebase_details": "completed"
+      },
+      "clean": false,
+      "blocker": 0,
+      "major": 3,
+      "nit": 2,
+      "resolution": "Owner approved all 5 proposed fixes; applied to the plan text. Round 4 was not clean and fixed issues can recur.",
+      "resolvedTargetDigest": "sha256:11b9c95bd8ec35900bac8b67681692357b6a66265d051bcb183da7635eef8788",
+      "appliedFindingIds": [
+        "implementation_readiness-4-1",
+        "implementation_readiness-4-2",
+        "implementation_readiness-4-3",
+        "implementation_readiness-4-4",
+        "codebase_details-4-1"
+      ]
+    }
+  ],
+  "settled": [],
+  "final": {
+    "status": "awaiting-round-5",
+    "rounds": 4,
+    "openFindings": 0,
+    "note": "All approved Round 4 document repairs applied; no fresh audit or live verification yet. The loop has not converged."
+  },
+  "currentTargetDigest": "sha256:edb038b61daf98cb012da270450e778c4266d8c4215a9a103da615ba6f7dbf06"
+}
