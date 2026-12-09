@@ -90,19 +90,29 @@ Two mismatches the design leaves open and this plan records: the board says the 
 
 ## Design
 
-### Contracts and data shapes (applies to: 1, 3)
+### Contracts and data shapes (applies to: 1)
 
 `src/shared/intake.ts` holds the pure parts: types, Zod schemas, limits, kind-from-labels, source-key helpers, the exit-code constants and the command JSON shapes. Nothing in it touches a file, `gh`, Orca or the clock. Limits: title 1 to 200 characters after trimming, details up to 10 000, `--limit` 1 to 200 (default 50), `intake send` at most 50 numbers per call.
+
+### Durable intake records (applies to: 3)
 
 Queue record (`intake/<id>.json`) includes `{ version: 1, id, title, details, kind, goesTo, projectPath, projectId, projectName, issue, createdAt, actor }`, durable open-issue identity and progress, and a request-added outbox containing operation key, original timestamp, payload and acknowledgement. Commit the outbox atomically with the queued request; after releasing `work.lock`, appendOnce and acknowledge it. Startup and sweep replay unacknowledged queue audit before final claim cleanup, including crashes before append or between append and acknowledgement. Before remote create, persist original fields and unique identity; put an unambiguous identity marker in the new issue body alongside unchanged details, and reconcile by that marker in the same repository on retry, including an ambiguous create result. Resume by request id; never infer identity from title. Persist source-key claim progress and stable event IDs separately until audit and route handoff complete. Sweep state stores per-project last time and result.
 
 Open-issue creation has one durable attempt owner per stable request: under `work.lock`, transition an unattempted request to in-flight and grant exactly one caller permission to send; overlapping resumes cannot send. After a crash or ambiguous result, reconcile the marker completely, including closed issues, and do not send again unless the previous outcome definitively proves no create occurred. No lock is held during remote I/O.
+
+Every frame Add supplies a client-generated `attemptId`, unique within the selected project, persisted by the frame with the original project and immutable input before dispatch. Under `work.lock`, atomically bind `(projectId, attemptId)` to the complete normalized input and one durable request ID before any external effect. Concurrent or later same-ID calls with identical input return the existing outcome; different input is rejected without effects. A committed outcome remains queryable after queue cleanup, sweep and restart; retain the durable binding and outcome independently of the pending list. CLI Add generates an attempt ID before dispatch too.
+
+Expose `intakeAddOutcome` as a read-only, project-scoped lookup by attempt ID: `{ state: "not-seen" }`, `{ state: "incomplete", requestId, code, message }`, or `{ state: "committed", request }`. `not-seen` is authoritative only after a locked read, not a transport failure; callers must not automatically resend or allocate a new ID while an outcome is uncertain. Resume accepts the original durable request ID and original project only, with no replacement payload. Lookup failure remains unknown.
 Before a discovered issue can be claimed or routed as ordinary GitHub intake, inspect its durable body marker. Reconcile a matching in-flight manual request to that issue and retain its original kind and target; an unverifiable marker or binding stays pending, never falls through to ordinary routing.
 
 Before Send applies a label, persist a source-keyed intent with observed pre-existing label state, user attribution, original event timestamp and stable operation key. Persist confirmed successful response durably or obtain an authoritative matching label event identifying this operation/actor before emitting the original user event with appendOnce. A current label alone cannot distinguish a crash before the call followed by another actor's label from a lost success response; retain and expose ambiguity, including after issue closure, without fabricating audit or repeatedly scheduling non-actionable lookup. A label established as present before Send produces `already` without a new event.
 Unresolved Send intents are exposed by both pending commands, deduplicated with claims and discovery by source key. Audit-only reconciliation is actionable only when durable success or authoritative matching evidence exists; otherwise expose blocked uncertainty without `work: true` solely for it. Direct lookup includes closed issues.
 
+For transport recovery, each Send chunk has a client-generated project-scoped `sendId` and immutable issue-number list, recorded by the frame before dispatch. Bind the ID and list under `work.lock` before label effects; same-ID replay cannot change the list or duplicate effects. Retain per-number outcomes independently of pending and issue labels through sweep and restart. `intakeSendOutcome({ sendId, projectId?, workspacePath? })` returns typed `not-seen`, `incomplete` with per-number confirmed results or `uncertain`/`unattempted`, or `committed` with per-number results. A lookup failure is unknown; only durable confirmed success or authoritative matching evidence resolves uncertainty. This lookup never asserts a label alone proves the Send.
+
 Audit uses F5.6 `FactoryWriter` and `EventLog.appendOnce(operationId, event, at)`: the log lock protects a separately persisted operation key and positional append together, retaining the original timestamp and month and preserving positional IDs and cursors. Release the item or claim lock before mirroring audit. Startup recovery runs before actionable ticks or grants.
+
+### Command JSON shapes (applies to: 1)
 
 Command JSON (all under the wrapper `{ ok, ... }`):
 
@@ -156,15 +166,17 @@ The M2 live exit uses an owner-triggered sweep (`orca-conductor intake sweep` or
 
 Added in `src/worker/api.ts` beside `items`, `item` and `events` (lines 521 to 549), typed in `src/shared/views.ts`. Every handler takes F5.6's project selector (`{ projectId?, workspacePath? }`, defaulting to the focused project); `intakeStatus`, `intakePending` and `intakeIssues` also accept `allProjects` as F5.6 allows on reads.
 
-Use the command JSON shapes above when typing handler results. Add and Resume share `IntakeAddResult`: `{ ok: true, request }` or `{ ok: false, code, message, requestId }` when a request was durably stored but is not yet complete. Invalid input or a failure before a request exists rejects the call. A lost response leaves the outcome unknown; the Inbox refreshes the pending view instead of issuing another Add. Resume uses the existing recovery path, resolves the request within the selected project, and accepts no replacement fields.
+Use the command JSON shapes above when typing handler results. Add and Resume share `IntakeAddResult`: `{ ok: true, request }` or `{ ok: false, code, message, requestId }` when a request was durably stored but is not yet complete. Invalid input or a failure before a request exists rejects the call. A lost response is unknown until the independent durable attempt lookup answers; pending rows are not an outcome lookup. Resume resolves the original durable request ID in the original project and accepts no replacement fields.
 
 | Handler | Input | Returns |
 | --- | --- | --- |
 | `api.intakeStatus` | `{ projectId?, workspacePath? }` | status object above |
-| `api.intakeAdd` | `{ title, details?, kind, goesTo?, openIssue?, projectId?, workspacePath? }` | `IntakeAddResult`; throws on invalid input |
+| `api.intakeAdd` | `{ attemptId, title, details?, kind, goesTo?, openIssue?, projectId?, workspacePath? }` | `IntakeAddResult`; throws on invalid input or conflicting attempt binding |
 | `api.intakeResume` | `{ requestId, projectId?, workspacePath? }` | `IntakeAddResult`; retries only the persisted request and original fields |
+| `api.intakeAddOutcome` | `{ attemptId, projectId?, workspacePath? }` | typed `not-seen`, `incomplete` with original `requestId`, or `committed` outcome |
 | `api.intakeIssues` | `{ filter?, search?, limit?, projectId?, workspacePath? }` | issues, counts, repository |
-| `api.intakeSend` | `{ numbers: number[], projectId?, workspacePath? }` | per-issue results |
+| `api.intakeSend` | `{ sendId, numbers: number[], projectId?, workspacePath? }` | per-issue results; rejects a conflicting ID binding |
+| `api.intakeSendOutcome` | `{ sendId, projectId?, workspacePath? }` | typed durable chunk and per-number outcomes, independent of pending |
 | `api.intakePending` | `{ projectId?, workspacePath?, allProjects? }` | `IntakePendingView` with actionable count and blocked work |
 | `api.intakeSweep` | `{ projectId?, workspacePath? }` | the sweep result (a skip is a result, not a throw) |
 | `api.intakeAutomations` | `{ projectId?, workspacePath?, create? }` | the automation list with statuses |
@@ -232,6 +244,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 - After: 1
 - Files: `src/shared/paths.ts`, `src/worker/intake-store.ts`, `tests/intake-store.test.ts`
 - Done when: the store persists stable open-issue identities, exclusive in-flight create ownership, original fields, Send intents, source-key claim progress and request-added outbox key, original time, payload and acknowledgement atomically with the queue under `work.lock`; damaged files are reported, not deleted. Tests cover restart, concurrent access and unsafe paths.
+- Detail: Persist project-scoped attempt bindings and typed outcomes independently of queue lifecycle before external effects. Test concurrent identical IDs, conflicting payload rejection, authoritative not-seen, incomplete and committed lookup across restart and sweep cleanup, and isolation between projects.
 
 ### 4. Intake service: add, issues, send, pending, status
 - Role: `builder-core`
@@ -240,6 +253,8 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 - Detail: requires the F5.6 item fields (`projectId`, `workspaceId`, `labels`, `goesTo`), the factory settings reader, the paused state module (`isPaused`) and `FactoryWriter`, using F5.6's names only; if F5.6 has not merged, stub the reader behind the dependency interface and say so in the report. Never use the real `gh` runner in a test.
 - Done when: tests overlap two resumes before the first create is visible and prove one remote create; restart and ambiguous outcomes reconcile without another create and preserve the original target. Test both indistinguishable histories: crash before Send followed by another actor's label, and accepted Send with lost response; current label alone preserves uncertainty and emits no user audit, including after closure. Durable confirmed success or authoritative matching event emits exactly one original user audit in retry-first and sweep-first orders; pre-existing label emits none.
   Test request-added recovery after queue commit before append and after append before acknowledgement; each yields one event with original time before claim cleanup. Test a sweep between remote issue creation and local acknowledgement, then restart and resume: exactly one item retains original manual kind and target. Both pending commands exhaust pagination and apply the shared pause and source eligibility table, expose blocked work without work solely for it, and fail closed on corrupt state.
+  Exercise lost responses before binding, after binding and after commit; lookup distinguishes each without consulting pending. Same-ID concurrent replay cannot duplicate a request or remote issue, changed payload is rejected, and Resume uses the original project and durable request ID. Test lookup transport failure remains unknown.
+  Test durable Send chunk binding and lookup through the actual API and transport after a lost response and restart, including conflicting payload, independently confirmed, uncertain and unattempted numbers, and authoritative reconciliation without label-only inference.
 
 ### 5. Intake sweep
 - Role: `builder-core`
@@ -259,7 +274,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 - After: 4, 5, 6
 - Files: `src/worker/api.ts`, `src/shared/views.ts`, `src/worker/main.ts`, `tests/intake-api.test.ts`, `tests/json.test.ts`, `tests/launch.test.ts`, `tests/plan-detail.test.ts`, `tests/plan-parity.test.ts`, `tests/windows.test.ts`, `tests/worker.test.ts`
 - Detail: Create `tests/intake-api.test.ts`; Modify `src/worker/api.ts`, `src/shared/views.ts`, `src/worker/main.ts`, `tests/json.test.ts`, `tests/launch.test.ts`, `tests/plan-detail.test.ts`, `tests/plan-parity.test.ts`, `tests/windows.test.ts`, `tests/worker.test.ts`. Each of the six existing caller test files supplies a minimal fake intake dependency satisfying `ApiDeps`; use a shared existing fixture only if already available within these allowances. Do not modify unrelated callers or `dev/` fixtures that do not construct `createApi`.
-- Done when: all nine Design handlers exist in `createApi`, use the task 1 types, receive `intake` through `ApiDeps`, and notify existing change listeners on state changes; `main.ts` builds the store and service next to `WorkItems` and `EventLog`. Run `codegraph impact createApi` and `codegraph impact ApiDeps` first; migrate the listed callers. Tests assert result shapes, paused sweep, invalid input and read-only behavior, and cover a lost Add response followed by scoped Resume, refusing an ID in a different project and producing only one issue. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` and `npm run typecheck` pass.
+- Done when: all Design handlers including `intakeAddOutcome` exist in `createApi`, use the task 1 types, receive `intake` through `ApiDeps`, and notify existing change listeners on state changes; `main.ts` builds the store and service next to `WorkItems` and `EventLog`. Run `codegraph impact createApi` and `codegraph impact ApiDeps` first; migrate the listed callers. Tests exercise lookup across the actual typed API and transport after lost responses, restart and sweep, all three outcomes, project isolation, payload conflicts, scoped Resume and only one issue, plus paused sweep, invalid input and read-only behavior. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` and `npm run typecheck` pass.
 
 ### 8. CLI commands and exit codes
 - Role: `builder-core`
@@ -297,6 +312,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 7. When `gh` is missing or not logged in, `intake issues`, `send` and `add --open-issue` exit 1 with a message naming the cause; `factory pending` with nothing queued exits 1, not 4, and a `sweep-ran` event with `result: "error"` and the reason is appended once.
 8. The M2 live exit needs an owner-triggered sweep that processes a real eligible labelled issue, plus one observed recurring firing if S0 shows the installed automation works. Unattended processing over repeated firings is recorded after M2 and does not block the M2 exit; no owner proof is claimed.
 9. Every `api.intake*` handler and `api.factoryPending` exists with typed inputs and results, and a state change fires the `changed` event.
+11. Project-scoped client attempt identity is bound before effects; the independent typed outcome lookup survives restart and sweep, distinguishes not-seen, incomplete and committed, and same-ID replay cannot duplicate or change the request.
 10. Existing commands, exit codes 0 to 3 and the `--json` wrapper behave as before.
 
 ## Gates
@@ -305,7 +321,7 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 2. Focused F6 preparation tests cover the eligibility table, source-off recovery, mixed-error replay and injected receipt port; F7's explicit wired gate proves real receipt replay across restart, closed issues and changed rules before atomic autonomous enablement. F8 proves the subsequent real engine path and pilot. (proves: G3)
 3. `npm test -- tests/client.test.ts tests/socket.test.ts` passes exit-code cases 0, 1, 4 including valid pause versus corrupt state and unchanged 2 and 3. (proves: G4)
 4. `npm test -- tests/automations.test.ts` passes for the supported, unsupported and error probes (proves: G5)
-5. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` passes (proves: G6)
+5. `npm test -- tests/intake-api.test.ts tests/worker.test.ts` passes. The live F6 attempt binding, durable outcome lookup and scoped Resume hardening above, including real API/transport tests, are an M3 prerequisite even if delivered in M2.5; typed fixtures alone do not satisfy it. (proves: G6)
 6. `npm run typecheck`, `npm test` and `npm run build` pass, run once by the lead after the review task (proves: G1, G2, G3, G4, G5, G6)
 7. `rg -n "execFile|spawn|exec\(" src/worker/github.ts src/worker/intake.ts src/worker/intake-sweep.ts` shows `execFile` with an argument array only (no `shell: true`, no template-string command), and `rg -n "gh " tests/intake-*.test.ts tests/github.test.ts` shows no default runner in a test (proves: G2, G5)
 8. The owner records an owner-triggered sweep claiming and routing a real eligible labelled issue, and one recurring firing of the installed automation if S0 shows it works; unattended repeated-firing proof is a post-M2 verification item. (proves: G1, G2, G3, G4, G5)

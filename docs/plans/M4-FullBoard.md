@@ -34,7 +34,7 @@ Items the M2 and M3 plans name for "M4", "F12" to "F15". M4 owns them.
 | M3 decision 3; F11.1, F11.2, F11.4 | Show "Open factory" in the sidebar header, and the "Activity", "See all" and full-board links on the sidebar tabs | F12.1 |
 | M3 decision 2; F11.1 non-goal 4 | Remove Teams and History from the sidebar's More menu once the board's Teams tab and Archive tab ship, then remove the More menu | F12.4, F14.1 |
 | F11.4 Q4 | Pause and resume every project at once (pause-all), from the board header under All projects | F12.1 |
-| F11.4 G4, F11.2 | "Workstreams" link on the sidebar Overview and approval cards | F13.1 |
+| F11.4 G4, F11.2 | "Workstreams" link on sidebar Overview only; no link on approval cards | F13.1 |
 | F11.5 Q7, decision 3 | Pass `boardHref` so the run report's "Where: Support › QA →" arrow opens the stage on the board | F12.3 |
 | F11.5 Q5 | Record `itemId` (and the factory fields) in the archive index, so archived factory runs keep their factory line in Archive and "All runs" | F12.4 |
 | F11.1 non-goal 4 | A real Stop behind the run's End and Stop buttons (with confirm) | F12.3 |

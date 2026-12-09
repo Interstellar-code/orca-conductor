@@ -27,11 +27,11 @@ These items are named "F11" or "M3" in the M2 plans. M3 owns them.
 | F10 Decision 1, Q2, Q11; M2 errata 8 | "Waiting on you" counts briefs, release gates, decisions and routes too. Update the header text on the design canvas and in the sidebar. |
 | F10 Q7 | After Take over, offer "Open worktree" with the existing adapter call. |
 | F10 (EndReason) | Add a UI label for the new `taken-over` end reason in `src/ui/strings.ts`. |
-| F10 Coming up and Undo | M2 kept both in F10. If F10 drops either to make Dec 16, the worker half moves here as task 1 of F11.2 (M2 risk 1). |
-| F7.5 task 8 | The grant UI ("Approve plan", granted chip with Undo, and the terminal-request card that shows the six-digit code) is built in today's Session tab. M3 folds Session into Runs, so these move with it. The code card must stay visible somewhere in the sidebar, or `orca-conductor approve` stops working. |
+| F10 Coming up and Undo | F10 retains worker ownership if either slips; F11.2 task 1 verifies the delivery. Both are live wiring gates; durable Undo is also an M3 exit gate. |
+| F7.5 task 8 | F7.5 owns grant components and the verified sidebar-only challenge. Ship one cutover: move the plan button and chip to Runs, mount the terminal request card on Approvals and its code-free badge in the header, then retire Session in the same activation change. |
 | F6 Decision 9, F5.6 | The sidebar says "every 15 min". The sweep runs every 5 min (`intake.sweepMinutes`). Fix the design. |
 | F6 Decision 10 | Paused reason codes (`paused`, `intake-off`, `busy`) get their sentences in `src/ui/strings.ts`. |
-| F6 G6, F7 | The Inbox UI calls `api.intake*`, `api.factoryPending` and the routing reads. No new worker work is expected. |
+| F6 G6, F7 | Inbox uses the F6/F7 typed endpoints. F6 owns durable project-scoped Add attempt lookup and uncertain GitHub write reconciliation, even if the hardening lands in M2.5. Prove lost response and reload against the live F6 contract before accepting Inbox. |
 | M2 decision 7 | Kinds are Feature, Bug, Chore. The sidebar design shows Feature, Bug, Docs, Support. Fix the design. |
 | F8 task 19, X15; M2 errata 9 | Draw the run's factory line ("Work item #46", "Where: Support › QA", "Round 2 of 2", "waiting on checks") from `RunView.factory`. |
 | F10 `factorySummary` (X14) | The Overview status strip reads it. |
@@ -140,7 +140,7 @@ Five features. Each gets its own plan, `docs/plans/M3F11.<n>-<Name>.md`, in cond
 
 ### F11.2 Approvals tab
 
-All card kinds (brief, plan gate, release gate, escalation, decision, route, and ui-check from fixtures), filters, actions through the panel-only grant registry, the Undo banner, Coming up and the grant code card. If F10 dropped Coming up or Undo, their worker half comes first.
+All card kinds (brief, plan gate, release gate, escalation, decision, route, and ui-check from fixtures), filters, actions through the panel-only grant registry, the Undo banner, Coming up and the grant code card. F11.2 verifies the F10 worker deliveries, including typed Release continuation, and F7.5's exact non-Approve challenge data before live wiring, even if the challenge hardening lands in M2.5.
 
 ### F11.3 Inbox tab
 
@@ -164,8 +164,8 @@ Each feature updates its sidebar board in the same PR (AGENTS.md rule): the wide
 
 | Work | Why it is safe |
 | --- | --- |
-| **F11.1 Sidebar shell and Runs tab** | Shell, harness, ad hoc cards, active rows and Ended today need only M1. Factory fields and pending-check rows wait for F8; coordinate the removal of Session with F7.5's grant mount. |
-| **Sidebar harness and kit components** (part of F11.1) | Pure UI on fake data. |
+| **F11.1 Sidebar shell and Runs tab** | Shell, ad hoc cards, active rows and Ended today need only M1. F8's first commit supplies typed factory fixtures; F8 task 19 supplies live projections. Stage F11.1 shell and F11.2 grant integration together before activating the four-tab shell. |
+| **Sidebar harness and kit components** (part of F11.1) | Base harness and kit can land early; type the factory cases against F8's first commit. |
 | **Design canvas fixes** (section 4) | Docs only. |
 | **F11.2, F11.3, F11.4 UI against fixtures** | Use the matching typed first-commit handoffs, not duplicate production types. Live wiring waits for the worker endpoints and owner registry. |
 
@@ -173,15 +173,15 @@ Each feature updates its sidebar board in the same PR (AGENTS.md rule): the wide
 
 | M3 feature | Needs (M2) | Can build UI before it lands? |
 | --- | --- | --- |
-| F11.1 | none (M1 only). Factory fields on rows: F8 | Yes, fully |
-| F11.2 | F10 (queue, actions, Coming up, Undo), F7.5 (panel-only grants, code card), F9 (gates, limit text) | Yes, on `APPROVALS_FIXTURES` (worker) and `APPROVALS_DESIGN_FIXTURES` (design only) |
-| F11.3 | F6 (intake), F7 (routing), F7 `routeTargets` (target list), F9 (paused reason) | Yes, on fixtures to be added for intake |
-| F11.4 | F10 `factorySummary` and counts, F8 `api.workstreams`, F9 pause, F5 events (exists) | Yes, on fixtures |
-| F11.5 | F8 `RunView.factory`, F10 `taken-over` | Yes, on fixtures |
+| F11.1 | M1 for the shell; F8 task 1 for factory fixtures and task 19 for live factory rows | Yes, in that order |
+| F11.2 | F10 queue, typed approval continuation, actions, Coming up and durable Undo; F7.5 exact verified challenges and card; F9 gates and limit text | Yes, with separate worker and design fixture sets |
+| F11.3 | F6 intake and durable attempt/reconciliation contracts, F7 `routeTargets`, F9 paused reason | Yes, on typed intake fixtures |
+| F11.4 | F10 `factorySummary` and counts, F8 project-qualified teams, F9 pause, F5.6 scoped/aggregate activity | Yes, on typed fixtures |
+| F11.5 | F8 task 1 typed handoff, task 19 live detail/list and checks filter, F10 `taken-over` | Yes, after typed handoff; live verification waits for task 19 |
 
 ### Collision points to manage
 
-1.  **F7.5 task 8 and F11.1 share the grant mount.** F7.5 owns `grant-card.tsx`. If it lands first, F11.1 moves the plan button and chip to `pinned-run.tsx`; if F11.1 lands first, F7.5 mounts them there directly. F11.2 owns the terminal request card mount and badge once the new tabs exist.
+1.  **F7.5 task 8, F11.1 and F11.2 share the grant cutover.** F7.5 can land the worker and current Session mount first; F11.1 shared helpers can land without activating the shell. F11.2 uses the staged F11.1 shell. Activate the shell, retire the old Session mount and enable the verified Approvals card and code-free header badge together. Prove a pending request remains actionable at cutover and Deny or expiry removes both surfaces.
 2.  **Shared view types** in `src/shared/views.ts` stay with their M2 owners. Land F6, F8 and F10's typed fixture handoffs first (decision 4); their live API tasks follow.
 3.  **Tracked `dist/` bundles** conflict on every merge. Rebuild after merging, never resolve them by hand.
 
@@ -194,7 +194,7 @@ F14 (Teams editor and wizard) needs only F4 and is already done in part (the tea
 1.  **Typed handoffs are not live handlers.** Build against the final M2 contracts and first-commit fixtures; do not wire a fixture-only handler into the product or claim live proof before M2 lands.
 2.  **Sidebar width:** it is not confirmed that a plugin can set the panel's default width in Orca. If it can't, the tabs must work at 400 px, and the harness tests 400, 480 and 560 px.
 3.  **Grant code visibility:** if the code card is only on the Approvals tab, Rohit must have that tab open when approving from a terminal. A header badge for an open request avoids this.
-4.  **Live check:** harnesses don't prove frame wiring. Each feature ends with Rohit's check in Orca on the Mac.
+4.  **Live check:** harnesses don't prove frame wiring. Each feature ends with Rohit's check in Orca on the Mac. The M3 lead records two owner sign-offs for the §1 journeys, one per Support and Development item: record ID, source, applicable tab transitions and gates (including paused Plan approval, Undo, reapproval and resume), terminal outcome and no CLI use. Reuse child evidence only where item IDs match.
 
 ## 7. Issues
 

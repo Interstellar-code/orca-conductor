@@ -34,7 +34,7 @@ Screens (design boards, read in detail):
 
 1. `api.approvals(query)` returns one `ApprovalsView` (types in `src/shared/views.ts`): the filtered, oldest-first card list, the counts, the last action, Coming up and the member plans. `orca-conductor approvals` prints it, and `--json` prints the same object. Owns rows: one queue, card kinds, filters. Reads only: no action is on `createApi` (Requirement 10).
 2. M2 serves `brief`, `plan-gate`, `release-gate`, `generic-gate`, `escalation`, `decision` and `route`. Plan purpose maps to plan, release alone to release, and review or absent purpose to generic. A rejected Build continuation is recoverable only after F8/F9 invalidate that exact launch and open a fresh waiting Plan visit with current reviewed provenance, or take bounded rework if provenance is invalid. `ui-check` is typed but deferred to F21.
-3. Each card carries what the design shows: kind, a "where" line (`Development › Build`, or `ad-hoc run · web` for a one-off brief), the item (`#142 Dark mode toggle · T4`), `since` and `waitingSeconds` ("waiting 2 h"), a one-sentence "what happened" summary, kind-specific detail (brief: goal, acceptance count, roles, task count; plan gate: plan path, digest, review state; escalation: reason, round and limit, the last finding; decision: the question and its decision point; route: the code and the workstream and block choices), the run, links, actions, and a reserved `advice` that is null in M2 (Jev advice is F22).
+3. Each card carries what the design shows: kind, a "where" line (`Development › Build`, or `ad-hoc run · web` for a one-off brief), the item (`#142 Dark mode toggle · T4`), `since` and `waitingSeconds` ("waiting 2 h"), a one-sentence "what happened" summary, kind-specific detail (brief: goal, acceptance count, roles, task count; plan gate: plan path, digest, review state; escalation: reason, round and limit, the last finding; decision: the question and its decision point; route: the code and the workstream and block choices), the run, links, actions, and a reserved `advice` that is null in M2 (Jev advice is F22). Gate cards, including gate-timeout escalations, project F9's resolved approved continuation as the typed outcome below; the UI never guesses it from the title.
 4. Links per card are typed and opened by `api.openApprovalLink({ cardId, revision, kind, projectId?, workspacePath?, allProjects? })`: Open plan, Open run, Open run report, Open lead and Open item. The worker resolves the card within the selected scope, checks its current revision and advertised link, then derives the target from its current source; it never accepts a path or target from the frame. Return distinct stale, gone, unsupported and host-failed results.
 5. Oldest first by `since`, ties by card id. The header text "N waiting · oldest 2 h" comes from `counts.waitingOnYou` and `counts.oldestSince`.
 6. Use one actionable predicate: a card has an enabled owner mutation, not merely an Open link. `waitingOnYou`, `oldestSince` and actionable breakdowns use it; visible `byKind` and `byFilter` count all cards, including Open-only escalations.
@@ -44,7 +44,7 @@ Screens (design boards, read in detail):
 10. Owner actions are registered only through F7.5's registry and accept only the panel channel of F7.5 Decision 3 (`caller.contributionId` is Conductor's panel contribution) or a CLI redemption of a code that channel showed; never self-asserted JSON, shell or route identity, and never the socket. Legacy non-factory `confirmBrief` remains unchanged. Plan approvals, including timeout escalations, bind the exact visit and displayed reviewed provenance; only non-Plan purposes use visit-scoped gate records.
 11. Take over stops the run, gives the owner the run's worktree path, sets `flow.takenOver` so the engine never restarts the item, and never touches the files in it (see Design, Take over). Retry on another model is not served in M2; the card carries `retryModel` as a label only.
 12. Undo of a gate Approve or Send back reopens a fresh visit only before the next block starts. Serialize reopen with start and cancel any held continuation. Plan undo revokes its unconsumed grant; Send back has no grant; optional Release passage already consumed its grant, which remains immutable audit history and is never revoked. The fresh visit needs a new grant. Terminal shipping is final; only the last action is undoable.
-13. "Coming up": items not yet waiting on the owner that will reach an approval gate later, each with the gate's name, the item, "Reaches you after <stage>", and the live run's progress ("plan-build is at 4 of 11 tasks"), nearest first; the response has `total` so "See all →" and "Coming up · 1" work. Computed from the flow ahead of each item's current block.
+13. "Coming up": items not yet waiting on the owner that will reach an approval gate later, each with the gate's name, the item, "Reaches you after <stage>", and the live run's progress ("plan-build is at 4 of 11 tasks"), nearest first; the response has `total` so "See all →" and "Coming up · 1" work. Computed from the flow ahead of each item's current block. F10 remains the sole worker owner of Coming up and durable Undo if delivery moves to M2.5; F11.2 verifies and consumes them, and live Undo is an M3 exit prerequisite.
 14. Member plans (right column, existing data): for every live run with plan approval on, the plans and their verdicts as read-only rows; `waitingOnLeads` counts the pending ones. They are never owner cards and never count in `waitingOnYou`.
 15. `approvedToday` counts approval events, not current verdicts. F10 owns F5.6-compatible durable `team` / `plan-approved` events with runId and projectId, once per approved member plan revision and never for rejection. The production `agent-team tasks` accepted `reviewPlan` branch commits a stable vote intent in the same `Store.mutate` as the vote; drain its appendOnce outbox after unlocking and recover it even after closure or plan replacement. Query selected projects in the local calendar-day window including ended runs. Do not invent legacy events.
 16. Every successful or refused action keeps transport, worker and host failures distinct (a typed error code for each), and writes the `you` events of F5.6's action table: `brief-confirmed`, `gate-approved`, `gate-sent-back`, `retried`, `taken-over`, `undone` (gate events themselves are F9's; `decided` and `routed` are F8's and F7's).
@@ -88,6 +88,13 @@ export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | 
 export interface ApprovalsQuery { filter?: ApprovalFilter; projectId?: string; workspacePath?: string; allProjects?: boolean; limit?: number /* 1..200, default 50 */; comingUpLimit?: number /* default 5 */; actionableOnly?: boolean; cardId?: string }  // F5.6 selector
 export interface ApprovalLink { kind: "plan" | "run" | "run-report" | "lead" | "item"; label: string /* "Open plan" | "Open run" | "Open run report" | "Open" */ }
 export interface ApprovalAction { name: "confirm-brief" | "approve" | "send-back" | "retry" | "take-over" | "answer-yes" | "answer-no" | "route"; label: string; enabled: boolean; why: string | null; needsNote: boolean }
+/** F9's resolved outcome for approving this exact waiting gate visit. */
+export type ApprovalContinuation =
+  | { kind: "ship" }
+  | { kind: "team"; workstream: string; block: string; label: string }
+  | { kind: "command"; workstream: string; block: string; label: string }
+  | { kind: "end"; workstream: string; block: string; label: string };
+
 
 export interface ApprovalCard {
   id: string;
@@ -103,6 +110,7 @@ export interface ApprovalCard {
   summary: string;               // what happened (F9 why text for gates and escalations)
   brief: { goal: string; acceptance: number; roles: string[]; tasks: number } | null;
   plan: { path: string; digest: string; phase: number | null; review: string | null } | null;
+  continuation: ApprovalContinuation | null; // resolved approved outcome for gate and gate-timeout cards only
   escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null /* F9's type, one shape for both plans */; lastFinding: string | null } | null;
   decision: { point: string | null; question: string } | null;   // decision card
   route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;   // route card
@@ -136,8 +144,8 @@ export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | n
 | Card | Source | Notes |
 | --- | --- | --- |
 | `brief` | `store.leads()` with `brief` set and not `confirmedBy`, lead not ended | Only the one-off brief; the new card action uses Decision 15's conditional mutation and explicit notification/start results. Legacy `confirm` remains separate. |
-| `plan-gate`, `release-gate`, `generic-gate` | F9 waiting gate visit | Recovery first creates a fresh Plan visit with valid current reviewed provenance; F9 resolves the approved target under Decision 13. All offer Approve; offer Send back only when a changes edge exists. |
-| `escalation` | Items with `flow.awaiting.kind: "escalation"` and their last run | `rework-limit` and `command-stopped` offer Retry and Take over; `stage-time`, `lead-never-started` and `handoff-capacity-cycle` offer Take over; `flow-problems` only Open item; `gate-timeout` offers gate Approve and Send back only if a changes edge exists. The capacity-cycle card must ship with the detector if that hardening lands later. |
+| `plan-gate`, `release-gate`, `generic-gate` | F9 waiting gate visit | Recovery first creates a fresh Plan visit with valid current reviewed provenance; project F9's resolved approved outcome under Decision 13 into `continuation`, including immediate `ship` versus actual team, command or End destination. All offer Approve; offer Send back only when a changes edge exists. |
+| `escalation` | Items with `flow.awaiting.kind: "escalation"` and their last run | `rework-limit` and `command-stopped` offer Retry and Take over; `stage-time`, `lead-never-started` and `handoff-capacity-cycle` offer Take over; `flow-problems` only Open item; `gate-timeout` projects the same resolved continuation and offers gate Approve and Send back only if a changes edge exists. The capacity-cycle card must ship with the detector if that hardening lands later. |
 | `decision` | Items with `flow.awaiting.kind: "decision"` (code `decision-sent-to-you`) | The question and the decision point from F8; actions Answer yes and Answer no (F8 input `decision`, by `owner`). |
 | `route` | Items with `flow.awaiting.kind: "route"` (codes `no-rule`, `no-project`, `unknown-workstream`, `invalid-flow`, `unknown-block`) | The code's text and the workstream and block choices from F7's flow index; action Pick a route (F7 `routeItem`, actor `user`). Replaces the old `no-route` escalation. |
 | member plans | `Run.tasks[].plan` of live runs with `planApproval` | Read-only; never in `cards`. |
@@ -165,7 +173,7 @@ The handlers `confirmBriefCard`, `approveCard`, `sendBackCard`, `retryCard`, `ta
 
 ### Undo (applies to: 6)
 
-`undoLast({ actionId })` validates latest committed journal authority inside the transition lock, not `last.json`, and serializes F9 reopen against actual next-block start. Before start cancel a held continuation and open a fresh visit; revoke only an unconsumed Plan grant. Send back minted none and an optional Release grant remains immutable history. Commit the recoverable transition and audit outbox before mirroring; restart completes it once. After start or terminal shipping return `final`.
+`undoLast({ actionId })` validates latest committed journal authority inside the transition lock, not `last.json`, and serializes F9 reopen against actual next-block start. Before start cancel a held continuation and open a fresh visit; revoke only an unconsumed Plan grant. Send back minted none and an optional Release grant remains immutable history. Commit the recoverable transition and audit outbox before mirroring; restart completes it once. After start or terminal shipping return `final`. Return the actual result on partial failure; the refreshed `last.undoable`, not a UI assumption about retry, alone controls a subsequent Undo.
 
 ### Take over (applies to: 7)
 
@@ -246,8 +254,8 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - Role: `builder-core`
 - After: none
 - Files: `src/shared/views.ts`, `src/shared/approvals.ts`, `tests/fixtures/approvals-view.ts`, `tests/approvals-core.test.ts`
-- Detail: First commit publishes the Design view types and both typed fixture sets for M3 §7. Then add pure ordering, filtering, visible and actionable counts and action lists, using Requirement 6's one predicate. Run `codegraph impact` on `src/shared/views.ts` first.
-- Done when: focused tests cover ordering, filters, visible and actionable breakdowns, and an Open-only escalation with visible escalation count one but sidebar Waiting on you zero and no oldest timestamp. Three older Open-only cards cannot displace an actionable card from `actionableOnly`'s top three; `cardId` finds an off-page card without changing counts or escaping scope.
+- Detail: First commit publishes the Design view types, including `ApprovalContinuation`, and both typed fixture sets for M3 §7. Fixtures distinguish immediate ship from actual team, command and End destinations. Then add pure ordering, filtering, visible and actionable counts and action lists, using Requirement 6's one predicate. Run `codegraph impact` on `src/shared/views.ts` first.
+- Done when: focused tests cover ordering, filters, visible and actionable breakdowns, and an Open-only escalation with visible escalation count one but sidebar Waiting on you zero and no oldest timestamp. Three older Open-only cards cannot displace an actionable card from `actionableOnly`'s top three; `cardId` finds an off-page card without changing counts or escaping scope; typed fixtures cover each continuation.
 
 ### 2. Durable approval votes and the taken-over end reason
 - Role: `builder-core`
@@ -274,15 +282,15 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - Role: `builder-core`
 - After: 1, 2, 3, 4
 - Files: `src/worker/approval-queue.ts`, `tests/approval-queue.test.ts`
-- Detail: Project generic gates and fresh waiting Plan recovery visits, not a fictional card over a refused Build launch. F8/F9 invalidate the exact failed continuation under lock, obtain current reviewed provenance or take bounded rework, and open a fresh Plan visit.
-- Done when: focused tests cover changed bytes, restart at the rejected Build boundary, fresh visit and fresh approval before Build can resume, plus scope and purpose mapping.
+- Detail: Project generic gates and fresh waiting Plan recovery visits, not a fictional card over a refused Build launch. F8/F9 invalidate the exact failed continuation under lock, obtain current reviewed provenance or take bounded rework, and open a fresh Plan visit. Project F9's resolved continuation, including switch-dependent shipping, without independently reinterpreting the graph.
+- Done when: focused tests cover changed bytes, restart at the rejected Build boundary, fresh visit and fresh approval before Build can resume, plus scope, purpose mapping and resolved continuation for immediate ship, team, command and End, including gate-timeout.
 
 ### 6. Gate actions and undo
 - Role: `builder-core`
 - After: 5
 - Files: `src/worker/approval-actions.ts`, `tests/approval-actions.test.ts`
 - Detail: Apply the Actions contract, including exact Plan visit and displayed provenance for timeout cards, operation-to-grant binding persisted before grant, exact operation ID and grant passed to F9, grantless Send back and durable journal intent.
-- Done when: same timed-out Plan visit with changed digest rejects the old card and CLI request without granting or advancing; focused tests cover crash before and after grant, same-operation replay without orphan or sibling fallback, non-Plan timeout, wrong visit, Send back replay and Release undo. Verify Development's team target with both settings, Support's End and a custom command target with the switch false.
+- Done when: same timed-out Plan visit with changed digest rejects the old card and CLI request without granting or advancing; focused tests cover crash before and after grant, same-operation replay without orphan or sibling fallback, non-Plan timeout, wrong visit, Send back replay and Release undo. Verify Development's team target with both settings, Support's End and a custom command target with the switch false; assert each card's typed continuation agrees with F9's actual result.
 
 ### 7. Retry, take over, answer and route
 - Role: `builder-core`
@@ -329,13 +337,13 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 - After: 8, 12
 - Files: `tests/approvals-fixtures.test.ts`
 - Detail: Consume the two fixture sets from task 1 without redefining them; only the full design examples contain UI-check evidence.
-- Done when: `npm test -- tests/approvals-fixtures.test.ts` asserts exact worker output for M2 fixtures only, and validates full examples as typed data without claiming the worker produces them.
+- Done when: `npm test -- tests/approvals-fixtures.test.ts` asserts exact worker output for M2 fixtures only, including typed immediate ship, team, command and End continuations, and validates full examples as typed data without claiming the worker produces them.
 
 ### 14. Document the queue
 - Role: `builder-tests-docs`
 - After: 9, 13
 - Files: `README.md`
-- Done when: the README describes `orca-conductor approvals` (commands, filters, project scope, that actions need the panel code, undo until the next block starts, Release gate Approve meaning "I released it myself", take over) and `orca-conductor factory summary`, checked offline against `CLIENT_HELP` and the registered flags; `npm test -- tests/client.test.ts` still passes.
+- Done when: the README describes `orca-conductor approvals` (commands, filters, project scope, that actions need the panel code, undo until the next block starts, conditional Release continuation, take over) and `orca-conductor factory summary`, checked offline against `CLIENT_HELP` and the registered flags; `npm test -- tests/client.test.ts` still passes.
 
 ### 15. Review
 - Role: `reviewer`
@@ -354,7 +362,7 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 7. Owner actions work from Conductor's panel and from the CLI with a panel-shown code, and are refused over the socket, through `agent-team` and from any other caller. Legacy non-factory confirm remains separate.
 8. Take over commits its stop marker and cleanup identities before closure, resumes partial cleanup, reports failures and returns workspaceId and worktreePath without git.
 9. Serialized committed journal sequences and ordered mirrors prevent late older writes from winning; Undo validates latest authority under lock before and after restart, with grant rules as in Decision 5.
-10. Release decisions pass the exact grant and operation to F9: Development's approved team target shortcuts to shipped only with `gates.runReleaseStage` false and starts Release when true; Support traverses End and custom non-team targets follow their graph with either setting (`npm test -- tests/approval-actions.test.ts`).
+10. Release decisions pass the exact grant and operation to F9: Development's approved team target shortcuts to shipped only with `gates.runReleaseStage` false and starts Release when true; Support traverses End and custom non-team targets follow their graph with either setting. Worker output and fixtures project the matching typed `ship`, `team`, `command` or `end` continuation, including gate-timeout cards.
 11. Coming up gives the design sample ("Merge and release: #36 ... Reaches you after QA · plan-build is at 4 of 11 tasks") and follows forward graph direction, including Support's `no` branch, skipping back-edges (`npm test -- tests/coming-up.test.ts`).
 12. `api.factorySummary` gives Intake, Automations with last run, In flight, Shipped this week and Escalations, and its Waiting on you equals the approvals count (`npm test -- tests/factory-summary.test.ts`).
 13. CLI challenges bind and display the immutable normalized full action payload; strict redemption carries request ID and code only. Brief `approve` dispatches verified `confirmBriefCard`, which checks revision and non-factory status atomically and reports saved, notified and started separately without a brief grant. Legacy non-factory `confirmBrief` and `confirm` are unchanged.
@@ -367,12 +375,12 @@ Q11 — Plan check and other design text: the design's header says "Waiting on y
 1. Before task 5: confirm the planned typed F9 seam and strict interfaces in `src/worker/approval-queue.ts`. (proves: G1, G3)
 2. Focused `tests/approvals-core.test.ts`, `tests/approval-queue.test.ts` and `tests/approvals-scope.test.ts` cover M2 kinds, recovery, counts and scope. (proves: G1, G2)
 3. Focused owner tests cover direct panel authority, full-payload CLI proof, F7 route denial, stale timed-out Plan provenance, durable operation-to-grant replay, conditional brief mutation and explicit notification outcome; read API tests cover scoped Open plan and Open item. (proves: G1, G3)
-4. Undo tests cover out-of-order mirrors, committed sequence authority under lock, serialized reopen versus start and restart recovery. (proves: G4)
+4. Undo tests cover out-of-order mirrors, committed sequence authority under lock, serialized reopen versus start, restart recovery and partial-failure outcomes; only refreshed `last.undoable` controls another offered Undo. Live Undo remains an M3 exit prerequisite even if F10 delivery moves to M2.5. (proves: G4)
 5. `tests/coming-up.test.ts` covers preset flows and the design sample. (proves: G5)
 6. Client and fixture tests distinguish exact M2 worker fixtures from full design examples. (proves: G6, G2)
 7. After task 12: `npm test -- tests/factory-summary.test.ts` passes with the automation last run taken from `sweep-ran` events. (proves: G7)
 8. Before any PR: the lead runs `npm test`, `npm run typecheck`, `npm run build` and `codegraph cycles` (when indexed) and commits with the regenerated `dist/`; no live Orca step is claimed. The live check (a real gate, escalation and take over on this repo, M2 exit) stays with the owner. (proves: G1, G2, G3, G4, G5, G6, G7)
-9. On the pilot Mac, Approve, Send back, Retry and Take over work from the panel, and the same names sent over the socket or through `agent-team` are refused with an `approval-refused` event; fake tests cover the refusals and the live check covers the panel path. (proves: G3)
+9. On the pilot Mac, Approve, Send back, Retry and Take over work from the panel, and the same names sent over the socket or through `agent-team` are refused with an `approval-refused` event. Before M3 exit, a real non-Approve CLI challenge proves the exact worker-bound action, target and normalized detail on the panel; Deny and expiry each clear the card and header. This remains required if F7.5/F10 hardening lands in M2.5. (proves: G3)
 
 ## Not in scope
 
