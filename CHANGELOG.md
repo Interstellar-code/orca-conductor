@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.8.1] - 2026-12-09
 ### Fixed
-- State kept across updates: the fork's install folder (`plugins/interstellar-code.conductor`) was not recognised, so each installed version kept its own `~/.orca-conductor` folder and an update started with no sessions or runs. All versions now share one folder, and the first start adopts the old per-version folders (session indexes merged, old folders kept) ([#29](https://github.com/Interstellar-code/orca-ensemble/pull/29)).
+- State kept across updates: the fork's install folder (`plugins/interstellar-code.conductor`) was not recognised, so each installed version kept its own `~/.orca-conductor` folder and an update started with no sessions or runs. All versions now share one folder, and the first start adopts the old per-version folders (session indexes merged, old folders kept) ([#29](https://github.com/Interstellar-code/orca-conductor/pull/29)).
 - Leads whose terminal has closed now end: Orca reports a closed terminal without a status, so leads stayed open, their runs stayed active, and the panel showed the lead and members as "unknown". A lead ends after two missed liveness checks; members of an ended lead show "ended" (#29).
 - Dependent tasks no longer stall: a task a member released while it could not start yet barred the only member of its role for good, so rounds finished with ready tasks left to do and runs ended partial. A sole member now gets a self-released task back once, never after being stopped or after a lead take-off (#29).
 ### Changed
@@ -16,19 +16,19 @@ See the [0.8.1 release notes](docs/releases/0.8.1.md).
 
 ## [0.8.0] - 2026-12-09
 ### Added
-- Conductor plan template (`conductor-plan v1`) import via `orca-conductor start --plan` and `agent-team plan`, with single- and multi-phase support, `--phase` / `--entry` validation, `Review: egm-required` digest-bound verdict checks, level-5 risk stops, and blocking open-question checks (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
-- Plan provenance (`path`, `digest`, `phase`, `source`) and persisted planning signals (seeded/added tasks, send-backs and retained feedback, plan returns, drops, reassigns, role changes, stalls, rounds) on live and archived runs (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
-- **Plan and signals** panel in the standalone run report showing plan provenance, signal counters, retained send-back feedback disclosure, and distinct zero, legacy (not recorded), and non-template states (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
-- Published `docs/plans/conductor-plan-template.md` and `docs/plans/shared-approval-contract.md` ([#26](https://github.com/Interstellar-code/orca-ensemble/pull/26)).
+- Conductor plan template (`conductor-plan v1`) import via `orca-conductor start --plan` and `agent-team plan`, with single- and multi-phase support, `--phase` / `--entry` validation, `Review: egm-required` digest-bound verdict checks, level-5 risk stops, and blocking open-question checks (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-conductor/pull/26)).
+- Plan provenance (`path`, `digest`, `phase`, `source`) and persisted planning signals (seeded/added tasks, send-backs and retained feedback, plan returns, drops, reassigns, role changes, stalls, rounds) on live and archived runs (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-conductor/pull/26)).
+- **Plan and signals** panel in the standalone run report showing plan provenance, signal counters, retained send-back feedback disclosure, and distinct zero, legacy (not recorded), and non-template states (M2 F5.5, [#26](https://github.com/Interstellar-code/orca-conductor/pull/26)).
+- Published `docs/plans/conductor-plan-template.md` and `docs/plans/shared-approval-contract.md` ([#26](https://github.com/Interstellar-code/orca-conductor/pull/26)).
 ### Changed
 - Updated `docs/designs/project/RoadmapFeatures.dc.html` to link F5.5 to its merged plan (`d3b7ecf`).
 See the [0.8.0 release notes](docs/releases/0.8.0.md).
 
 ## [0.7.5] - 2026-12-09
 ### Added
-- Cross-lead runs list (`api.runs` and `orca-conductor runs`) listing live and archived runs with filters and cursor paging (F3, [#22](https://github.com/Interstellar-code/orca-ensemble/pull/22)).
-- Durable work items (`items/`), an append-only monthly event log (`events/<yyyy-mm>.jsonl`), `work.lock` write locking, `api.items`/`item`/`events` handlers, and read-only `orca-conductor items` and `events` commands (F5, [#23](https://github.com/Interstellar-code/orca-ensemble/pull/23)).
-- Run outcome, actual end time, and lead-override details in the Session view and standalone run report, plus an **Archive** tab in the Conductor panel with cursor paging and read-only archived reports (F2 UI, [#24](https://github.com/Interstellar-code/orca-ensemble/pull/24)).
+- Cross-lead runs list (`api.runs` and `orca-conductor runs`) listing live and archived runs with filters and cursor paging (F3, [#22](https://github.com/Interstellar-code/orca-conductor/pull/22)).
+- Durable work items (`items/`), an append-only monthly event log (`events/<yyyy-mm>.jsonl`), `work.lock` write locking, `api.items`/`item`/`events` handlers, and read-only `orca-conductor items` and `events` commands (F5, [#23](https://github.com/Interstellar-code/orca-conductor/pull/23)).
+- Run outcome, actual end time, and lead-override details in the Session view and standalone run report, plus an **Archive** tab in the Conductor panel with cursor paging and read-only archived reports (F2 UI, [#24](https://github.com/Interstellar-code/orca-conductor/pull/24)).
 - Team files `.agents/teams/ui-build.team.json` and `.agents/teams/plan-draft.team.json`.
 ### Changed
 - Replaced the release team with `.agents/teams/ship.team.json` and updated team routing and lead reply rules across project team files.
@@ -68,19 +68,19 @@ The fork's first release, on top of upstream v0.5.15 (`be9e38d`).
 
 ### Changed
 
-- English only: the plugin's UI, agent instructions and tool text are no longer selectable by language ([#11](https://github.com/Interstellar-code/orca-ensemble/pull/11)).
-- Antigravity and Hermes agents always start in a terminal, whatever a team file says ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
-- The README install command and the plugin's repository field (`orca-plugin.json`) now point at [Interstellar-code/orca-ensemble](https://github.com/Interstellar-code/orca-ensemble).
+- English only: the plugin's UI, agent instructions and tool text are no longer selectable by language ([#11](https://github.com/Interstellar-code/orca-conductor/pull/11)).
+- Antigravity and Hermes agents always start in a terminal, whatever a team file says ([#9](https://github.com/Interstellar-code/orca-conductor/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
+- The README install command and the plugin's repository field (`orca-plugin.json`) now point at [Interstellar-code/orca-conductor](https://github.com/Interstellar-code/orca-conductor).
 
 ### Removed
 
-- Chinese language support ([#11](https://github.com/Interstellar-code/orca-ensemble/pull/11)): the Chinese prompts and UI strings, the **Agent language** setting, the language controls in the panel, team editor and run report, the Chinese README section and screenshots.
+- Chinese language support ([#11](https://github.com/Interstellar-code/orca-conductor/pull/11)): the Chinese prompts and UI strings, the **Agent language** setting, the language controls in the panel, team editor and run report, the Chinese README section and screenshots.
 - The team file `language` key. Old team files that still have it load, and the key is ignored.
 - The `orca-ensemble start --language` option: it now fails with the error `--language was removed: agents always work in English.`
 
 ### Fixed
 
-- `agent-team` resolves its caller in a chat whose tool process several chats share (Antigravity, Hermes), and explains what to do when Orca can't tell which chat ran it ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
-- Mail to a chat that belongs to an Orca bot is resent as `--type question` when Orca refuses the untyped send; send failures the plugin doesn't handle are logged ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#14](https://github.com/DueGin/orca-ensemble/issues/14)).
-- A launch Orca refuses because the agent doesn't support the effort is retried without `--effort`, keeping the model, and the run says so ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#15](https://github.com/DueGin/orca-ensemble/issues/15)).
-- A chat lead that isn't Claude can confirm a team-mode brief in its chat. Orca mail is never counted as the user's confirmation ([#9](https://github.com/Interstellar-code/orca-ensemble/pull/9), [DueGin/orca-ensemble#16](https://github.com/DueGin/orca-ensemble/issues/16)).
+- `agent-team` resolves its caller in a chat whose tool process several chats share (Antigravity, Hermes), and explains what to do when Orca can't tell which chat ran it ([#9](https://github.com/Interstellar-code/orca-conductor/pull/9), [DueGin/orca-ensemble#13](https://github.com/DueGin/orca-ensemble/issues/13)).
+- Mail to a chat that belongs to an Orca bot is resent as `--type question` when Orca refuses the untyped send; send failures the plugin doesn't handle are logged ([#9](https://github.com/Interstellar-code/orca-conductor/pull/9), [DueGin/orca-ensemble#14](https://github.com/DueGin/orca-ensemble/issues/14)).
+- A launch Orca refuses because the agent doesn't support the effort is retried without `--effort`, keeping the model, and the run says so ([#9](https://github.com/Interstellar-code/orca-conductor/pull/9), [DueGin/orca-ensemble#15](https://github.com/DueGin/orca-ensemble/issues/15)).
+- A chat lead that isn't Claude can confirm a team-mode brief in its chat. Orca mail is never counted as the user's confirmation ([#9](https://github.com/Interstellar-code/orca-conductor/pull/9), [DueGin/orca-ensemble#16](https://github.com/DueGin/orca-ensemble/issues/16)).
