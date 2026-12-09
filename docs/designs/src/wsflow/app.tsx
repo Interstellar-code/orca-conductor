@@ -341,7 +341,7 @@ const LIVE_ITEMS: Record<string, LiveItem[]> = {
 function TeamSummary({ name, def, usedBy, live, onClose, onMissing }: { name: string; def: TeamT; usedBy: string[]; live?: Live; onClose(): void; onMissing(): void }) {
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }; window.addEventListener("keydown", k, true); return () => window.removeEventListener("keydown", k, true); }, [onClose]);
   return <div className="wf-modal-back" onClick={onClose}><div className="wf-modal" role="dialog" aria-modal="true" aria-label={"Team " + name} onClick={(e) => e.stopPropagation()}>
-    <div className="wf-m-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22" }}>{people}</span><span><b className="wf-mono">{name}</b><small className="wf-mono">.agents/teams/{name}.team.json</small></span><button className="wf-x" aria-label="Close" onClick={onClose}>✕</button></div>
+    <div className="wf-m-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22" }}>{people}</span><span><b className="wf-mono">{name}</b><small className="wf-mono">.conductor/teams/{name}.team.json</small></span><button className="wf-x" aria-label="Close" onClick={onClose}>✕</button></div>
     <div className="wf-m-meta">
       <span>Mode</span><span>{MODE_LABEL[def.mode]}</span>
       <span>Lead</span><span className="wf-mono">{full(def.lead)} · {def.lead.eff}</span>
@@ -431,7 +431,7 @@ function TeamsApp() {
     setOpen(g.id); return true;
   });
   useEffect(() => { if (job?.st !== "planning") return; const t = setTimeout(() => setJob((j) => (j ? { ...j, st: "ready" } : j)), 2600); return () => clearTimeout(t); }, [job?.st]);
-  const create = (name: string, team: TeamT) => { const was = !!wiz?.edit; Shared.teams = { ...Shared.teams, [name]: team }; bump(); setModal(null); setWiz(null); setOpen(name); flash(was ? "Saved .agents/teams/" + name + ".team.json · runs already going keep the old team" : "Created .agents/teams/" + name + ".team.json · unused until a stage picks it"); };
+  const create = (name: string, team: TeamT) => { const was = !!wiz?.edit; Shared.teams = { ...Shared.teams, [name]: team }; bump(); setModal(null); setWiz(null); setOpen(name); flash(was ? "Saved .conductor/teams/" + name + ".team.json · runs already going keep the old team" : "Created .conductor/teams/" + name + ".team.json · unused until a stage picks it"); };
   return <div className="tm-app">
     {wiz ? <TeamWizard key={wiz.src + wiz.name} init={wiz} onCancel={() => setWiz(null)} onCreate={create} /> : open ? <TeamPage key={open} name={open} onBack={() => setOpen(null)} onSwitch={setOpen} flash={flash} onEdit={(k) => setWiz(wizInit("edit:" + open, k))} onDeleted={() => { setOpen(null); flash("Deleted the team file"); }} onCopy={() => setWiz(wizInit("copy:" + open))} />
       : <TeamListView onOpen={setOpen} onNew={(src) => setWiz(wizInit(src))} onPlan={() => setModal({ kind: "plan" })} job={job} onCancelJob={() => { setJob(null); flash("Planning cancelled. No team file was written."); }} onJob={() => { if (job?.st === "ready") { setJob(null); setWiz(wizInit("ai", undefined, job)); } }} />}
@@ -443,7 +443,7 @@ function TeamsApp() {
 function TeamListView({ onOpen, onNew, onPlan, job, onJob, onCancelJob }: { onOpen(n: string): void; onNew(src: string): void; onPlan(): void; job: PlanJob | null; onJob(): void; onCancelJob(): void }) {
   const names = Object.keys(Shared.teams);
   return <div className="tm-list">
-    <header className="tm-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22", width: 32, height: 32 }}>{people}</span><span className="tm-head-t"><b>Teams</b><small>The Conductor teams in <code>.agents/teams/</code>. Workstream stages pick from these. Open one to see it; Edit takes you through its steps.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => onNew("blank")}>+ New team</button><button className="wf-btn tm-ai" onClick={onPlan}>✦ Plan with AI</button></header>
+    <header className="tm-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22", width: 32, height: 32 }}>{people}</span><span className="tm-head-t"><b>Teams</b><small>The Conductor teams in <code>.conductor/teams/</code>. Workstream stages pick from these. Open one to see it; Edit takes you through its steps.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => onNew("blank")}>+ New team</button><button className="wf-btn tm-ai" onClick={onPlan}>✦ Plan with AI</button></header>
     {job && <div className={"tm-job " + job.st} role="status">{job.st === "planning" ? <><span className="tm-spin" /><span>Planning <code>{job.name}.team.json</code>… an agent is reading the project and checking which agent CLIs you have.</span><small>about 2 min</small><button className="st-link" onClick={onCancelJob}>Cancel planning</button></> : <><span style={{ color: C.ok }}>✓</span><span><code>{job.name}.team.json</code> is ready. Open it to check it step by step before it is created.</span><button className="st-link" onClick={onJob}>Open it →</button></>}</div>}
     {names.length ? <div className="tm-grid">{names.map((n) => { const t = Shared.teams[n]; const u = Shared.usage[n] || []; return <button key={n} className="tm-card" onClick={() => onOpen(n)}>
       <span className="tm-card-top"><b className="wf-mono">{n}</b><span className={"tm-used" + (u.length ? "" : " un")}>{usedText(n)}</span></span>
@@ -451,7 +451,7 @@ function TeamListView({ onOpen, onNew, onPlan, job, onJob, onCancelJob }: { onOp
       <span className="tm-meta">{MODE_LABEL[t.mode]} · <span className="wf-mono">{full(t.lead)}</span> · {t.lead.eff}</span>
       <span className="tm-meta">{plural(t.roles.length, "role")} · {plural(t.cands.length, "candidate")}</span>
       <span className="tm-where" title={u.join(", ")}>{u.length ? u.slice(0, 2).join(", ") + (u.length > 2 ? " +" + (u.length - 2) + " more" : "") : "Not used by any stage"}</span>
-    </button>; })}</div> : <div className="tm-empty">No teams in <code>.agents/teams/</code> yet. Start with + New team or ✦ Plan with AI, or copy a preset below.</div>}
+    </button>; })}</div> : <div className="tm-empty">No teams in <code>.conductor/teams/</code> yet. Start with + New team or ✦ Plan with AI, or copy a preset below.</div>}
     <span className="wf-cap" style={{ marginTop: 6 }}>Presets <small>· copy one into the project, then change it</small></span>
     <div className="tm-presets">{Object.entries(PRESETS).map(([k, p]) => <div key={k} className="tm-preset"><Avatar agent={p.team.lead.agent} /><span><b>{p.team.display}</b><small>{presetDesc(p.team)} · {p.where}</small></span><span style={{ flex: 1 }} /><button className="wf-btn" aria-label={"Copy " + p.team.display + " to project"} onClick={() => onNew(k)}>Copy to project</button></div>)}</div>
   </div>;
@@ -468,7 +468,7 @@ function PlanTeamModal({ onClose, onPlan }: { onClose(): void; onPlan(name: stri
     <div className="wf-m-head"><b style={{ fontSize: 15 }}>✦ Plan a team with AI</b><span style={{ flex: 1 }} /><button className="wf-x" aria-label="Close" onClick={onClose}>✕</button></div>
     <small className="wf-note">An agent reads this project, checks which agent CLIs you have, and writes a team file. It shows at the top of the list while it runs.</small>
     <label className="tm-f">Goal (optional)<textarea rows={4} autoFocus value={goal} onChange={(e) => setGoal(e.target.value)} /><small>The planner builds the roles from this. Empty: it plans from the project alone.</small></label>
-    <label className="tm-f">File name<input value={name} onChange={(e) => setName(e.target.value.trim())} /><small className={err ? "tm-err" : ""}>{err || "Saved as .agents/teams/" + name + ".team.json once you create it."}</small></label>
+    <label className="tm-f">File name<input value={name} onChange={(e) => setName(e.target.value.trim())} /><small className={err ? "tm-err" : ""}>{err || "Saved as .conductor/teams/" + name + ".team.json once you create it."}</small></label>
     <label className="tm-f">Planner<select defaultValue="claude/opus-5.5">{ALL_MODELS.map((m) => <option key={m}>{m}</option>)}</select><small>Defaults to the Planner role in Settings › Agents.</small></label>
     <div className="wf-m-foot"><span style={{ flex: 1 }} /><button className="wf-btn" onClick={onClose}>Cancel</button><button className="wf-btn primary" disabled={!!err} onClick={() => onPlan(name, goal.trim())}>✦ Plan</button></div>
   </div></div>;
@@ -481,7 +481,7 @@ const stepChanged = (a: TeamT, b: TeamT, k: string) => !!STEP_KEYS[k] && JSON.st
 function TeamBlocks({ t, name, errOf, onEdit, changed }: { t: TeamT; name: string; errOf(k: string): string; onEdit(k: string): void; changed?(k: string): boolean }) {
   const Sum = ({ k, label, children }: { k: string; label: string; children: React.ReactNode }) => <div className="tz-sum"><span className="tz-sum-h"><b>{label}</b>{changed?.(k) ? <span className="tz-chg">changed</span> : null}{errOf(k) ? <span className="tz-bad">{errOf(k)}</span> : null}<button className="tm-back" aria-label={"Edit " + label} onClick={() => onEdit(k)}>Edit</button></span>{children}</div>;
   return <>
-    <Sum k="start" label="Name"><span><b>{t.display || "(no name)"}</b> · <code>.agents/teams/{name}.team.json</code></span></Sum>
+    <Sum k="start" label="Name"><span><b>{t.display || "(no name)"}</b> · <code>.conductor/teams/{name}.team.json</code></span></Sum>
     <Sum k="goal" label="Goal"><span className="tz-goal">{t.goal || "(empty)"}</span></Sum>
     <Sum k="collab" label="Collaboration"><span>{MODE_LABEL[t.mode]} · agent language: {t.lang === "orca" ? "same as Orca" : "English"}</span></Sum>
     <Sum k="lead" label="Lead"><span className="tz-line"><Avatar agent={t.lead.agent} /><span className="wf-mono">{full(t.lead)} · {t.lead.eff}</span><span className="tm-surf">{t.lead.surface === "chat" ? "Chat" : "Terminal"}</span>{t.lead.fallback ? <span className="tm-fb">↺ {t.lead.fallback}</span> : null}{capChips(t.lead)}</span>{(t.lead as any).instr ? <span className="tm-hint">“{(t.lead as any).instr}”</span> : null}</Sum>
@@ -518,14 +518,14 @@ function TeamPage({ name, onBack, onSwitch, onEdit, onCopy, onDeleted, flash }: 
       <small className={preErr ? "tm-err" : ""}>{preErr || "This demo saves the preset only in the canvas. In Orca, Conductor presets appear under Presets in every project."}</small>
       <span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => setPre(null)}>Cancel</button><button className="wf-btn primary" disabled={!!preErr} onClick={savePreset}>Save preset</button></div>}
     <div className="tm-main"><div className="tm-body tz-body">
-      <section className="tm-sec"><h3>{t.display}</h3><p>Read-only. Edit opens the steps; saving there writes <code>.agents/teams/{name}.team.json</code>.</p>
+      <section className="tm-sec"><h3>{t.display}</h3><p>Read-only. Edit opens the steps; saving there writes <code>.conductor/teams/{name}.team.json</code>.</p>
         {started && <div className="tm-started" role="status"><span>▷ Session started with <b className="wf-mono">{name}</b>. The lead opens and asks for the request. It shows in Runs as a one-off run.</span><button className="st-link" onClick={() => { if (!factoryGo({ to: "runs", from: "Teams" })) setMsg("Opens Runs on the factory board."); }}>Open session →</button></div>}
         <div className="tm-kv"><span>Used by</span><span>{u.length ? <UsedBy name={name} onMsg={setMsg} /> : "No stage yet. Pick it for a stage in Workstreams: ✎ Edit flow, then select a team block."}</span></div>
         {msg && <small className="wf-note" role="status">{msg}</small>}
         {probs.map((p, k) => <div key={k} className={"tm-prob" + (p.err ? "" : " warn")}>{p.text}</div>)}
         {errs.length ? <small className="wf-note">Start a session is off until {errs.length === 1 ? "this problem is" : "these problems are"} fixed. Edit the team to fix {errs.length === 1 ? "it" : "them"}.</small> : null}
         <TeamBlocks t={t} name={name} errOf={errOf} onEdit={onEdit} />
-        <span className="tm-row-actions"><button className="wf-btn" onClick={onCopy}>Copy as new team</button>{!del && <button className="wf-del" disabled={!!u.length} aria-describedby={u.length ? "tm-del-why" : undefined} onClick={() => setDel(true)}>Delete team</button>}{del && <span className="tm-confirm">Delete .agents/teams/{name}.team.json?<button className="wf-btn" onClick={() => setDel(false)}>Keep it</button><button className="wf-del" onClick={() => { const n = { ...Shared.teams }; delete n[name]; Shared.teams = n; bump(); onDeleted(); }}>Delete</button></span>}</span>
+        <span className="tm-row-actions"><button className="wf-btn" onClick={onCopy}>Copy as new team</button>{!del && <button className="wf-del" disabled={!!u.length} aria-describedby={u.length ? "tm-del-why" : undefined} onClick={() => setDel(true)}>Delete team</button>}{del && <span className="tm-confirm">Delete .conductor/teams/{name}.team.json?<button className="wf-btn" onClick={() => setDel(false)}>Keep it</button><button className="wf-del" onClick={() => { const n = { ...Shared.teams }; delete n[name]; Shared.teams = n; bump(); onDeleted(); }}>Delete</button></span>}</span>
         {u.length ? <small className="wf-note" id="tm-del-why">Delete is off: a stage uses this team. Pick another team for <UsedBy name={name} onMsg={setMsg} /> first.</small> : null}
         <small className="wf-note">The factory reads this file again when a stage starts, so runs already going keep the old team.</small>
       </section>
@@ -616,7 +616,7 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
   const saveFix = allErr ? "Fix: " + allErr : "";
   const usedRefs = edit ? Shared.uses[name] || [] : [];
   return <div className="tm-ed">
-    <header className="tm-bar"><button className="tm-back" onClick={cancel}>{edit ? "← " + init.team.display : "← Teams"}</button><span className="tm-crumb">›</span><b>{edit ? "Edit team" : init.src === "ai" ? "Check the planned team" : "New team"}</b>{name && <code>.agents/teams/{name}.team.json</code>}{(edit ? dirty : unsaved) && <span className="tz-chg">{edit ? "unsaved changes" : "not created yet"}</span>}<span style={{ flex: 1 }} /><button className="wf-btn" onClick={cancel}>Cancel</button></header>
+    <header className="tm-bar"><button className="tm-back" onClick={cancel}>{edit ? "← " + init.team.display : "← Teams"}</button><span className="tm-crumb">›</span><b>{edit ? "Edit team" : init.src === "ai" ? "Check the planned team" : "New team"}</b>{name && <code>.conductor/teams/{name}.team.json</code>}{(edit ? dirty : unsaved) && <span className="tz-chg">{edit ? "unsaved changes" : "not created yet"}</span>}<span style={{ flex: 1 }} /><button className="wf-btn" onClick={cancel}>Cancel</button></header>
     {leave && <div className="tm-leave" role="alert">{edit ? "Discard your changes to " + name + "?" : init.src === "ai" ? "Discard the planned team " + name + "? It is not created yet." : "Discard this new team? It is not created yet."}<span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => setLeave(false)}>Keep editing</button><button className="wf-btn" onClick={onCancel}>Discard</button>{edit && <>{saveFix && <span className="tz-bad">{saveFix}</span>}<button className="wf-btn primary" disabled={!!allErr} onClick={() => onCreate(name, panel ? applyPanel(t, panel) : t)}>Save changes</button></>}</div>}
     {ask && panel && <div className="tm-leave" role="alert">You changed {pname(panel)} in the side panel. Apply the changes first?<span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => setAsk(null)}>Keep editing</button><button className="wf-btn" onClick={() => { const go = ask.go; setAsk(null); setPanel(null); go(t); }}>Discard them</button><button className="wf-btn primary" onClick={() => { const go = ask.go; const nt = applyPanel(t, panel); setAsk(null); setT(nt); setPanel(null); go(nt); }}>Apply</button></div>}
     {swap && <div className="tm-leave" role="alert">Start from {cardName(swap)}? It replaces what you set up so far.<span style={{ flex: 1 }} /><button className="wf-btn" onClick={() => setSwap(null)}>Keep mine</button><button className="wf-btn primary" onClick={() => doPick(swap)}>Replace</button></div>}
@@ -625,7 +625,7 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
       <div className="tm-body tz-body">
         {step === "start" && <section className="tm-sec"><h3>{edit ? "Name" : "Start"}</h3><p>{edit ? "The team's display name. The file name stays the same." : "Name the team and pick where it starts from. You can change everything in the next steps."}</p>
           <div className="tz-two"><label className="tm-f">Team name<input value={t.display} placeholder="Docs review team" onChange={(e) => { const d = e.target.value; setT({ ...t, display: d }); if (from === "blank" && (!name || name === slug(t.display))) setName(slug(d)); }} /></label>
-          <label className="tm-f">File name<input value={name} readOnly={edit} onChange={(e) => setName(e.target.value.trim())} /><small className={nameErr ? "tm-err" : ""}>{nameErr || (edit ? "The file name stays; use Copy as new team for another file." : "Saved as .agents/teams/" + name + ".team.json")}</small></label></div>
+          <label className="tm-f">File name<input value={name} readOnly={edit} onChange={(e) => setName(e.target.value.trim())} /><small className={nameErr ? "tm-err" : ""}>{nameErr || (edit ? "The file name stays; use Copy as new team for another file." : "Saved as .conductor/teams/" + name + ".team.json")}</small></label></div>
           {!edit && <div className="tm-f">Start from<div className="tz-from">{cards.map(([k, l, d]) => <button key={k} className={"tz-card" + (from === k ? " on" : "")} aria-pressed={from === k} onClick={() => pickFrom(k)}><b>{l}</b><small>{d}</small></button>)}{init.src.startsWith("copy:") && <button className={"tz-card" + (from === init.src ? " on" : "")} aria-pressed={from === init.src} onClick={() => pickFrom(init.src)}><b>Copy of {init.src.slice(5)}</b><small>Everything from that team; the original stays as it is.</small></button>}</div><small>Presets are the same list as under Presets on the Teams page.</small></div>}
         </section>}
         {step === "goal" && <section className="tm-sec"><h3>Goal</h3><p>The brief the lead works from on every request: what the team is for, what is settled, and where it must stop.</p>
@@ -830,7 +830,7 @@ const cmdSeed = (id: string, name: string, cmd: string, scope: string, judge: Cm
 const Cmds = { list: [
   cmdSeed("unit", "unit tests", "npm test -- --changed", "Factory", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 1m 12s", at: "4 min ago" } }),
   cmdSeed("build", "build and typecheck", "npm run build && npm run typecheck", "Development", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 48s", at: "6 min ago" } }),
-  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .agents/runs/$RUN/result.json", "Factory", "exit+model", 30, { resultFile: true, last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
+  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit+model", 30, { resultFile: true, last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
   cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "model", 5, { onFail: "warn", last: { ok: null, text: "timed out · Jev: pass · 0.88", at: "Dec 6" } }),
   cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20, { resultFile: true }),
   cmdSeed("devsrv", "dev server", "npm run dev", "Factory", "exit", 2),
@@ -993,7 +993,7 @@ function Canvas() {
   useEffect(() => { const el = wrap.current; if (!el) return; let t = 0; const ro = new ResizeObserver(() => { clearTimeout(t); t = window.setTimeout(fit, 120); }); ro.observe(el); return () => ro.disconnect(); }, [fit]);
   const flash = (t: string) => { setToast(t); setTimeout(() => setToast(""), 3200); };
   const cur = wsList.find((w) => w.id === ws)!;
-  const fileOf = (name: string) => ".agents/workstreams/" + (slug(name) || "workstream") + ".flow.json";
+  const fileOf = (name: string) => ".conductor/workstreams/" + (slug(name) || "workstream") + ".flow.json";
 
   const load = (id: string, from: Record<string, Flow>) => { setWs(id); setNodes(from[id].nodes); setEdges(from[id].edges); setSel(null); setProbs(false); setTimeout(fit, 80); };
   const switchWs = (id: string) => { if (!editing && id !== ws) load(id, store); };
@@ -1147,7 +1147,7 @@ function CommandsApp() {
   const pick = (c: CmdT) => { if (c.id !== open) guard(() => pickNow(c)); };
   const add = () => guard(() => { const c = cmdSeed("cmd-" + Date.now().toString(36), "", "", "Factory", "exit", 10); setAsk(null); setIsNew(true); setOpen(c.id); setD(c); });
   const closeEd = () => guard(() => { setAsk(null); setOpen(null); setD(null); setIsNew(false); });
-  const save = () => { if (!d) return; Cmds.list = isNew ? [...Cmds.list, d] : Cmds.list.map((x) => (x.id === d.id ? d : x)); setIsNew(false); bump(); flash("Saved " + d.name + " in .agents/factory.json"); };
+  const save = () => { if (!d) return; Cmds.list = isNew ? [...Cmds.list, d] : Cmds.list.map((x) => (x.id === d.id ? d : x)); setIsNew(false); bump(); flash("Saved " + d.name + " in .conductor/factory.json"); };
   const del = () => { if (!d) return; Cmds.list = Cmds.list.filter((x) => x.id !== d.id); bump(); setOpen(null); setD(null); flash("Removed " + d.name); };
   const run = () => { if (!d) return; const id = d.id; setRunning(true); setTimeout(() => { const last = d.kind === "agent" ? { ok: true, text: "Jev: pass · 0.92", at: "just now" } : { ok: true, text: "passed · exit 0 · 9s", at: "just now" }; Cmds.list = Cmds.list.map((x) => (x.id === id ? { ...x, last } : x)); setD((o) => (o && o.id === id ? { ...o, last } : o)); setRunning(false); bump(); }, 1400); };
   useHere("Commands", open && !isNew ? { to: "settings", section: "commands", id: open } : undefined);
@@ -1186,7 +1186,7 @@ function CommandsApp() {
           <small>{d.judge === "exit" ? "0 passes, anything else fails. No model call." : d.judge === "exit+model" ? "The exit code decides when it is clear; a timeout or flaky result goes to Jev with the output." : "Jev reads the output and answers pass or fail with how sure it is."}</small></div>
         {d.judge !== "exit" && <DecRef id="cmdcheck" from="Commands" />}
         {d.kind === "terminal" && <div className="tm-f"><span className="cap-h"><span>Script writes a result file</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={d.resultFile} aria-label="Script writes a result file" className={"cap-sw" + (d.resultFile ? " on" : "")} onClick={() => set({ resultFile: !d.resultFile })}><span /></button></span>
-          <small>{d.resultFile ? "The factory reads .agents/runs/<run>/result.json ({ \"ok\": true, \"summary\": \"…\" }) instead of the terminal's exit code. Safer for long scripts: it still works if the terminal closes." : "Off: the terminal's exit code is the result."}</small></div>}
+          <small>{d.resultFile ? "The factory reads .conductor/runs/<run>/result.json ({ \"ok\": true, \"summary\": \"…\" }) instead of the terminal's exit code. Safer for long scripts: it still works if the terminal closes." : "Off: the terminal's exit code is the result."}</small></div>}
         <div className="tm-f">Last run{running ? <span className="cmd-res mid">running…</span> : <span className="cmd-last"><ResultChip last={d.last} />{d.last ? <small>{d.last.at}</small> : null}</span>}</div>
         <div className="tm-f">Used by{uses.length ? <div className="wf-tags">{uses.map((u) => <span key={u} className="tm-pill">{u}</span>)}</div> : <small>Nothing yet. Pick it in a command block, a stage's exit check, a role's start condition or Settings › UI testing.</small>}</div>
         </div>
@@ -1306,7 +1306,7 @@ function UiTestApp() {
       </div>)}
     </section>
     <section className="ui-box"><h4>Evidence</h4>
-      <div className="tm-f">Screenshots<Seg value={UiApp.shots} options={[["steps", "Every step"], ["fail", "Failures only"], ["end", "End of each test"]]} onChange={(x) => upd(() => { UiApp.shots = x; })} /><small>Saved with the run report under .agents/runs/&lt;run&gt;/ui/.</small></div>
+      <div className="tm-f">Screenshots<Seg value={UiApp.shots} options={[["steps", "Every step"], ["fail", "Failures only"], ["end", "End of each test"]]} onChange={(x) => upd(() => { UiApp.shots = x; })} /><small>Saved with the run report under .conductor/runs/&lt;run&gt;/ui/.</small></div>
       <div className="cap-h"><span>Short screen recording when a UI test fails</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={UiApp.record} aria-label="Recording on failure" className={"cap-sw" + (UiApp.record ? " on" : "")} onClick={() => upd(() => { UiApp.record = !UiApp.record; })}><span /></button></div>
       <div className="cap-h"><span>Show screenshots on the approval card</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={UiApp.approvals} aria-label="Screenshots on approvals" className={"cap-sw" + (UiApp.approvals ? " on" : "")} onClick={() => upd(() => { UiApp.approvals = !UiApp.approvals; })}><span /></button></div>
       <small className="wf-note">Jev reads the same screenshots for the UI check. {uic ? decText(uic) + " " : ""}<button className="st-link" onClick={toDecisions}>Settings › Decisions →</button></small>
@@ -1405,7 +1405,7 @@ const AR_FIRST = ARUNS.filter((r) => (r.ago || 0) <= 7).length;
 const ITEM_NOW: Record<string, [string, string]> = { "#52": ["#52 is live again: round 2 is in Runs.", "R8D3B5E2"], "#36": ["#36 has moved on to Development › Build.", "#36"], "#46": ["#46 has moved on to Support › QA, where it waits for you.", "#46"] };
 const arMoney = (n: number) => "$" + n.toFixed(2);
 const arDur = (n: number) => n >= 60 ? Math.floor(n / 60) + " h" + (n % 60 ? " " + (n % 60) + " min" : "") : n + " min";
-const ArSet = { keep: "180", min: 200, rec: "30", where: ".agents/archive/" };
+const ArSet = { keep: "180", min: 200, rec: "30", where: ".conductor/archive/" };
 /** The day a run's screenshots were deleted by Settings › Archive, or "" while they are kept. */
 const evGoneOn = (r: ArRun) => ArSet.rec === "keep" || (r.ago || 0) <= +ArSet.rec ? "" : arDay(new Date(arDate(r.day).getTime() + +ArSet.rec * 864e5));
 function OutChip({ o }: { o: Outcome }) { const [l, c] = OUT[o]; return <span className="ar-out" style={{ color: c, background: c + "1f" }}><i style={{ background: c }} />{l}</span>; }

@@ -49,7 +49,7 @@ Every section has one target in the brief. Sections the brief has no field for (
 # <Title>                                  -> brief.title
 Template: conductor-plan v1
 Status: draft | approved (<who>, <date>)
-Team: .agents/teams/<name>.team.json · Mode: team · Rounds: 2 · Plan approval: no
+Team: .conductor/teams/<name>.team.json · Mode: team · Rounds: 2 · Plan approval: no
 
 ## Goal                                    -> brief.goal
 <one paragraph: what changes for the user, and why>
@@ -134,7 +134,7 @@ Loop:
 3. Every few runs, the owner (or a review agent) reads the trend and changes the template, the writer rules in §4 or `teamRules()`, and bumps the version.
 4. One change at a time, so a change in the numbers can be traced to it.
 
-Caveat: `teamRules()` is compiled into the plugin, so prompt changes need a build and release. Loading the template and its rules from the repo (for example `.agents/plan-template.md`) would let the owner change them without a release. Inferred, not checked: whether a team file can carry lead instructions today.
+Caveat: `teamRules()` is compiled into the plugin, so prompt changes need a build and release. Loading the template and its rules from the repo (for example `docs/plans/conductor-plan-template.md`) would let the owner change them without a release. Inferred, not checked: whether a team file can carry lead instructions today.
 
 ## 8. Changes the fork would need
 

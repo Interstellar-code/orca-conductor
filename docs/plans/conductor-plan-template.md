@@ -5,7 +5,7 @@ Review: optional
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .agents/teams/<name>.team.json
+Team: .conductor/teams/<name>.team.json
 
 ## Goal
 G1: <Checkable outcome for the user>
@@ -45,7 +45,7 @@ none
 <!-- For multiple phases, remove the header Team and replace Tasks with Phases:
 ## Phases
 ### Phase 1: <Title>
-- Team: .agents/teams/<name>.team.json
+- Team: .conductor/teams/<name>.team.json
 - Entry: none
 - Exit: <Checkable evidence>
 #### 1. <Task title>
@@ -54,7 +54,7 @@ none
 - Files: <Paths>
 - Done when: <Command or observable check>
 ### Phase 2: <Title>
-- Team: .agents/teams/<name>.team.json
+- Team: .conductor/teams/<name>.team.json
 - Entry: 1
 - Exit: <Checkable evidence>
 #### 2. <Task title>

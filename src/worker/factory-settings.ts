@@ -2,6 +2,7 @@ import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { defaultFactorySettings, FactorySettingsSchema, type FactorySettings } from "../shared/factory-settings";
+import { PROJECT_DIR } from "../shared/team";
 import { writeAtomic } from "./atomic-write";
 
 const messages = {
@@ -29,11 +30,11 @@ export type FactorySettingsReadResult = (Saved & { source: "file" | "defaults" }
 export type FactorySettingsSaveResult = Saved | Failure;
 
 type Location = { ok: true; path: string; directory: BigIntStats } | Failure<"read_failed">;
-type Inspection = { ok: true; settings: FactorySettings } | { ok: true; agentsMissing: boolean } | Failure<ReadErrorCode>;
+type Inspection = { ok: true; settings: FactorySettings } | { ok: true; projectDirMissing: boolean } | Failure<ReadErrorCode>;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const pendingSaves = new Map<string, Promise<FactorySettingsSaveResult>>();
-const settingsPath = (root: string) => join(root, ".agents", "factory.json");
+const settingsPath = (root: string) => join(root, PROJECT_DIR, "factory.json");
 
 function failure<Code extends FactorySettingsErrorCode>(code: Code, path: string): Failure<Code> {
   return { ok: false, error: { code, path, message: messages[code] } };
@@ -71,11 +72,11 @@ async function lstatIfPresent(path: string) {
 async function inspect(path: string): Promise<Inspection> {
   let bytes: Buffer;
   try {
-    const agents = await lstatIfPresent(dirname(path));
-    if (!agents) return { ok: true, agentsMissing: true };
-    if (!agents.isDirectory()) return failure("read_failed", path);
+    const projectDir = await lstatIfPresent(dirname(path));
+    if (!projectDir) return { ok: true, projectDirMissing: true };
+    if (!projectDir.isDirectory()) return failure("read_failed", path);
     const file = await lstatIfPresent(path);
-    if (!file) return { ok: true, agentsMissing: false };
+    if (!file) return { ok: true, projectDirMissing: false };
     if (!file.isFile()) return failure("read_failed", path);
     bytes = await readFile(path);
   } catch {
@@ -106,7 +107,7 @@ async function saveAt(path: string, settings: FactorySettings): Promise<FactoryS
   const current = await inspect(path);
   if (!current.ok) return current;
   try {
-    if ("agentsMissing" in current && current.agentsMissing) await mkdir(dirname(path));
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));
     await writeAtomic(path, JSON.stringify(settings, null, 2) + "\n");
     return { ok: true, path, settings };
   } catch {

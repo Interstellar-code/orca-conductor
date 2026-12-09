@@ -11,7 +11,7 @@ import { TeamsTab } from "../src/ui/panel/teams";
 
 const team = (name: string): Team => ({ version: 1, name, goal: "", mode: "auto", lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [{ name: "claude", agent: "claude", model: "sonnet", effort: undefined, notes: "" }] });
 const store = {
-  files: [{ file: ".agents/teams/common.team.json", title: "common", team: team(""), errors: [] as string[] }],
+  files: [{ file: ".conductor/teams/common.team.json", title: "common", team: team(""), errors: [] as string[] }],
   presets: [{ id: "p-1", team: team("common"), updatedAt: "" }, { id: "p-2", team: team("GPT领导"), updatedAt: "" }],
 };
 const listeners = new Set<() => void>();

@@ -309,7 +309,7 @@ process.on("disconnect", () => {
     home = join(base, "home");
     workspace = join(base, "workspace");
     mkdirSync(home);
-    teamFile = ".agents/teams/todo.team.json";
+    teamFile = ".conductor/teams/todo.team.json";
     write(join(workspace, teamFile), JSON.stringify({
       version: 1, name: "Todo", mode: "team", lead: { agent: "claude", surface: "terminal" },
       roles: [

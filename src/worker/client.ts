@@ -72,7 +72,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} presets                          The preset teams: lead, roles, candidates, mode
   ${CLIENT_BIN} start <path> [options] <request> Start a team session on the request; prints the lead's id
       --preset <name|id>          a preset team (from \`presets\`), in this project or any other
-      --team <name|file>          a team file of the project (name or .agents/teams/… path); a preset name works
+      --team <name|file>          a team file of the project (name or .conductor/teams/… path); a preset name works
                                   too when no team file has it. Default: the project's only team, else the
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)

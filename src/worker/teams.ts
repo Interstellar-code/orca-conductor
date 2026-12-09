@@ -1,14 +1,14 @@
-// Teams: files in the project (`.agents/teams/*.team.json`) and presets in the plugin's storage.
+// Teams: files in the project (`.conductor/teams/*.team.json`) and presets in the plugin's storage.
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toJson } from "../shared/json";
-import { checkTeam, parseTeam, PresetSchema, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
+import { checkTeam, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
 
 export interface TeamFile {
-  /** Relative to the workspace root, such as `.agents/teams/web.team.json`. */
+  /** Relative to the workspace root, such as `.conductor/teams/web.team.json`. */
   file: string;
   title: string;
   team: Team | null;
@@ -29,8 +29,8 @@ export async function teamFiles(root: string): Promise<TeamFile[]> {
 }
 
 async function ensureIgnored(root: string): Promise<void> {
-  const ignore = join(root, ".agents", ".gitignore");
-  if (!existsSync(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => undefined);
+  const ignore = join(root, PROJECT_DIR, ".gitignore");
+  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => undefined);
 }
 
 /** Writes a team into a checkout; a new file gets a name from the team's title. Returns the relative path. */

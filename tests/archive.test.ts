@@ -274,7 +274,7 @@ const member = (agentId: string, state: RunMember["state"], retired = false): Ru
 
 describe("the widened archive rows", () => {
   it("writes lead, team, outcomeBy and member counts when it archives a run", async () => {
-    await store.setLead({ ...lead("/repo/one", "one"), source: { kind: "file", file: ".agents/teams/notes.team.json" } });
+    await store.setLead({ ...lead("/repo/one", "one"), source: { kind: "file", file: ".conductor/teams/notes.team.json" } });
     const run = {
       ...closedRun(runId(1), T),
     members: [member("term_a", "working"), member("term_b", "failed"), member("term_c", "done", true)],

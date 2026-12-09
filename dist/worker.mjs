@@ -8171,7 +8171,8 @@ function preprocess(fn, schema) {
 }
 
 // src/shared/team.ts
-var TEAMS_DIR = ".agents/teams";
+var PROJECT_DIR = ".conductor";
+var TEAMS_DIR = `${PROJECT_DIR}/teams`;
 var TEAM_SUFFIX = ".team.json";
 var KNOWN_AGENTS = [
   "claude",
@@ -9348,7 +9349,7 @@ Review: optional
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .agents/teams/<name>.team.json
+Team: .conductor/teams/<name>.team.json
 
 ## Goal
 G1: <Checkable outcome for the user>
@@ -9388,7 +9389,7 @@ none
 <!-- For multiple phases, remove the header Team and replace Tasks with Phases:
 ## Phases
 ### Phase 1: <Title>
-- Team: .agents/teams/<name>.team.json
+- Team: .conductor/teams/<name>.team.json
 - Entry: none
 - Exit: <Checkable evidence>
 #### 1. <Task title>
@@ -9397,7 +9398,7 @@ none
 - Files: <Paths>
 - Done when: <Command or observable check>
 ### Phase 2: <Title>
-- Team: .agents/teams/<name>.team.json
+- Team: .conductor/teams/<name>.team.json
 - Entry: 1
 - Exit: <Checkable evidence>
 #### 2. <Task title>
@@ -9651,8 +9652,8 @@ async function teamFiles(root) {
   return files;
 }
 async function ensureIgnored(root) {
-  const ignore = join4(root, ".agents", ".gitignore");
-  if (!existsSync3(ignore)) await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  const ignore = join4(root, PROJECT_DIR, ".gitignore");
+  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
 }
 async function saveTeamFile(root, team, file) {
   const checked = checkTeam(team);
@@ -12679,10 +12680,10 @@ async function leadView(deps, lead) {
   };
 }
 async function runReportFile(root, runId) {
-  const relative3 = `.agents/runs/${runId}.team-run.json`;
-  await mkdir2(join9(root, ".agents", "runs"), { recursive: true });
-  const ignore = join9(root, ".agents", ".gitignore");
-  if (!existsSync4(ignore)) await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n").catch(() => void 0);
+  const relative3 = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
+  await mkdir2(join9(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join9(root, PROJECT_DIR, ".gitignore");
+  await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
   await writeFile2(join9(root, relative3), contents, { flag: "wx" }).catch((error2) => {
     if (error2.code !== "EEXIST") throw error2;
@@ -13318,7 +13319,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} presets                          The preset teams: lead, roles, candidates, mode
   ${CLIENT_BIN} start <path> [options] <request> Start a team session on the request; prints the lead's id
       --preset <name|id>          a preset team (from \`presets\`), in this project or any other
-      --team <name|file>          a team file of the project (name or .agents/teams/… path); a preset name works
+      --team <name|file>          a team file of the project (name or .conductor/teams/… path); a preset name works
                                   too when no team file has it. Default: the project's only team, else the
                                   "Default team" setting
       --mode auto|team|delegation|none   this session's mode (default: the team's)

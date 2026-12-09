@@ -16,7 +16,7 @@ Review: optional
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .agents/teams/build.team.json
+Team: .conductor/teams/build.team.json
 ## Goal
 G1: The owner sees the checked change.
 ## Requirements
@@ -88,17 +88,17 @@ beforeEach(async () => {
   if (!checked.ok) throw new Error(checked.errors.join("; "));
   const team = checked.team;
   root = await mkdtemp(join(tmpdir(), "conductor-plan-tool-"));
-  await mkdir(join(root, ".agents/teams"), { recursive: true });
+  await mkdir(join(root, ".conductor/teams"), { recursive: true });
   await mkdir(join(root, "docs/plans"), { recursive: true });
-  await writeFile(join(root, ".agents/teams/build.team.json"), serializeTeam(team));
-  await writeFile(join(root, ".agents/teams/other.team.json"), serializeTeam({ ...team, name: "Other" }));
+  await writeFile(join(root, ".conductor/teams/build.team.json"), serializeTeam(team));
+  await writeFile(join(root, ".conductor/teams/other.team.json"), serializeTeam({ ...team, name: "Other" }));
   await writeFile(join(root, PLAN_PATH), PLAN);
   store = new Store(join(root, ".state"));
   orca = new ChatOrca(worker);
   await store.load();
-  initCollaboration(orca, store, async (session) => ({ team: session.team, source: ".agents/teams/build.team.json" }));
+  initCollaboration(orca, store, async (session) => ({ team: session.team, source: ".conductor/teams/build.team.json" }));
   await store.setLead({ terminalId: LEAD, workspaceId: "w", path: root, projectId: null, projectName: "Test",
-    source: { kind: "file", file: ".agents/teams/build.team.json" }, team, mode: null, locked: null,
+    source: { kind: "file", file: ".conductor/teams/build.team.json" }, team, mode: null, locked: null,
     roles: [], brief: null, agentSessionId: "ses_plan", createdAt: new Date().toISOString(), endedAt: null });
 });
 afterEach(async () => {

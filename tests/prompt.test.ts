@@ -63,7 +63,7 @@ function cases(): Array<[string, string]> {
   const stalled: Run = { ...plain, tasks: plain.tasks.map((entry, at) => (at === 0 ? { ...entry, state: "doing" as const, owner: "a1", ownerTitle: "api" } : entry)), members: plain.members.map((member) => (member.agentId === "a1" ? { ...member, state: "done" as const, reminders: 2 } : member)) };
   const call = <A extends unknown[]>(label: string, fn: (...args: A) => string, ...args: A): [string, string] => [label, fn(...args)];
   return [
-    call("orchestratorPrompt", en.orchestratorPrompt, team, ".agents/teams/web.team.json"),
+    call("orchestratorPrompt", en.orchestratorPrompt, team, ".conductor/teams/web.team.json"),
     call("orchestratorPrompt (no roles)", en.orchestratorPrompt, bare, "preset web"),
     call("leadStartPrompt (request)", en.leadStartPrompt, team, "web", "Add a login page"),
     call("leadStartPrompt (no request)", en.leadStartPrompt, team, "web", "  "),
@@ -120,7 +120,7 @@ describe("agent prompts", () => {
 });
 
 describe("lead plan intake", () => {
-  const prompt = en.orchestratorPrompt(makeTeam(), ".agents/teams/web.team.json");
+  const prompt = en.orchestratorPrompt(makeTeam(), ".conductor/teams/web.team.json");
 
   it("lists the plan command and shows how to import a named plan or draft and review a new one", () => {
     const [commands, rules] = prompt.split("## Team mode");
