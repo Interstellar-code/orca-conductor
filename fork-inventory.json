@@ -2546,7 +2546,9 @@
       "title": "Playwright tests for the panel's Archive tab",
       "kind": "tooling",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "9685ea3"
+      ],
       "upstreamable": false,
       "files": [
         {
