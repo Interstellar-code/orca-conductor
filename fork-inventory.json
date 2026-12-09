@@ -2942,7 +2942,9 @@
       "title": "Release 0.8.2 (Archive and Session tab fixes, repo rename)",
       "kind": "release",
       "added": "2026-12-09",
-      "commits": [],
+      "commits": [
+        "a367159"
+      ],
       "upstreamable": false,
       "files": [
         {
