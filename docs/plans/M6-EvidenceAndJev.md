@@ -1,7 +1,7 @@
 # M6: Evidence and Jev (milestone plan)
 
 *   **Author:** Rohit Sharma (drafted with Claude)
-*   **Status:** Draft for the owner, 2026-12-09. Section 7 lists twelve proposed decisions, each with a recommendation. Nothing here is built yet; each feature still needs its own reviewed plan.
+*   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Nothing here is built yet; each feature still needs its own reviewed plan.
 *   **Roadmap:** milestone M6 "Evidence and Jev", reached by Dec 26, three cards: F20 "Run command" (Dec 21 to 24, risk R1), F21 "UI testing stage and evidence" (Dec 21 to 26), F22 "Jev decisions, undo, log" (Dec 22 to 26) ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
 *   **Covers:** the three cards, split into nine features, a spike and a design pass (section 4), plus every item the M2, M3, M4 and M5 plans hand to "M6", "F20", "F21" or "F22" (section 2).
 *   **Grounded in:** the Factory board (`Factory.dc.html`, the pre-D4 board on main at `11beb6d`): the run report's "▷ Run command" menu, Approvals' UI check card (#52), the Jev boxes on the plan gate and escalation cards and "Decided by Jev · showing 2 of 29", Overview's Conductor ⇄ Jev node and round trips, Inbox's duplicate check and "Routed by Jev" chips, Activity's Decisions pill and Jev rows, Settings › Decisions (`decTable`, the API sheet), Archive's screenshot strip and evidence retention. In `docs/designs/src/wsflow/app.tsx`: `CommandsApp` (Settings › Commands), `UiTestApp` (Settings › UI testing), `UiField` and `UiPicker` (role switch and the wizard's UI testing step), `ArchiveSettings` (Evidence box), `DecRef` notes, the command panel's "Pass or fail by". The sidebar boards' Jev and UI-check elements (`SidebarApprovals.dc.html`, `SidebarOverview.dc.html`). The settled decisions and risk R1 on the risks board.
@@ -328,9 +328,9 @@ Three lanes: commands (F20.x), evidence (F21.x, needs F20.1 for the start comman
 5.  **Dates and overlap.** M6 lands Dec 21 to 26 on top of M4 and M5 UI files, over the holidays. Slip order: the recording, the duplicate check, the Overview popover, the advice points, the result file.
 6.  **Live check:** harnesses don't prove the browser, the keychain or Jev. The exit needs a live run on the Mac.
 
-## 7. Decisions proposed
+## 7. Decisions
 
-Each with the recommended answer first. Rohit picks; "apply all" accepts every recommendation.
+Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 
 1.  **Feature split:** the nine features of section 4, plus S3 and D6. *Recommended:* yes; it keeps worker and UI apart, as M4 and M5 do, and lets F22's worker start now.
 2.  **Where evidence lives:** in `~/.orca-conductor/<ns>/evidence/<runId>/`, handed over by members with `agent-team evidence add`, not under `.conductor/runs/<run>/ui/` as drawn; Export opens the folder. *Recommended:* yes; worktrees are deleted after a run, and M4 decision 7 keeps run data out of the repo.
