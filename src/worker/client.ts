@@ -3,10 +3,11 @@
 // with a request, waits for the lead, confirms a brief, talks to the lead and reads the run. The panel's own actions
 // do the work, so a session started here is the same as one started in the panel.
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
-import type { LeadView, ProjectView, RunDetail, StartInput } from "../shared/views";
+import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { Api } from "./api";
 
 export const CLIENT_BIN = "orca-conductor";
@@ -26,7 +27,7 @@ export interface ClientDeps {
 type Args = { words: string[]; flags: Record<string, string | true> };
 
 /** Flags that take a value: `--team web`. The rest (`--open`, `--all`, `--wait`) are switches. */
-const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "timeout"]);
+const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown): Args {
@@ -72,6 +73,8 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
       --worktree <name>           run in a new worktree of the project instead of <path> itself
       --wait [seconds]            then wait as \`wait\` does
   ${CLIENT_BIN} sessions                         Team sessions and their state
+  ${CLIENT_BIN} runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
+                                                 Runs of every lead, newest first
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
                                                  a brief waits for confirmation, or it needs a permission
@@ -130,6 +133,14 @@ const realOr = (path: string) => {
 };
 const home = () => process.env.HOME ?? "";
 const expand = (path: string) => (path.startsWith("~/") ? `${home()}${path.slice(1)}` : path);
+
+function age(at: string, now: number): string {
+  const s = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}min`;
+  if (s < 48 * 3600) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
 
 /**
  * Where to start: the project a path is in (or names), and the checkout to run in: the workspace the path is in (a
@@ -290,6 +301,75 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const list = await leads();
       const shown = flags.all ? list : list.filter((entry) => !entry.ended);
       return ok(shown.length ? shown.flatMap(sessionLines) : [`No team sessions. Start one with \`${CLIENT_BIN} start <path> <request>\`.`], { sessions: shown });
+    }
+
+    case "runs": {
+      const flagValue = (name: string): string | undefined => {
+        const raw = flags[name];
+        if (raw === undefined) return undefined;
+        return text(raw) ?? "";
+      };
+      const query: RunListQuery = {};
+      const scope = flagValue("scope");
+      if (scope === "") return fail("--scope needs a value.");
+      if (scope !== undefined) query.scope = scope as RunListQuery["scope"];
+
+      const status = flagValue("status");
+      if (status === "") return fail("--status needs a value.");
+      if (status !== undefined) query.status = status as RunListQuery["status"];
+
+      const outcomeRaw = flagValue("outcome");
+      if (outcomeRaw === "") return fail("--outcome needs a value.");
+      let outcomes: string[] | undefined;
+      if (outcomeRaw !== undefined) {
+        outcomes = outcomeRaw.split(",").map((part) => part.trim()).filter(Boolean);
+        query.outcome = outcomes as RunListQuery["outcome"];
+      }
+
+      const leadFlag = flagValue("lead");
+      if (leadFlag === "") return fail("--lead needs a value.");
+      if (leadFlag !== undefined) query.lead = leadFlag;
+
+      const projectRaw = flagValue("project");
+      if (projectRaw === "") return fail("--project needs a value.");
+      let projectPath: string | undefined;
+      if (projectRaw !== undefined) {
+        projectPath = normalized(realOr(resolve(request.cwd, expand(projectRaw))));
+        query.projectPath = projectPath;
+      }
+
+      const limitRaw = flagValue("limit");
+      if (limitRaw === "") return fail("--limit needs a value.");
+      if (limitRaw !== undefined) query.limit = Number(limitRaw);
+
+      const cursorFlag = flagValue("cursor");
+      if (cursorFlag === "") return fail("--cursor needs a value.");
+      if (cursorFlag !== undefined) query.cursor = cursorFlag;
+
+      try {
+        const page = await api.runs(query);
+        if (!page.entries.length) return ok(["No runs match."], page);
+        const now = (deps.now ?? Date.now)();
+        const quote = (value: string) => (value.includes(" ") ? JSON.stringify(value) : value);
+        const lines = page.entries.map((entry: RunListEntry) => {
+          const label = entry.status === "active" ? "active" : (entry.outcome ?? "unknown");
+          return `${entry.id}  ${label}  ${entry.title} · ${entry.team ?? "-"} · ${entry.projectName ?? "-"} · ${age(entry.endedAt ?? entry.createdAt, now)}`;
+        });
+        if (page.nextCursor) {
+          const parts = [`${CLIENT_BIN} runs`];
+          if (scope !== undefined) parts.push("--scope", quote(scope));
+          if (status !== undefined) parts.push("--status", quote(status));
+          if (outcomes !== undefined) parts.push("--outcome", quote(outcomes.join(",")));
+          if (leadFlag !== undefined) parts.push("--lead", quote(leadFlag));
+          if (projectPath !== undefined) parts.push("--project", quote(projectPath));
+          if (limitRaw !== undefined) parts.push("--limit", quote(limitRaw));
+          parts.push("--cursor", page.nextCursor);
+          lines.push(`More: ${parts.join(" ")}`);
+        }
+        return ok(lines, page);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
     }
 
     case "start": {
