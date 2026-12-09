@@ -1703,6 +1703,45 @@
         }
       ],
       "notes": "F3: api.runs and `orca-conductor runs` list every lead's live and archived runs with filters and cursor paging; no UI. tests/archive.test.ts also changed (widened rows, index version, rebuild cases) and stays listed under F020. Rollback needs no extra step: F2's reader rejects { version, rows } and rebuilds the index through its own path."
+    },
+    {
+      "id": "F027",
+      "title": "M1F2: run outcome and Archive UI",
+      "kind": "feature",
+      "added": "2026-12-09",
+      "commits": [
+        "f15f474",
+        "afedfdb",
+        "ff43e92",
+        "06912a6",
+        "bc14671",
+        "480e7e6",
+        "4e531ae"
+      ],
+      "upstreamable": false,
+      "files": [
+        {"path": "dev/build-teams-harness.mjs", "status": "modified", "risk": "low", "change": "builds a synthetic Session and Archive panel harness alongside the Teams harness"},
+        {"path": "dev/fake-orca.js", "status": "modified", "risk": "low", "change": "serves synthetic outcome and paged Archive fixtures to the panel and report harnesses"},
+        {"path": "dev/make-fixtures.ts", "status": "modified", "risk": "low", "change": "adds synthetic report fixtures for run outcomes, lead overrides, and archived runs"},
+        {"path": "dev/teams-harness.tsx", "status": "modified", "risk": "low", "change": "adds Session and Archive fixture states, including cursor retry and an in-flight next page"},
+        {"path": "dist/panel.html", "status": "modified", "risk": "medium", "change": "regenerated with Session outcome details and the Archive tab"},
+        {"path": "dist/run-report.html", "status": "modified", "risk": "medium", "change": "regenerated with run outcomes, end details, and the archived read-only notice"},
+        {"path": "docs/designs/project/PanelArchive.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/PanelSession.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/RunReportOutcome.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/canvas.json", "status": "added", "risk": "none"},
+        {"path": "docs/plans/M1F2-RunOutcomeArchive.md", "status": "added", "risk": "none"},
+        {"path": "fork-inventory.json", "status": "added", "risk": "none"},
+        {"path": "src/ui/orca.ts", "status": "modified", "risk": "medium", "change": "infers frame call inputs from both required and optional handler parameters"},
+        {"path": "src/ui/panel.tsx", "status": "modified", "risk": "medium", "change": "adds the Archive tab beside Session, Start, and Teams"},
+        {"path": "src/ui/panel/archive.tsx", "status": "added", "risk": "none"},
+        {"path": "src/ui/panel/session.tsx", "status": "modified", "risk": "medium", "change": "shows closed run outcome, actual end time, and lead override details"},
+        {"path": "src/ui/run-report.tsx", "status": "modified", "risk": "medium", "change": "shows run end metadata and archived read-only state, and uses the actual end time for closed duration"},
+        {"path": "src/ui/run/run-end.tsx", "status": "added", "risk": "none"},
+        {"path": "src/ui/strings.ts", "status": "modified", "risk": "low", "change": "adds labels and messages for run outcomes, end reasons, overrides, and Archive"},
+        {"path": "src/ui/styles.css", "status": "modified", "risk": "low", "change": "adds token-based layout and focus styles for run end metadata and Archive"}
+      ],
+      "notes": "Completes the approved UI pass in the existing panel and standalone report. Archive uses only the shipped F3 cursor API; worker persistence and the shipped README are unchanged. The plan is the exact owner-approved snapshot."
     }
   ]
 }
