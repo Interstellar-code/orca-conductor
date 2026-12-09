@@ -250,7 +250,7 @@ Each was weighed against the chosen option during drafting on 2026-12-08.
 
 ### Future Improvements
 
-*   **Project filter by Orca project id**: `projectPath` matches the lead's checkout exactly, so a run in a worktree does not match its project's main path. If the views need "all runs of a project, worktrees included", add the Orca project id to entries and archive rows.
+*   **Project filter by Orca project id**: `projectPath` matches the lead's checkout exactly, so a run in a worktree does not match its project's main path. If the views need "all runs of a project, worktrees included", add the Orca project id to entries and archive rows. Partly done in PR #35 (0.8.3): `RunListQuery.projectId` filters by Orca project id, taken from the lead (its stored `projectId`, its `<projectId>::<path>` workspace id, else a workspace path lookup); the panel's History tab uses it. A live run whose lead is not in the session index never matches a project filter. Archive rows still carry no project id. `orca-conductor runs --project <path>` still matches one checkout exactly, so a run in a sibling worktree is missed; add a project-wide CLI filter that resolves the path to its Orca project.
 *   **Search**: full-text search over titles and briefs, for F12's Archive page.
 *   **Work-item status**: once F5 adds work items, entries can carry the work item and its stage, so the board's "Needs you" and "Working" chips can be filtered in the worker.
 
