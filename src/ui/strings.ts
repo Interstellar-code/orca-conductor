@@ -470,6 +470,17 @@ export const STRINGS = {
    "noteLabel": "Note from the lead",
    "derived": "Derived from the board: {{outcome}}"
   },
+  "archive": {
+   "loading": "Loading the archive…",
+   "empty": "No archived runs yet. Closed runs move here once there are more than 80.",
+   "more": "Load more",
+   "count": "{{count}} of {{total}} archived runs",
+   "tasks": "{{done}}/{{total}} done",
+   "ended": "ended",
+   "initialError": "Could not load the archive: {{error}}",
+   "pageError": "Could not load more archived runs.",
+   "openError": "Could not open the run report."
+  },
   "report": {
    "title": "Run report",
    "loading": "Loading the run…",
@@ -543,7 +554,8 @@ export const STRINGS = {
    "tabs": {
     "session": "Session",
     "start": "Start",
-    "teams": "Teams"
+    "teams": "Teams",
+    "archive": "Archive"
    },
    "noSession": "No team session in this workspace yet.",
    "otherSessions": "Other sessions",

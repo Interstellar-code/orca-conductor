@@ -1,9 +1,10 @@
 // Builds the isolated Teams harness and the real panel against a fake worker.
-// Run `npm run build` and `node dev/build-harness.mjs` first (to supply fixtures.js).
-import { readFileSync, writeFileSync } from "node:fs";
+// Run `npm run build` first. Generate the report harness if it isn't already present.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 
 const here = new URL(".", import.meta.url).pathname;
+if (!existsSync(`${here}fixtures.js`) || !existsSync(`${here}run-harness.html`)) await import("./build-harness.mjs");
 await build({ entryPoints: [`${here}teams-harness.tsx`], outfile: `${here}teams.js`, bundle: true, platform: "browser", format: "iife", jsx: "automatic", target: "es2022", define: { "process.env.NODE_ENV": '"development"' }, logLevel: "warning" });
 const panel = readFileSync(`${here}../dist/panel.html`, "utf8");
 const css = panel.match(/<style>([\s\S]*?)<\/style>/)[1];

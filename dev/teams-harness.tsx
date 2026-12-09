@@ -1,6 +1,6 @@
 // The panel's Teams tab at sidebar width, against a fake worker: one team file and two presets. Rename the file's team
 // with window.__renameFile("New name") to see the list follow without a reload; presets rename through the real UI.
-// Also supplies synthetic state for the real panel harness (?run=outcome-done, etc.).
+// Real panel: ?run=outcome-done selects Session; ?archive=next-error selects Archive worker fixtures (see fake-orca.js).
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppState, RunDetail } from "../src/shared/views";
