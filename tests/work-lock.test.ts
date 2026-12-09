@@ -176,4 +176,19 @@ describe("work lock", () => {
     expect(owner.token).toBe(second.owner?.token);
     await second.release();
   });
+
+  it("rethrows a mkdir failure other than EEXIST instead of reporting the lock as busy", async () => {
+    const denied = Object.assign(new Error("EACCES: permission denied, mkdir"), { code: "EACCES" });
+    vi.mocked(fs.mkdir).mockImplementation(async (path, ...rest) => {
+      if (String(path).endsWith("work.lock")) throw denied;
+      return actual.mkdir(path, ...rest);
+    });
+    const sleep = vi.fn(async () => {});
+
+    const result = await acquireWorkLock(dir, { sleep }).catch((error: unknown) => error);
+
+    expect(result).toBe(denied);
+    expect(result).not.toBeInstanceOf(WorkLockBusyError);
+    expect(sleep).not.toHaveBeenCalled();
+  });
 });
