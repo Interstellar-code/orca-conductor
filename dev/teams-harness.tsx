@@ -1,13 +1,15 @@
 // The panel's Teams tab at sidebar width, against a fake worker: one team file and two presets. Rename the file's team
 // with window.__renameFile("New name") to see the list follow without a reload; presets rename through the real UI.
-// Build with `node dev/build-teams-harness.mjs`, then open dev/teams-harness.html.
+// Real panel: ?run=outcome-done selects Session; ?archive=next-error selects Archive worker fixtures (see fake-orca.js).
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { AppState } from "../src/shared/views";
+import type { AppState, RunDetail } from "../src/shared/views";
+import type { Team } from "../src/shared/team";
+import { overviewOf } from "../src/ui/run/common";
 import { PresetEditor } from "../src/ui/panel/preset-editor";
 import { TeamsTab } from "../src/ui/panel/teams";
 
-const team = (name: string) => ({ version: 1, name, goal: "", mode: "auto", lead: { agent: "claude" }, roles: [], candidates: [{ name: "claude", agent: "claude", model: "sonnet", notes: "" }] });
+const team = (name: string): Team => ({ version: 1, name, goal: "", mode: "auto", lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [{ name: "claude", agent: "claude", model: "sonnet", effort: undefined, notes: "" }] });
 const store = {
   files: [{ file: ".agents/teams/common.team.json", title: "common", team: team(""), errors: [] as string[] }],
   presets: [{ id: "p-1", team: team("common"), updatedAt: "" }, { id: "p-2", team: team("GPT领导"), updatedAt: "" }],
@@ -17,14 +19,35 @@ const listeners = new Set<() => void>();
   store.files = store.files.map((entry) => ({ ...entry, title: name, team: team(name) }));
 };
 
-(window as unknown as { orca: unknown }).orca = {
+const harness = window as Window & { __setPanelRun?: (stateOf: (run: RunDetail) => AppState) => void };
+const stateOf = (run: RunDetail): AppState => {
+  const path = "/project/settings";
+  return {
+    focused: { workspaceId: "workspace", name: "settings", branch: "main", path, projectId: "project", projectPath: path, projectName: "Settings", projectKind: "git", agents: [] },
+    leads: [{
+      terminalId: run.leadAgentId, workspaceId: "workspace", workspaceName: "settings", path,
+      teamTitle: "Settings team", source: "inline", team: { ...team("Settings team"), mode: "team" },
+      configured: "team", override: null, locked: "team", effective: "team", state: run.status === "active" ? "working" : "done",
+      ended: false, createdAt: run.createdAt, roles: [],
+      members: run.members.map((member) => ({
+        terminalId: member.agentId, role: member.role, title: member.title, agent: member.agent ?? "claude",
+        model: member.model ?? undefined, state: member.state,
+      })),
+      pendingBrief: null, run: overviewOf(run), runCount: 1,
+    }],
+    planners: [], projects: [], presets: [], settings: { directive: false, defaultTeam: "" },
+    pluginReady: { cli: true, problems: [] },
+  };
+};
+
+const teamsHost = {
   api: { major: 1, minor: 9 },
   locale: "en-US",
   host: { call: async () => ({}), has: () => false },
   on: () => ({ dispose() {} }),
   plugin: {
     on: () => ({ dispose() {} }),
-    request: async (name: string, input: { id?: string; name?: string; team?: { version: 1; name: string } }) => {
+    request: async (name: string, input: { id?: string; name?: string; team?: Team }) => {
       if (name === "api.teamFiles") return JSON.parse(JSON.stringify(store.files));
       if (name === "api.catalog") return { agents: ["claude", "codex"], models: { claude: ["sonnet", "opus"] }, efforts: ["low", "medium", "high"] };
       if (name === "api.updatePreset") {
@@ -70,4 +93,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+if (harness.__setPanelRun) {
+  harness.__setPanelRun(stateOf);
+} else {
+  Object.assign(window, { orca: teamsHost });
+  createRoot(document.getElementById("root")!).render(<App />);
+}

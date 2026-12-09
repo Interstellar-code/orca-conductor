@@ -24,19 +24,99 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
+    if (id.startsWith("outcome-") && run.status === "closed") continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
-  const runId = params.get("run") || Object.keys(fixtures)[0];
+  const runId = params.get("run") || document.currentScript?.dataset.run || Object.keys(fixtures)[0];
+  let stateOf;
+  window.__setPanelRun = (project) => { stateOf = project; };
   window.__focused = [];
+
+  // Open the panel harness and choose Archive. Fail-once scenarios recover through its real Retry button.
+  const archive = params.get("archive") || "paged";
+  const archiveRequests = [];
+  window.__archiveRequests = archiveRequests;
+  const archiveFixtures = () => {
+    const titles = ["Rebrand Ensemble to Conductor", "Dark mode for the settings page", "Retry flaky e2e specs once", "Export the run report as PDF", "Collect evidence from the nightly runs"];
+    const outcomes = ["done", "partial", "done", "cancelled", "failed", null];
+    const reasons = ["lead-closed", "lead-closed", "lead-closed", "replaced", "lead-gone", null];
+    const total = archive === "empty" ? 0 : archive === "workspace-missing" ? 3 : 128;
+    return Array.from({ length: total }, (_, index) => {
+      const variant = index % outcomes.length;
+      const ended = Date.parse("2026-12-08T16:35:00Z") - index * 37 * 60_000;
+      const projectName = index === 3 ? "support" : "Conductor";
+      const taskTotal = index % 4 + 1;
+      const title = titles[index % titles.length];
+      return {
+        id: `RARC${String(index + 1).padStart(3, "0")}`,
+        archived: true, mode: "team", status: "closed",
+        title: index < titles.length ? title : `${title} · run ${index + 1}`,
+        outcome: outcomes[variant], outcomeBy: reasons[variant] ? "plugin" : null, endReason: reasons[variant],
+        createdAt: new Date(ended - 25 * 60_000).toISOString(),
+        updatedAt: new Date(ended).toISOString(), endedAt: reasons[variant] ? new Date(ended).toISOString() : null,
+        leadAgentId: "archive-lead", projectName, projectPath: `/project/${projectName.toLowerCase()}`, team: "Settings team",
+        tasks: { done: variant === 0 || variant === 2 ? taskTotal : variant === 1 ? 1 : 0, total: taskTotal },
+        members: { total: 4, working: 0, attention: 0, failed: 0 },
+      };
+    });
+  };
+  let rows;
+  const archiveRows = () => rows ??= archiveFixtures();
+  const archivePage = async (input) => {
+    archiveRequests.push({ ...input });
+    const { scope, limit, cursor } = input;
+    const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
+    if (scope !== "archived" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid Archive page request");
+    if (archive === "loading") return new Promise(() => {});
+    if (archive === "hold-next" && offset === 50) {
+      // Real keyboard input releases the pending page after the verifier captures Load more disabled.
+      await new Promise((resolve) => {
+        const release = (event) => {
+          if (event.key.toLowerCase() !== "g") return;
+          window.removeEventListener("keydown", release);
+          resolve();
+        };
+        window.addEventListener("keydown", release);
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (archive === "initial-error" && archiveRequests.length === 1) throw new Error("the worker did not answer.");
+    if (archive === "next-error" && offset === 50 && archiveRequests.filter((request) => request.cursor === cursor).length === 1) {
+      throw new Error("the next page did not answer.");
+    }
+    const entries = archiveRows();
+    return { entries: entries.slice(offset, offset + limit), total: entries.length, nextCursor: offset + limit < entries.length ? offset === 0 ? "fixture-middle" : "fixture-tail" : null };
+  };
+
+  const archiveDetail = (id) => {
+    const row = archiveRows().find((entry) => entry.id === id);
+    if (!row) return null;
+    const { tasks, members, ...fields } = row;
+    return { ...fixtures["outcome-archived"], ...fields, tasks: [], members: [], posts: [], events: [], claims: [], batches: [], derivedOutcome: row.outcome };
+  };
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
     locale: "en-US",
     host: { call: async () => ({}), has: () => false },
     plugin: {
       request: async (name, input) => {
+        if (name === "api.runs") return archivePage(input);
         await new Promise((resolve) => setTimeout(resolve, 60));
-        if (name === "api.runDetail") return fixtures[input.runId] ? JSON.parse(JSON.stringify(fixtures[input.runId])) : null;
+        if (name === "api.state" && stateOf) return stateOf(fixtures[runId]);
+        if (name === "api.runDetail") {
+          if (input.runId.startsWith("RARC")) return archiveDetail(input.runId);
+          return fixtures[input.runId] ? JSON.parse(JSON.stringify(fixtures[input.runId])) : null;
+        }
+        if (name === "api.openReport") {
+          if (archive === "workspace-missing" && input.runId === "RARC003") return { ok: false, error: "This run's workspace no longer exists." };
+          if (!fixtures[input.runId] && !archiveRows().some((entry) => entry.id === input.runId)) return { ok: false, error: "Run not found." };
+          const report = new URL("run-harness.html", location.href);
+          report.searchParams.set("run", input.runId);
+          report.searchParams.set("theme", theme);
+          location.assign(report.href);
+          return { ok: true };
+        }
         if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
         throw new Error(`fake orca: no handler for ${name}`);
       },

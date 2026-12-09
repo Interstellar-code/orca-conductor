@@ -1,0 +1,400 @@
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  compareTimestamps,
+  currentVisit,
+  eventFileName,
+  isEventMonth,
+  isTimestamp,
+  isWorkItemId,
+  itemLabel,
+  newWorkItemId,
+  normalizeCreateInput,
+  normalizeEventInput,
+  normalizeStageInput,
+  normalizeWorkItem,
+  parseEventLine,
+  timestampOf,
+  WORK_ITEM_ID,
+  type WorkItem,
+} from "../src/shared/work-items";
+import { WorkItems } from "../src/worker/work-items";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
+import { eventMonthFile, workItemFile } from "../src/shared/paths";
+
+const T1 = "2026-12-08T18:00:00.000Z";
+const T2 = "2026-12-08T19:00:00.000Z";
+
+function sampleItem(overrides: Partial<WorkItem> = {}): WorkItem {
+  return {
+    version: 1,
+    id: "W1A2B3C4D",
+    title: "Fix login redirect",
+    details: "",
+    kind: "bug",
+    source: "github",
+    sourceRef: { kind: "github", id: "51", url: "https://github.com/org/repo/issues/51", label: "#51" },
+    status: "open",
+    projectPath: "/repo/app",
+    projectName: "app",
+    visits: [],
+    createdAt: T1,
+    updatedAt: T1,
+    ...overrides,
+  };
+}
+
+describe("work item pure helpers", () => {
+  it("currentVisit returns the open visit, or null when every visit is closed or there are none", () => {
+    expect(currentVisit(sampleItem({ visits: [] }))).toBeNull();
+    expect(currentVisit(sampleItem({
+      visits: [
+        { workstream: "delivery", stage: "plan", at: T1, leftAt: T2, runId: "R11111111", note: "" },
+      ],
+    }))).toBeNull();
+
+    const open = { workstream: "delivery", stage: "build", at: T2, leftAt: null, runId: "R22222222", note: "building" };
+    expect(currentVisit(sampleItem({
+      visits: [
+        { workstream: "delivery", stage: "plan", at: T1, leftAt: T2, runId: "R11111111", note: "" },
+        open,
+      ],
+    }))).toEqual(open);
+  });
+
+  it("itemLabel uses #id for any item with a GitHub reference, including manual items, and item id otherwise", () => {
+    expect(itemLabel(sampleItem())).toBe("#51");
+    expect(itemLabel(sampleItem({
+      source: "manual",
+      sourceRef: { kind: "github", id: "51", url: null, label: null },
+    }))).toBe("#51");
+    expect(itemLabel(sampleItem({
+      source: "manual",
+      sourceRef: null,
+    }))).toBe("W1A2B3C4D");
+    expect(itemLabel(sampleItem({
+      source: "dart",
+      sourceRef: { kind: "dart", id: "DART-12", url: null, label: null },
+    }))).toBe("W1A2B3C4D");
+  });
+
+  it("newWorkItemId matches ^W[0-9A-F]{8}$ for a fixed random source", () => {
+    expect(newWorkItemId(() => 0)).toBe("W00000000");
+    expect(newWorkItemId(() => 0.5)).toBe("W80000000");
+    const generated = newWorkItemId(() => 0.123456789);
+    expect(generated).toMatch(WORK_ITEM_ID);
+    expect(isWorkItemId(generated)).toBe(true);
+    expect(isWorkItemId("R1A2B3C4D")).toBe(false);
+    expect(isWorkItemId("../W1A2B3C4D")).toBe(false);
+    expect(isEventMonth("2026-12")).toBe(true);
+    expect(isEventMonth("../2026-12")).toBe(false);
+    expect(() => workItemFile("/tmp/state", "../W1A2B3C4D")).toThrow(/Invalid work item id/);
+    expect(() => eventMonthFile("/tmp/state", "../2026-12")).toThrow(/Invalid event month/);
+  });
+
+  it("timestamp grammar accepts valid offset timestamps and rejects zone-less, rolled-over, and out-of-range values", () => {
+    expect(isTimestamp("2026-12-08T18:00:00.000Z")).toBe(true);
+    expect(isTimestamp("2026-12-31T23:30:00-01:00")).toBe(true);
+    expect(timestampOf("2026-12-08T18:00:00.000Z")).toBe(timestampOf("2026-12-08T19:00:00+01:00"));
+
+    expect(isTimestamp("2026-12-08T18:00:00")).toBe(false);
+    expect(isTimestamp("2026-02-30T12:00:00Z")).toBe(false);
+    expect(isTimestamp("9999-12-31T23:30:00-01:00")).toBe(false);
+    expect(isTimestamp("1970-01-01T00:30:00+01:00")).toBe(false);
+    expect(isTimestamp("not-a-timestamp")).toBe(false);
+  });
+
+  it("compareTimestamps orders by instant, keeping digits past the millisecond", () => {
+    expect(compareTimestamps("2026-12-08T18:00:00.1234Z", "2026-12-08T18:00:00.1239Z")).toBeLessThan(0);
+    expect(compareTimestamps("2026-12-08T18:00:00.1234560Z", "2026-12-08T18:00:00.123456Z")).toBe(0);
+    expect(compareTimestamps("2026-12-08T19:00:00+01:00", "2026-12-08T18:00:00.000Z")).toBe(0);
+    expect(compareTimestamps("2026-12-08T18:00:00.124Z", "2026-12-08T18:00:00.1239Z")).toBeGreaterThan(0);
+  });
+
+  it("eventFileName returns the UTC yyyy-mm for a timestamp", () => {
+    expect(eventFileName("2026-12-08T18:00:00.000Z")).toBe("2026-12");
+    expect(eventFileName("2026-12-31T23:30:00-01:00")).toBe("2027-01");
+    expect(() => eventFileName("2026-02-30T12:00:00Z")).toThrow(/Invalid timestamp/);
+  });
+
+  it("normalizeWorkItem rejects malformed records, fills missing optional fields, and keeps unknown keys", () => {
+    expect(normalizeWorkItem(null)).toBeNull();
+    expect(normalizeWorkItem("nope")).toBeNull();
+    expect(normalizeWorkItem([])).toBeNull();
+
+    const base = {
+      version: 1,
+      id: "W1A2B3C4D",
+      title: "Add work items",
+      kind: "feature",
+      source: "manual",
+      status: "open",
+      createdAt: T1,
+      updatedAt: T1,
+    };
+
+    expect(normalizeWorkItem({ ...base, version: 2 })).toBeNull();
+    expect(normalizeWorkItem({ ...base, id: undefined })).toBeNull();
+    expect(normalizeWorkItem({ ...base, title: "" })).toBeNull();
+    expect(normalizeWorkItem({ ...base, title: "   " })).toBeNull();
+    expect(normalizeWorkItem({ ...base, kind: "epic" })).toBeNull();
+    expect(normalizeWorkItem({ ...base, details: 42 })).toBeNull();
+    expect(normalizeWorkItem({ ...base, projectPath: 123 })).toBeNull();
+    expect(normalizeWorkItem({ ...base, visits: null })).toBeNull();
+    expect(normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "", at: T1 }] })).toBeNull();
+    expect(normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "build", at: "2026-02-30T00:00:00Z" }] })).toBeNull();
+    expect(normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "build", at: T1, leftAt: 7 }] })).toBeNull();
+    expect(normalizeWorkItem({ ...base, sourceRef: { id: "51" } })).toBeNull();
+    expect(normalizeWorkItem({ ...base, sourceRef: { kind: "github", id: "   " } })).toBeNull();
+    expect(normalizeWorkItem({ ...base, sourceRef: { kind: "github", id: "51", url: 123 } })).toBeNull();
+
+    const normalized = normalizeWorkItem({
+      ...base,
+      sourceRef: { kind: "github", id: "51" },
+      futureField: "keep-me",
+    });
+    expect(normalized).toEqual({
+      ...base,
+      details: "",
+      sourceRef: { kind: "github", id: "51", url: null, label: null },
+      projectPath: null,
+      projectName: null,
+      visits: [],
+      futureField: "keep-me",
+    });
+
+    // Only null marks an open visit; any other string closes it, even one that is not a timestamp.
+    for (const leftAt of ["", "not-a-timestamp"]) {
+      const closed = normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "build", at: T1, leftAt }] });
+      expect(closed?.visits).toEqual([{ workstream: "w", stage: "build", at: T1, leftAt, runId: null, note: "" }]);
+      expect(currentVisit(closed!)).toBeNull();
+    }
+  });
+
+  it("parseEventLine validates JSON Lines records and fills defaults", () => {
+    const line = JSON.stringify({
+      id: "2026-12-000001",
+      at: T1,
+      kind: "conductor",
+      action: "routed",
+      text: "Routed item",
+      actor: "conductor",
+    });
+    expect(parseEventLine(line)).toEqual({
+      id: "2026-12-000001",
+      at: T1,
+      kind: "conductor",
+      action: "routed",
+      text: "Routed item",
+      meta: "",
+      itemId: null,
+      runId: null,
+      actor: "conductor",
+    });
+    expect(parseEventLine("{truncated")).toBeNull();
+    expect(parseEventLine(JSON.stringify({ id: "bad", at: T1, kind: "conductor", action: "a", text: "t", actor: "u" }))).toBeNull();
+    expect(parseEventLine(JSON.stringify({ id: "2026-12-000001", at: T1, kind: "other", action: "a", text: "t", actor: "u" }))).toBeNull();
+    expect(parseEventLine(JSON.stringify({ id: "2026-12-000001", at: T1, kind: "conductor", action: " ", text: "t", actor: "u" }))).toBeNull();
+  });
+
+  it("input normalizers apply defaults and name rejected fields", () => {
+    expect(normalizeCreateInput({ title: "Ship F5", kind: "feature", source: "manual" })).toEqual({
+      ok: true,
+      value: {
+        title: "Ship F5",
+        details: "",
+        kind: "feature",
+        source: "manual",
+        sourceRef: null,
+        projectPath: null,
+        projectName: null,
+      },
+    });
+    expect(normalizeCreateInput({ title: " ", kind: "feature", source: "manual" })).toEqual({
+      ok: false,
+      error: expect.stringMatching(/title/i),
+    });
+
+    expect(normalizeStageInput({ workstream: "delivery", stage: "build" })).toEqual({
+      ok: true,
+      value: {
+        workstream: "delivery",
+        stage: "build",
+        runId: null,
+        note: "",
+        status: "working",
+      },
+    });
+    expect(normalizeStageInput({ workstream: "delivery", stage: " " })).toEqual({
+      ok: false,
+      error: expect.stringMatching(/stage/i),
+    });
+
+    expect(normalizeEventInput({ kind: "team", action: "started", text: "Started run", actor: "lead" })).toEqual({
+      ok: true,
+      value: {
+        kind: "team",
+        action: "started",
+        text: "Started run",
+        meta: "",
+        itemId: null,
+        runId: null,
+        actor: "lead",
+      },
+    });
+    expect(normalizeEventInput({ kind: "team", action: "", text: "Started run", actor: "lead" })).toEqual({
+      ok: false,
+      error: expect.stringMatching(/action/i),
+    });
+  });
+});
+
+describe("work item storage", () => {
+  const input = { title: "Ship F5", kind: "feature", source: "manual" } as const;
+  let dir: string;
+  const log = vi.fn();
+  let items: WorkItems;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(await fs.realpath(tmpdir()), "work-items-"));
+    log.mockClear();
+    items = new WorkItems(dir, { log });
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("creates an open record and closes the previous visit when staging", async () => {
+    const item = await items.create(input, T1);
+    const path = workItemFile(dir, item.id);
+    expect(item).toMatchObject({ status: "open", createdAt: T1, updatedAt: T1, visits: [] });
+    expect(await fs.readFile(path, "utf8")).toBe(`${JSON.stringify(item, null, 2)}\n`);
+    expect(normalizeWorkItem(JSON.parse(await fs.readFile(path, "utf8")))).toEqual(item);
+    await items.setStage(item.id, { workstream: "Delivery", stage: "Plan", runId: "R11111111" }, T1);
+    const updated = await items.setStage(item.id, { workstream: "Delivery", stage: "Build" }, T2);
+    expect(updated).toMatchObject({ status: "working", updatedAt: T2, visits: [
+      { stage: "Plan", leftAt: T2, at: T1, runId: "R11111111" },
+      { stage: "Build", leftAt: null, at: T2, runId: null },
+    ] });
+    expect(normalizeWorkItem(JSON.parse(await fs.readFile(path, "utf8")))).toEqual(updated);
+  });
+
+  it("retries occupied ids and sorts by instant then descending id", async () => {
+    const random = vi.spyOn(Math, "random");
+    random.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0.5).mockReturnValueOnce(0.75);
+    const first = await items.create(input, T1);
+    const second = await items.create(input, "2026-12-08T19:00:00+01:00");
+    const third = await items.create(input, T2);
+    expect([first.id, second.id, third.id]).toEqual(["W00000000", "W80000000", "WC0000000"]);
+    expect(await items.all()).toEqual([third, second, first]);
+    expect(await items.get(first.id)).toEqual(first);
+  });
+
+  it("diagnoses damaged JSON and mismatched ids without staging or overwriting them", async () => {
+    await fs.mkdir(join(dir, "items"));
+    const badJson = workItemFile(dir, "W00000000");
+    const wrongId = workItemFile(dir, "W11111111");
+    const badRecord = workItemFile(dir, "W22222222");
+    const mismatch = JSON.stringify(sampleItem());
+    await fs.writeFile(badJson, "{");
+    await fs.writeFile(wrongId, mismatch);
+    await fs.writeFile(badRecord, '{"id":"W22222222"}');
+    const wronglyNamed = join(dir, "items", "junk.json");
+    await fs.writeFile(wronglyNamed, mismatch);
+    const stage = { workstream: "Delivery", stage: "Build" };
+    expect(await items.all()).toEqual([]);
+    await expect(items.setStage("W00000000", stage, T2)).rejects.toThrow(/damaged/);
+    await expect(items.setStage("W11111111", stage, T2)).rejects.toThrow(/damaged/);
+    await expect(items.setStage("W22222222", stage, T2)).rejects.toThrow(/damaged/);
+    await expect(items.setStage("W55555555", stage, T2)).rejects.toThrow("Work item W55555555 was not found.");
+    expect(log).toHaveBeenCalledTimes(4);
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    const created = await items.create(input, T1);
+    expect(created.id).toBe("W80000000");
+    expect(await fs.readFile(badJson, "utf8")).toBe("{");
+    expect(await fs.readFile(wrongId, "utf8")).toBe(mismatch);
+    expect(await fs.readFile(badRecord, "utf8")).toBe('{"id":"W22222222"}');
+    // A file whose basename is not a canonical id is diagnosed once by all(), left on disk, and never reused.
+    expect((await items.all()).map((entry) => entry.id)).toEqual(["W80000000"]);
+    expect(log).toHaveBeenCalledTimes(4);
+    expect(log.mock.calls.filter(([message]) => (message as string).includes("junk.json"))).toHaveLength(1);
+    expect(await fs.readFile(wronglyNamed, "utf8")).toBe(mismatch);
+  });
+
+  it("never reuses an id that a misnamed file claims", async () => {
+    await fs.mkdir(join(dir, "items"));
+    const misnamed = join(dir, "items", "misnamed.json");
+    const bytes = JSON.stringify(sampleItem({ id: "W00000000" }));
+    await fs.writeFile(misnamed, bytes);
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    const created = await items.create(input, T1);
+    expect(created.id).toBe("W80000000");
+    expect((await fs.readdir(join(dir, "items"))).sort()).toEqual(["W80000000.json", "misnamed.json"]);
+    expect(await items.all()).toEqual([created]);
+    expect(log.mock.calls.filter(([message]) => (message as string).includes("misnamed.json"))).toHaveLength(1);
+    expect(await fs.readFile(misnamed, "utf8")).toBe(bytes);
+  });
+
+  it("never reuses an id that a canonical-named file records", async () => {
+    await fs.mkdir(join(dir, "items"));
+    const wrongName = join(dir, "items", "W11111111.json");
+    const bytes = JSON.stringify(sampleItem({ id: "W22222222" }));
+    await fs.writeFile(wrongName, bytes);
+    vi.spyOn(Math, "random").mockReturnValueOnce(0x11111111 / 0x100000000).mockReturnValueOnce(0x22222222 / 0x100000000).mockReturnValueOnce(0.5);
+    const created = await items.create(input, T1);
+    expect(created.id).toBe("W80000000");
+    expect((await fs.readdir(join(dir, "items"))).sort()).toEqual(["W11111111.json", "W80000000.json"]);
+    expect(await fs.readFile(wrongName, "utf8")).toBe(bytes);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("rejects create when an item file cannot be read, instead of reusing the id it may hold", async () => {
+    await fs.mkdir(join(dir, "items"));
+    const unreadable = join(dir, "items", "misnamed.json");
+    await fs.writeFile(unreadable, JSON.stringify(sampleItem({ id: "W00000000" })));
+    await fs.chmod(unreadable, 0o000);
+    try {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      await expect(items.create(input, T1)).rejects.toThrow(/EACCES/);
+      expect(await fs.readdir(join(dir, "items"))).toEqual(["misnamed.json"]);
+    } finally {
+      await fs.chmod(unreadable, 0o600);
+    }
+  });
+
+  it("sorts by the full sub-millisecond instant before falling back to the id", async () => {
+    vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+    const later = await items.create(input, "2026-12-08T18:00:00.1239Z");
+    const earlier = await items.create(input, "2026-12-08T18:00:00.1234Z");
+    expect([later.id, earlier.id]).toEqual(["W00000000", "W80000000"]);
+    expect((await items.all()).map((item) => item.id)).toEqual([later.id, earlier.id]);
+  });
+
+  it("preserves destination bytes and does not notify on a failed atomic replacement", async () => {
+    const item = await items.create(input, T1);
+    const path = workItemFile(dir, item.id);
+    const original = await fs.readFile(path);
+    const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
+    const failure = new Error("replacement failed");
+    vi.mocked(fs.rename).mockImplementationOnce(async (from, to) => {
+      if (to === path) throw failure;
+      await rename(from, to);
+    });
+    items.onChange = vi.fn();
+    const stage = { workstream: "Delivery", stage: "Build" };
+    await expect(items.setStage(item.id, stage, T2)).rejects.toBe(failure);
+    expect(await fs.readFile(path)).toEqual(original);
+    expect(await fs.readdir(join(dir, "items"))).toEqual([`${item.id}.json`]);
+    expect(items.onChange).not.toHaveBeenCalled();
+    await items.setStage(item.id, stage, T2);
+    expect(await items.get(item.id)).toMatchObject({ updatedAt: T2, visits: [{ stage: "Build" }] });
+    expect(items.onChange).toHaveBeenCalledTimes(1);
+  });
+});

@@ -9,8 +9,10 @@ import type { PendingBrief } from "../src/shared/collab";
 import { checkTeam } from "../src/shared/team";
 import { OrcaAdapter, launchRefusal, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
+import { EventLog } from "../src/worker/event-log";
 import { onAgentLaunch, shellQuote } from "../src/worker/hooks";
 import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -117,7 +119,7 @@ describe("imported launch brief handoff", () => {
       await store.load();
       const adapter = new OrcaAdapter(worker);
       const settings = async () => ({ directive: false, defaultTeam: "" });
-      const api = createApi({ adapter, store, settings, problems: () => [] });
+      const api = createApi({ adapter, store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings, problems: () => [] });
       const checked = checkTeam({ version: 1, name: "Build", mode: "team", lead: { agent: "claude", surface },
         roles: [{ name: "builder", agent: "claude" }] });
       if (!checked.ok) throw new Error(checked.errors.join("; "));

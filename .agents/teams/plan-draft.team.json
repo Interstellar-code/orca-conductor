@@ -32,12 +32,12 @@
     },
     {
       "name": "reviewer-egm",
-      "agent": "claude",
-      "model": "claude-sonnet-5-5",
+      "agent": "antigravity",
+      "model": "gemini-pro-orchestrator",
       "effort": "medium",
       "surface": "terminal",
       "folders": [],
-      "instructions": "Review the draft plan (structure, codebase accuracy, implementation readiness, design, zoom-out) by running the egm:* reviewer subagents (egm:egm-structural, egm:egm-codebase-details, egm:egm-implementation-readiness, egm:egm-design, egm:egm-zoom-out) through the Agent tool and merging their findings; the egm-review skill cannot be started by an agent (disable-model-invocation). Write findings to <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue) and nowhere else; never edit the plan itself. Check every cited file:line and symbol against the code. Send the task back to the drafter with the blocker and major findings."
+      "instructions": "Review the draft plan (structure, codebase accuracy, implementation readiness, design, zoom-out) yourself in one pass, covering each of those lenses; never start egm:* subagents or the egm-review skill (too many tokens for a plan document). Write findings to <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue) and nowhere else; never edit the plan itself. Check every cited file:line and symbol against the code. Send the task back to the drafter with the blocker and major findings."
     },
     {
       "name": "reviewer-x",

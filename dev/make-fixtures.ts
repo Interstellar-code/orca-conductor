@@ -39,14 +39,10 @@ function detailOf(run: Run, extra: (agentId: string) => Extra): RunDetail {
   const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
   return {
     id: run.id, mode: run.mode, title: run.title, reason: run.reason, status: run.status, round: run.round, rounds: run.rounds, planApproval: run.planApproval, createdAt: run.createdAt, updatedAt: run.updatedAt,
-    archived: false,
-    leadAgentId: run.leadAgentId,
-    endedAt: run.endedAt,
-    endReason: run.endReason,
-    outcome: run.outcome,
-    outcomeBy: run.outcomeBy,
-    derivedOutcome: run.derivedOutcome,
-    outcomeNote: run.outcomeNote,
+    itemId: run.itemId ?? null,
+    archived: false, leadAgentId: run.leadAgentId,
+    endedAt: run.endedAt, endReason: run.endReason, outcome: run.outcome, outcomeBy: run.outcomeBy,
+    derivedOutcome: run.derivedOutcome, outcomeNote: run.outcomeNote,
     brief: run.brief,
     plan: run.plan ?? null,
     signals: run.signals ?? null,
@@ -252,6 +248,45 @@ const reportRuns: Run[] = [
 ];
 for (const run of reportRuns) {
   fixtures[run.id] = detailOf(run, (id) => team.extra[id] ?? { agent: null, model: null, live: null });
+}
+
+const active = {
+  ...fixtures[team.run.id]!,
+  id: "outcome-active",
+  title: "Dark mode for the settings page",
+  reason: "",
+  createdAt: "2026-11-16T09:00:00.000Z",
+  updatedAt: "2026-11-16T10:00:00.000Z",
+};
+const closed: RunDetail = {
+  ...active,
+  status: "closed",
+  endedAt: "2026-11-16T09:35:00.000Z",
+  endReason: "lead-closed",
+  outcome: "done",
+  outcomeBy: "plugin",
+  derivedOutcome: "done",
+};
+const override: RunDetail = {
+  ...closed,
+  outcome: "partial",
+  outcomeBy: "lead",
+  outcomeNote: "Export to PDF still missing",
+};
+const outcomes: Record<string, RunDetail> = {
+  active,
+  done: closed,
+  partial: { ...closed, outcome: "partial", derivedOutcome: "partial" },
+  failed: { ...closed, outcome: "failed", derivedOutcome: "failed", endReason: "lead-gone" },
+  cancelled: { ...closed, outcome: "cancelled", derivedOutcome: "cancelled", endReason: "replaced" },
+  legacy: { ...closed, endedAt: null, endReason: null, outcome: null, derivedOutcome: null, outcomeBy: null },
+  override,
+  "long-note": { ...override, outcomeNote: "Export to PDF still missing: the acceptance criteria said the report could be saved as a PDF file, and the run only wrote a Markdown summary next to it, so the last task was sent back and the run ended with one task unfinished." },
+  archived: { ...closed, archived: true },
+};
+for (const [name, run] of Object.entries(outcomes)) {
+  const id = `outcome-${name}`;
+  fixtures[id] = { ...run, id };
 }
 
 if (process.argv.slice(2).includes("--real-runs")) {

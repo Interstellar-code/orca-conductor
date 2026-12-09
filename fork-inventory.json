@@ -1625,7 +1625,8 @@
       "commits": [
         "b09c0d5",
         "22954e2",
-        "c583d7e"
+        "c583d7e",
+        "1dd5eec"
       ],
       "upstreamable": false,
       "files": [
@@ -1635,7 +1636,7 @@
           "risk": "none"
         }
       ],
-      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Claude Sonnet 5.5 medium (egm-review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run). 2026-12-09: drafter writes and resolves by hand and reviewer-egm runs the egm:* reviewer subagents, because the egm-draft, egm-resolve and egm-review skills have disable-model-invocation set and an agent cannot start them."
+      "notes": "Team mode that writes one reviewed plan in docs/plans/ per roadmap item and stops at the owner's plan gate; no code. Lead and researcher OMP openai-codex/gpt-6.2-sol medium; drafter Claude Opus 5.5 medium (egm-draft, egm-resolve); reviewer-egm Antigravity gemini-pro-orchestrator medium (one-pass review); reviewer-x OMP 9router-cloud/auto medium. Plans follow docs/plans/draft-conductor-plan-template.md; roles in tasks come from plan-build or ui-build. 2026-12-09: goal now tells the lead to ask only in reply text, never an interactive picker (an OMP lead's picker blocked the M2F5.5 plan run). 2026-12-09: drafter writes and resolves by hand and reviewer-egm runs the egm:* reviewer subagents, because the egm-draft, egm-resolve and egm-review skills have disable-model-invocation set and an agent cannot start them. 2026-12-09: reviewer-egm moved to Antigravity gemini-pro-orchestrator, medium, reviewing the egm lenses itself in one pass; egm:* subagents are no longer started (token cost)."
     },
     {
       "id": "F026",
@@ -1715,6 +1716,244 @@
     },
     {
       "id": "F027",
+      "title": "M1F5: work items and event log",
+      "kind": "feature",
+      "added": "2026-12-09",
+      "commits": [
+        "f6fb627",
+        "c670e0f",
+        "260a8ca",
+        "b56bca6"
+      ],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "src/shared/collab.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "optional Run.itemId; normalizeRun defaults it to null"
+        },
+        {
+          "path": "src/shared/views.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "work item and event view types; itemId on RunView and RunDetail"
+        },
+        {
+          "path": "src/shared/paths.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "validateFactoryPaths chain check and item, event and lock path helpers"
+        },
+        {
+          "path": "src/worker/api.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "items, item and events read handlers; two stores in ApiDeps; itemId in runView and detailView"
+        },
+        {
+          "path": "src/worker/main.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "builds WorkItems and EventLog and gives both the store's batched changed hook"
+        },
+        {
+          "path": "src/worker/client.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "read-only items and events commands; parseArgs takes extra valued flags"
+        },
+        {
+          "path": "src/ui/run/common.tsx",
+          "status": "modified",
+          "risk": "low",
+          "change": "overviewOf projects itemId"
+        },
+        {
+          "path": "dev/make-fixtures.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "detailOf projects itemId"
+        },
+        {
+          "path": "tests/worker.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "createApi gains the two stores; handler, validation and run link cases"
+        },
+        {
+          "path": "tests/client.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "items and events command cases; harness cwd and api stubs"
+        },
+        {
+          "path": "tests/json.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "createApi gains the two stores, casts removed"
+        },
+        {
+          "path": "tests/windows.test.ts",
+          "status": "modified",
+          "risk": "low",
+          "change": "createApi gains the two stores, cast removed"
+        },
+        {
+          "path": "tests/updates.test.ts",
+          "status": "modified",
+          "risk": "medium",
+          "change": "two-worker overlap held at an in-lock barrier, change notification and managed path cases (folders and leaf files); test-only bundle entry"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "items and events commands, state folder records and manual lock recovery"
+        },
+        {
+          "path": "src/shared/work-items.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/work-lock.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/work-items.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "src/worker/event-log.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/work-items.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/work-lock.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "tests/event-log.test.ts",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "dist/worker.mjs",
+          "status": "modified",
+          "risk": "high",
+          "change": "rebuilt"
+        },
+        {
+          "path": "dist/run-report.html",
+          "status": "modified",
+          "risk": "high",
+          "change": "rebuilt"
+        }
+      ],
+      "notes": "F5: durable work items, an append-only monthly event log, a per-write mkdir lock with no automatic stale recovery, three read handlers and two read-only CLI commands. No new UI; no write surface. F024 is reserved for the parallel F3 build."
+    },
+    {
+      "id": "F028",
+      "title": "M1F2: run outcome and Archive UI",
+      "kind": "feature",
+      "added": "2026-12-09",
+      "commits": [
+        "f15f474",
+        "afedfdb",
+        "ff43e92",
+        "06912a6",
+        "bc14671",
+        "480e7e6",
+        "4e531ae"
+      ],
+      "upstreamable": false,
+      "files": [
+        {"path": "dev/build-teams-harness.mjs", "status": "modified", "risk": "low", "change": "builds a synthetic Session and Archive panel harness alongside the Teams harness"},
+        {"path": "dev/fake-orca.js", "status": "modified", "risk": "low", "change": "serves synthetic outcome and paged Archive fixtures to the panel and report harnesses"},
+        {"path": "dev/make-fixtures.ts", "status": "modified", "risk": "low", "change": "adds synthetic report fixtures for run outcomes, lead overrides, and archived runs"},
+        {"path": "dev/teams-harness.tsx", "status": "modified", "risk": "low", "change": "adds Session and Archive fixture states, including cursor retry and an in-flight next page"},
+        {"path": "dist/panel.html", "status": "modified", "risk": "medium", "change": "regenerated with Session outcome details and the Archive tab"},
+        {"path": "dist/run-report.html", "status": "modified", "risk": "medium", "change": "regenerated with run outcomes, end details, and the archived read-only notice"},
+        {"path": "docs/designs/project/PanelArchive.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/PanelSession.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/RunReportOutcome.dc.html", "status": "added", "risk": "none"},
+        {"path": "docs/designs/project/canvas.json", "status": "added", "risk": "none"},
+        {"path": "docs/plans/M1F2-RunOutcomeArchive.md", "status": "added", "risk": "none"},
+        {"path": "fork-inventory.json", "status": "added", "risk": "none"},
+        {"path": "src/ui/orca.ts", "status": "modified", "risk": "medium", "change": "infers frame call inputs from both required and optional handler parameters"},
+        {"path": "src/ui/panel.tsx", "status": "modified", "risk": "medium", "change": "adds the Archive tab beside Session, Start, and Teams"},
+        {"path": "src/ui/panel/archive.tsx", "status": "added", "risk": "none"},
+        {"path": "src/ui/panel/session.tsx", "status": "modified", "risk": "medium", "change": "shows closed run outcome, actual end time, and lead override details"},
+        {"path": "src/ui/run-report.tsx", "status": "modified", "risk": "medium", "change": "shows run end metadata and archived read-only state, and uses the actual end time for closed duration"},
+        {"path": "src/ui/run/run-end.tsx", "status": "added", "risk": "none"},
+        {"path": "src/ui/strings.ts", "status": "modified", "risk": "low", "change": "adds labels and messages for run outcomes, end reasons, overrides, and Archive"},
+        {"path": "src/ui/styles.css", "status": "modified", "risk": "low", "change": "adds token-based layout and focus styles for run end metadata and Archive"}
+      ],
+      "notes": "Completes the approved UI pass in the existing panel and standalone report. Archive uses only the shipped F3 cursor API; worker persistence and the shipped README are unchanged. The plan is the exact owner-approved snapshot."
+    },
+    {
+      "id": "F029",
+      "title": "Release 0.7.5 (F3, F5, F2 UI)",
+      "kind": "release",
+      "added": "2026-12-09",
+      "commits": ["b3826be"],
+      "upstreamable": false,
+      "files": [
+        {
+          "path": "docs/releases/0.7.5.md",
+          "status": "added",
+          "risk": "low"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "status": "added",
+          "risk": "low",
+          "change": "added the [0.7.5] section"
+        },
+        {
+          "path": "README.md",
+          "status": "modified",
+          "risk": "low",
+          "change": "documented the Archive tab in the Conductor panel"
+        },
+        {
+          "path": "package.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "package-lock.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "orca-plugin.json",
+          "status": "modified",
+          "risk": "low",
+          "change": "version 0.7.5"
+        },
+        {
+          "path": "dist/team-editor.html",
+          "status": "modified",
+          "risk": "medium",
+          "change": "rebuilt to inline PR #24 styles.css and strings.ts updates"
+        }
+      ],
+      "notes": "Version bump, changelog and release notes for v0.7.5 (PRs #22, #23, #24)."
+    },
+    {
+      "id": "F030",
       "title": "M2F5.5: plan template import, provenance and signals (Phase 1)",
       "kind": "feature",
       "added": "2026-12-09",
@@ -1894,7 +2133,7 @@
       ]
     },
     {
-      "id": "F028",
+      "id": "F031",
       "title": "M2F5.5: plan and signals in the run report (Phase 2)",
       "kind": "feature",
       "added": "2026-12-09",

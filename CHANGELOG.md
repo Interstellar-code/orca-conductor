@@ -4,6 +4,17 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.5] - 2026-12-09
+### Added
+- Cross-lead runs list (`api.runs` and `orca-conductor runs`) listing live and archived runs with filters and cursor paging (F3, [#22](https://github.com/Interstellar-code/orca-ensemble/pull/22)).
+- Durable work items (`items/`), an append-only monthly event log (`events/<yyyy-mm>.jsonl`), `work.lock` write locking, `api.items`/`item`/`events` handlers, and read-only `orca-conductor items` and `events` commands (F5, [#23](https://github.com/Interstellar-code/orca-ensemble/pull/23)).
+- Run outcome, actual end time, and lead-override details in the Session view and standalone run report, plus an **Archive** tab in the Conductor panel with cursor paging and read-only archived reports (F2 UI, [#24](https://github.com/Interstellar-code/orca-ensemble/pull/24)).
+- Team files `.agents/teams/ui-build.team.json` and `.agents/teams/plan-draft.team.json`.
+### Changed
+- Replaced the release team with `.agents/teams/ship.team.json` and updated team routing and lead reply rules across project team files.
+- Updated `src/ui/orca.ts` to infer frame call inputs for both required and optional handler parameters.
+See the [0.7.5 release notes](docs/releases/0.7.5.md).
+
 ## [0.7.0] - 2026-12-08
 ### Added
 - Runs record `endedAt`, `endReason` and an `outcome` derived from the task board; closing a run can override the outcome with a note (F2).

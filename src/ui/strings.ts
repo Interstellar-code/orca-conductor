@@ -451,6 +451,36 @@ export const STRINGS = {
     "none": "No brief yet: the orchestrator agrees one with you before a team run starts."
    }
   },
+  "runEnd": {
+   "outcome": {
+    "done": "Done",
+    "partial": "Partly done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "unknown": "Unknown"
+   },
+   "ended": "Ended",
+   "reasonLabel": "End reason",
+   "reason": {
+    "lead-closed": "Closed by the lead",
+    "lead-gone": "The lead is gone",
+    "replaced": "Replaced by a new run"
+   },
+   "override": "(set by the lead)",
+   "noteLabel": "Note from the lead",
+   "derived": "Derived from the board: {{outcome}}"
+  },
+  "archive": {
+   "loading": "Loading the archive…",
+   "empty": "No archived runs yet. Closed runs move here once there are more than 80.",
+   "more": "Load more",
+   "count": "{{count}} of {{total}} archived runs",
+   "tasks": "{{done}}/{{total}} done",
+   "ended": "ended",
+   "initialError": "Could not load the archive: {{error}}",
+   "pageError": "Could not load more archived runs.",
+   "openError": "Could not open the run report."
+  },
   "report": {
    "title": "Run report",
    "planSignals": {
@@ -501,6 +531,8 @@ export const STRINGS = {
    "refreshed": "Updated {{ago}}",
    "active": "Active",
    "closed": "Closed",
+   "archivedReadOnly": "This run is in the archive. It is read only: it cannot be reopened or changed.",
+   "archivedBadge": "Archived · read only",
    "modeTag": {
     "team": "Team · MA-08",
     "delegation": "Delegation · MA-04"
@@ -562,7 +594,8 @@ export const STRINGS = {
    "tabs": {
     "session": "Session",
     "start": "Start",
-    "teams": "Teams"
+    "teams": "Teams",
+    "archive": "Archive"
    },
    "noSession": "No team session in this workspace yet.",
    "otherSessions": "Other sessions",

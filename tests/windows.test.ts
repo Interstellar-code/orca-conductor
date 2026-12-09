@@ -16,6 +16,8 @@ import { clientPathsFile, installClientCommand, writeCurrent } from "../src/work
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "../src/worker/hooks";
 import { listenRetrying } from "../src/worker/listen";
 import { Store } from "../src/worker/store";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems } from "../src/worker/work-items";
 import { baseName, commandLineTooLong, dataDir, isWslPath, orcaCliName, rootKey, socketPath } from "../src/shared/paths";
 import type { AppState, ProjectView } from "../src/shared/views";
 import { projectOfFocus } from "../src/ui/team/project";
@@ -336,7 +338,8 @@ describe("project names", () => {
 
 describe("starting a team from the panel on Windows", () => {
   it("refuses a WSL workspace, whose agents can't reach the plugin", async () => {
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(join(root, ".data")), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [], platform: "win32" } as never);
+    const dir = join(root, ".data");
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [], platform: "win32" });
     await expect(api.start({ workspacePath: "\\\\wsl.localhost\\Ubuntu\\repo", team: { preset: "any" }, request: "go" } as never)).rejects.toThrow(/WSL/);
     await expect(api.start({ projectPath: "//wsl$/Ubuntu/repo", newWorkspace: { name: "w" }, team: { preset: "any" }, request: "go" } as never)).rejects.toThrow(/WSL/);
     await expect(api.adopt({ terminalId: "t", workspaceId: null, path: "\\\\wsl$\\Ubuntu\\repo", team: { preset: "any" } } as never)).rejects.toThrow(/WSL/);

@@ -6,7 +6,7 @@
 *   **Layout:** EGM design doc; Tasks, Acceptance and Gates follow the conductor-plan v1 draft ([draft-conductor-plan-template.md](./draft-conductor-plan-template.md))
 *   **Roadmap:** F2, milestone M1 "Foundations" (Factory roadmap dashboard)
 *   **Team:** `.agents/teams/plan-build.team.json` · Mode: team · Rounds: 2 · Member plan approval: no
-*   **Deferred UI:** the panel and run report UI (Technical Plan §5, target files items 8 to 11 and 13, tasks 6 and 7 except README, the UI half of Acceptance 5) is deferred by the owner on 2026-12-08 and resumes when the UI work starts (F11 or F12). The build now runs tasks 1 to 5, the README part of task 7, then 8 and 9.
+*   **UI completion:** the owner approved finishing F2 in the current panel and run report as part of M1, superseding the 2026-12-08 deferral. Use [the UI build team](../../.agents/teams/ui-build.team.json) for the UI tasks only, after separate kickoff confirmation. The original worker and README work shipped.
 *   **Build after:** F1 (Conductor rename, [conductor-rename.md](./conductor-rename.md)) is merged to `main`
 
 --------------------------------------------------------------------------------
@@ -180,17 +180,15 @@ Note: `closeTool` already has an `archiveMembers` input that means "close the me
 ### 4. Reading runs from the panel (`src/shared/views.ts`, `src/worker/api.ts`)
 
 1.  `RunView` and `RunDetail` gain `endedAt`, `endReason`, `outcome`, `outcomeBy`, `derivedOutcome` and `outcomeNote`; `RunDetail` also gains `archived: boolean`.
-2.  New API handler `archivedRuns({ projectPath? }): ArchivedRunView[]` returns all rows, newest first, filtered by `projectPath` when given; the panel pages them 50 at a time on its side.
+2.  F2 shipped `archivedRuns({ projectPath? }): ArchivedRunView[]`. The panel instead uses F3's shipped [`runs` cursor API](./M1F3-RunsList.md#critical-user-journeys-cujs): `call("runs", { scope: "archived", limit: 50 })` returns `{ entries, total, nextCursor }`; subsequent requests pass the previous `nextCursor` as `cursor`. Do not change either worker handler or add a cross-lead Runs screen.
 3.  `runDetail` and `openReport` fall back to `readArchived(id)` when `store.get(id)` has no such run. Lead sessions are never deleted from the store, so `store.lead()` still finds the lead; when the lead's `path` no longer exists, `openReport` fails with "This run's workspace no longer exists."
 
-### 5. What the user sees (`src/ui/panel.tsx`, `src/ui/panel/`, `src/ui/run/`, `src/ui/strings.ts`)
+### 5. What the user sees (`src/ui/panel.tsx`, `src/ui/panel/`, `src/ui/run-report.tsx`, `src/ui/run/`, `src/ui/strings.ts`)
 
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
-
-1.  Run rows in the panel and the run report's header show an outcome chip (Done, Partly done, Failed, Cancelled, Unknown) and the end time; a lead override shows "set by the lead" with its note and the derived value on hover.
-2.  The panel gets a fourth tab, "Archive", beside Session, Start and Teams: outcome, title, project, ended, tasks done of total; "Load more" after 50 rows; clicking a row opens the run report. It reuses the design system's chips and list rows (`src/ui/styles.css`, `kit.tsx`); the design canvas gets the same change (AGENTS.md rule for UI work).
-3.  The run report for an archived run shows a read-only note and hides Close, Send and Approve plan.
-4.  All new strings go in `src/ui/strings.ts`; the lead's prompt text for `close` goes in `src/shared/prompt.ts`.
+1.  Closed runs in Session and the report header show an outcome badge (Done, Partly done, Failed, Cancelled, Unknown) and the actual `endedAt` when present. Active runs show neither; legacy closed runs without `endedAt` do not substitute `updatedAt` as an end time. The report also shows `endReason` when present and uses `endedAt` for closed duration when available, retaining the existing duration fallback for legacy records. A lead override shows "set by the lead" and its note, with the derived outcome available on hover and keyboard focus.
+2.  Add Archive beside Session, Start and Teams. Show outcome, title, project, end time and tasks done of total, newest first as returned by the worker. **Load more** appends the next 50 while a cursor exists; disable it while loading. An initial list error is retryable; a later-page error preserves the current rows and cursor. A row opens the report using `openReport`; show its returned error in the panel, including when the original workspace no longer exists.
+3.  An archived report shows a read-only notice. Do not expose Close, Send or Approve plan as run actions; the current standalone report already omits them.
+4.  Use `src/ui/strings.ts` for copy and reuse `Badge` and other components from `kit.tsx` with existing tokens from `styles.css`. Match the current panel and report in the canvas. No sidebar redesign, separate cross-lead Runs screen, or F4/F5 UI.
 
 ### Data flow
 
@@ -323,34 +321,26 @@ flowchart LR
 
 #### 8. `src/ui/panel.tsx`, `src/ui/panel/session.tsx`, `src/ui/panel/archive.tsx` (Modify, Modify, Create)
 
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
-
 *   **Type / Scope**: panel UI.
-*   **Proposed Changes**: `panel.tsx` adds `"archive"` to `Tab` and the `Segmented` control; session run rows show the outcome chip and end time; new `archive.tsx` lists archived runs (outcome, title, project, ended, tasks done of total), newest first, with "Load more" after 50 rows; a row opens the run report.
+*   **Proposed Changes**: add `"archive"` to `Tab` and `Segmented`; show closed-run metadata in Session; use `runs` and `openReport` in Archive as in Technical Plan §4–5.
 *   **Why**: Goal 5.
 
-#### 9. `src/ui/run/index.tsx`, `src/ui/run/common.tsx` (Modify)
+#### 9. `src/ui/run-report.tsx`, `src/ui/run/run-end.tsx` (Modify, Create)
 
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
-
-*   **Type / Scope**: run report.
-*   **Proposed Changes**: header shows outcome chip, "set by the lead" with the note, end reason and end time; when `archived` is true, a read-only note shows and Close, Send and Approve plan are hidden.
+*   **Type / Scope**: standalone run report and shared outcome presentation.
+*   **Proposed Changes**: implement Technical Plan §5 in the header; share the outcome badge and end metadata presentation with Session and Archive, consuming their existing view fields. Keep note and derived-outcome disclosure on detail surfaces that already receive them; do not fetch detail for each Archive row.
 *   **Why**: Goal 5.
 
 #### 10. `src/ui/strings.ts`, `src/ui/styles.css` (Modify)
-
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
 
 *   **Type / Scope**: UI copy and tokens.
 *   **Proposed Changes**: outcome labels (Done, Partly done, Failed, Cancelled, Unknown), end reasons, the Archive tab label and list copy; outcome chip colours from existing status tokens (no new colours).
 *   **Why**: AGENTS.md: UI copy lives in `strings.ts`; reuse the design system.
 
-#### 11. `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs` (Modify)
-
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+#### 11. `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs`, `dev/teams-harness.tsx`, `dev/fake-orca.js` (Modify)
 
 *   **Type / Scope**: browser harness data and build.
-*   **Proposed Changes**: `make-fixtures.ts` adds synthetic runs for each outcome, a lead override and archived rows (it does not read `archive/`); `build-teams-harness.mjs` also renders the Archive tab and session rows. `dev/fixtures.js` is generated and gitignored, so it is not edited or committed.
+*   **Proposed Changes**: retain the Teams harness coverage and extend its build to exercise the real panel's Session and Archive states through a fake worker. Add synthetic report fixtures for the states in task 6.2 and synthetic paged list and error responses for task 6.3. Never read real `archive/` files for these fixtures. `dev/fixtures.js` is generated and gitignored.
 *   **Why**: the harness must show the new states.
 
 #### 12. `tests/task-board.test.ts`, `tests/archive.test.ts`, `tests/worker.test.ts` (Modify, Create, Modify)
@@ -362,25 +352,30 @@ Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to 
     3.  `worker.test.ts`: `close` with and without override, and `outcome` without `note` fails; `closeActive` records `replaced`; `endOrphanedRuns` ends a run whose lead was ended by the liveness timer, by `workspace.removed` and before start, and leaves a run with a working member active; `runDetail` reads an archived run with `archived: true`; `openReport` on an archived run whose workspace is gone fails with the stated message.
 *   **Why**: AGENTS.md test placement rules.
 
-#### 13. `docs/designs/project/SidebarRuns.dc.html`, `docs/designs/project/PanelArchive.dc.html` (Modify, Create)
+#### 13. `docs/designs/project/PanelSession.dc.html`, `docs/designs/project/PanelArchive.dc.html`, `docs/designs/project/RunReportOutcome.dc.html`, `docs/designs/project/canvas.json` (Create, Create, Create, Modify)
 
-Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
-
-*   **Type / Scope**: design canvas.
-*   **Proposed Changes**: `SidebarRuns` run rows show the outcome chip and end time; new `PanelArchive` page shows the Archive tab with every outcome chip and "Load more".
+*   **Type / Scope**: design canvas for the current panel and report.
+*   **Proposed Changes**: add and register canvas boards for the Session outcome, Archive and run-report header states named in tasks 6.2 and 6.3. Reuse `DesignSystem.dc.html`. Leave the future `SidebarRuns.dc.html` layout alone.
 *   **Why**: AGENTS.md: update the canvas when the UI changes.
 
 #### 14. `README.md`, `fork-inventory.json`, `dist/worker.mjs`, `dist/panel.html`, `dist/run-report.html` (Modify, regenerate)
 
-While the UI is deferred, `dist/panel.html` and `dist/run-report.html` do not change; `npm run build` regenerates only what the source changes touch.
+The UI completion pass does not edit the shipped README or worker source. Regenerate the tracked panel and report bundles through `npm run build`.
 
 *   **Type / Scope**: docs, fork record, built bundles.
 *   **Proposed Changes**: README describes outcome, end time and the archive; a new inventory entry lists every file above by exact path (`node scripts/fork-inventory-check.mjs` passes); `npm run build` regenerates the three bundles.
 *   **Why**: AGENTS.md fork-inventory and tracked-`dist/` rules.
 
+#### 15. `src/ui/orca.ts` (Modify)
+
+*   **Type / Scope**: typed frame client.
+*   **Proposed Changes**: derive `Input<K>` for both required and optional first parameters, preserving `Record<string, never>` for handlers with no parameters. `call("runs", { scope: "archived", limit: 50 })` must typecheck without a cast. Preserve runtime JSON serialization and handler signatures.
+
 ## Tasks
 
 Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared`, `src/worker`, `src/cli`), `builder-ui` (`src/ui`, `dev`), `builder-tests-docs` (`tests`, `README.md`, `docs/designs`), `reviewer`. As that team file says, members run only their own focused tests; the lead alone edits `fork-inventory.json` and runs the full gates and `npm run build`.
+
+Tasks 1–5 and the original worker review, gates and README are shipped; do not assign them again. For the UI pass use `.agents/teams/ui-build.team.json`, with the open tasks below. The verifier checks each UI task against its named canvas board before the reviewer signs off; the lead alone runs the final gates and edits the inventory.
 
 ### 1. Run outcome model and endRun
 - Role: builder-core
@@ -415,31 +410,43 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 - Files: `tests/task-board.test.ts`, `tests/archive.test.ts`, `tests/worker.test.ts`
 - Done when: every case in target files item 12 is covered and the focused run `npm test -- tests/archive.test.ts tests/task-board.test.ts tests/worker.test.ts` passes.
 
-### 6. Panel and run report UI
-- Status: Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.
+### 6.1. Enable typed Archive requests
+- Role: builder-wiring
+- After: 4 (shipped)
+- Files: `src/ui/orca.ts`
+- Done when: target files item 15 is implemented; `npm run typecheck` passes without casts in the Archive caller or regressions in existing callers. Task 6.3 supplies the actual `runs` call.
+
+### 6.2. Show run outcome and end details
 - Role: builder-ui
-- After: 4
-- Files: `src/ui/panel.tsx`, `src/ui/panel/session.tsx`, `src/ui/panel/archive.tsx`, `src/ui/run/index.tsx`, `src/ui/run/common.tsx`, `src/ui/strings.ts`, `src/ui/styles.css`, `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs`
-- Done when: `node dev/build-teams-harness.mjs` and `node dev/build-harness.mjs` render the Archive tab, session rows and run report header for every outcome and for an archived run; headless Chrome screenshots (`--headless --screenshot`) of each are saved under `.inbox/<date>-M1F2/` (not committed).
+- After: 4 (shipped), 7
+- Files: `src/ui/panel/session.tsx`, `src/ui/run-report.tsx`, `src/ui/run/run-end.tsx`, `src/ui/strings.ts`, `src/ui/styles.css`, `dev/make-fixtures.ts`, `dev/build-teams-harness.mjs`, `dev/teams-harness.tsx`, `dev/fake-orca.js`
+- Screens: Session and run report with an active run, each of the five outcomes, a lead override (hover and keyboard focus), a legacy run without an end timestamp, an archived read-only report, and narrow Session with a long note. Canvas: `PanelSession.dc.html`, `RunReportOutcome.dc.html`.
+- Done when: Technical Plan §5.1 and §5.3–4 are visible in the real UI, with synthetic fixtures and instructions to open every state. `npm run build` and both harness builds pass. The verifier opens every captured state in Orca's browser, checks it against the canvas, and saves the screenshots under `.agents/runs/` without committing them; the reviewer passes the task.
 
-### 7. Canvas and README
-- Status: canvas part deferred with task 6 (Deferred (2026-12-08): resumes when the UI work starts (F11 or F12), adapted to the new sidebar and board.) The README part runs now, after task 5: README describes outcome, end time and the archive.
-- Role: builder-tests-docs
-- After: 5, 6 (now: 5)
-- Files: `docs/designs/project/SidebarRuns.dc.html`, `docs/designs/project/PanelArchive.dc.html`, `README.md`
-- Done when: the canvas pages show the same outcome chips and Archive tab states as the harness screenshots; README describes outcome, end time and the archive.
+### 6.3. Add Archive and cursor paging
+- Role: builder-ui
+- After: 6.1, 6.2
+- Files: `src/ui/panel.tsx`, `src/ui/panel/archive.tsx`, `src/ui/strings.ts`, `src/ui/styles.css`, `dev/build-teams-harness.mjs`, `dev/teams-harness.tsx`, `dev/fake-orca.js`
+- Screens: loading, empty, first 50 rows with Load more, final page without Load more, initial list error, next-page error with rows retained, and workspace-missing report-open error at panel width. Canvas: `PanelArchive.dc.html`.
+- Done when: Technical Plan §4.2 and §5.2 are implemented; the harness proves row navigation, 50-row paging without repeats, and retry with the same cursor. `npm run typecheck`, `npm run build` and `node dev/build-teams-harness.mjs` pass. The verifier captures and inspects every state as in task 6.2; the reviewer passes the task.
 
-### 8. Review
+### 7. Canvas for the current panel and report
+- Role: builder-docs
+- After: 5 (shipped)
+- Files: `docs/designs/project/PanelSession.dc.html`, `docs/designs/project/PanelArchive.dc.html`, `docs/designs/project/RunReportOutcome.dc.html`, `docs/designs/project/canvas.json`
+- Done when: the three boards cover the Screens lines in tasks 6.2 and 6.3 using the current layout and design system. The shipped README is not in this task.
+
+### 8. Review the integrated UI
 - Role: reviewer
-- After: 7 (README part)
+- After: 6.3, 7
 - Files: none
-- Done when: every Acceptance item below is checked against the code and test output; findings sent back as tasks.
+- Done when: review the combined change and screenshot evidence against Technical Plan §4–5 and Acceptance 5; send any discrepancies back as tasks. The owner performs the live portion separately.
 
 ### 9. Gates, inventory and build (lead)
 - Role: lead
 - After: 8
-- Files: `fork-inventory.json`, `dist/worker.mjs`, `dist/panel.html`, `dist/run-report.html`
-- Done when: the inventory entry lists every changed file; `npm run typecheck`, `npm test`, `npm run build`, both harness builds and `node scripts/fork-inventory-check.mjs` pass; `rg -n "prune\(" src` finds nothing, and `rg -n "endOrphanedRuns|archiveEnded" src/worker/main.ts` shows both called in the liveness timer.
+- Files: `fork-inventory.json`, `dist/panel.html`, `dist/run-report.html`
+- Done when: the inventory lists every changed path; `npm run typecheck`, full `npm test`, `npm run build`, `node dev/build-teams-harness.mjs`, `node dev/build-harness.mjs` and `node scripts/fork-inventory-check.mjs` pass. Confirm that `prune(` has not returned and the liveness timer still calls `endOrphanedRuns` and `archiveEnded`. Report evidence before any live action.
 
 ## Acceptance
 
@@ -447,13 +454,13 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 2.  Each end path (close, close with override, replaced, lead gone by timer, lead gone by workspace removal) leaves a run file with `endedAt`, `endReason` and `outcome` set, shown by tests in `tests/worker.test.ts`.
 3.  With more than 80 closed runs, the oldest past 80 are in `archive/` and the index, not in `runs/`; an archived file without a row, or a row without a file, is repaired at load (tests in `tests/archive.test.ts`).
 4.  A run file from before F2 loads and shows outcome "Unknown" (test in `tests/task-board.test.ts`).
-5.  Live check in Orca: close one run without an override and one with, and confirm each run's file in the state folder has `outcome`, `outcomeBy` and `endedAt`, with the lead's note on the overridden one. Deferred with task 6: the harness screenshots show every outcome chip and the Archive tab, and the panel shows the chips and "set by the lead".
+5.  Harness: inspect screenshots for all task 6.2 and 6.3 states, including all outcomes, override disclosure, the 50-row boundary, and errors. Owner's live Orca check: close one run without an override and one with, and confirm their saved `outcome`, `outcomeBy` and `endedAt` and the override note; check the corresponding badges, actual end time and override note in the UI. Open a known archived run from Archive and confirm the read-only notice; confirm that opening one whose workspace is gone produces a visible error. Use harness fixtures for paging; do not create live runs to fill the archive.
 
 ## Gates
 
-1.  Owner approves this plan before the build starts.
-2.  F1 is merged to `main` before task 1 starts.
-3.  Stop before any push, PR or merge: report to the owner and wait for go.
+1.  Owner approves this plan before the build starts; show the UI team brief and wait for separate kickoff confirmation.
+2.  F1, the F2 worker pass and F3 Archive paging are already shipped.
+3.  Stop before any push, PR, merge, plugin dev load or live Orca action: report to the owner and wait for go. The live check is the owner's.
 
 ## Verification Plan
 
@@ -461,7 +468,7 @@ Roles are from `.agents/teams/plan-build.team.json`: `builder-core` (`src/shared
 *   **Unit Tests**: `npm test` (focused: `npm test -- tests/archive.test.ts tests/task-board.test.ts tests/worker.test.ts`).
 *   **Static Analysis & Linting**: none defined beyond typecheck; the owner runs `codegraph cycles` (import cycle check, AGENTS.md) before opening the PR.
 *   **Test Coverage Requirement**: none configured; every behaviour in Technical Plan §1 to §4 has a test in target files item 12.
-*   **E2E/Integration**: live run in Orca (Acceptance 5); harness screenshots deferred with task 6.
+*   **E2E/Integration**: synthetic panel and report harnesses verified in Orca's browser before review; owner's live Orca check after the lead gates (Acceptance 5).
 
 --------------------------------------------------------------------------------
 

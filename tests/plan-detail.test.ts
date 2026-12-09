@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addTasks, createRun, endRun, type PlanProvenance } from "../src/shared/collab";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi, type Api } from "../src/worker/api";
+import { EventLog } from "../src/worker/event-log";
 import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -31,7 +33,7 @@ let api: Api;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-plan-detail-"));
   store = new Store(root);
-  api = createApi({ adapter: new OrcaAdapter(worker), store, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
+  api = createApi({ adapter: new OrcaAdapter(worker), store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
