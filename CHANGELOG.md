@@ -4,6 +4,12 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.5] - 2026-12-09
+### Changed
+- README and catalog screenshots are real Orca captures; a new "Planned: Software Factory (designs)" section shows design-canvas boards, kept in `assets/images/` ([#39](https://github.com/Interstellar-code/orca-conductor/pull/39)).
+- Roadmap and shipped plans note what each phase must do about project scope ([#38](https://github.com/Interstellar-code/orca-conductor/pull/38)).
+See the [0.8.5 release notes](docs/releases/0.8.5.md).
+
 ## [0.8.4] - 2026-12-09
 ### Changed
 - With **All projects** on, the Session tab's dropdown prefixes each session with its project name; an unknown project shows "Unknown project" ([#37](https://github.com/Interstellar-code/orca-conductor/pull/37)).
