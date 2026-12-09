@@ -48,7 +48,7 @@
         "AGENTS.md",
         "orca-plugin.json",
         "docs/designs",
-        "docs/images"
+        "assets/images"
       ],
       "instructions": "Build the plan's test, manifest, README, AGENTS.md, design canvas and image rows, including new test files. Never edit fork-inventory.json (the lead does). Run only the test files you changed, and finish only when your task's Done when holds. Follow AGENTS.md (fork inventory, CodeGraph, design system). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
     },
