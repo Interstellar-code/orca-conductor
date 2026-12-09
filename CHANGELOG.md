@@ -4,7 +4,7 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.9.0] - Unreleased
+## [0.9.0] - 2026-12-09
 ### Changed
 - Project team definitions, factory settings, and run-report links now use `.conductor/`. Existing checkouts need a one-time manual move; the plugin no longer reads project files from `.agents/`.
 See the [0.9.0 release notes](docs/releases/0.9.0.md).
