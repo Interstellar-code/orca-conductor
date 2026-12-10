@@ -1,10 +1,34 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
+import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
-
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
+
+/** Project-scoped factory reads never silently widen to all projects. */
+export interface ProjectSelector {
+  projectId?: string;
+  workspacePath?: string;
+}
+
+export type FactoryRootErrorCode = "no_project" | "remote_project" | "ambiguous" | "invalid_selector" | "host_failed";
+export type FactoryServiceError<Code extends string> = { code: Code; path: string; message: string };
+export type FactorySettingsViewErrorCode = FactoryRootErrorCode | "invalid_json" | "invalid_settings" | "unsupported_version"
+  | "read_failed" | "write_failed" | "invalid_routing_target" | "owner_unverified" | "event_failed";
+export type FactorySettingsView = {
+  ok: true;
+  projectId: string;
+  root: string;
+  path: string;
+  source: "file" | "defaults";
+  settings: FactorySettings;
+  paused: boolean;
+  pausedSince: string | null;
+  stateError?: FactoryServiceError<"state_unreadable">;
+  decisions: ResolvedDecisionPoint[];
+} | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };
+
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 
 export interface RunView extends RunEndFields {

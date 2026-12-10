@@ -4,6 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { createApi } from "../src/worker/api";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -18,7 +25,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const actual = await vi.importActual<typeof fs>("node:fs/promises");
 const settings = defaultFactorySettings();
-const canonical = `${JSON.stringify(settings, null, 2)}\n`;
+const edited = { ...settings, gates: { ...settings.gates, planApproval: false } };
+const canonical = `${JSON.stringify(edited, null, 2)}\n`;
 const original = '{"version":1}';
 const malformed = '{"private-json-marker":';
 const messages = {
@@ -93,7 +101,7 @@ describe("factory settings", () => {
     await fs.mkdir(join(root, ".agents"));
     await fs.writeFile(legacy, malformed);
     expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "defaults" });
-    expect(await saveFactorySettings(root, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     expect(await fs.readFile(legacy, "utf8")).toBe(malformed);
   });
@@ -109,19 +117,19 @@ describe("factory settings", () => {
     const alias = await rootAlias();
     await writeExisting();
     expect(await readFactorySettings(alias)).toEqual({ ok: true, path: file, settings, source: "file" });
-    expect(await saveFactorySettings(alias, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await saveFactorySettings(alias, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
   it("writes canonical JSON on explicit saves without affecting another root", async () => {
     const other = await fs.mkdtemp(join(root, "other-"));
-    const saved = { ok: true, path: file, settings };
-    expect(await saveFactorySettings(root, settings)).toEqual(saved);
+    const saved = { ok: true, path: file, settings: edited, source: "file" };
+    expect(await saveFactorySettings(root, edited)).toEqual(saved);
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     expect(await readFactorySettings(other)).toEqual({ ok: true, path: settingsPath(other), settings, source: "defaults" });
     expect(await fs.readdir(other)).toEqual([]);
     await fs.writeFile(file, original);
-    expect(await saveFactorySettings(root, settings)).toEqual(saved);
+    expect(await saveFactorySettings(root, edited)).toEqual(saved);
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
@@ -228,16 +236,16 @@ describe("factory settings", () => {
   it("leaves previous bytes intact on failed replacement and can save again", async () => {
     await writeExisting();
     vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
-    expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
+    expect(await saveFactorySettings(root, edited)).toEqual(failure("write_failed", file));
     expect(await fs.readFile(file, "utf8")).toBe(original);
     expect(await fs.readdir(projectDir(root))).toEqual(["factory.json"]);
-    expect(await saveFactorySettings(root, settings)).toEqual({ ok: true, path: file, settings });
+    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
   it("leaves a newly created .conductor directory empty on failed replacement", async () => {
     vi.mocked(fs.rename).mockRejectedValueOnce(new Error("injected replacement error"));
-    expect(await saveFactorySettings(root, settings)).toEqual(failure("write_failed", file));
+    expect(await saveFactorySettings(root, edited)).toEqual(failure("write_failed", file));
     expect(await fs.readdir(projectDir(root))).toEqual([]);
   });
 
@@ -255,17 +263,17 @@ describe("factory settings", () => {
       // The next save must check the destination after this save settles.
       await fs.writeFile(file, malformed);
     });
-    const first = saveFactorySettings(root, settings);
+    const first = saveFactorySettings(root, edited);
     const started: Promise<unknown>[] = [first];
     try {
       await within(atReplacement.wait, "first replacement");
-      const second = saveFactorySettings(alias, settings);
-      const independent = saveFactorySettings(other, settings);
+      const second = saveFactorySettings(alias, edited);
+      const independent = saveFactorySettings(other, edited);
       started.push(second, independent);
-      expect(await within(independent, "separate root save")).toEqual({ ok: true, path: settingsPath(other), settings });
+      expect(await within(independent, "separate root save")).toEqual({ ok: true, path: settingsPath(other), settings: edited, source: "file" });
       expect(await fs.readFile(settingsPath(other), "utf8")).toBe(canonical);
       release.release();
-      const saved = { ok: true, path: file, settings };
+      const saved = { ok: true, path: file, settings: edited, source: "file" };
       expect(await within(first, "first save")).toEqual(outcome === "failure" ? failure("write_failed", file) : saved);
       expect(await within(second, "alias save")).toEqual(outcome === "failure" ? saved : failure("invalid_json", file));
       expect(await fs.readFile(file, "utf8")).toBe(outcome === "failure" ? canonical : malformed);
@@ -273,5 +281,68 @@ describe("factory settings", () => {
       release.release();
       await within(Promise.allSettled(started), "started saves to settle");
     }
+  });
+});
+
+describe("factory settings API", () => {
+  const projectId = "project-a";
+  const at = "2026-03-01T10:00:00Z";
+  const owner = Symbol("verified request");
+
+  function settingsApi(validate: readonly string[] = []) {
+    const dir = join(root, "namespace");
+    const eventLog = new EventLog(dir);
+    const workItems = new WorkItems(dir);
+    const factoryState = new FactoryState(root, dir);
+    const adapter = {
+      orca: { host: { call: async () => ({ projects: [{ id: projectId, path: root, hostId: "local" }] }) } },
+    } as unknown as OrcaAdapter;
+    const api = createApi({
+      adapter, store: new Store(dir), workItems, eventLog,
+      factoryState, factoryWriter: new FactoryWriter(workItems, eventLog, () => at),
+      authorizeFactoryWrite: async ({ action, projectId: target }, context) => action === "saveFactorySettings" && target === projectId && context === owner,
+      validateFactoryRoutingTarget: async (_root, target) => validate.includes(target.workstream),
+      settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
+    });
+    return { api, eventLog, factoryState };
+  }
+
+  it("reports all effective settings and keeps pause state separate", async () => {
+    const { api, eventLog, factoryState } = settingsApi();
+    await factoryState.setPaused(projectId, true, at);
+    const pauseFile = join(root, "factory-state.json");
+    const before = await fs.readFile(pauseFile, "utf8");
+    expect(await api.factorySettings({ projectId })).toMatchObject({
+      ok: true, projectId, root, source: "defaults", path: file, settings, paused: true, pausedSince: at,
+      decisions: expect.arrayContaining([{ id: "route", name: "Inbox routing", fallback: "send-to-owner" }]),
+    });
+    expect(await api.saveFactorySettings({ projectId, settings: edited }, owner)).toMatchObject({ ok: true, source: "file", settings: edited, paused: true });
+    expect(await api.factorySettings({ projectId })).toMatchObject({ ok: true, settings: edited, paused: true });
+    expect(await fs.readFile(pauseFile, "utf8")).toBe(before);
+    expect(await api.saveFactorySettings({ projectId, settings: edited }, owner)).toMatchObject({ ok: true });
+    expect((await eventLog.list()).events).toEqual([
+      expect.objectContaining({ kind: "you", action: "settings-changed", actor: "user", projectId }),
+    ]);
+  });
+
+  it("does not write on an unverified request, a default no-op, or an invalid input", async () => {
+    const { api, eventLog } = settingsApi();
+    expect(await api.saveFactorySettings({ projectId, settings: edited })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+    expect(await api.saveFactorySettings({ projectId, settings }, owner)).toMatchObject({ ok: true, source: "defaults" });
+    expect(await api.saveFactorySettings({ projectId, settings: { ...edited, paused: false } }, owner)).toMatchObject({ ok: false, error: { code: "invalid_settings" } });
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await eventLog.list()).events).toEqual([]);
+  });
+
+  it("keeps unchanged stale routing rules reorderable and refuses newly invalid targets", async () => {
+    const { api } = settingsApi(["development"]);
+    const rules = settings.routing.rules;
+    const kept = { ...settings, routing: { rules: [rules[2], rules[0]] } };
+    expect(await api.saveFactorySettings({ projectId, settings: kept }, owner)).toMatchObject({ ok: true });
+    const before = await fs.readFile(file, "utf8");
+    const newRule = { ...rules[1], goesTo: { workstream: "does-not-exist", block: null } };
+    expect(await api.saveFactorySettings({ projectId, settings: { ...settings, routing: { rules: [newRule] } } }, owner))
+      .toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
+    expect(await fs.readFile(file, "utf8")).toBe(before);
   });
 });

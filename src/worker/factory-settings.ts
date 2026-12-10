@@ -1,7 +1,8 @@
 import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { defaultFactorySettings, FactorySettingsSchema, type FactorySettings } from "../shared/factory-settings";
+import { isDeepStrictEqual } from "node:util";
+import { defaultFactorySettings, FactorySettingsSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { PROJECT_DIR } from "../shared/team";
 import { writeAtomic } from "./atomic-write";
 
@@ -11,6 +12,8 @@ const messages = {
   unsupported_version: "Factory settings version is not supported by this worker.",
   read_failed: "Cannot read factory settings at this path.",
   write_failed: "Cannot save factory settings at this path.",
+  invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
+  event_failed: "Factory settings were saved, but their activity event could not be recorded.",
 };
 
 export type FactorySettingsErrorCode = keyof typeof messages;
@@ -24,10 +27,15 @@ type Failure<Code extends FactorySettingsErrorCode = FactorySettingsErrorCode> =
   ok: false;
   error: FactorySettingsError<Code>;
 };
-type ReadErrorCode = Exclude<FactorySettingsErrorCode, "write_failed">;
+type ReadErrorCode = Exclude<FactorySettingsErrorCode, "write_failed" | "invalid_routing_target" | "event_failed">;
 type Saved = { ok: true; path: string; settings: FactorySettings };
 export type FactorySettingsReadResult = (Saved & { source: "file" | "defaults" }) | Failure<ReadErrorCode>;
-export type FactorySettingsSaveResult = Saved | Failure;
+export type FactorySettingsSaveResult = (Saved & { source: "file" | "defaults" }) | Failure;
+
+interface SaveOptions {
+  validateTarget?: (target: RoutingRule["goesTo"]) => Promise<boolean>;
+  onChange?: (path: string) => Promise<void>;
+}
 
 type Location = { ok: true; path: string; directory: BigIntStats } | Failure<"read_failed">;
 type Inspection = { ok: true; settings: FactorySettings } | { ok: true; projectDirMissing: boolean } | Failure<ReadErrorCode>;
@@ -103,19 +111,32 @@ export async function readFactorySettings(root: string): Promise<FactorySettings
   return { ok: true, path, settings: defaultFactorySettings(), source: "defaults" };
 }
 
-async function saveAt(path: string, settings: FactorySettings): Promise<FactorySettingsSaveResult> {
+async function saveAt(path: string, settings: FactorySettings, options: SaveOptions): Promise<FactorySettingsSaveResult> {
   const current = await inspect(path);
   if (!current.ok) return current;
+  const source = "settings" in current ? "file" : "defaults";
+  const previous = "settings" in current ? current.settings : defaultFactorySettings();
+  if (isDeepStrictEqual(previous, settings)) return { ok: true, path, source, settings: previous };
+  const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
+  for (const rule of settings.routing.rules) {
+    if (isDeepStrictEqual(oldRules.get(rule.id), rule)) continue;
+    if (!await options.validateTarget?.(rule.goesTo)) return failure("invalid_routing_target", path);
+  }
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));
     await writeAtomic(path, JSON.stringify(settings, null, 2) + "\n");
-    return { ok: true, path, settings };
   } catch {
     return failure("write_failed", path);
   }
+  try {
+    await options.onChange?.(path);
+  } catch {
+    return failure("event_failed", path);
+  }
+  return { ok: true, path, settings, source: "file" };
 }
 
-export async function saveFactorySettings(root: string, input: unknown): Promise<FactorySettingsSaveResult> {
+export async function saveFactorySettings(root: string, input: unknown, options: SaveOptions = {}): Promise<FactorySettingsSaveResult> {
   const settings = validateSettings(input);
   if (typeof settings === "string") return failure(settings, settingsPath(root));
   const location = await locate(root);
@@ -123,7 +144,7 @@ export async function saveFactorySettings(root: string, input: unknown): Promise
   const { path, directory: { dev, ino } } = location;
   const key = `${dev}:${ino}`;
   const previous = pendingSaves.get(key);
-  const work = () => saveAt(path, settings);
+  const work = () => saveAt(path, settings, options);
   const next = previous ? previous.then(work, work) : work();
   pendingSaves.set(key, next);
   try {

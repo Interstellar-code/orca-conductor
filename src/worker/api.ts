@@ -1,14 +1,15 @@
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { excerpt, taskOf, type Run } from "../shared/collab";
+import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-settings";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, ItemsQuery, LeadView, PendingBriefView, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
@@ -21,6 +22,9 @@ import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
+import { factoryRoot, type FactoryProject } from "./factory-root";
+import { readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult } from "./factory-settings";
+import { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import type { WorkItems } from "./work-items";
 
@@ -34,6 +38,10 @@ export interface ApiDeps {
   workItems: WorkItems;
   eventLog: EventLog;
   factoryWriter?: FactoryWriter;
+  factoryState?: FactoryState;
+  /** Supplied only by the verified owner channel; never read authority from request JSON. */
+  authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow"; payload: unknown }, context: unknown) => Promise<boolean>;
+  validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
@@ -197,6 +205,17 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
+  const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir);
+
+  async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
+    if (!result.ok) return result;
+    const state = await factoryState.isPaused(project.projectId);
+    return {
+      ...result, ...project, paused: state.paused, pausedSince: state.since,
+      ...(!state.ok && { stateError: state.error }),
+      decisions: resolveDecisionPoints(result.settings),
+    };
+  }
 
   async function projects(): Promise<ProjectView[]> {
     const [list, workspaces] = await Promise.all([
@@ -520,6 +539,29 @@ export function createApi(deps: ApiDeps) {
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
     archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
+    factorySettings: async (selector: ProjectSelector = {}): Promise<FactorySettingsView> => {
+      const project = await factoryRoot(adapter, selector);
+      return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
+    },
+    saveFactorySettings: async (input: ProjectSelector & { settings: unknown }, ownerContext?: unknown): Promise<FactorySettingsView> => {
+      const project = await factoryRoot(adapter, input);
+      if (!project.ok) return project;
+      const path = join(project.root, PROJECT_DIR, "factory.json");
+      if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFactorySettings", payload: input.settings }, ownerContext)) {
+        return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
+      }
+      const { factoryWriter, validateFactoryRoutingTarget } = deps;
+      if (!factoryWriter) {
+        return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
+      }
+      const saved = await saveFactorySettings(project.root, input.settings, {
+        validateTarget: validateFactoryRoutingTarget && ((target) => validateFactoryRoutingTarget(project.root, target)),
+        onChange: async () => {
+          await factoryWriter.record({ kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId: project.projectId });
+        },
+      });
+      return settingsView(project, saved);
+    },
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);
       if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
