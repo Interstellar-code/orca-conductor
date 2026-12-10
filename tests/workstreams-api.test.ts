@@ -12,7 +12,6 @@ import type { WorkItemStatus } from "../src/shared/work-items";
 import { createEngine } from "../src/worker/engine";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi, type Api } from "../src/worker/api";
-import { ApprovalService } from "../src/worker/approvals";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -32,7 +31,6 @@ let api: Api;
 let items: WorkItems;
 let store: Store;
 let events: EventLog;
-let approvals: ApprovalService;
 
 async function project(root: string) {
   const flows = join(root, ".conductor/workstreams");
@@ -58,15 +56,12 @@ beforeEach(async () => {
   items = new WorkItems(dirState);
   store = new Store(dirState);
   events = new EventLog(dirState);
-  approvals = new ApprovalService(dirState, { clock: () => at, writer: { recordOnce: (id, event, stamp) => events.appendOnce(id, event, stamp) },
-    openVisit: async (_repo, id, stage) => { const visit = (await items.get(id))?.visits.at(-1); return visit?.stage === stage && !visit.leftAt ? visit.at : null; },
-  });
   const adapter = { orca: { host: { call: async () => ({ projects: [
     { id: "a", path: rootA, name: "Project A", hostId: "local" }, { id: "b", path: rootB, name: "Project B", hostId: "local" },
     { id: "remote", path: rootB, name: "Remote", hostId: "host-remote" },
   ] }) }, storage: { get: async () => presets } },
   focusedWorkspace: async () => ({ workspaceId: `a::${workspace}` }), listWorkspaces: async () => [{ path: workspace, projectId: "a" }] } as unknown as OrcaAdapter;
-  api = createApi({ adapter, store, workItems: items, eventLog: events, approvals,
+  api = createApi({ adapter, store, workItems: items, eventLog: events,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
@@ -90,8 +85,6 @@ it("keeps identical flows, teams and presets scoped to each project and links ex
   await item("a", "build", "escalated");
   const other = await item("b", "build", "working", runB);
   const gate = await item("b", "rgate", "needs");
-  const grant = await approvals.grantGateApproval({ principal: { type: "owner", via: "panel", osUser: "owner" },
-    scope: { repo: "b", itemId: gate, blockId: "rgate", visitAt: at }, operationId: "gate-review" });
   await writeFile(join(workspace, ".conductor/workstreams/development.flow.json"), JSON.stringify({ ...flow, name: "Wrong worktree flow" }));
 
   const focus = await api.workstreams();
@@ -107,13 +100,47 @@ it("keeps identical flows, teams and presets scoped to each project and links ex
   const b = both.workstreams.find(({ projectId }) => projectId === "b")!;
   expect(b.blocks.find(({ id }) => id === "build")?.live).toEqual({ items: 1, state: "working" });
   expect(b.running.find(({ itemId }) => itemId === other)?.go).toEqual({ to: "run", projectId: "b", id: runB });
-  expect(b.running.find(({ itemId }) => itemId === gate)?.go).toEqual({ to: "approvals", projectId: "b", id: grant.id });
+  expect(b.running.find(({ itemId }) => itemId === gate)?.go).toEqual({ to: "approvals", projectId: "b", id: `gate:${gate}:rgate:${at}` });
   for (const projectId of ["a", "b"]) for (const [teamKey, blockId] of [[".conductor/teams/shared.team.json", "build"], ["preset:qa-live", "qa"]]) {
     expect(both.teams.find((team) => team.projectId === projectId && team.teamKey === teamKey)?.stages)
       .toEqual([expect.objectContaining({ projectId, blockId, workstreamId: "development" })]);
   }
   expect(await api.workstreams({ projectId: "b" })).toMatchObject({ workstreams: [b] });
   await expect(api.workstreams({ allProjects: true, projectId: "a" })).rejects.toThrow(/one project or all projects/i);
+});
+
+it("links owner decisions and escalations instead of a prior run, but does not link a quiet hold", async () => {
+  const decision = await item("a", "pcheck", "needs");
+  const held = await item("a", "pcheck", "waiting");
+  const stopped = await item("b", "build", "escalated", "R00000003");
+  const states = [
+    { id: decision, kind: "decision", code: "decision-sent-to-you" },
+    { id: held, kind: "decision", code: "decision-held" },
+    { id: stopped, kind: "escalation", code: "stage-time" },
+  ] as const;
+  for (const { id, kind, code } of states) {
+    const saved = (await items.get(id))!;
+    await items.setFlowState(id, { ...saved.flow!, awaiting: { kind, code, at: later, reason: "Awaiting a decision" }, pendingEffect: null }, saved.status, later);
+  }
+  const rows = (await api.workstreams({ allProjects: true })).workstreams.flatMap(({ running }) => running);
+  expect(rows.find(({ itemId }) => itemId === decision)?.go).toEqual({ to: "approvals", projectId: "a", id: `decision:${decision}:${later}` });
+  expect(rows.find(({ itemId }) => itemId === stopped)?.go).toEqual({ to: "approvals", projectId: "b", id: `escalation:${stopped}:${later}` });
+  expect(rows.find(({ itemId }) => itemId === held)?.go).toBeNull();
+});
+
+it("resolves preset-qualified teams by exact ID without letting a local file shadow them", async () => {
+  const preset = presets.find(({ id }) => id === "qa-live")!;
+  await writeFile(join(rootA, ".conductor/teams/qa-live.team.json"), serializeTeam({ ...preset.team, name: "Local QA" }));
+  const withTeam = (team: string) => ({ ...flow, blocks: flow.blocks.map((block) =>
+    block.kind === "team" && block.id === "qa" ? { ...block, team } : block) });
+  await writeFile(join(rootA, ".conductor/workstreams/development.flow.json"), JSON.stringify(withTeam("preset:qa-live")));
+  await writeFile(join(rootB, ".conductor/workstreams/development.flow.json"), JSON.stringify(withTeam("preset:shared")));
+  const view = await api.workstreams({ allProjects: true });
+  const [a, b] = ["a", "b"].map((projectId) => view.workstreams.find((row) => row.projectId === projectId)!);
+  expect(a.blocks.find(({ id }) => id === "qa")?.team).toBe("preset:qa-live");
+  expect(view.teams.find(({ projectId, teamKey }) => projectId === "a" && teamKey === ".conductor/teams/qa-live.team.json")?.stages).toEqual([]);
+  expect(b.blocks.find(({ id }) => id === "qa")?.team).toBeNull();
+  expect(b.problems).toContainEqual(expect.objectContaining({ blockId: "qa" }));
 });
 
 it("suppresses live counts for invalid flows and projects the latest scoped command result", async () => {

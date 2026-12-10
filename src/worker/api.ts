@@ -741,9 +741,9 @@ export function createApi(deps: ApiDeps) {
           ? [{ ok: true as const, projectId: id, root: path, projectName: name || baseName(path) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store.load();
-      const [items, presets, approvals] = await Promise.all([workItems.all(), readPresets(orca), deps.approvals?.readApprovalRecords() ?? []]);
+      const [items, presets] = await Promise.all([workItems.all(), readPresets(orca)]);
       const runs = store.allRuns();
-      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, approvals, presets, eventLog })));
+      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, presets, eventLog })));
       return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
     },
     saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {

@@ -1,4 +1,3 @@
-import type { ApprovalRecord } from "../shared/approvals";
 import type { Run } from "../shared/collab";
 import { qualifiedBlockKey } from "../shared/item-flow";
 import type { Preset } from "../shared/team";
@@ -15,7 +14,6 @@ interface Project extends FactoryProject { projectName: string }
 interface WorkstreamsDeps {
   items: readonly WorkItem[];
   runs: readonly Run[];
-  approvals: readonly ApprovalRecord[];
   presets: readonly Preset[];
   eventLog: Pick<EventLog, "list">;
 }
@@ -82,7 +80,13 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
     if (!name) return Promise.resolve(null);
     let entry = entries.get(name);
     if (!entry) {
-      entry = resolvePlanTeam(root, name.replace(/^preset:/, ""), deps.presets).catch(() => null);
+      if (name.startsWith("preset:")) {
+        const presetId = name.slice("preset:".length);
+        const preset = deps.presets.find(({ id }) => id === presetId);
+        entry = Promise.resolve(preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null);
+      } else {
+        entry = resolvePlanTeam(root, name, deps.presets).catch(() => null);
+      }
       entries.set(name, entry);
     }
     return entry;
@@ -110,7 +114,6 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
     else live.set(key, [item]);
   }
   const runs = new Map(deps.runs.filter((run) => run.projectId === projectId).map((run) => [run.id, run]));
-  const grants = deps.approvals.filter((grant) => grant.scope.repo === projectId && grant.status === "granted");
   const last = await commandResults(projectId, deps, items, commands);
   const workstreams: WorkstreamsView["workstreams"] = [];
   for (const row of result.flows) {
@@ -132,14 +135,16 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
         const linked = runId && runs.get(runId);
         const run = linked && linked.itemId === item.id && linked.workstream === id && linked.block === block.id ? linked : null;
         const awaiting = item.flow?.awaiting;
-        const approval = awaiting?.kind === "gate" && grants.find((grant) => {
-          const scope = grant.kind === "gate" ? grant.scope : grant.kind === "plan" ? grant.factoryGrant : undefined;
-          return scope?.itemId === item.id && scope.blockId === block.id && scope.visitAt === visit?.at;
-        });
+        let approvalId: string | undefined;
+        if (awaiting?.kind === "gate" && block.kind === "gate" && visit?.workstream === id && visit.stage === block.id) {
+          approvalId = `gate:${item.id}:${block.id}:${visit.at}`;
+        } else if (awaiting?.kind === "escalation" || (awaiting?.kind === "decision" && awaiting.code === "decision-sent-to-you")) {
+          approvalId = `${awaiting.kind}:${item.id}:${awaiting.at}`;
+        }
         running.push({ projectId, itemId: item.id, label: itemLabel(item), title: item.title, blockId: block.id, stageTitle: block.title,
           team, state: item.status, awaiting: awaiting?.kind ?? null, since: awaiting?.at ?? item.flow?.clockFrom ?? visit?.at ?? item.updatedAt,
           round: run?.round ?? item.flow?.tries[key] ?? null, rounds: run?.rounds ?? null,
-          go: approval ? { to: "approvals", id: approval.id, projectId } : run ? { to: "run", id: run.id, projectId } : null });
+          go: approvalId ? { to: "approvals", id: approvalId, projectId } : run ? { to: "run", id: run.id, projectId } : null });
       }
       blocks.push({ id: block.id, kind: block.kind, stage: row.stageNumbers[block.id] ?? null, title: block.title, team,
         lead: resolved ? { agent: resolved.team.lead.agent, model: resolved.team.lead.model ?? null } : null,
