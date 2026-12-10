@@ -1,9 +1,10 @@
 // The boundary of F7.5: agents cannot grant, revoke, undo or read a grant code. Each layer of the design's
 // "Why agents cannot grant" has its own test here, plus the structural split that keeps the owner handlers off
 // every agent-reachable surface.
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -46,6 +47,45 @@ const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> ext
 const noOwnerActionInApi: Extract<keyof Api, OwnerHandlerName> extends never
   ? true
   : ["an owner action reached createApi", Extract<keyof Api, OwnerHandlerName>] = true;
+
+/** The pseudo-terminal helper needs python3; the rest of the boundary suite runs without it. */
+const hasPython3 = spawnSync("python3", ["-c", "import pty"], { timeout: 5_000 }).status === 0;
+
+/**
+ * Runs a command on a real pseudo-terminal, so its stdin is interactive (`process.stdin.isTTY` is true).
+ * The Python helper is the only portable way to do that in a test process without a native dependency.
+ */
+async function runInPty(command: string[], env: Record<string, string>): Promise<{ code: number | null; output: string }> {
+  const script = `
+import os, pty, sys
+argv = sys.argv[1:]
+pid, master = pty.fork()
+if pid == 0:
+    os.environ.update(${JSON.stringify(env)})
+    os.execvp(argv[0], argv)
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+_, status = os.waitpid(pid, 0)
+os.write(1, out)
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+  const helperDir = await mkdtemp(join(tmpdir(), "conductor-pty-"));
+  const helper = join(helperDir, "run-in-terminal.py");
+  await writeFile(helper, script);
+  const result = await new Promise<{ code: number | null; output: string }>((resolve) => {
+    execFile("python3", [helper, ...command], { timeout: 15_000, env: { PATH: process.env.PATH ?? "" } }, (error, stdout, stderr) =>
+      resolve({ code: error ? Number(error.code ?? 1) : 0, output: `${stdout}${stderr}` }));
+  });
+  await rm(helperDir, { force: true, recursive: true });
+  return result;
+}
 
 const planText = `# Checked plan
 Template: conductor-plan v1
@@ -412,7 +452,7 @@ describe("layer 4: the agent environment is refused", () => {
   });
   afterAll(() => rm(dir, { force: true, recursive: true }));
 
-  it("stops orca-conductor approve under piped stdin and under every agent marker", async () => {
+  it("stops orca-conductor approve under piped stdin", async () => {
     const run = (args: string[], env: Record<string, string>) =>
       new Promise<{ code: number | string | null | undefined; stderr: string; stdout: string }>((resolve) => {
         execFile(process.execPath, [binary, ...args], { timeout: 5_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
@@ -424,15 +464,42 @@ describe("layer 4: the agent environment is refused", () => {
       expect(piped.stderr).toContain("GRANT_FORBIDDEN");
       expect(piped.stdout).not.toContain("APR-");
     }
-    for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
-      const marked = await run(["approve", planPath], { [marker]: "agent" });
-      expect(marked, `${marker} must stop the owner verb`).toMatchObject({ code: 1 });
-      expect(marked.stderr).toContain("GRANT_FORBIDDEN");
+  });
+
+  it.skipIf(process.platform === "win32" || !hasPython3)("refuses every Orca agent marker under a real terminal, without contacting the worker", async () => {
+    // A real pseudo-terminal, so the CLI sees an interactive stdin and the marker check is what refuses it.
+    const home = join(dir, "home");
+    await mkdir(home, { recursive: true });
+    const socketPath = join(dir, "fake-worker.sock");
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    try {
+      // Control: a terminal with no agent marker reaches the worker.
+      const control = await runInPty([process.execPath, binary, "approve", planPath], { HOME: home, PATH: process.env.PATH ?? "", ORCA_CONDUCTOR_SOCKET: socketPath });
+      expect(control.code).not.toBe(1);
+      expect(control.output).not.toContain("GRANT_FORBIDDEN");
+      expect(connections).toBeGreaterThan(0);
+
+      for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
+        const before = connections;
+        const marked = await runInPty([process.execPath, binary, "approve", planPath], {
+          HOME: home, PATH: process.env.PATH ?? "", ORCA_CONDUCTOR_SOCKET: socketPath, [marker]: "agent",
+        });
+        expect(marked.code, `${marker} must stop the owner verb under a terminal`).toBe(1);
+        expect(marked.output).toContain("GRANT_FORBIDDEN");
+        expect(connections, `${marker} must stop before contacting the worker`).toBe(before);
+      }
+    } finally {
+      server.close();
     }
   });
 
   it("refuses every Orca agent marker on its own, with a terminal stdin", () => {
-    // The binary above always pipes stdin, so each marker branch is checked here with a terminal stdin.
+    // The helper's own branches, checked directly as well.
     expect(ownerTerminalAllowed(true, {})).toBe(true);
     expect(ownerTerminalAllowed(false, {})).toBe(false);
     for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
