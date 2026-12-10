@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -16,8 +17,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const actual = await vi.importActual<typeof fs>("node:fs/promises");
-const settings = { version: 1 };
-const canonical = '{\n  "version": 1\n}\n';
+const settings = defaultFactorySettings();
+const canonical = `${JSON.stringify(settings, null, 2)}\n`;
 const original = '{"version":1}';
 const malformed = '{"private-json-marker":';
 const messages = {
