@@ -745,6 +745,31 @@ describe("intake CLI outcomes", () => {
     api: handlers as Api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
   });
 
+  it("looks up the original operation without invoking Add or Send", async () => {
+    const api: Partial<IntakeApi> = {
+      intakeAddOutcome: async (input) => {
+        expect(input).toEqual({ projectId: "p1", attemptId: "lost-add" });
+        return { state: "incomplete", requestId: "IABCDEF12", code: "network", message: "Create unconfirmed." };
+      },
+      intakeSendOutcome: async (input) => {
+        expect(input).toEqual({ workspacePath: "/code/app", sendId: "lost-send" });
+        return { state: "incomplete", results: [{ number: 44, result: "uncertain" }, { number: 45, result: "unattempted" }] };
+      },
+    };
+    expect(await command(api, "intake", "add", "--outcome", "lost-add", "--project", "p1")).toMatchObject({
+      exitCode: 0, text: expect.stringContaining("Do not submit a new Add."),
+      data: { state: "incomplete", requestId: "IABCDEF12" },
+    });
+    expect(await command(api, "intake", "send", "--outcome=lost-send")).toMatchObject({
+      exitCode: 0, text: "Send incomplete.\n#44  uncertain\n#45  unattempted",
+    });
+    expect(await command({ intakeAddOutcome: async () => ({ state: "not-seen" }) }, "intake", "add", "--outcome", "not-bound"))
+      .toMatchObject({ exitCode: 0, data: { state: "not-seen" } });
+    expect(await command({}, "intake", "add", "--outcome", "lost-add", "--open-issue")).toMatchObject({ exitCode: 1 });
+    expect(await command({}, "intake", "send", "--outcome=lost-send", "44")).toMatchObject({ exitCode: 1 });
+    expect(await command({}, "intake", "send", "--outcome")).toMatchObject({ exitCode: 1 });
+  });
+
   it("resolves workstream and block titles to IDs and refuses unknown targets before adding", async () => {
     const { id, flow, counts } = FLOW_PRESETS[0];
     const block = flow.blocks[0]!;

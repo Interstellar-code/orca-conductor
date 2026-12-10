@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { formatFlowCounts } from "../shared/flow-presets";
+import type { IntakeRequestResult } from "../shared/intake";
 import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, intakeSendNumbersSchema, type IntakeAddResult, type IntakeExitCode } from "../shared/intake";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
@@ -37,7 +38,7 @@ type Args = { words: string[]; flags: Record<string, string | true> };
 const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
-const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search"]);
+const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
@@ -111,6 +112,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
+  ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
   ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
   ${CLIENT_BIN} intake automations [--create] [--project <id|path>]
                                                  Intake exits 4 for no work, paused, off or busy
@@ -281,6 +283,9 @@ async function intakeTarget(api: Api, scope: ProjectSelector, value: string | un
   return { workstream: chosen.id, block: titles[0]!.id };
 }
 
+const intakeRequestLine = (request: IntakeRequestResult) =>
+  `${request.id}  ${request.title}${request.issue ? ` · #${request.issue.number} ${request.issue.url}` : ""}`;
+
 function intakeAddReply(result: IntakeAddResult, selector: ProjectSelector): ShimResponse {
   if (!result.ok) {
     const project = selector.projectId ?? selector.workspacePath;
@@ -289,14 +294,14 @@ function intakeAddReply(result: IntakeAddResult, selector: ProjectSelector): Shi
       { code: result.code, error: result.message, requestId: result.requestId }, INTAKE_EXIT.error);
   }
   const { request } = result;
-  return intakeReply([`${request.id}  ${request.title}${request.issue ? ` · #${request.issue.number} ${request.issue.url}` : ""}`], { request });
+  return intakeReply([intakeRequestLine(request)], { request });
 }
 
 async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Args, factory: boolean): Promise<ShimResponse> {
   const [action, ...args] = words;
   const allowed: Record<string, readonly string[]> = {
-    add: ["kind", "details", "goes-to", "open-issue"], resume: [], issues: ["filter", "search", "limit"],
-    send: [], pending: [], sweep: [], automations: ["create"],
+    add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], issues: ["filter", "search", "limit"],
+    send: ["outcome"], pending: [], sweep: [], automations: ["create"],
   };
   try {
     if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|issues|send|pending|sweep|automations.");
@@ -309,6 +314,27 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
       }
     }
     const project = factorySelector(request.cwd, text(flags.project));
+    const outcomeId = text(flags.outcome);
+    if (outcomeId !== undefined) {
+      if (args.length || Object.keys(flags).some((flag) => flag !== "outcome" && flag !== "project")) {
+        throw new Error("--outcome only accepts an operation ID and an optional --project.");
+      }
+      if (action === "add") {
+        const outcome = await api.intakeAddOutcome({ ...project, attemptId: outcomeId });
+        if (outcome.state === "committed") return intakeReply(["Add committed.", intakeRequestLine(outcome.request)], outcome);
+        if (outcome.state === "incomplete") {
+          return intakeReply([`Add incomplete: request ${outcome.requestId}.`, outcome.message,
+            "Use intake resume with this request ID in the same project and socket. Do not submit a new Add."], outcome);
+        }
+        return intakeReply(["No durable Add attempt was found in the selected project."], outcome);
+      }
+      const outcome = await api.intakeSendOutcome({ ...project, sendId: outcomeId });
+      if (outcome.state === "not-seen") return intakeReply(["No durable Send was found in the selected project."], outcome);
+      return intakeReply([
+        `Send ${outcome.state}.`,
+        ...outcome.results.map((row) => `#${row.number}  ${row.result}${row.result === "error" ? ` · ${row.error}` : ""}`),
+      ], outcome);
+    }
     const input = request.input as { operationId?: unknown; stdin?: unknown } | null;
     const operationId = () => typeof input?.operationId === "string" ? input.operationId : randomUUID();
     switch (action) {
