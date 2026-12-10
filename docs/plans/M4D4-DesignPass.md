@@ -287,8 +287,6 @@ Q9 — Re-capture the three README images in this PR? — blocks: none — pick:
 
 ## Tasks
 
-
-
 ### 1. Pre-flight and baseline
 - Role: ui-verifier
 - After: none
