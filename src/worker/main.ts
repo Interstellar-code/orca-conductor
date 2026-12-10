@@ -235,6 +235,36 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   }
 }
 
+/** Empty runs means a global refresh; a later run-specific change cannot narrow that batch. */
+export function publishRunChanges(
+  store: Pick<Store, "onChange">, items: Pick<WorkItems, "onChange">, publish: (runs: string[]) => void,
+  observeRun: (id: string) => void,
+) {
+  const changed = new Set<string>();
+  let global = false;
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const schedule = (runId?: string | null) => {
+    if (!runId) {
+      global = true;
+      changed.clear();
+    } else if (!global) changed.add(runId);
+    if (pending) return;
+    pending = setTimeout(() => {
+      pending = null;
+      const runs = [...changed];
+      changed.clear();
+      global = false;
+      publish(runs);
+    }, 400);
+  };
+  items.onChange = schedule;
+  store.onChange = (runId) => {
+    schedule(runId);
+    if (runId) observeRun(runId);
+  };
+  return { schedule, stop: () => clearTimeout(pending ?? undefined) };
+}
+
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
 export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
@@ -356,32 +386,20 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     changed: postChanged,
   });
   owner.registerPanels(orca.panels);
-  let pending: ReturnType<typeof setTimeout> | null = null;
-  const changed = new Set<string>();
-  const scheduleChange = (runId?: string | null) => {
-    if (runId) changed.add(runId);
-    if (pending) return;
-    pending = setTimeout(() => {
-      pending = null;
-      const runs = [...changed];
-      changed.clear();
-      try {
-        orca.panels.post("changed", { runs });
-      } catch {
-        // No panel open.
-      }
-      void updateStatusBar();
-    }, 400);
-  };
-  store.onChange = (runId) => {
-    scheduleChange(runId);
-    const itemId = runId && store.get(runId)?.itemId;
+  const runChanges = publishRunChanges(store, workItems, (runs) => {
+    try {
+      orca.panels.post("changed", { runs });
+    } catch {
+      // No panel open.
+    }
+    void updateStatusBar();
+  }, (runId) => {
+    const itemId = store.get(runId)?.itemId;
     if (itemId) void engine.observeItem(itemId).catch((error) => orca.log(`Factory run observation: ${String(error)}`));
-  };
-  workItems.onChange = scheduleChange;
-  eventLog.onChange = scheduleChange;
-  intakeStore.onChange = scheduleChange;
-  intake.onChange = scheduleChange;
+  });
+  eventLog.onChange = runChanges.schedule;
+  intakeStore.onChange = runChanges.schedule;
+  intake.onChange = runChanges.schedule;
 
   // ----- Status bar: what the teams are doing.
   async function updateStatusBar(): Promise<void> {
@@ -507,7 +525,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopIntakeSweep();
       stopSweep();
       stopLiveness();
-      clearTimeout(pending ?? undefined);
+      runChanges.stop();
     },
   };
 }
