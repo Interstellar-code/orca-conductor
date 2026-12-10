@@ -140,6 +140,44 @@ Pause state is stored separately per project in `~/.orca-conductor/factory-state
 1. **Worker creation (`orca-conductor intake automations --create`)**: asks the worker to create the automations through Orca when the host supports worker creation.
 2. **Owner setup (`orca-conductor intake automations`, read-only)**: checks existing automations and prints S0-verified owner installation commands or exact Orca UI steps (with absolute executable path, project, repository, and cadence) when verified. Where S0 has not verified a working worker or owner installation path, the command explicitly reports setup as **unverified** rather than printing an unverified fallback.
 
+### Routing rules
+
+Every item that enters the factory is routed by a rule table, so it lands in the right workstream without you choosing. The table lives in `routing.rules` in `.conductor/factory.json` and is read from the project's root checkout on every routing call, so an edit applies at once.
+
+**How a rule matches.** A rule pairs a `when` condition with a `goesTo` target. Inside one field the values are alternatives: `labels: ["bug", "crash"]` matches an item carrying either label. Across fields all of them must hold: `labels: ["ui"]` and `kinds: ["bug"]` matches only a bug carrying the `ui` label. Labels match on the whole label, trimmed and case-insensitive, so `Bug ` matches `bug` and `debug` does not. `filesUnder` matches a path the item's text mentions when it sits under that directory, so `src/ui/` matches `src/ui/panel/a.tsx` but not `src/uix/a.ts`.
+
+**First match wins.** Rules are tried in the order they appear in the table, and the first active rule that matches decides. A rule whose workstream has no flow file, or a flow that fails validation, is inactive: it is skipped and never hides a later rule that does match.
+
+**An explicit target wins.** A target you picked yourself is used as given and the table is not consulted. Automatic intake uses the target stored on the item when it has one; `--auto` ignores that stored target and forces the table.
+
+**The default table.**
+
+| When | Goes to | First stage |
+| --- | --- | --- |
+| label: bug | Support | Triage |
+| label: feature or enhancement | Development | Planning |
+| label: documentation | Docs | Write |
+| kind: bug | Support | Triage |
+| kind: feature | Development | Planning |
+
+A manual request ("Conductor decides") runs the same table: it carries no labels, so the kind rules decide — a feature goes to Planning and a bug to Triage. A chore matches nothing and waits for you.
+
+**The Route decision.** Support starts with a decision that asks which kind of bug it is, and it is rule-driven: a `ui` label or a file under `src/ui/` means UI, everything else means code. **Yes is code** (the item continues to Triage) and **no is UI** (it goes to UI fix). An item with no signal at all answers yes and goes to Triage instead of waiting for you.
+
+**When nothing matches.** The `route` decision point's fallback (`decisions.route.fallback` in `factory.json`, default `send-to-owner`) decides what happens next: the item stays in the Inbox as **needs** with the reason "No routing rule matched" until you pick a target for it, or it is **escalated** with the same code. An item that cannot be routed at all — no project, an unknown workstream, a flow that fails validation, or a block that is not in the flow — is escalated, with the reason recorded on the item.
+
+**Rules are edited in Settings, not from the shell.** The table is edited in the Conductor panel under Settings → Intake: there is no `routing add`, `routing remove` or `routing move` command, and the CLI can only read and test the table.
+
+```sh
+orca-conductor routing list [--project <id|path> | --all-projects]
+orca-conductor routing test [--label <a,b>] [--kind feature|bug|chore] [--files <p,q>] [--project <id|path>]
+orca-conductor intake route <id> <workstream>[/<block>] | --auto [--project <id|path>]
+```
+
+- **`routing list`**: prints the project's rules with their workstream, first stage and the fallback, and marks a rule whose workstream has no flow as inactive.
+- **`routing test`**: evaluates the table against the facts you give and prints the outcome, so you can check a rule before you trust it. Read-only.
+- **`intake route`**: routes one item, to the target you name (ids, or case-insensitive titles such as `Support/Triage`) or, with `--auto`, to whatever the table decides. It needs a verified owner: run it in an interactive owner terminal and enter the one-time code shown in the Conductor panel. The generic API and socket refuse routing overrides.
+
 ### Import a plan
 
 A team can start from a written plan instead of a lead's own brief. A plan is one Markdown file in the [conductor-plan v1 template](./docs/plans/conductor-plan-template.md). Both import paths validate it the same way, so the same file becomes the same brief and the same task board.
