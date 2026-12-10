@@ -4,6 +4,18 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.3] - 2026-12-10
+### Added
+- Manual and GitHub label intake (`intake add|resume|issues|send|pending|sweep|automations` and `factory pending`), durable source-keyed claims with interrupted-write recovery, argument-array `gh` client, intake sweep (fail-closed autonomous claims until routing receipt integration lands), and automation specifications (M2 F6, [#88](https://github.com/Interstellar-code/orca-conductor/pull/88)).
+- Eight built-in Conductor preset teams seeded once on startup, preset copy-to-project by slug, and precedence/resolution wiring (M2 F5.7, [#90](https://github.com/Interstellar-code/orca-conductor/pull/90)).
+- Signed approval records with private authenticated storage, journaled transitions and audit delivery, owner-only panel approval cards and interactive terminal CLI redemption, and approval-bound plan kickoff recovery (M2 F7.5, [#91](https://github.com/Interstellar-code/orca-conductor/pull/91)).
+- Team-mode shared tabs for same-runtime fixed roles (`agent`, `model`, `effort`, `surface`) with `ownTab: true` opt-out, lazy role startup when tasks become ready, and optional `sessions: { shareTabs, lazyStart }` team-file settings ([#89](https://github.com/Interstellar-code/orca-conductor/pull/89)).
+### Fixed
+- Post-merge M2 F6 intake fixes: distinct `receipt-unwired` vs `intake-off` sweep skip reasons, resilient audit-append failure handling on `add`/`resume`/`pending`, repository-URL-derived claim/item keys for renamed repos, audit-time Send history checks to prevent double `labeled` events, 60 s `gh` timeout classified as an uncertain interruption, and optional `ApiDeps.intake` ([#93](https://github.com/Interstellar-code/orca-conductor/pull/93)).
+### Changed
+- Updated `plan-build` team configuration (`485d00f`, `0e6d799`) and recorded M2 plan review verdicts and S0 automations spike live findings (`613a5a1`, `6742f33`, `7e289a6`).
+See the [0.9.3 release notes](docs/releases/0.9.3.md).
+
 ## [0.9.2] - 2026-12-10
 ### Fixed
 - Regenerated `package-lock.json` so `npm ci` succeeds with the locked `esbuild` dependencies ([#72](https://github.com/Interstellar-code/orca-conductor/pull/72)).
