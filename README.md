@@ -73,7 +73,10 @@ orca-conductor start ~/code/app --team web "Add a dark mode toggle to the settin
 orca-conductor start ~/code/app --preset "Fast pair" "Fix the flaky login test"
 orca-conductor wait <lead>          # until the lead replies, a brief waits for confirmation, or it needs a permission
 orca-conductor say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
-orca-conductor confirm <lead>       # confirm a team-mode brief (as the panel's Confirm)
+orca-conductor confirm <lead>       # confirm a legacy non-factory team-mode brief
+orca-conductor approve <plan> [--phase <k>] [--entry <ref>] [--ttl <4h>] [--project <id|path>]
+orca-conductor approve --list [--project <id|path>]
+orca-conductor revoke <id> [--project <id|path>] | undo <id> [--project <id|path>]
 orca-conductor report <lead>        # the run: brief, tasks, what each member did
 orca-conductor runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
 orca-conductor items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
@@ -114,6 +117,27 @@ The import records the brief and the task plan; the lead shows them, the owner c
 **Stops and refusals.** A risk at level 5 makes the lead stop before dispatching the affected task and ask the owner for risk-specific approval; kickoff confirmation alone is not that approval. A selected phase that an open question still blocks is refused before anything starts, naming the question; a question about another phase, or an advisory one, does not block. `Status:` in the plan is informational: it is never authorization, and only the owner's confirmation starts the run.
 
 **What a run records.** An imported run keeps where the plan came from (path, digest, phase, source) and a set of planning signals recorded as the run changes: tasks seeded and added, send-backs and their feedback, plan returns, drops, reassigns, role changes, stalls and rounds. The run detail carries both for live and archived runs; a run without them has them as null, which means "not recorded" and never zero.
+
+### Approval records
+
+A plan run can be pre-approved with a signed, single-use approval record instead of confirming in chat. The Conductor panel is the primary route: click **Approve plan** on a pending plan brief to grant a record bound to that exact Orca project, plan path, phase and SHA-256 plan digest.
+
+**Terminal route.** Headless or scripted owners can grant or withdraw records from an interactive terminal outside an Orca agent session:
+
+```sh
+orca-conductor approve docs/plans/dark-mode.md --phase 1 --ttl 4h --project <id|path>
+orca-conductor approve --list [--project <id|path>]
+orca-conductor undo <id> [--project <id|path>]
+orca-conductor revoke <id> [--project <id|path>]
+```
+
+Every terminal owner mutation opens a frozen request on the worker and prompts on the TTY for a six-digit one-time code shown only in Conductor's verified panel (valid for 120 seconds, three attempts, held in memory only and never written to disk, logs or events). Redemption sends only the request ID and code; altered payloads are refused. Running without a TTY or with any Orca agent environment marker stops with `GRANT_FORBIDDEN`.
+
+**Single use, expiry and fail-closed checks.** A `plan` record is consumed once at kickoff (recorded as `approvalId` on the run) and cannot be replayed. Direct `plan` (and dormant `brief`) grants expire after 24 hours by default (up to 7 days with `--ttl`; gate-issued plan grants receive 7 days). `gate` records have no clock expiry and stay valid only while the named gate visit remains open. Editing the plan by one byte, changing path or phase, revoking, letting it expire, or tampering with a record or store fails closed with a typed error and an `approval-refused` event — never falling back to chat confirmation. `Status: approved` in a plan header is never authorization. Unconsumed grants can be withdrawn with `undo` or `revoke`; consumed grants remain immutable (`APPROVAL_USED`).
+
+**Legacy confirmation vs. verified brief card.** Only legacy non-factory `confirmBrief` and `orca-conductor confirm <lead>` remain unauthenticated for backwards compatibility with existing non-factory sessions. The verified `confirmBriefCard` owner action (and its CLI challenge) is separate: under the work lock it checks the expected brief revision and non-factory status, reports whether the confirmation was saved, notified or started, and does not activate dormant `brief` records.
+
+**Storage and residual risk.** Records are stored one per file in `~/.orca-conductor/<namespace>/approvals/<id>.json` (`0700` folder, `0600` files) with an HMAC key in `approvals.key` (`0600`) and a durable terminal transition journal in `approval-transitions/`. Nothing about approvals is written to a project checkout or `.conductor/`. All owner actions live in a panel-only registry outside `createApi`, `ClientDeps` and `agent-team`, requiring Conductor's own panel contribution (`caller.contributionId`). Because agents run on the same host as the same OS user, same-OS-user access to the state directory or key, host compromise, or a process driving the Orca UI as the owner is an accepted residual risk.
 
 ### How it works
 
