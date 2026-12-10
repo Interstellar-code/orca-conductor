@@ -240,6 +240,20 @@ describe("the intake flow through the public command", () => {
     expect(search.text).not.toContain("#44");
   });
 
+  it("calls `gh` with an argument array, never a shell command", async () => {
+    issues.set(44, { number: 44, title: "Add dark mode", body: "", state: "open", labels: [], createdAt: at });
+    await run("issues", "--filter", "all");
+    await run("send", "44");
+    expect(runnerCalls.length).toBeGreaterThan(0);
+    for (const args of runnerCalls) {
+      expect(args[0]).toBe("api");
+      expect(args.every((arg) => !/[\n;&|`]/.test(arg))).toBe(true);
+      expect(args).not.toContain("-c");
+    }
+    expect(runnerCalls.some((args) => args.includes(`repos/${repository}/issues/44/labels`))).toBe(true);
+    expect(runnerCalls.some((args) => args.includes("labels[]=factory"))).toBe(true);
+  });
+
   it("labels an open issue, records it once and leaves a labelled issue alone", async () => {
     issues.set(44, { number: 44, title: "Add dark mode", body: "", state: "open", labels: [], createdAt: at });
     const sent = await run("send", "44");
