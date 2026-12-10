@@ -350,6 +350,7 @@ describe("the panel API", () => {
     store: new Store(join(dir, name)),
     workItems: new WorkItems(join(dir, name)),
     eventLog: new EventLog(join(dir, name)),
+    intake: {} as never,
     settings: async () => ({ directive: true, defaultTeam: "" }),
     problems: () => [],
   });
@@ -407,6 +408,7 @@ function apiFor(orca: OrcaWorker, name: string) {
       store: new Store(join(dir, name)),
       workItems: new WorkItems(join(dir, name)),
       eventLog: new EventLog(join(dir, name)),
+      intake: {} as never,
       settings: async () => ({ directive: true, defaultTeam: "" }),
       problems: () => [],
     }),
