@@ -37,6 +37,7 @@ export const ITEM_AWAITING_CODES = [
   "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
   "decision-held",
+  "handoff-capacity",
 ] as const;
 
 export const itemAwaitingSchema = z.strictObject({
@@ -54,14 +55,31 @@ export const itemAwaitingSchema = z.strictObject({
 });
 export type ItemAwaiting = z.infer<typeof itemAwaitingSchema>;
 
+const repoRelativePath = z.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path));
+
 export const stageResultSchema = z.strictObject({
   outcome: z.enum(RUN_OUTCOMES).nullable(),
   note: z.string(),
-  planPath: z.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path)).nullable(),
+  planPath: repoRelativePath.nullable(),
   files: z.array(z.string()),
   failure: z.string().nullable(),
 });
 export type StageResult = z.infer<typeof stageResultSchema>;
+
+/** Exact Tasks-form import issued by the worker's Plan check, never by an agent. */
+export const planImportSchema = z.strictObject({
+  repo: id,
+  canonicalPath: repoRelativePath.refine((path) => /^docs\/plans\/[^\\\0]+\.md$/.test(path)),
+  phase: z.null(),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  review: z.literal("required-passed"),
+  labels: z.array(z.int().positive()).min(1),
+  tasks: z.array(z.strictObject({
+    title: id, detail: z.string().optional(), role: id.nullable().optional(),
+    after: z.array(z.union([id, z.int().positive()])).optional(), files: z.array(id).optional(),
+  })).min(1),
+}).refine(({ labels, tasks }) => labels.length === tasks.length);
+export type PlanImportProof = z.infer<typeof planImportSchema>;
 
 const effectIdentity = { id, visit: id, started: z.literal(true).optional() };
 const pendingEffectSchema = z.discriminatedUnion("type", [
@@ -69,7 +87,7 @@ const pendingEffectSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...effectIdentity, type: z.literal("evaluate-exit"), runId: id,
     how: z.enum(["checks", "checks-then-jev", "lead", "command", "pr-checks"]) }),
   z.strictObject({ ...effectIdentity, type: z.literal("run-command"), command: id, line: id, source: z.enum(["named", "inline"]),
-    mode: z.enum(["check", "run"]), timeoutMin: z.int().positive() }),
+    mode: z.enum(["check", "run"]), onFail: z.enum(["stop", "warn"]), timeoutMin: z.int().positive() }),
   z.strictObject({ ...effectIdentity, type: z.literal("decide") }),
   z.strictObject({ ...effectIdentity, type: z.literal("park") }),
 ]);
@@ -85,15 +103,19 @@ export const itemFlowSchema = z.strictObject({
   seq: count,
   tries: z.record(qualifiedBlockKeySchema, count),
   extraRounds: z.record(qualifiedBlockKeySchema, count),
-  retry: z.strictObject({ authorizationId: id, continuation: reworkContinuationSchema, authorized: z.boolean() }).nullable(),
+  retry: z.strictObject({ authorizationId: id, continuation: reworkContinuationSchema, authorized: z.boolean(),
+    startBypass: z.boolean().optional(),
+  }).nullable(),
   appliedRetryAuthorizationIds: z.array(id),
   sendBackBypass: z.strictObject({ operationId: id, gateVisitId: id }).nullable(),
   awaiting: itemAwaitingSchema.nullable(),
   held: z.strictObject({ reason: z.literal("paused"), since: z.string(), next: qualifiedBlockSchema,
     move: z.strictObject({ ...qualifiedEdge, linkId: id.nullable(), rework: z.enum(["owner", "machine"]).optional(),
-      note: z.string() }).optional(),
+      note: z.string(), spendTry: z.literal(false).optional() }).optional(),
   }).nullable(),
-  pendingHandoff: z.strictObject({ ...qualifiedEdge, at: z.string() }).nullable(),
+  pendingHandoff: z.strictObject({ ...qualifiedEdge, at: z.string(), note: z.string().optional(),
+    rework: z.enum(["owner", "machine"]).optional(),
+  }).nullable(),
   takenOver: z.strictObject({ at: z.string(), worktreePath: z.string().nullable() }).nullable(),
   clockFrom: z.string().nullable(),
   lastResult: stageResultSchema.nullable(),
@@ -102,6 +124,7 @@ export const itemFlowSchema = z.strictObject({
   visit: id.optional(),
   pendingEffect: pendingEffectSchema.nullable().optional(),
   gateOutcome: gateOutcomeSchema.optional(),
+  planImport: planImportSchema.optional(),
   terminal: z.literal("shipped").optional(),
 });
 export type ItemFlow = z.infer<typeof itemFlowSchema>;

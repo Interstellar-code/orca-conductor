@@ -1,6 +1,9 @@
 import type { BoardTask, EndReason, RunOutcome } from "./collab";
-import { resolveCommand, resolveDecisionPoints, type DecisionFallback, type FactorySettings } from "./factory-settings";
-import { qualifiedBlockKey, resolveReworkLimit, type ItemAwaiting, type ItemFlow, type PendingEngineEffect, type QualifiedBlock } from "./item-flow";
+import { commandOutcome } from "./command-block";
+import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
+import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
+import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type ItemAwaiting, type ItemFlow,
+  type PendingEngineEffect, type PlanImportProof, type QualifiedBlock } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
 import { resolveBlockCommand, type FlowProblem } from "./workstream-validate";
@@ -13,8 +16,8 @@ export type EngineInput = (
   | ({ type: "stage-started"; runId?: string } & EffectResult)
   | ({ type: "stage-closed"; runId: string; outcome: RunOutcome | null; by: "lead" | "plugin" | null; endReason: EndReason | null;
       tasks: TaskFacts; note: string; at: string; actor?: string; planPath?: string | null; files?: readonly string[] } & EffectResult)
-  | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string } & EffectResult)
-  | { type: "decision"; visit: string; answer: "yes" | "no" | null; by: "rule" | "fallback" | "owner" | "lead"; detail: string }
+  | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string; fallback?: DecisionFallback } & EffectResult)
+  | { type: "decision"; visit: string; answer: "yes" | "no" | null; by: DecisionEvidence["by"]; detail: string; importedPlan?: PlanImportProof }
   | ({ type: "command-started" } & EffectResult)
   | ({ type: "command-result"; exitCode: number | null; timedOut: boolean; durationMs: number } & EffectResult)
   | ({ type: "checks-result"; result: "pass" | "fail" | "pending"; detail: string } & EffectResult)
@@ -23,6 +26,7 @@ export type EngineInput = (
       note: string; approvalId?: string; endHere?: boolean }
   | { type: "retry"; authorizationId: string }
   | { type: "block-removed"; block: string }
+  | { type: "handoff-admitted"; visit: string; linkId: string }
   | { type: "resume" }
   | { type: "returned"; at: string }
 ) & { at?: string };
@@ -53,23 +57,27 @@ export interface FlowSet {
   projectId: string | null;
   at: string;
   paused?: boolean;
-  /** Persisted sequence before an earlier flow was cleared, and any retained item worktree. */
+  /** Seed fresh entries with the durable item revision to avoid reusing effect IDs after removal. */
   previousSeq?: number;
   workspacePath?: string | null;
+  /** Locked project snapshot, needed before admitting a handoff or a returning item. */
+  items?: readonly WorkItem[];
+  queued?: readonly { itemId: string; workstream: string; at: string }[];
 }
 
 type Move = NonNullable<NonNullable<ItemFlow["held"]>["move"]>;
+type Handoff = NonNullable<ItemFlow["pendingHandoff"]>;
 type EffectBody = Effect extends infer E ? E extends Effect ? Omit<E, "id" | "visit"> : never : never;
 
 function itemStatus(state: ItemFlow | null): WorkItemStatus {
   if (!state || state.takenOver) return "open";
+  if (state.awaiting?.kind === "escalation") return "escalated";
   if (state.terminal) return state.terminal;
   if (state.held || state.pendingHandoff) return "waiting";
   switch (state.awaiting?.kind) {
-    case "escalation": return "escalated";
     case "route": return state.awaiting.code === "no-rule" ? "needs" : "escalated";
     case "gate": return "needs";
-    case "decision": return state.awaiting.code === "decision-held" ? "waiting" : "needs";
+    case "decision": return state.pendingEffect?.type === "decide" ? "working" : state.awaiting.code === "decision-held" ? "waiting" : "needs";
     case "checks": case "held": return "waiting";
     default: return state.workstream === null ? "open" : "working";
   }
@@ -106,7 +114,9 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function wait(awaiting: Omit<ItemAwaiting, "at">): void {
-    edit().awaiting = { ...awaiting, at };
+    const current = edit();
+    const runId = current.awaiting?.runId;
+    current.awaiting = { ...(runId && { runId }), ...awaiting, at };
   }
 
   function park(awaiting: Omit<ItemAwaiting, "at">): void {
@@ -117,9 +127,11 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   function escalate(code: ItemAwaiting["code"], reason: string, facts: Pick<ItemAwaiting, "continuation" | "round" | "limit"> = {}): void {
     const current = edit();
     event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor",
-      data: { code, reason, blockId: current.block, round: facts.round ?? null, limit: facts.limit ?? null } });
+      data: { code, reason, blockId: facts.continuation?.target.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null } });
     current.pendingEffect = null;
     current.held = null;
+    if (code !== "handoff-capacity-cycle") current.pendingHandoff = null;
+    if (current.retry?.startBypass) current.retry = { ...current.retry, startBypass: false };
     wait({ kind: "escalation", code, reason, ...facts });
   }
 
@@ -145,7 +157,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function fallback(point: string | null, reason: string, mode?: DecisionFallback): void {
-    const chosen = mode ?? resolveDecisionPoints(settings).find(({ id }) => id === point)?.fallback ?? "send-to-owner";
+    const chosen = mode ?? effectiveFallback(point, settings) ?? "send-to-owner";
     if (chosen === "escalate") {
       escalate("flow-problems", reason);
       return;
@@ -158,22 +170,23 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     park({ kind: "decision", code: "decision-sent-to-you", point, reason });
   }
 
-  function openBlock(target: QualifiedBlock, block: FlowBlock, note: string, via: string | null, recordVisit: boolean): void {
+  function openBlock(target: QualifiedBlock, block: FlowBlock, note: string, via: string | null, recordVisit: boolean, spendTry = true): void {
     const current = edit();
     current.workstream = target.workstream;
     current.block = target.block;
     current.held = null;
+    current.pendingHandoff = null;
     current.awaiting = null;
     current.pendingEffect = null;
     current.clockFrom = at;
     current.visit = `${context.itemId}:visit:${nextSeq}:${qualifiedBlockKey(target)}`;
     if (recordVisit) result.visit = { openVisit: { workstream: target.workstream, stage: target.block, via, note } };
+    const key = qualifiedBlockKey(target);
+    const round = (current.tries[key] ?? 0) + (spendTry ? 1 : 0);
+    if (spendTry && block.kind !== "start" && block.kind !== "end") current.tries = { ...current.tries, [key]: round };
     switch (block.kind) {
       case "start": follow(target, "next", note); return;
       case "team": {
-        const key = qualifiedBlockKey(target);
-        const round = (current.tries[key] ?? 0) + 1;
-        current.tries = { ...current.tries, [key]: round };
         wait({ kind: "stage-run", code: "stage-run", reason: block.title });
         issue({ type: "start-stage", ...target, round, note });
         return;
@@ -190,7 +203,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           return;
         }
         wait({ kind: "command", code: "command", reason: block.title });
-        issue({ type: "run-command", mode: block.mode, command: source.kind === "named" ? source.command.id : source.line,
+        issue({ type: "run-command", mode: block.mode, onFail: block.onFail, command: source.kind === "named" ? source.command.id : source.line,
           line: source.kind === "named" ? source.command.line : source.line, source: source.kind,
           timeoutMin: source.kind === "named" ? source.command.timeoutMinutes : 10 });
         return;
@@ -199,14 +212,38 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     }
   }
 
-  function move(change: Move): void {
+  function move(change: Move, admitted = false): void {
     const current = edit();
-    const { source, target, linkId, note } = change;
+    const { source, target, linkId, note, rework } = change;
     const block = findBlock(target);
     const problem = visitProblem(target);
     if (!block || problem) {
       escalate("flow-problems", problem ?? `Block "${qualifiedBlockKey(target)}" is missing.`);
       return;
+    }
+    const from = qualifiedBlockKey(source);
+    const to = qualifiedBlockKey(target);
+    const loaded = context.flows[source.workstream];
+    const link = linkId !== null && loaded && "flow" in loaded
+      ? loaded.flow.links.find((link) => link.id === linkId && link.from === source.block
+        && qualifiedBlockKey(qualifyFlowTarget(source.workstream, link.to)) === to)
+      : undefined;
+    if (linkId !== null && !link) {
+      escalate("flow-problems", `Link "${linkId}" no longer connects "${from}" to "${to}".`);
+      return;
+    }
+    const continuation = current.retry?.continuation;
+    const bypass = current.retry?.startBypass && continuation && qualifiedBlockKey(continuation.target) === to
+      && (continuation.kind === "edge" ? continuation.linkId === linkId && qualifiedBlockKey(continuation.source) === from : linkId === null && from === to);
+    if (rework === "machine") {
+      current.lastResult = { ...(current.lastResult ?? { outcome: null, note, files: [], planPath: null }), failure: note };
+      const round = current.tries[to] ?? 0;
+      const limit = resolveReworkLimit(link?.max, block.kind === "team" ? block.reworkMax : undefined, settings.gates.reworkLimit);
+      if (!bypass && round >= limit) {
+        escalate("rework-limit", note, { continuation: linkId === null ? { kind: "same-stage", target }
+          : { kind: "edge", source, target, linkId }, round, limit });
+        return;
+      }
     }
     if (context.paused) {
       current.held = { reason: "paused", since: at, next: target, move: change };
@@ -214,9 +251,94 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       wait({ kind: "held", code: "paused", reason: "Factory paused" });
       return;
     }
+    const crossFlow = source.workstream !== target.workstream;
+    if (crossFlow && !admitted && linkId !== null) {
+      current.held = null;
+      current.pendingEffect = null;
+      current.pendingHandoff = { source, target, linkId, at, note, ...(rework && { rework }) };
+      wait({ kind: "held", code: "handoff-capacity", reason: `Waiting for capacity in ${target.workstream}` });
+      return;
+    }
+    if (bypass && current.retry) current.retry = { ...current.retry, startBypass: false };
+    else if (current.retry?.startBypass === false) current.retry = null;
     if (linkId !== null) event({ kind: "conductor", action: "stage-moved", text: note || block.title, actor: "conductor",
-      data: { from: qualifiedBlockKey(source), to: qualifiedBlockKey(target), link: linkId } });
-    openBlock(target, block, note, linkId, true);
+      data: { from, to, link: linkId } });
+    if (crossFlow) event({ kind: "conductor", action: "handed-off", text: `Handed off to ${target.workstream}`, actor: "conductor",
+      data: { from: source.workstream, to: target.workstream } });
+    openBlock(target, block, note, linkId, true, change.spendTry !== false);
+  }
+
+  function occupant(workstream: string, exceptItemId?: string): WorkItem | undefined {
+    return context.items?.find((item) => item.projectId === context.projectId && item.id !== exceptItemId && holdsCapacity(item, workstream));
+  }
+
+  function earlierWaiter(workstream: string, since: string): boolean {
+    const self = { itemId: context.itemId, at: since };
+    return (context.queued?.some((queued) => queued.itemId !== self.itemId && queued.workstream === workstream && compareAdmissions(queued, self) < 0) ?? false)
+      || (context.items?.some((item) => {
+        const flow = item.flow;
+        const pending = flow?.pendingHandoff;
+        return item.projectId === context.projectId && item.id !== self.itemId && flow && !flow.takenOver && !flow.terminal
+          && flow.awaiting?.kind !== "escalation" && pending?.target.workstream === workstream
+          && compareAdmissions({ itemId: item.id, at: pending.at }, self) < 0;
+      }) ?? false);
+  }
+
+  function capacityCycleVictim(handoff: Handoff): string | null {
+    const waiters = [{ itemId: context.itemId, at: handoff.at }];
+    let wait = handoff;
+    for (;;) {
+      const blocker = occupant(wait.target.workstream);
+      const nextId = wait.target.workstream === handoff.source.workstream ? context.itemId : blocker?.id;
+      if (!nextId) return null;
+      const start = waiters.findIndex(({ itemId }) => itemId === nextId);
+      if (start !== -1) {
+        let oldest = waiters[start]!;
+        for (let i = start + 1; i < waiters.length; i++) {
+          if (compareAdmissions(waiters[i]!, oldest) < 0) oldest = waiters[i]!;
+        }
+        return oldest.itemId;
+      }
+      const dependency = blocker?.flow?.pendingHandoff;
+      if (!dependency) return null;
+      waiters.push({ itemId: nextId, at: dependency.at });
+      wait = dependency;
+    }
+  }
+
+  function admitHandoff(current: ItemFlow, handoff: Handoff): void {
+    if (input.type !== "handoff-admitted" || !context.items || context.paused || current.awaiting?.kind === "escalation"
+      || input.visit !== current.visit || input.linkId !== handoff.linkId) return;
+    if (occupant(handoff.target.workstream, context.itemId)) {
+      if (capacityCycleVictim(handoff) === context.itemId) {
+        escalate("handoff-capacity-cycle", "Workstreams are waiting on each other. Take over this item to release its capacity.");
+      }
+      return;
+    }
+    if (earlierWaiter(handoff.target.workstream, handoff.at)) return;
+    move({ ...handoff, note: handoff.note ?? "" }, true);
+  }
+
+  function applyRetry(current: ItemFlow, source: QualifiedBlock, authorizationId: string): void {
+    const waiting = current.awaiting;
+    const continuation = waiting?.continuation;
+    if (!authorizationId || current.appliedRetryAuthorizationIds.includes(authorizationId)
+      || waiting?.kind !== "escalation" || !continuation) return;
+    const { target } = continuation;
+    if (continuation.kind === "edge" ? qualifiedBlockKey(continuation.source) !== qualifiedBlockKey(source)
+      : qualifiedBlockKey(target) !== qualifiedBlockKey(source)) return;
+    const command = continuation.kind === "command-retry";
+    if ((command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit")
+      || (command && findBlock(target)?.kind !== "command")) return;
+    const updated = edit();
+    updated.retry = { authorizationId, continuation, authorized: true, startBypass: true };
+    updated.appliedRetryAuthorizationIds = [...current.appliedRetryAuthorizationIds, authorizationId];
+    if (!command) {
+      const key = qualifiedBlockKey(target);
+      updated.extraRounds = { ...current.extraRounds, [key]: (current.extraRounds[key] ?? 0) + 1 };
+    }
+    move({ source, target, linkId: continuation.kind === "edge" ? continuation.linkId : null, note: waiting.reason,
+      ...(command ? { spendTry: false as const } : { rework: "machine" as const }) });
   }
 
   function follow(source: QualifiedBlock, on: FlowLink["on"], note: string): void {
@@ -230,26 +352,22 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       ...(on === "changes" ? { rework: "owner" as const } : on === "no" ? { rework: "machine" as const } : {}) });
   }
 
-  function finishExit(source: QualifiedBlock, block: Extract<FlowBlock, { kind: "team" }>, verdict: "pass" | "fail" | "unclear", detail: string): void {
+  function finishExit(source: QualifiedBlock, how: ExitBy, verdict: "pass" | "fail" | "unclear", detail: string, mode?: DecisionFallback): void {
     if (verdict === "pass") {
       follow(source, "next", detail);
       return;
     }
     if (verdict === "unclear") {
-      fallback(block.exit.by === "command" ? "cmdcheck" : "exit", detail);
+      fallback(how === "command" ? "cmdcheck" : "exit", detail, mode);
       return;
     }
-    const current = edit();
-    if (current.lastResult) current.lastResult = { ...current.lastResult, failure: detail };
-    const round = current.tries[qualifiedBlockKey(source)] ?? 0;
-    const limit = resolveReworkLimit(undefined, block.reworkMax, settings.gates.reworkLimit);
-    if (round >= limit) escalate("rework-limit", detail, { continuation: { kind: "same-stage", target: source }, round, limit });
-    else move({ source, target: source, linkId: null, note: detail, rework: "machine" });
+    move({ source, target: source, linkId: null, note: detail, rework: "machine" });
   }
 
   function enter(): void {
     if (input.type !== "enter" || context.paused || !input.receiptId || state?.workstream != null || state?.entryReceiptId === input.receiptId) return;
     const target = { workstream: input.workstream, block: input.block };
+    if (occupant(target.workstream, context.itemId) || earlierWaiter(target.workstream, input.at)) return;
     const current = edit();
     current.entryReceiptId = input.receiptId;
     current.workstream = target.workstream;
@@ -263,7 +381,23 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     openBlock(target, block, "", null, false);
   }
 
+  function removeBlock(current: ItemFlow, source: QualifiedBlock): boolean {
+    if (input.type !== "block-removed" || current.block !== input.block) return false;
+    const loaded = context.flows[source.workstream];
+    if (!loaded || !("flow" in loaded) || findBlock(source)) return false;
+    const note = `Block "${source.block}" was removed from "${source.workstream}".`;
+    event({ kind: "conductor", action: "returned-to-inbox", text: note, actor: "conductor", data: { blockId: source.block } });
+    result.state = null;
+    result.status = "open";
+    result.visit = { closeNote: note };
+    return true;
+  }
+
   function transition(current: ItemFlow, source: QualifiedBlock, block: FlowBlock): void {
+    if (current.pendingHandoff) {
+      admitHandoff(current, current.pendingHandoff);
+      return;
+    }
     const active = current.pendingEffect;
     const matches = (signal: EffectResult, type: PendingEngineEffect["type"]) => active?.type === type
       && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
@@ -291,26 +425,41 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         return;
       }
       case "exit-result":
-        if (block.kind === "team" && matches(input, "evaluate-exit")) finishExit(source, block, input.result, input.detail);
+        if (block.kind === "team" && active?.type === "evaluate-exit" && matches(input, "evaluate-exit")) finishExit(source, active.how, input.result, input.detail, input.fallback);
         return;
       case "checks-result":
         if (block.kind === "team" && current.awaiting?.kind === "checks" && matches(input, "evaluate-exit") && input.result !== "pending") {
-          finishExit(source, block, input.result, input.detail);
+          finishExit(source, "pr-checks", input.result, input.detail);
         }
         return;
       case "decision": {
-        if (input.visit !== current.visit || current.awaiting?.kind !== "decision") return;
+        if (input.visit !== current.visit || current.awaiting?.kind !== "decision" || (input.by === "owner" && input.answer === null)) return;
         if (input.by === "owner" ? current.awaiting.code !== "decision-sent-to-you" : active?.type !== "decide") return;
         const point = current.awaiting.point ?? null;
-        const choice = input.by !== "owner" && (input.by === "lead" || (block.kind === "decision" && block.by === "lead"));
-        if (choice || input.answer === null || (input.by === "rule" && block.kind === "decision" && !block.rule)) {
-          if (input.by !== "owner") fallback(point, choice ? "M2 decision blocks cannot be answered by a team lead." : input.detail, choice ? "send-to-owner" : undefined);
+        if (input.by === "plan-check" && (block.kind !== "decision" || point !== "plancheck")) return;
+        let answer: DecisionEvidence["answer"] = input.answer ?? "undecided";
+        let importedPlan: PlanImportProof | undefined;
+        let detail = input.detail;
+        if (input.by === "plan-check" && answer === "yes") {
+          const proof = planImportSchema.safeParse(input.importedPlan);
+          if (!proof.success || proof.data.repo !== context.projectId) {
+            answer = "no";
+            detail = "The exact, reviewed Tasks-form import is missing or invalid.";
+          } else importedPlan = proof.data;
+        }
+        const resolution = block.kind === "decision"
+          ? resolveDecision(block, { answer, by: input.by, detail }, settings)
+          : { answer: input.answer, by: input.by, detail };
+        if (resolution.answer === null) {
+          if ("fallback" in resolution) fallback(point, resolution.detail, resolution.fallback);
           return;
         }
-        event({ kind: "decision", action: "decided", text: input.detail || input.answer,
-          actor: input.by === "owner" ? "you" : input.by === "rule" ? "rule" : "conductor", data: { point, answer: input.answer } });
-        if (block.kind === "team") finishExit(source, block, input.answer === "yes" ? "pass" : "fail", input.detail);
-        else follow(source, input.answer, input.detail);
+        if (point === "plancheck" && resolution.answer === "no") delete edit().planImport;
+        if (importedPlan) edit().planImport = importedPlan;
+        event({ kind: "decision", action: "decided", text: resolution.detail || resolution.answer,
+          actor: resolution.by === "owner" ? "you" : resolution.by === "rule" ? "rule" : "conductor", data: { point, answer: resolution.answer } });
+        if (block.kind === "team") finishExit(source, block.exit.by, resolution.answer === "yes" ? "pass" : "fail", resolution.detail);
+        else follow(source, resolution.answer, resolution.detail);
         return;
       }
       case "command-started":
@@ -321,18 +470,19 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         return;
       case "command-result": {
         if (block.kind !== "command" || !matches(input, "run-command") || active?.type !== "run-command") return;
-        const unclear = input.timedOut || input.exitCode === null;
-        const passed = !unclear && input.exitCode === 0;
-        const detail = unclear ? `${block.title} did not return an exit code` : `${block.title} exited ${input.exitCode}`;
+        const outcome = commandOutcome(active.mode, active.onFail, input);
+        const detail = outcome.result === "unclear" ? `${block.title} did not return an exit code` : `${block.title} exited ${input.exitCode}`;
         const data = { command: active.command, exitCode: input.exitCode, durationMs: input.durationMs };
         event({ kind: "command", action: input.timedOut ? "timed-out" : "finished", text: detail, actor: "conductor", data });
-        if (block.mode === "check") {
-          if (unclear) fallback("cmdcheck", detail);
-          else follow(source, passed ? "yes" : "no", detail);
-        } else if (passed || block.onFail === "warn") {
-          if (!passed) event({ kind: "command", action: "warned", text: detail, actor: "conductor", data });
-          follow(source, "next", detail);
-        } else escalate("command-stopped", detail, { continuation: { kind: "command-retry", target: source } });
+        switch (outcome.next) {
+          case "fallback": fallback("cmdcheck", detail); break;
+          case "stop": escalate("command-stopped", detail, { continuation: { kind: "command-retry", target: source } }); break;
+          case "warn":
+            event({ kind: "command", action: "warned", text: detail, actor: "conductor", data });
+            follow(source, "next", detail);
+            break;
+          default: follow(source, outcome.next, detail); break;
+        }
         return;
       }
       case "gate-resolved": {
@@ -352,14 +502,25 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         follow(source, decision === "changes" ? "changes" : "approved", note);
         return;
       }
+      case "retry": applyRetry(current, source, input.authorizationId); return;
     }
   }
 
   if (input.type === "enter") enter();
-  else if (state?.workstream != null && state.block != null && !state.takenOver && !state.terminal) {
+  else if (state?.workstream != null && state.block != null && !state.terminal) {
     const source = { workstream: state.workstream, block: state.block };
+    if (removeBlock(state, source)) return result;
     const block = findBlock(source);
-    if (block) transition(state, source, block);
+    if (input.type === "returned") {
+      if (state.takenOver && block && !visitProblem(source) && context.items && !context.paused
+        && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input.at)) {
+        const current = edit();
+        current.workspacePath ??= state.takenOver.worktreePath;
+        current.takenOver = null;
+        current.retry = null;
+        openBlock(source, block, "Returned to factory", null, true, false);
+      }
+    } else if (block && !state.takenOver) transition(state, source, block);
   }
   if (draft) {
     result.state = draft;
@@ -368,9 +529,13 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   return result;
 }
 
+function holdsCapacity(item: WorkItem, workstream: string): boolean {
+  return item.flow?.workstream === workstream && !item.flow.takenOver && !item.flow.terminal
+    && item.status !== "shipped" && item.status !== "ended";
+}
+
 export function workstreamBusy(workstream: string, items: readonly WorkItem[], exceptItemId?: string): boolean {
-  return items.some((item) => item.id !== exceptItemId && !item.flow?.takenOver && item.flow?.workstream === workstream
-    && item.status !== "shipped" && item.status !== "ended");
+  return items.some((item) => item.id !== exceptItemId && holdsCapacity(item, workstream));
 }
 
 /** Entry visits and handoff enqueue timestamps share a stable contention order. */
