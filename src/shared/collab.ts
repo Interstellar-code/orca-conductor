@@ -210,6 +210,11 @@ export interface Run {
   tasks: BoardTask[];
   /** Members submit a plan for each task and wait for the lead's approval before they do it. */
   planApproval: boolean;
+  /**
+   * Roles that share a tab with another role (lower-cased name -> the role whose member serves it), fixed at kickoff
+   * from the team file. A task for such a role goes to the member of the role it maps to. Absent: one tab per role.
+   */
+  tabs?: Record<string, string>;
   /** Posts addressed to the lead up to this seq have been delivered to it. */
   leadInboxSeq: number;
   /** Posts addressed to the lead up to this seq woke it (or were shown to it); a notice is sent only for newer ones. */
@@ -263,7 +268,7 @@ export function memberTitle(role: string, taken: readonly string[] = []): string
   return `${name} ${n}`;
 }
 
-export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; now: string }): Run {
+export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; tabs?: Record<string, string>; now: string }): Run {
   const rounds = input.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
   return {
     version: 1,
@@ -286,6 +291,7 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
     rounds,
     brief: input.brief ?? null,
     ...(input.plan ? { plan: input.plan } : {}),
+    ...(input.tabs && Object.keys(input.tabs).length ? { tabs: input.tabs } : {}),
     members: [],
     posts: [],
     claims: [],
@@ -610,7 +616,7 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
   let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now);
   if (run.mode === "team" && member.doneRound !== run.round) {
     const text = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage, 600)}`.trim() : excerpt(lastMessage, 1500) || "(finished without a final reply)";
-    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
+    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && servesRole(run, member.role, task.role));
     next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text, to: [], files: [] }, now).run;
   }
   if (run.mode === "delegation") {
@@ -638,6 +644,17 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
 
 const sameRole = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 
+/** The role whose member does a task for `role`: the role itself, or the one it shares a tab with. */
+export function homeRole(run: Pick<Run, "tabs">, role: string | null | undefined): string | null {
+  if (role === null || role === undefined) return null;
+  return run.tabs?.[role.trim().toLowerCase()] ?? role;
+}
+
+/** Whether a member of `memberRole` does the tasks and reads the posts of `role` (it is that role, or shares its tab). */
+export function servesRole(run: Pick<Run, "tabs">, memberRole: string, role: string | null | undefined): boolean {
+  return role !== null && role !== undefined && sameRole(homeRole(run, role), memberRole);
+}
+
 export function taskOf(run: Run, id: string): BoardTask | undefined {
   return run.tasks.find((task) => task.id.toLowerCase() === id.trim().toLowerCase());
 }
@@ -653,8 +670,8 @@ export function taskReady(run: Run, task: BoardTask): boolean {
 }
 
 /** Whether the member's role may take the task. */
-export function mayTake(member: Pick<RunMember, "role">, task: BoardTask): boolean {
-  return task.role === null || sameRole(task.role, member.role);
+export function mayTake(member: Pick<RunMember, "role">, task: BoardTask, run?: Pick<Run, "tabs">): boolean {
+  return task.role === null || (run ? servesRole(run, member.role, task.role) : sameRole(task.role, member.role));
 }
 
 /**
@@ -707,14 +724,14 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   const member = memberOf(run, agentId);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
-  const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task));
+  const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run));
   const task = id
     ? taskOf(run, id)
     : ready.find((entry) => entry.role !== null) ?? ready[0];
   if (!task) return { run, error: id ? `There is no task ${id}.` : "No open task is ready for you." };
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
-  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
+  if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
   const waiting = waitingOn(run, task);
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
@@ -836,10 +853,10 @@ export function dispatchPlan(run: Run): Assignment[] {
     // The member that gave a task back is passed over while another member could take it. When it is the role's only
     // member, a task it released itself (while ready) goes back to it once; one it stopped on, or that the lead took off
     // it, waits for the lead (set it todo again, or reassign it).
-    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
+    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || servesRole(run, entry.role, task.role)));
     const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
     const fits = (member: RunMember) => !used.has(member.agentId) && (member.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member.agentId, task.files, run.updatedAt).conflicts.length === 0);
-    const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : undefined);
+    const member = idle.find((entry) => fits(entry) && task.role !== null && servesRole(run, entry.role, task.role)) ?? (task.role === null ? idle.find(fits) : undefined);
     if (!member) continue;
     used.add(member.agentId);
     assignments.push({ taskId: task.id, agentId: member.agentId });
@@ -905,15 +922,15 @@ export function pendingPlans(run: Run): BoardTask[] {
 }
 
 /** Whether a post is addressed to the member: by its role, its title (such as `api 2`), or to all. */
-export function addressedTo(post: BoardPost, member: Pick<RunMember, "role" | "title">): boolean {
-  return post.to.some((to) => sameRole(to, member.role) || sameRole(to, member.title) || sameRole(to, TO_ALL));
+export function addressedTo(post: BoardPost, member: Pick<RunMember, "role" | "title">, run?: Pick<Run, "tabs">): boolean {
+  return post.to.some((to) => sameRole(to, member.role) || (run !== undefined && servesRole(run, member.role, to)) || sameRole(to, member.title) || sameRole(to, TO_ALL));
 }
 
 /** Posts addressed to the member it hasn't been given yet; its own posts excluded. */
 export function inboxOf(run: Run, agentId: string): BoardPost[] {
   const member = memberOf(run, agentId);
   if (!member) return [];
-  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member));
+  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member, run));
 }
 
 /** Posts addressed to the lead it hasn't been given yet. */
@@ -938,7 +955,9 @@ export function unstaffedRoles(run: Run): string[] {
   const staffed = (role: string) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
   const roles: string[] = [];
   for (const task of run.tasks) {
-    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role) => sameRole(role, task.role))) roles.push(task.role);
+    // A role that shares a tab is staffed through the role whose member serves it.
+    const home = task.role ? homeRole(run, task.role) : null;
+    if (home && taskReady(run, task) && !staffed(home) && !roles.some((role) => sameRole(role, home))) roles.push(home);
   }
   return roles;
 }

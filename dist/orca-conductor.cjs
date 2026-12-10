@@ -1,6 +1,7 @@
 "use strict";
 
 // src/cli/orca-conductor.ts
+var import_node_crypto2 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_net = require("node:net");
 var import_node_path2 = require("node:path");
@@ -104,16 +105,16 @@ function pluginRoot() {
 function socketsOf(named) {
   return [...new Set([named, process.env.ORCA_CONDUCTOR_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path) => !!path))];
 }
-async function reach(paths, request, timeoutMs) {
+async function reach(paths, request, timeoutMs, mutation) {
   for (const path of paths) {
     const owner = socketOwner(path);
     if (owner === "foreign") process.stderr.write(`orca-conductor: ${path} belongs to another user; not using it.
 `);
     if (owner !== "own") continue;
-    const answer = await send(path, request, timeoutMs);
-    if (answer !== "unreachable") return answer;
+    const answer = await send(path, request, timeoutMs, mutation);
+    if (answer !== "unreachable") return { answer, path };
   }
-  return "unreachable";
+  return null;
 }
 function readStdin() {
   return new Promise((resolve) => {
@@ -125,7 +126,14 @@ function readStdin() {
     process.stdin.on("error", () => resolve(text));
   });
 }
-function send(path, request, timeoutMs) {
+function isIntakeMutationReply(reply, mutation) {
+  if (!reply || typeof reply.text !== "string" || typeof reply.isError !== "boolean") return false;
+  if (reply.exitCode !== void 0 && reply.exitCode !== (reply.isError ? 1 : 0)) return false;
+  const data = reply.data;
+  if (reply.isError && typeof data?.error === "string") return true;
+  return mutation === "add" ? !reply.isError && typeof data?.request?.id === "string" && typeof data.request.title === "string" : Array.isArray(data?.results) && typeof data?.labelled === "number";
+}
+function send(path, request, timeoutMs, mutation) {
   return new Promise((resolve) => {
     const socket = (0, import_node_net.connect)(path);
     let buffer = "";
@@ -149,14 +157,43 @@ function send(path, request, timeoutMs) {
       const end = buffer.indexOf("\n");
       if (end < 0) return;
       try {
-        finish(JSON.parse(buffer.slice(0, end)));
+        const reply = JSON.parse(buffer.slice(0, end));
+        finish(mutation && !isIntakeMutationReply(reply, mutation) ? "dropped" : reply);
       } catch {
-        finish({ text: "The plugin sent an answer that is not JSON.", isError: true });
+        finish(mutation ? "dropped" : { text: "The plugin sent an answer that is not JSON.", isError: true });
       }
     });
     socket.on("error", () => finish(connected ? "dropped" : "unreachable"));
     socket.on("close", () => finish(connected ? "dropped" : "unreachable"));
   });
+}
+function intakeInvocation(args) {
+  let action;
+  let project;
+  let details;
+  let lookup = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") {
+      action ??= args[index + 1];
+      break;
+    }
+    const flag = /^--([a-z][a-z-]*)(?:=(.*))?$/.exec(arg);
+    if (!flag) {
+      if (arg.startsWith("--details=")) details = arg.slice("--details=".length);
+      else action ??= arg;
+      continue;
+    }
+    const [, name, inline] = flag;
+    if (name === "outcome") lookup = true;
+    if (!["details", "kind", "goes-to", "project", "filter", "search", "limit", "outcome"].includes(name)) continue;
+    const next = args[index + 1];
+    const value = inline ?? (next !== void 0 && !next.startsWith("--") ? args[++index] : void 0);
+    if (name === "project") project = value?.trim() || void 0;
+    if (name === "details") details = value;
+  }
+  const mutation = !lookup && (action === "add" || action === "send") ? action : void 0;
+  return { mutation, project, details };
 }
 async function main() {
   const argv = process.argv.slice(2);
@@ -177,8 +214,16 @@ async function main() {
     args.push(item);
   }
   const command = args.shift() ?? "help";
-  const dash = args.indexOf("-");
-  if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  const invocation = command.toLowerCase() === "intake" ? intakeInvocation(args) : void 0;
+  const mutation = invocation?.mutation;
+  const operationId = mutation ? (0, import_node_crypto2.randomUUID)() : void 0;
+  let stdin;
+  if (mutation === "add" && invocation?.details === "-") {
+    stdin = await readStdin();
+  } else if (command.toLowerCase() !== "intake") {
+    const dash = args.indexOf("-");
+    if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  }
   const paths = socketsOf(named);
   const valueOf = (flag) => {
     const at = args.indexOf(flag);
@@ -186,18 +231,32 @@ async function main() {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1e3;
-  const request = { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
-  const answer = await reach(paths, request, timeoutMs);
-  if (answer === "unreachable") {
+  const request = { command, input: { args, operationId, stdin }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
+  const reached = await reach(paths, request, timeoutMs, mutation);
+  if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}
 ` : `${message}
 `);
     return 2;
   }
+  const { answer, path } = reached;
   if (answer === "dropped") {
-    const message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it). Check with \`orca-conductor sessions\` before trying again.`;
-    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}
+    let message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it).`;
+    let data = {};
+    if (mutation && operationId) {
+      const quote = (arg) => `'${arg.replace(/'/g, "'\\''")}'`;
+      const scope = invocation?.project ? ` --project=${quote(invocation.project)}` : "";
+      const recoveryCommand = `cd -- ${quote(request.cwd)} && orca-conductor --socket ${quote(path)} intake ${mutation} --outcome ${quote(operationId)}${scope}`;
+      const identity = mutation === "add" ? "attemptId" : "sendId";
+      data = { [identity]: operationId, recoveryCommand };
+      message += `
+The outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it up:
+  ${recoveryCommand}`;
+    } else {
+      message += " Check with `orca-conductor sessions` before trying again.";
+    }
+    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message, ...data })}
 ` : `${message}
 `);
     return 3;
@@ -206,7 +265,7 @@ async function main() {
 `);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}
 `);
-  return answer.isError ? 1 : 0;
+  return answer.exitCode ?? (answer.isError ? 1 : 0);
 }
 main().then(
   (code) => process.exit(code),

@@ -82,6 +82,18 @@ export function fillCandidateNames(value: unknown): unknown {
 
 export const CandidatesSchema = z.preprocess(fillCandidateNames, z.array(CandidateSchema));
 
+/**
+ * How a team run uses agent tabs. Both switches are on when absent, so a team file without the block runs with them.
+ * `shareTabs`: fixed roles that run on the same agent, model, effort and surface share one tab (the first of them
+ * in the file leads it), instead of one tab per role. `lazyStart`: kickoff opens only the roles that have a ready task;
+ * the others open when their first task becomes ready.
+ */
+export const SessionsSchema = z.object({
+  shareTabs: z.boolean().optional(),
+  lazyStart: z.boolean().optional(),
+});
+export type Sessions = z.output<typeof SessionsSchema>;
+
 export const TeamSchema = z
   .object({
     version: z.literal(1),
@@ -95,6 +107,8 @@ export const TeamSchema = z
     roles: z.array(RoleSchema).default([]),
     /** The pool of models the lead gives work to by their descriptions. */
     candidates: CandidatesSchema.default([]),
+    /** Tab use of a team run; see SessionsSchema. */
+    sessions: SessionsSchema.optional(),
     /** The preset the team was made from; a copy, so later edits of the preset don't change it. */
     preset: z.object({ id: z.string(), name: z.string() }).optional(),
   })
@@ -140,6 +154,33 @@ export function parseTeam(text: string): ParseResult {
 
 export function serializeTeam(team: Team): string {
   return JSON.stringify(team, null, 2) + "\n";
+}
+
+/** The effective tab settings of a team: both on unless the file turns them off. */
+export function sessionsOf(team: Pick<Team, "sessions">): { shareTabs: boolean; lazyStart: boolean } {
+  return { shareTabs: team.sessions?.shareTabs !== false, lazyStart: team.sessions?.lazyStart !== false };
+}
+
+/**
+ * The roles that share a tab: each role that runs on the same agent, model, effort and surface as an earlier role of
+ * the file maps (lower-cased name) to that earlier role's name. Empty when the team turns `shareTabs` off.
+ */
+export function tabAliases(team: Pick<Team, "roles" | "sessions">): Record<string, string> {
+  if (!sessionsOf(team).shareTabs) return {};
+  const aliases: Record<string, string> = {};
+  const leaders = new Map<string, string>();
+  for (const role of team.roles) {
+    const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
+    const leader = leaders.get(runtime);
+    if (leader) aliases[role.name.trim().toLowerCase()] = leader;
+    else leaders.set(runtime, role.name);
+  }
+  return aliases;
+}
+
+/** The name of the role whose tab serves `role`: itself unless the team shares tabs and an earlier role has its runtime. */
+export function tabHome(team: Pick<Team, "roles" | "sessions">, role: string): string {
+  return tabAliases(team)[role.trim().toLowerCase()] ?? role;
 }
 
 /** A runtime as `agent/model · effort`, for prompts and the dashboard. */

@@ -312,6 +312,8 @@ process.on("disconnect", () => {
     teamFile = ".conductor/teams/todo.team.json";
     write(join(workspace, teamFile), JSON.stringify({
       version: 1, name: "Todo", mode: "team", lead: { agent: "claude", surface: "terminal" },
+      // These tests follow the whole team through a handoff, so every role opens at kickoff.
+      sessions: { lazyStart: false },
       roles: [
         { name: "writer", agent: "codex", surface: "terminal", folders: ["notes"], instructions: "Write the list." },
         { name: "checker", agent: "omp", surface: "terminal", folders: ["checks"], instructions: "Write the checks." },
