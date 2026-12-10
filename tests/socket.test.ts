@@ -3,14 +3,22 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
-import { createServer, type Server } from "node:net";
+import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { currentFile, rootKey, socketOwner, socketPath } from "../src/shared/paths";
 import { clientPathsFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
+import { checkTeam } from "../src/shared/team";
+import type { ShimRequest, ShimResponse } from "../src/shared/ipc";
+import type { GrantRequestView } from "../src/shared/views";
+import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry } from "../src/worker/approval-grants";
+import { ApprovalService } from "../src/worker/approvals";
+import { handleOwnerAction } from "../src/worker/client";
+import { EventLog } from "../src/worker/event-log";
 import { privateSocketFolder } from "../src/worker/listen";
+import { Store } from "../src/worker/store";
 
 const uid = process.getuid?.();
 let base: string;
@@ -412,4 +420,129 @@ console.log(JSON.stringify({ previous, published, afterShutdown: files(), rename
     expect(observed.registrations.slice(1)).toEqual([observed.registrations[0], 0]);
     expect(observed.afterShutdown).toEqual(observed.published);
   }, 10_000);
+});
+describe.skipIf(uid === undefined)("owner approval boundary over a real Unix socket", () => {
+  const sendJson = (path: string, request: ShimRequest): Promise<ShimResponse> =>
+    new Promise((resolve, reject) => {
+      const socket = connect(path);
+      socket.setEncoding("utf8");
+      let buffer = "";
+      socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+      socket.on("data", (chunk: string) => {
+        buffer += chunk;
+        const end = buffer.indexOf("\n");
+        if (end < 0) return;
+        socket.destroy();
+        resolve(JSON.parse(buffer.slice(0, end)) as ShimResponse);
+      });
+      socket.on("error", reject);
+    });
+
+  it("rejects direct unauthenticated owner actions and redeems a valid panel-code challenge", async () => {
+    const namespace = join(base, "state");
+    const workspace = join(base, "repo");
+    const planPath = "docs/plans/build.md";
+    const startedAt = "2026-12-10T12:00:00.000Z";
+    mkdirSync(join(workspace, "docs/plans"), { recursive: true });
+    writeFileSync(join(workspace, planPath), [
+      "# Checked plan",
+      "Template: conductor-plan v1",
+      "Status: approved",
+      "Review: optional",
+      "Mode: team",
+      "Rounds: 1",
+      "Plan approval: no",
+      "Team: Plan Build",
+      "## Goal", "G1: Owner approves over socket.",
+      "## Requirements", "1. Verify code.",
+      "## Decisions", "1. Panel code only.",
+      "## Design", "Use named dispatcher.",
+      "## Constraints", "1. Fail closed.",
+      "## Risks", "none",
+      "## Open Questions", "none",
+      "## Tasks", "### 1. Ship", "- Role: builder", "- After: none", "- Files: src/a.ts", "- Done when: Tests pass.",
+      "## Acceptance", "1. Record saved.",
+      "## Gates", "1. Tests pass. (proves: G1)",
+      "## Not in scope", "1. Remote.",
+    ].join("\n"));
+    const checked = checkTeam({
+      version: 1, mode: "team", name: "Plan Build", lead: { agent: "the assistant" },
+      roles: [{ name: "builder", agent: "the assistant", folders: [], instructions: "Build" }],
+    });
+    if (!checked.ok) throw new Error(checked.errors.join("\n"));
+    const store = new Store(namespace, () => undefined);
+    await store.load();
+    const events = new EventLog(namespace, { stateRoot: base });
+    const approvals = new ApprovalService(namespace, {
+      stateRoot: base, clock: () => startedAt, openVisit: async () => startedAt,
+      writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
+    });
+    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+    const registry = createOwnerRegistry({
+      approvals, store, notify: async () => true, changed: () => undefined, ownerUser: () => "owner",
+      workspace: async () => ({ ok: true, projectId: "repo", root: workspace }),
+      resolveTeam: async () => ({ team: checked.team, source: { kind: "file", file: "build.team.json" } }),
+    });
+    registry.registerPanels({
+      handle(name, handler) {
+        handlers.set(name, handler);
+        return { dispose() { handlers.delete(name); } };
+      },
+    });
+    const sock = join(base, "owner.sock");
+    const server = await new Promise<Server>((resolve) => {
+      const s = createServer((socket) => {
+        socket.setEncoding("utf8");
+        let buffer = "";
+        socket.on("data", (chunk: string) => {
+          buffer += chunk;
+          const end = buffer.indexOf("\n");
+          if (end < 0) return;
+          const req = JSON.parse(buffer.slice(0, end)) as ShimRequest;
+          const answer = handleOwnerAction(req, registry) ?? Promise.resolve<ShimResponse>({ isError: true, text: `Unknown command "${req.command}"` });
+          void answer.then((res) => socket.end(`${JSON.stringify(res)}\n`));
+        });
+      });
+      s.listen(sock, () => resolve(s));
+    });
+    try {
+      const direct = await sendJson(sock, {
+        command: "approve", client: true, terminalId: "term_agent", workspaceId: null, userDataPath: null, cwd: workspace,
+        input: { planPath, principal: { type: "owner", via: "panel" }, via: "cli" },
+      });
+      expect(direct).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+      const directGrant = await sendJson(sock, {
+        command: "grantApproval", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+        input: { planPath },
+      });
+      expect(directGrant).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+      const directPending = await sendJson(sock, {
+        command: "pendingGrants", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+        input: {},
+      });
+      expect(directPending).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+      expect(await approvals.readApprovalRecords()).toEqual([]);
+      const refusalEvents = (await events.list({ limit: 50 })).events;
+      expect(refusalEvents.some((event) => event.action === "approval-refused")).toBe(true);
+
+      // Valid two-stage challenge over the named socket dispatcher, redeemed with the panel code.
+      const opened = await sendJson(sock, {
+        command: "owner-action-request", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+        input: { action: "grantApproval", input: { planPath } },
+      });
+      expect(opened).toMatchObject({ isError: false, data: { ok: true, requestId: expect.any(String) } });
+      expect(JSON.stringify(opened)).not.toContain('"code"');
+      const [pending] = await handlers.get("api.pendingGrants")!({}, { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } }) as GrantRequestView[];
+      expect(pending?.code).toMatch(/^\d{6}$/);
+      const redeemed = await sendJson(sock, {
+        command: "owner-action-redeem", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+        input: { requestId: pending!.requestId, code: pending!.code },
+      });
+      expect(redeemed).toMatchObject({ isError: false, data: { ok: true, record: { id: expect.stringMatching(/^APR-/), principal: { via: "cli" } } } });
+      expect(await approvals.readApprovalRecords()).toHaveLength(1);
+    } finally {
+      registry.dispose();
+      server.close();
+    }
+  });
 });
