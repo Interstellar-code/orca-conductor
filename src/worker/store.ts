@@ -55,6 +55,8 @@ export interface LeadSession {
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
   factory?: FactoryLaunch;
+  /** Durable first-save payload, written before any grant can be consumed. */
+  factoryKickoff?: { effectId: string; run: Run };
   /** Worker-held display snapshot carried through PendingLaunch.lead to kickoff. */
   runLink?: FactoryRunLink;
   agentSessionId: string | null;
@@ -246,7 +248,8 @@ export class Store {
   newId(): string {
     for (;;) {
       const id = newRunId();
-      if (!this.runs.has(id) && !this.archiveIndex.has(id)) return id;
+      if (!this.runs.has(id) && !this.archiveIndex.has(id)
+        && !Object.values(this.index.leads).some((lead) => lead.factoryKickoff?.run.id === id)) return id;
     }
   }
 
@@ -536,6 +539,14 @@ export class Store {
 
   pendingBrief(leadTerminalId: string): LeadSession["brief"] {
     return this.lead(leadTerminalId)?.brief ?? null;
+  }
+
+  reserveFactoryKickoff(terminalId: string, mark: FactoryLaunch, effectId: string, run: Run): Promise<void> {
+    return this.updateIndex((index) => {
+      const lead = index.leads[terminalId];
+      if (!lead || lead.factory !== mark || lead.factoryKickoff) throw new Error("Factory kickoff authority changed before reservation.");
+      index.leads[terminalId] = { ...lead, factoryKickoff: { effectId, run } };
+    });
   }
 
   setPendingBrief(leadTerminalId: string, brief: LeadSession["brief"]): Promise<void> {
