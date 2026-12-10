@@ -9,8 +9,18 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { currentFile, rootKey, socketOwner, socketPath } from "../src/shared/paths";
+import type { ShimRequest } from "../src/shared/ipc";
+import type { Api } from "../src/worker/api";
+import { handleClient } from "../src/worker/client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { GithubError, type GithubIssue } from "../src/worker/github";
+import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
+import { IntakeStore } from "../src/worker/intake-store";
 import { privateSocketFolder } from "../src/worker/listen";
+import { WorkItems } from "../src/worker/work-items";
 
 const uid = process.getuid?.();
 let base: string;
@@ -21,7 +31,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-const serve = (path: string, answer: (line: string) => string = () => '{"text":"pong","isError":false}'): Promise<Server> =>
+const serve = (path: string, answer: (line: string) => string | null | Promise<string | null> = () => '{"text":"pong","isError":false}'): Promise<Server> =>
   new Promise((resolve) => {
     const server = createServer((socket) => {
       socket.setEncoding("utf8");
@@ -29,7 +39,10 @@ const serve = (path: string, answer: (line: string) => string = () => '{"text":"
       socket.on("data", (chunk: string) => {
         buffer += chunk;
         const end = buffer.indexOf("\n");
-        if (end >= 0) socket.end(`${answer(buffer.slice(0, end))}\n`);
+        if (end >= 0) void Promise.resolve(answer(buffer.slice(0, end))).then(
+          (line) => line === null ? socket.destroy() : socket.end(`${line}\n`),
+          () => socket.destroy(),
+        );
       });
     });
     server.listen(path, () => resolve(server));
@@ -82,10 +95,11 @@ describe.skipIf(uid === undefined)("the commands", () => {
   const command = async (name: "agent-team" | "orca-conductor", root: string) => {
     const file = join(root, "dist", `${name}.cjs`);
     await build({ entryPoints: [join(__dirname, "..", "src", "cli", `${name}.ts`)], bundle: true, platform: "node", format: "cjs", outfile: file, logLevel: "silent" });
-    return (args: string[], env: Record<string, string>, timeout = 15_000) =>
-      new Promise<{ code: number; out: string; err: string }>((resolve) =>
-        execFile(process.execPath, [file, ...args], { timeout, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code ?? 1) : 0, out: String(stdout), err: String(stderr) })),
-      );
+    return (args: string[], env: Record<string, string>, timeout = 15_000, stdin?: string) =>
+      new Promise<{ code: number; out: string; err: string }>((resolve) => {
+        const child = execFile(process.execPath, [file, ...args], { timeout, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) => resolve({ code: error ? Number(error.code ?? 1) : 0, out: String(stdout), err: String(stderr) }));
+        child.stdin?.end(stdin);
+      });
   };
 
   it("agent-team falls back from an old socket to the plugin's own, and never uses another user's", async () => {
@@ -225,6 +239,86 @@ describe.skipIf(uid === undefined)("the commands", () => {
       legacy.close();
     }
   }, 60_000);
+
+  it("recovers a durable open-issue request over a new socket and preserves the public exit contract", async () => {
+    const home = join(base, "home");
+    const projectPath = join(base, "project");
+    const namespace = join(base, "state");
+    mkdirSync(home);
+    mkdirSync(join(projectPath, ".conductor"), { recursive: true });
+    const repository = "acme/app";
+    writeFileSync(join(projectPath, ".conductor", "factory.json"), JSON.stringify({ version: 1, intake: { github: { repository } } }));
+    const run = await command("orca-conductor", join(base, "plugin"));
+    const socket = join(base, "intake.sock");
+    const env = { HOME: home, ORCA_CONDUCTOR_SOCKET: socket };
+    const call = (args: string[], stdin?: string) => run([...args, "--project", "app"], env, 2_500, stdin);
+    const state = new FactoryState(base, namespace);
+    const at = "2026-12-10T09:00:00.000Z";
+    let remote: GithubIssue | null = null;
+    let createCount = 0;
+    let unavailable = false;
+    const gh: ReturnType<NonNullable<IntakeServiceDeps["github"]>> = {
+      listIssues: async () => {
+        if (unavailable) throw new GithubError("gh-missing", "gh is missing");
+        return remote ? [remote] : [];
+      },
+      getIssue: async () => remote,
+      findIssuesByMarker: async (marker) => remote?.body.split("\n").includes(marker) ? [remote] : [],
+      ensureLabel: async () => {}, addLabel: async () => {},
+      createIssue: async (title, body, label) => {
+        createCount++;
+        remote = { number: 44, title, body, labels: [label], state: "open", author: "octocat", createdAt: at,
+          url: "https://github.com/acme/app/issues/44" };
+        throw new GithubError("network", "The create response was lost.", true);
+      },
+    };
+    const start = () => {
+      const store = new IntakeStore(namespace);
+      const items = new WorkItems(namespace);
+      const writer = new FactoryWriter(items, new EventLog(namespace), () => at);
+      const intake = new IntakeService({ store, items, writer, clock: () => at, isPaused: (id) => state.isPaused(id),
+        resolveProject: async ({ projectId = "app" }) => ({ projectId, projectPath, projectName: "App" }), github: () => gh });
+      const api = {
+        intakeAdd: intake.add.bind(intake), intakeResume: intake.resume.bind(intake),
+        intakePending: intake.pending.bind(intake), factoryPending: intake.factoryPending.bind(intake),
+      } as Api;
+      return serve(socket, async (line) => JSON.stringify(await handleClient(JSON.parse(line) as ShimRequest, {
+        api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
+      })));
+    };
+    const stop = async (server: Server) => { const closed = once(server, "close"); server.close(); await closed; };
+    expect(await call(["factory", "pending"])).toMatchObject({ code: 2, out: "" });
+    const drops = await serve(socket, () => null);
+    try { expect(await call(["intake", "pending"])).toMatchObject({ code: 3, err: expect.stringContaining("stopped answering") }); }
+    finally { await stop(drops); }
+
+    let server = await start();
+    try {
+      expect(await call(["factory", "pending", "--json"])).toMatchObject({ code: 4, out: expect.stringContaining('"ok": true') });
+      unavailable = true;
+      expect(await call(["factory", "pending"])).toMatchObject({ code: 1, err: expect.stringContaining("gh is missing") });
+      unavailable = false;
+      const body = " First line \n--not-a-flag\n";
+      const failed = await call(["intake", "add", "Export Markdown", "--kind", "chore", "--details", "-", "--open-issue", "--json"], body);
+      expect(failed.code).toBe(1);
+      expect(JSON.parse(failed.out)).toMatchObject({ ok: false, code: "network", requestId: expect.stringMatching(/^I[0-9A-F]{8}$/) });
+      const { requestId } = JSON.parse(failed.out) as { requestId: string };
+      expect(await call(["intake", "pending"])).toMatchObject({ code: 0, out: expect.stringContaining("Manual · chore") });
+      await stop(server);
+      server = await start();
+      expect(await call(["intake", "resume", requestId, "--kind", "bug"])).toMatchObject({ code: 1, err: expect.stringContaining("Unknown flag --kind") });
+      const resumed = await call(["intake", "resume", requestId, "--json"]);
+      expect(resumed.code).toBe(0);
+      expect(JSON.parse(resumed.out)).toMatchObject({ ok: true, request: { id: requestId, title: "Export Markdown", kind: "chore", issue: { number: 44 } } });
+      expect(await call(["intake", "resume", requestId])).toMatchObject({ code: 0, out: expect.stringContaining(`${requestId}  Export Markdown · #44 https://github.com/acme/app/issues/44`) });
+      expect(createCount).toBe(1);
+      await expect(gh.getIssue(44)).resolves.toMatchObject({ body: expect.stringContaining(`${body}\n\n<!-- conductor-intake:`) });
+      await state.setPaused("app", true, at);
+      expect(await call(["factory", "pending"])).toMatchObject({ code: 4, out: expect.stringContaining("The factory is paused, so the sweep waits.") });
+      writeFileSync(join(base, "factory-state.json"), "{broken");
+      expect(await call(["factory", "pending"])).toMatchObject({ code: 1, err: expect.stringContaining("Factory state is unreadable") });
+    } finally { if (server.listening) await stop(server); }
+  }, 20_000);
 
   it("installed orca-conductor honors explicit and bundle-local sockets before discovery", async () => {
     const home = join(base, "home");

@@ -1,9 +1,11 @@
 // `orca-conductor`: drives the Conductor plugin in Orca from any shell, for other agents and people (see
 // worker/client.ts for the commands). It sends one request to the plugin's worker over its socket and prints the answer.
 //   orca-conductor <command> [arguments] [--json]      orca-conductor help
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import type { ShimResponse } from "../shared/ipc";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
 
 function pluginRoot(): string | null {
@@ -48,13 +50,13 @@ function readStdin(): Promise<string> {
   });
 }
 
-function send(path: string, request: unknown, timeoutMs: number): Promise<{ text: string; isError: boolean; data?: unknown } | "unreachable" | "dropped"> {
+function send(path: string, request: unknown, timeoutMs: number): Promise<ShimResponse | "unreachable" | "dropped"> {
   return new Promise((resolve) => {
     const socket = connect(path);
     let buffer = "";
     let connected = false;
     let settled = false;
-    const finish = (value: { text: string; isError: boolean; data?: unknown } | "unreachable" | "dropped") => {
+    const finish = (value: ShimResponse | "unreachable" | "dropped") => {
       if (settled) return;
       settled = true;
       socket.destroy();
@@ -100,9 +102,18 @@ async function main(): Promise<number> {
     args.push(item);
   }
   const command = args.shift() ?? "help";
-  // `-` reads the rest (a long request or message) from stdin.
-  const dash = args.indexOf("-");
-  if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  const intakeAction = command.toLowerCase() === "intake" ? args[0] : undefined;
+  const end = args.indexOf("--");
+  const flags = end < 0 ? args : args.slice(0, end);
+  const operationId = intakeAction === "add" || intakeAction === "send" ? randomUUID() : undefined;
+  let stdin: string | undefined;
+  if (intakeAction === "add" && flags.some((arg, index) => arg === "--details=-" || (arg === "--details" && flags[index + 1] === "-"))) {
+    stdin = await readStdin();
+  } else if (command.toLowerCase() !== "intake") {
+    // Existing commands use `-` for a long request or message, trimmed as before.
+    const dash = args.indexOf("-");
+    if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  }
   const paths = socketsOf(named);
   // `wait` and `start --wait` may take as long as asked, and a little longer.
   const valueOf = (flag: string) => {
@@ -111,7 +122,7 @@ async function main(): Promise<number> {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1000;
-  const request = { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
+  const request = { command, input: { args, operationId, stdin }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
   const answer = await reach(paths, request, timeoutMs);
   if (answer === "unreachable") {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
@@ -119,13 +130,16 @@ async function main(): Promise<number> {
     return 2;
   }
   if (answer === "dropped") {
-    const message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it). Check with \`orca-conductor sessions\` before trying again.`;
+    const recovery = intakeAction === "add" || intakeAction === "send"
+      ? " Check `orca-conductor intake pending` for the project before retrying; the request may already be durable."
+      : " Check with `orca-conductor sessions` before trying again.";
+    const message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it).${recovery}`;
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
     return 3;
   }
   if (json) process.stdout.write(`${JSON.stringify({ ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, null, 2)}\n`);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
-  return answer.isError ? 1 : 0;
+  return answer.exitCode ?? (answer.isError ? 1 : 0);
 }
 
 main().then(
