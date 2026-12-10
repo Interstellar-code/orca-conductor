@@ -1,0 +1,87 @@
+import { z } from "zod";
+import { RUN_OUTCOMES } from "./collab";
+
+const blockId = z.string().regex(/^[^/]+$/);
+const qualifiedBlockKeySchema = z.string().regex(/^[^/]+\/[^/]+$/);
+const count = z.int().nonnegative();
+const id = z.string().min(1);
+const qualifiedBlockSchema = z.strictObject({ workstream: blockId, block: blockId });
+export type QualifiedBlock = z.infer<typeof qualifiedBlockSchema>;
+
+export const DEFAULT_REWORK_LIMIT = 2;
+export const reworkLimitSchema = z.int().min(1).max(5);
+
+export function qualifiedBlockKey({ workstream, block }: QualifiedBlock): string {
+  return `${workstream}/${block}`;
+}
+
+export function resolveReworkLimit(linkMax?: number, blockMax?: number, defaultLimit = DEFAULT_REWORK_LIMIT): number {
+  return linkMax ?? blockMax ?? defaultLimit;
+}
+
+const qualifiedEdge = {
+  source: qualifiedBlockSchema,
+  linkId: id,
+  target: qualifiedBlockSchema,
+};
+
+export const reworkContinuationSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("edge"), ...qualifiedEdge }),
+  z.strictObject({ kind: z.literal("same-stage"), target: qualifiedBlockSchema }),
+  z.strictObject({ kind: z.literal("command-retry"), target: qualifiedBlockSchema }),
+]);
+export type ReworkContinuation = z.infer<typeof reworkContinuationSchema>;
+
+export const ITEM_AWAITING_CODES = [
+  "no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block", "gate-waiting",
+  "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
+  "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
+] as const;
+
+export const itemAwaitingSchema = z.strictObject({
+  kind: z.enum(["stage-run", "exit-check", "decision", "command", "checks", "gate", "route", "escalation", "held"]),
+  code: z.enum(ITEM_AWAITING_CODES),
+  reason: z.string(),
+  at: z.string(),
+  runId: z.string().nullable().optional(),
+  token: z.string().optional(),
+  point: z.string().nullable().optional(),
+  pr: z.string().nullable().optional(),
+  continuation: reworkContinuationSchema.optional(),
+  round: count.optional(),
+  limit: reworkLimitSchema.optional(),
+});
+export type ItemAwaiting = z.infer<typeof itemAwaitingSchema>;
+
+export const stageResultSchema = z.strictObject({
+  outcome: z.enum(RUN_OUTCOMES).nullable(),
+  note: z.string(),
+  planPath: z.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path)).nullable(),
+  files: z.array(z.string()),
+  failure: z.string().nullable(),
+});
+export type StageResult = z.infer<typeof stageResultSchema>;
+
+export const itemFlowSchema = z.strictObject({
+  workstream: blockId.nullable(),
+  block: blockId.nullable(),
+  seq: count,
+  tries: z.record(qualifiedBlockKeySchema, count),
+  extraRounds: z.record(qualifiedBlockKeySchema, count),
+  retry: z.strictObject({ authorizationId: id, continuation: reworkContinuationSchema, authorized: z.boolean() }).nullable(),
+  appliedRetryAuthorizationIds: z.array(id),
+  sendBackBypass: z.strictObject({ operationId: id, gateVisitId: id }).nullable(),
+  awaiting: itemAwaitingSchema.nullable(),
+  held: z.strictObject({ reason: z.literal("paused"), since: z.string(), next: qualifiedBlockSchema }).nullable(),
+  pendingHandoff: z.strictObject({ ...qualifiedEdge, at: z.string() }).nullable(),
+  takenOver: z.strictObject({ at: z.string(), worktreePath: z.string().nullable() }).nullable(),
+  clockFrom: z.string().nullable(),
+  lastResult: stageResultSchema.nullable(),
+  workspacePath: z.string().nullable(),
+});
+export type ItemFlow = z.infer<typeof itemFlowSchema>;
+
+export function normalizeItemFlow(value: unknown): ItemFlow | null {
+  if (value == null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) return null;
+  return itemFlowSchema.parse(value);
+}
