@@ -21,6 +21,7 @@ import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
+import type { FactoryWriter } from "./factory-writer";
 import type { WorkItems } from "./work-items";
 
 export interface ApiDeps {
@@ -32,6 +33,7 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
+  factoryWriter?: FactoryWriter;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
@@ -518,18 +520,20 @@ export function createApi(deps: ApiDeps) {
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
     archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
-    items: async ({ status, kind, projectPath, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
+    items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);
       if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
       if (kind !== undefined && !WORK_ITEM_KINDS.includes(kind)) throw new Error("Invalid kind.");
       if (projectPath !== undefined && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
+      if (projectId !== undefined && (typeof projectId !== "string" || projectId.length === 0)) throw new Error("projectId must be a non-empty string.");
       const matches: WorkItemSummary[] = [];
       for (const item of await workItems.all()) {
         if (status !== undefined && item.status !== status) continue;
         if (kind !== undefined && item.kind !== kind) continue;
         if (projectPath !== undefined && item.projectPath !== projectPath) continue;
-        const { id, title, projectName, projectId, workspaceId, labels, goesTo, flow, updatedAt } = item;
-        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId, workspaceId, labels, goesTo, flow, updatedAt });
+        if (projectId !== undefined && item.projectId !== projectId) continue;
+        const { id, title, projectName, workspaceId, labels, goesTo, flow, updatedAt } = item;
+        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId: item.projectId, workspaceId, labels, goesTo, flow, updatedAt });
         if (matches.length === limit) break;
       }
       return matches;
@@ -539,13 +543,13 @@ export function createApi(deps: ApiDeps) {
       const item = await workItems.get(input.id);
       return item ? { ...item, ...itemProgress(item) } : null;
     },
-    events: async ({ limit = 50, before, itemId, runId, kind }: EventsQuery = {}): Promise<FactoryEventPage> => {
+    events: async ({ limit = 50, before, itemId, runId, kind, scope, since }: EventsQuery = {}): Promise<FactoryEventPage> => {
       validateLimit(limit);
       if (before !== undefined && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
       if (itemId !== undefined && typeof itemId !== "string") throw new Error("itemId must be a string.");
       if (runId !== undefined && typeof runId !== "string") throw new Error("runId must be a string.");
       if (kind !== undefined && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
-      return eventLog.list({ limit, before, itemId, runId, kind });
+      return eventLog.list({ limit, before, itemId, runId, kind, scope, since });
     },
     runs: async (query: RunListQuery = {}) => {
       await store.load();

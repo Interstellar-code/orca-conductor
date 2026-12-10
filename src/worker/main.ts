@@ -17,6 +17,7 @@ import { CLIENT_BIN, handleClient } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
 import { EventLog } from "./event-log";
+import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { Store } from "./store";
@@ -80,10 +81,11 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
 
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = attachWorker(orca, adapter, store, workItems, eventLog, ownSocket);
+    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, ownSocket);
     serve = attached.serve;
     closers.push(attached.stop);
 
@@ -106,7 +108,7 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   }
 }
 
-function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, ownSocket: string) {
+function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, ownSocket: string) {
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -117,7 +119,7 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, settings, problems: () => problems });
+  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, settings, problems: () => problems });
   for (const [name, handler] of Object.entries(api)) {
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
       // The answer must be plain JSON too (see shared/json.ts).

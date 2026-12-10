@@ -67,6 +67,19 @@ describe("factory event log", () => {
     expect(parseEventLine(JSON.stringify({ ...legacy, data: { nested: [] } }))).toBeNull();
   });
 
+  it("preserves original event positions on duplicate retries across months and restart", async () => {
+    const first = await events.appendOnce("operation#0", eventInput({ text: "First row" }), T1);
+    const second = await events.appendOnce("operation#1", eventInput({ text: "Second row" }), T2);
+    const january = await events.append(eventInput(), NEXT_MONTH);
+    const file = eventMonthFile(dir, "2026-12");
+    const original = await actual.readFile(file, "utf8");
+    const reopened = new EventLog(dir);
+    expect(await reopened.appendOnce("operation#0", eventInput({ text: "Changed after restart" }), NEXT_MONTH)).toEqual(first);
+    expect(await actual.readFile(file, "utf8")).toBe(original);
+    expect(await reopened.list({ limit: 2 })).toEqual({ events: [january, second], nextBefore: second.id });
+    expect(await reopened.list({ before: second.id })).toEqual({ events: [first], nextBefore: null });
+  });
+
   it("appends sequential ids in one month file, separates months, and reads newest first", async () => {
     const e1 = await events.append(eventInput({ text: "First" }), T1);
     const e2 = await events.append(eventInput({ text: "Second" }), T2);

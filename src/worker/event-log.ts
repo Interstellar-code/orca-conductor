@@ -1,11 +1,17 @@
 import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { eventMonthFile, validateFactoryPaths } from "../shared/paths";
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
-import { EVENT_ID, eventFileName, isEventMonth, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
+import { compareTimestamps, EVENT_ID, eventFileName, isEventMonth, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 
 const slotId = (month: string, slot: number) => `${month}-${String(slot).padStart(6, "0")}`;
+const eventScopeSchema = z.union([
+  z.strictObject({ projectId: z.string().min(1) }),
+  z.strictObject({ allProjects: z.literal(true) }),
+]);
+type EventRow = FactoryEvent & { dedupKey?: string };
 
 export class EventLog {
   private readonly lockOptions: WorkLockOptions;
@@ -26,7 +32,7 @@ export class EventLog {
     return { lines, separator: terminated ? "" : "\n" };
   }
 
-  private record(month: string, index: number, line: string): FactoryEvent | null {
+  private record(month: string, index: number, line: string): EventRow | null {
     const id = slotId(month, index + 1);
     const event = parseEventLine(line);
     if (event?.id === id && eventFileName(event.at) === month) return event;
@@ -37,7 +43,39 @@ export class EventLog {
     return null;
   }
 
-  async append(input: AppendFactoryEventInput, now: string): Promise<FactoryEvent> {
+  append(input: AppendFactoryEventInput, now: string): Promise<FactoryEvent> {
+    return this.appendRow(input, now);
+  }
+
+  async appendOnce(operationId: string, input: AppendFactoryEventInput, at: string): Promise<FactoryEvent> {
+    if (typeof operationId !== "string" || !operationId.trim()) throw new Error("operationId must not be blank.");
+    return this.appendRow(input, at, operationId);
+  }
+
+  private async months(): Promise<string[]> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
+    return (await readdir(join(this.dir, "events")))
+      .filter((name) => name.endsWith(".jsonl") && isEventMonth(name.slice(0, -6)))
+      .map((name) => name.slice(0, -6)).sort().reverse();
+  }
+
+  // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
+  private async findOperation(operationId: string): Promise<FactoryEvent | null> {
+    const key = `"dedupKey":${JSON.stringify(operationId)}`;
+    for (const month of await this.months()) {
+      const { lines } = await this.lines(month);
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        if (!lines[index].includes(key)) continue;
+        const row = this.record(month, index, lines[index]);
+        if (row?.dedupKey !== operationId) continue;
+        delete row.dedupKey;
+        return row;
+      }
+    }
+    return null;
+  }
+
+  private async appendRow(input: AppendFactoryEventInput, now: string, operationId?: string): Promise<FactoryEvent> {
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const fields = normalizeEventInput(input);
     if (!fields.ok) throw new Error(fields.error);
@@ -45,6 +83,10 @@ export class EventLog {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let event: FactoryEvent;
     try {
+      if (operationId !== undefined) {
+        const original = await this.findOperation(operationId);
+        if (original) return original;
+      }
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
         await mkdir(join(this.dir, "events"), { recursive: true, mode: 0o700 });
@@ -55,7 +97,9 @@ export class EventLog {
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
       const file = await open(eventMonthFile(this.dir, month), "a", 0o600);
       try {
-        await file.writeFile(`${separator}${JSON.stringify(event)}\n`, "utf8");
+        const row = operationId === undefined ? event : { ...event, dedupKey: operationId };
+        await file.writeFile(`${separator}${JSON.stringify(row)}\n`, "utf8");
+        if (operationId !== undefined) await file.sync();
       } finally {
         await file.close();
       }
@@ -66,16 +110,16 @@ export class EventLog {
     return event;
   }
 
-  async list({ limit = 50, before, itemId, runId, kind }: EventsQuery = {}): Promise<FactoryEventPage> {
+  async list({ limit = 50, before, itemId, runId, kind, scope, since }: EventsQuery = {}): Promise<FactoryEventPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== undefined && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
+    if (scope !== undefined && !eventScopeSchema.safeParse(scope).success) throw new Error("Invalid event scope.");
+    if (since !== undefined && !isTimestamp(since)) throw new Error("Invalid since timestamp.");
+    const projectId = scope?.projectId;
     const events: FactoryEvent[] = [];
-    const months = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")
-      ? (await readdir(join(this.dir, "events"))).filter((name) => name.endsWith(".jsonl") && isEventMonth(name.slice(0, -6))).sort().reverse()
-      : [];
+    const months = await this.months();
     let pastCursor = before === undefined;
-    for (const name of months) {
-      const month = name.slice(0, -6);
+    for (const month of months) {
       if (!pastCursor && month > before!.slice(0, 7)) continue;
       if (!pastCursor && month < before!.slice(0, 7)) break;
       const { lines } = await this.lines(month);
@@ -89,7 +133,10 @@ export class EventLog {
         if (itemId !== undefined && itemId !== event.itemId) continue;
         if (runId !== undefined && runId !== event.runId) continue;
         if (kind !== undefined && !kind.includes(event.kind)) continue;
+        if (projectId !== undefined && projectId !== event.projectId) continue;
+        if (since !== undefined && compareTimestamps(event.at, since) < 0) continue;
         if (events.length === limit) return { events, nextBefore: events[events.length - 1].id };
+        delete event.dedupKey;
         events.push(event);
       }
     }

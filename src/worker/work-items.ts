@@ -1,9 +1,29 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
+import { normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
-import { compareTimestamps, currentVisit, isTimestamp, isWorkItemId, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem } from "../shared/work-items";
+import { compareTimestamps, currentVisit, isTimestamp, isWorkItemId, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+
+const itemRecordSchema = z.looseObject({
+  recordVersion: z.literal(1),
+  item: z.unknown(),
+  revision: z.int().nonnegative(),
+  receipts: z.record(z.string().min(1), z.looseObject({
+    visitOrdinal: z.int().nonnegative().nullable(),
+    acknowledged: z.boolean(),
+  })),
+});
+
+type ItemRecord = { item: WorkItem; privateRecord?: z.infer<typeof itemRecordSchema> };
+
+export interface QueuedWorkItem {
+  item: WorkItem;
+  visit: { itemId: string; ordinal: number };
+  operationId: string;
+}
 
 export class WorkItems {
   private readonly lockOptions: WorkLockOptions;
@@ -15,27 +35,44 @@ export class WorkItems {
   }
 
   async all(): Promise<WorkItem[]> {
-    const { stateRoot } = this.lockOptions;
-    if (!validateFactoryPaths(stateRoot, this.dir, "items")) return [];
     const items: WorkItem[] = [];
-    for (const name of await readdir(join(this.dir, "items"))) {
-      if (!name.endsWith(".json")) continue;
-      const path = join(this.dir, "items", name);
-      const item = await this.get(name.slice(0, -5));
-      if (item) {
-        items.push(item);
-      } else if (!isWorkItemId(name.slice(0, -5)) && !this.diagnosed.has(path)) {
-        this.diagnosed.add(path);
-        this.lockOptions.log?.(`Invalid work item record: ${path}`);
-      }
-    }
+    for await (const record of this.records()) items.push(record.item);
     items.sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt) || b.id.localeCompare(a.id));
     return items;
   }
 
+  private async *records(): AsyncGenerator<ItemRecord> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items")) return;
+    for (const name of await readdir(join(this.dir, "items"))) {
+      if (!name.endsWith(".json")) continue;
+      const path = join(this.dir, "items", name);
+      const id = name.slice(0, -5);
+      const record = isWorkItemId(id) ? await this.read(id) : undefined;
+      if (record) {
+        yield record;
+      } else if (!isWorkItemId(id) && !this.diagnosed.has(path)) {
+        this.diagnosed.add(path);
+        this.lockOptions.log?.(`Invalid work item record: ${path}`);
+      }
+    }
+  }
+
   async get(id: string): Promise<WorkItem | undefined> {
     if (!isWorkItemId(id)) return undefined;
-    return (await this.read(id)) ?? undefined;
+    return (await this.read(id))?.item;
+  }
+
+  async queuedItems(projectId: string): Promise<QueuedWorkItem[]> {
+    const queued: { entry: QueuedWorkItem; at: string }[] = [];
+    for await (const { item, privateRecord } of this.records()) {
+      if (!privateRecord || item.projectId !== projectId || item.flow !== null || item.status === "shipped" || item.status === "ended") continue;
+      const ordinal = item.visits.length - 1;
+      const visit = item.visits[ordinal];
+      if (!visit || visit.leftAt !== null) continue;
+      const receipt = Object.entries(privateRecord.receipts).find(([, candidate]) => candidate.visitOrdinal === ordinal && candidate.acknowledged);
+      if (receipt) queued.push({ entry: { item, visit: { itemId: item.id, ordinal }, operationId: receipt[0] }, at: visit.at });
+    }
+    return queued.sort((a, b) => compareTimestamps(a.at, b.at) || a.entry.item.id.localeCompare(b.entry.item.id)).map(({ entry }) => entry);
   }
 
   /**
@@ -62,7 +99,8 @@ export class WorkItems {
       const raw = await readFile(join(this.dir, "items", name), "utf8");
       try {
         const parsed: unknown = JSON.parse(raw);
-        const recordId = typeof parsed === "object" && parsed !== null && "id" in parsed ? parsed.id : undefined;
+        const saved = typeof parsed === "object" && parsed !== null && "recordVersion" in parsed && "item" in parsed ? parsed.item : parsed;
+        const recordId = typeof saved === "object" && saved !== null && "id" in saved ? saved.id : undefined;
         if (isWorkItemId(recordId)) claimed.add(recordId);
       } catch (error) {
         // Unparseable bytes cannot name an id; a canonical basename above already holds its filename.
@@ -73,17 +111,27 @@ export class WorkItems {
   }
 
   // undefined means missing; null means the existing record is damaged.
-  private async read(id: string): Promise<WorkItem | null | undefined> {
+  private async read(id: string): Promise<ItemRecord | null | undefined> {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`)) return undefined;
     const path = workItemFile(this.dir, id);
     const raw = await readFile(path, "utf8");
-    let item: WorkItem | null = null;
+    let record: ItemRecord | null = null;
     try {
-      item = normalizeWorkItem(JSON.parse(raw));
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed === "object" && parsed !== null && "recordVersion" in parsed) {
+        const privateRecord = itemRecordSchema.safeParse(parsed);
+        if (privateRecord.success) {
+          const item = normalizeWorkItem(privateRecord.data.item);
+          if (item) record = { item, privateRecord: privateRecord.data };
+        }
+      } else {
+        const item = normalizeWorkItem(parsed);
+        if (item) record = { item };
+      }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
-    if (item?.id === id) return item;
+    if (record?.item.id === id) return record;
     if (!this.diagnosed.has(path)) {
       this.diagnosed.add(path);
       this.lockOptions.log?.(`Invalid work item record: ${path}`);
@@ -117,25 +165,57 @@ export class WorkItems {
   }
 
   async setStage(id: string, input: SetWorkItemStageInput, now: string): Promise<WorkItem> {
-    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
-    if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const fields = normalizeStageInput(input);
     if (!fields.ok) throw new Error(fields.error);
+    return this.update(id, now, (item) => {
+      const visit = currentVisit(item);
+      if (visit) visit.leftAt = now;
+      const { status, ...stage } = fields.value;
+      item.visits.push({ ...stage, at: now, leftAt: null });
+      item.status = status;
+      return true;
+    });
+  }
+
+  async setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string): Promise<WorkItem> {
+    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
+    const normalized = normalizeItemFlow(flow);
+    return this.update(id, now, (item) => {
+      item.flow = normalized;
+      item.status = status;
+      return true;
+    });
+  }
+
+  async setStatus(id: string, status: WorkItemStatus, now: string, note?: string): Promise<WorkItem> {
+    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
+    if (note !== undefined && typeof note !== "string") throw new Error("note must be a string.");
+    return this.update(id, now, (item) => {
+      const visit = note === undefined ? null : currentVisit(item);
+      const noteChanged = visit !== null && note !== undefined && visit.note !== note;
+      if (item.status === status && !noteChanged) return false;
+      if (noteChanged) visit.note = note;
+      item.status = status;
+      return true;
+    });
+  }
+
+  private async update(id: string, now: string, patch: (item: WorkItem) => boolean): Promise<WorkItem> {
+    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
+    if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let item: WorkItem;
     try {
       const existing = await this.read(id);
       if (existing === undefined) throw new Error(`Work item ${id} was not found.`);
       if (existing === null) throw new Error(`Work item ${id} is damaged.`);
-      item = existing;
-      const visit = currentVisit(item);
-      if (visit) visit.leftAt = now;
-      const { status, ...stage } = fields.value;
-      item.visits.push({ ...stage, at: now, leftAt: null });
-      item.status = status;
+      const { privateRecord } = existing;
+      item = existing.item;
+      if (!patch(item)) return item;
       item.updatedAt = now;
+      const saved = privateRecord ? { ...privateRecord, item, revision: privateRecord.revision + 1 } : item;
       validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
-      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(item, null, 2)}\n`);
+      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(saved, null, 2)}\n`);
     } finally {
       await lock.release();
     }
