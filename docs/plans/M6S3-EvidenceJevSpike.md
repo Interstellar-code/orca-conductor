@@ -64,7 +64,7 @@ Hidden, not faked: S3 draws no product screen and writes no product code. Probes
 7. Decision rules. Each rule says what a verdict changes for F20.1, F21.1, F21.2, F21.3 and F22.1; the findings copy the matching rule into their Decision line.
    - R1: no plugin call exists (expected): F20.1 keeps the line "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them." and its own list in `factory.json`. A call exists: F20.1 adds the import as an open question to the owner, builds no import in M6, and the line changes to say what is possible.
    - X1 to X5, which tools can produce screenshots (F21.1's `TESTER_AVAILABLE` table is set from X1, X3, X4, U2): if the Orca browser screenshot `works`, F21.1 marks it `recommended` in the UI tester picker (as drawn) and F21.2's member instruction names its command. If only Playwright works, F21.1 marks Playwright `recommended` and the Orca browser entry reads as unavailable or is hidden, and F21.2's instruction names Playwright; risk 2's fallback applies. If neither works, F21.1 offers only Command testers (a command whose output file `evidence add` copies), F21.2 keeps `evidence add` but the card says "no screenshots" and the umbrella exit step 2 is reported against that.
-   - X2 and X5, recording: if one tool records to a file a member can name, F21.1 shows the "Short screen recording when a UI test fails" switch, F21.2 accepts `--recording <file> --seconds n` and the quota in its retention pass counts recordings, and F21.3 draws "▶ N s recording" on the card; with none, umbrella decision 5 applies: F21.1 hides the switch, F21.2 has no recording field and F21.3 hides every recording element.
+   - X2 and X5, recording: the verdict sets one S3-derived capability, `RECORDING_AVAILABLE`, consumed by F21.1, F21.2 and F21.3. When it is true (one tool records to a file a member can name), F21.1 shows the "Short screen recording when a UI test fails" switch, F21.2 accepts `--recording <file> --seconds n` and the quota in its retention pass counts recordings, and F21.3 draws "▶ N s recording" on the card. When it is false, umbrella decision 5 applies: stored evidence has no recording, the nullable card view carries `recording: null`, a recording add is refused, and F21.1 hides the switch and F21.3 every recording element.
    - X, format and size: F21.2's per-file and per-run limits come from the measured sizes (screenshots per run and bytes); an unmeasured size gets the ceiling of the largest measured file, and F21.3's thumbnail rule follows I2.
    - U1, U2: permissions measured go into F21.1's note; if computer-use screenshots land as files, F21.1 lists Orca computer use as a tester and F21.2 treats it as the others; if they stay inline, F21.1 lists it as "no screenshots for the card" or hides it (where U and X findings conflict, the X finding wins).
    - I1: the first failing size sets F21.3's thumbnail budget (a card's worth of data URLs stays under half of the largest passing answer) and F21.2's rule of no image in a poll answer; below 1 MiB F21.3 serves thumbnails one at a time through `api.evidenceImage({ size })`.
@@ -101,7 +101,7 @@ All on the Mac, in Orca, with the owner's own logins:
 
 ### Findings file (applies to: 4)
 
-The findings file opens with a header block (dates, `orca --version`, Playwright version, macOS version, whether a Jev spec was obtained) and the table "Copy for F20.1, F21.1, F21.2, F21.3, F22.1, F22.2" with one row per feature, the path it takes and the finding ids cited, then 21 sections `## R1.`, `## X1.` to `## X5.`, `## U1.`, `## U2.`, `## I1.` to `## I3.`, `## A1.` to `## A4.` and `## J1.` to `## J6.`. The table has one line per rule of Decision 7 that the evidence selects.
+The findings file opens with a header block (dates, `orca --version`, Playwright version, macOS version, whether a Jev spec was obtained) and the table "Copy for F20.1, F21.1, F21.2, F21.3, F22.1, F22.2" with one row per feature, the path it takes and the finding ids cited, then exactly 21 sections `## R1.`, `## X1.` to `## X5.`, `## U1.`, `## U2.`, `## I1.` to `## I3.`, `## A1.` to `## A4.` and `## J1.` to `## J6.`. The table has one line per rule of Decision 7 that the evidence selects.
 
 ### Where it hands over (applies to: 4)
 
@@ -161,7 +161,7 @@ none
 - Role: builder-tests-docs
 - After: 1, 2, 3
 - Files: `docs/plans/M6S3-EvidenceJevSpike.findings.md`
-- Done when: the file has the header block, the table "Copy for F20.1, F21.1, F21.2, F21.3, F22.1, F22.2" with a verdict column set to `not tested`, and one section each for R1, X1 to X5, U1, U2, I1 to I3, A1 to A4 and J1 to J6 (`grep -c "^## [RXUIAJ][0-9]*\." docs/plans/M6S3-EvidenceJevSpike.findings.md` prints 21), each with Question, Command or action, Observed, Date, Verdict, Decision lines; each X, U and R section lists the docs or typings read (URL or path, date, version) and their answers, or "not found"; I1 to I3 hold a code reading of `src/ui/orca.ts:33-36`, `adapter.ts:257-262` and `adapter.ts:660-662`; each Decision line copies the matching Decision 7 rule; J1 says the repo has no spec and what the owner was asked; nothing claims a live result.
+- Done when: the file has the header block, the table "Copy for F20.1, F21.1, F21.2, F21.3, F22.1, F22.2" with a verdict column set to `not tested`, and one section each for R1, X1 to X5, U1, U2, I1 to I3, A1 to A4 and J1 to J6 (the heading ID set extracted with `grep "^## [RXUIAJ][0-9]*\."` equals exactly R1, X1 to X5, U1, U2, I1 to I3, A1 to A4, J1 to J6: no duplicate, no extra ID; a count of 21 alone is insufficient), each with Question, Command or action, Observed, Date, Verdict, Decision lines; each X, U and R section lists the docs or typings read (URL or path, date, version) and their answers, or "not found"; I1 to I3 hold a code reading of `src/ui/orca.ts:33-36`, `adapter.ts:257-262` and `adapter.ts:660-662`; each Decision line copies the matching Decision 7 rule; J1 says the repo has no spec and what the owner was asked; nothing claims a live result.
 - Detail: Name the evidence source per section (`probe-orca.mjs` R1, X and U help text; `file-check.mjs` X; plugin buttons I1 to I3, A1 to A4 and J6; `app-probe.mjs` A; `jev-ping.mjs` J4). Mark any unverified claim. Quote no source at length. Invent nothing about the TypeSafe API: a field not seen in a spec is "unknown".
 
 ### 5. Review
@@ -183,7 +183,7 @@ none
 ## Gates
 
 1. `node --check scripts/spike-evidence/plugin/worker.mjs`, `node scripts/spike-evidence/file-check.mjs --self-test`, `node scripts/spike-evidence/probe-orca.mjs --dry-run` and the two dry-runs of task 2 exit 0 and write or run nothing outside `os.tmpdir()` (proves: G1, G2, G4, G5, G6)
-2. `grep -c "^## [RXUIAJ][0-9]*\." docs/plans/M6S3-EvidenceJevSpike.findings.md` prints 21, with sections for all of R1, X1 to X5, U1, U2, I1 to I3, A1 to A4 and J1 to J6 present (proves: G1, G2, G3, G4, G5, G6, G7)
+2. The heading ID set from `grep "^## [RXUIAJ][0-9]*\." docs/plans/M6S3-EvidenceJevSpike.findings.md` equals exactly R1, X1 to X5, U1, U2, I1 to I3, A1 to A4 and J1 to J6, with no duplicate and no extra ID (a count of 21 alone is insufficient) (proves: G1, G2, G3, G4, G5, G6, G7)
 3. `git diff --stat -- src dist package.json package-lock.json orca-plugin.json build.mjs docs/designs .conductor` is empty (proves: G7)
 4. Owner on the Mac: the findings carry dated verdicts and output for R1, X1 to X5, U1, U2, I1 to I3, A1 to A4 and J6, with J1 to J5 given or marked `not tested` for the missing spec; the Copy table names the F20.1, F21.1, F21.2, F21.3 and F22.1 paths; the probe plugin is unloaded and the keychain item removed; delivered by Dec 17 (proves: G1, G2, G3, G4, G5, G6, G7)
 
@@ -198,9 +198,3 @@ none
 7. Any change to `docs/designs/`: D6 ([M6D6-DesignPass.md](./M6D6-DesignPass.md)).
 8. Remote hosts, Windows, WSL and Telegram (v2); a per-worktree port (umbrella decision 4); the `inject` point and a local model (umbrella decision 9).
 9. Editing the M6 umbrella, an M2 to M5 plan or another M6 feature plan.
-
-## Crosscheck findings gate
-
-Design, Task 4 and Gate 2 all require exactly the same 21 IDs: R1, X1–X5, U1–U2, I1–I3, A1–A4 and J1–J6. Compare the extracted heading ID set to that exact set and reject duplicates and extra IDs; a count of 21 alone is insufficient.
-
-The shared S3-derived capability is `RECORDING_AVAILABLE`, consumed by F21.1, F21.2 and F21.3. When false, stored evidence has no recording, the nullable card view carries `recording: null`, recording adds are refused and recording UI is absent.
