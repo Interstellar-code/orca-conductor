@@ -355,12 +355,31 @@ export class IntakeStore {
     });
   }
 
-  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string): Promise<IntakeSendIntent | null> {
+  private async sendSourceState(chunk: IntakeSendChunk, number: number): Promise<{ generation: number; uncertain: boolean }> {
+    let generation = 0;
+    let uncertain = false;
+    const label = chunk.label.toLowerCase();
+    for (const other of await this.listSends(chunk.projectId)) {
+      if (other.repository !== chunk.repository || other.label.toLowerCase() !== label) continue;
+      const row = other.rows.find(({ outcome }) => outcome.number === number);
+      if (row?.outcome.result === "labelled") generation++;
+      if (row?.outcome.result === "uncertain") uncertain = true;
+    }
+    return { generation, uncertain };
+  }
+
+  /** Snapshot before GitHub I/O: each newly confirmed durable write invalidates an older observation. */
+  sendGeneration(chunk: IntakeSendChunk, number: number): Promise<number> {
+    return this.transaction(async () => (await this.sendSourceState(chunk, number)).generation);
+  }
+
+  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration = 0): Promise<IntakeSendIntent | null> {
     return this.updateSend(chunk, number, async (entry, row) => {
       if (row.outcome.result !== "unattempted") return null;
-      for (const other of await this.listSends(entry.projectId)) {
-        if (other.sendId === entry.sendId || other.repository !== entry.repository) continue;
-        if (other.rows.some(({ outcome }) => outcome.number === number && outcome.result === "uncertain")) return null;
+      const { generation, uncertain } = await this.sendSourceState(entry, number);
+      if (uncertain) return null;
+      if (generation !== observedGeneration) {
+        throw new IntakeStoreError("send-observation-stale", `The factory label changed while checking issue #${number}.`);
       }
       if (priorLabel) {
         row.outcome = { number, result: "already" };

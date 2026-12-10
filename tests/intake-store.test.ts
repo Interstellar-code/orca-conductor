@@ -92,6 +92,27 @@ describe("durable intake store", () => {
     expect((await restarted.listSends(project.projectId)).find((chunk) => chunk.sendId === "send")?.rows[0].intent).toEqual({ ...first, acknowledged: false });
   });
 
+  it("rejects a stale absent label across restart while allowing a fresh observation after removal", async () => {
+    const before = await store.bindSend(project.projectId, "before", repository, "FACTORY", [44]);
+    const generation = await store.sendGeneration(before, 44);
+    const winner = await store.bindSend(project.projectId, "winner", repository, "factory", [44]);
+    const reservation = await store.reserveSend(winner, 44, false, at, generation);
+    await store.recordSendResult(winner, { number: 44, result: "labelled" }, reservation!.operationId);
+
+    const restarted = new IntakeStore(dir);
+    await expect(restarted.reserveSend(before, 44, false, at, generation)).rejects.toMatchObject({ code: "send-observation-stale" });
+    expect(await restarted.sendOutcome(project.projectId, before.sendId)).toEqual({
+      state: "incomplete", results: [{ number: 44, result: "unattempted" }],
+    });
+    const independent = [
+      await store.bindSend(other.projectId, "independent", repository, "factory", [44]),
+      await store.bindSend(project.projectId, "different-repository", "acme/other", "factory", [44]),
+      await store.bindSend(project.projectId, "different-label", repository, "another-label", [44]),
+    ];
+    for (const chunk of independent) expect(await restarted.reserveSend(chunk, 44, false, at, generation)).not.toBeNull();
+    expect(await restarted.reserveSend(before, 44, false, at, await restarted.sendGeneration(before, 44))).not.toBeNull();
+  });
+
   it("rejects unsafe and damaged state without replacing it", async () => {
     const intake = join(dir, "intake");
     await mkdir(intake);
