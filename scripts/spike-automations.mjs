@@ -308,16 +308,21 @@ function workerUntested(fixture, reason) {
   for (const operation of ["list", "edit", "delete"]) info(`worker ${operation} qualification`, { name: fixture.name, result: "untested", reason });
 }
 
-function checkRemoved(cli, file, record, fixture, creator, deleted) {
-  if (deleted.ok && !fixture.deleteAccepted) {
+function deleteAndObserve(cli, file, record, fixture, route, before) {
+  const deleted = cli.invoke(route, "automations", "delete", fixture.id);
+  const observedBefore = before.id === fixture.id;
+  if (deleted.ok && observedBefore && !fixture.deleteAccepted) {
     fixture.deleteAccepted = true;
     save(file, record);
   }
-  const after = reconcile(cli, file, fixture, creator);
-  if (after.state !== "not listed" || !fixture.deleteAccepted) return false;
-  fixture.cleaned = true;
-  save(file, record);
-  return true;
+  // The creator's list anchors the comparison even when the worker cannot list this ID.
+  const after = reconcile(cli, file, fixture, record.route);
+  info(`${route} delete qualification`, {
+    name: fixture.name,
+    result: !deleted.ok ? "failed" : observedBefore && after.state === "not listed" ? "verified" : "unverified",
+    creator: record.route, before: before.state, after: after.state,
+  });
+  return after;
 }
 
 function cleanupFixture(cli, file, record, fixture, creator, crud) {
@@ -348,14 +353,21 @@ function cleanupFixture(cli, file, record, fixture, creator, crud) {
       for (const op of ["edit", "delete"]) info(`worker ${op} qualification`, { name: fixture.name, result: "untested", reason: "conflicting fixture ID" });
       return false;
     }
-    const edited = cli.invoke("worker", "automations", "edit", fixture.id, "--prompt", "Edited disabled Conductor CRUD fixture. Do not take any action.");
-    info("worker edit qualification", { name: fixture.name, result: edited.ok ? "verified" : "failed" });
+    const prompt = `Edited disabled Conductor CRUD fixture ${randomUUID()}. Do not take any action.`;
+    const edited = cli.invoke("worker", "automations", "edit", fixture.id, "--prompt", prompt);
+    const saved = row(cli.invoke("worker", "automations", "show", fixture.id).result);
+    const observed = saved?.id === fixture.id && saved.name === fixture.name && saved.prompt === prompt;
+    info("worker edit qualification", { name: fixture.name, result: !edited.ok ? "failed" : observed ? "verified" : "unverified" });
   }
   const deletingRoute = crud ? "worker" : creator;
-  const deleted = cli.invoke(deletingRoute, "automations", "delete", fixture.id);
-  if (crud) info("worker delete qualification", { name: fixture.name, result: deleted.ok ? "verified" : "failed" });
-  const recovered = deletingRoute !== creator && !deleted.ok ? cli.invoke(creator, "automations", "delete", fixture.id) : deleted;
-  return checkRemoved(cli, file, record, fixture, creator, recovered);
+  let after = deleteAndObserve(cli, file, record, fixture, deletingRoute, match);
+  if (deletingRoute !== creator && after.state !== "not listed" && !after.state.startsWith("ambiguous")) {
+    after = deleteAndObserve(cli, file, record, fixture, creator, after);
+  }
+  if (after.state !== "not listed" || !fixture.deleteAccepted) return false;
+  fixture.cleaned = true;
+  save(file, record);
+  return true;
 }
 
 function createStatus(record) {
