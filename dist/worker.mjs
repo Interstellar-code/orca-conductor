@@ -82,6 +82,1596 @@ import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "nod
 import { homedir } from "node:os";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 
+// src/shared/factory-ids.ts
+var WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
+var EVENT_MONTH = /^\d{4}-\d{2}$/;
+function isWorkItemId(value) {
+  return typeof value === "string" && WORK_ITEM_ID.test(value);
+}
+function isEventMonth(value) {
+  return typeof value === "string" && EVENT_MONTH.test(value);
+}
+
+// src/shared/paths.ts
+function rootKey(pluginRoot2) {
+  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
+}
+function folderKey(pluginRoot2, os) {
+  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
+}
+var SOCKET_MAX = 100;
+var STATE_FOLDER = ".orca-conductor";
+function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
+  const key2 = folderKey(pluginRoot2, os);
+  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key2}`;
+  const own2 = posix.join(home2, STATE_FOLDER, `${key2}.sock`);
+  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-conductor-${uid ?? "user"}/${key2}.sock`;
+}
+function orcaCliName(os = process.platform) {
+  return os === "win32" ? "orca.exe" : "orca";
+}
+function commandLineTooLong(error62, os = process.platform) {
+  return os === "win32" && error62?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
+}
+function baseName(path, os = process.platform) {
+  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  return path.split("/").pop() ?? "";
+}
+function isWslPath(path) {
+  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
+}
+var VERSION_FOLDER = /^[0-9a-f]{64}$/;
+var PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
+function versionsFolder(pluginRoot2, os = process.platform) {
+  const path = os === "win32" ? win32 : posix;
+  const parent = path.dirname(pluginRoot2);
+  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
+  const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
+  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version2) ? parent : null;
+}
+function otherVersions(pluginRoot2, os = process.platform) {
+  const parent = versionsFolder(pluginRoot2, os);
+  if (!parent) return [];
+  const path = os === "win32" ? win32 : posix;
+  try {
+    const own2 = path.normalize(pluginRoot2);
+    return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name)).map((entry) => path.join(parent, entry.name)).filter((root) => os === "win32" ? root.toLowerCase() !== own2.toLowerCase() : root !== own2);
+  } catch {
+    return [];
+  }
+}
+function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
+  return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
+}
+function legacyDataDirs(pluginRoot2, os = process.platform, home2 = homedir()) {
+  if (!versionsFolder(pluginRoot2, os)) return [];
+  const mtime = (dir) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return [pluginRoot2, ...otherVersions(pluginRoot2, os)].map((root) => join(home2, STATE_FOLDER, folderKey(root, os))).filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).sort((a, b) => mtime(b) - mtime(a));
+}
+var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
+function stateStat(path) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    throw unsafeStatePath(path);
+  }
+}
+function stateDirectory(path) {
+  const stat2 = stateStat(path);
+  if (stat2 && !stat2.isDirectory()) throw unsafeStatePath(path);
+  return stat2;
+}
+function conductorStateRoot(home2 = homedir()) {
+  const root = join(home2, STATE_FOLDER);
+  const stat2 = stateDirectory(root);
+  if (stat2) {
+    const uid = process.getuid?.();
+    if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 63) !== 0)) throw unsafeStatePath(root);
+    try {
+      accessSync(root, constants.R_OK | constants.X_OK);
+    } catch {
+      throw unsafeStatePath(root);
+    }
+  }
+  return root;
+}
+function validateStateFile(file2) {
+  const stat2 = stateStat(file2);
+  if (stat2 && (!stat2.isFile() || stat2.nlink !== 1)) throw unsafeStatePath(file2);
+  return stat2 !== void 0;
+}
+function validateStorePaths(dir) {
+  if (!stateDirectory(dir)) return [];
+  const runs = join(dir, "runs");
+  const existingRuns = stateDirectory(runs);
+  validateStateFile(join(dir, "index.json"));
+  if (!existingRuns) return [];
+  let names;
+  try {
+    names = readdirSync(runs);
+  } catch {
+    throw unsafeStatePath(runs);
+  }
+  const files = [];
+  for (const name2 of names) {
+    if (!name2.endsWith(".json")) continue;
+    const file2 = join(runs, name2);
+    if (validateStateFile(file2)) files.push(file2);
+  }
+  return files;
+}
+function validateFactoryPaths(stateRoot, dir, folder, file2) {
+  if (stateRoot !== void 0) {
+    const rel = relative(stateRoot, dir);
+    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
+    const rootStat = stateDirectory(stateRoot);
+    if (rootStat) {
+      const uid = process.getuid?.();
+      if (uid !== void 0 && (rootStat.uid !== uid || (rootStat.mode & 63) !== 0)) throw unsafeStatePath(stateRoot);
+      try {
+        accessSync(stateRoot, constants.R_OK | constants.X_OK);
+      } catch {
+        throw unsafeStatePath(stateRoot);
+      }
+    } else {
+      return false;
+    }
+  }
+  if (!stateDirectory(dir)) return false;
+  if (!folder) return true;
+  const folderPath = join(dir, folder);
+  if (!stateDirectory(folderPath)) return false;
+  if (file2 === void 0) return true;
+  if (!file2 || file2 === "." || file2 === ".." || file2.includes("/") || file2.includes("\\")) {
+    throw unsafeStatePath(join(folderPath, file2));
+  }
+  return validateStateFile(join(folderPath, file2));
+}
+function workItemFile(dir, id2) {
+  if (!isWorkItemId(id2)) throw new Error(`Invalid work item id: ${id2}`);
+  return join(dir, "items", `${id2}.json`);
+}
+function eventMonthFile(dir, month) {
+  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
+  return join(dir, "events", `${month}.jsonl`);
+}
+function workLockDir(dir) {
+  return join(dir, "work.lock");
+}
+function workLockOwnerFile(dir) {
+  return join(dir, "work.lock", "owner.json");
+}
+function currentFile(home2 = homedir()) {
+  return join(home2, STATE_FOLDER, "current.json");
+}
+var ENV = {
+  socket: "AGENT_TEAM_SOCKET",
+  bin: "AGENT_TEAM_BIN",
+  node: "AGENT_TEAM_NODE"
+};
+
+// src/worker/adopt-state.ts
+function holdsState(dir) {
+  if (lstatSync2(join2(dir, "index.json"), { throwIfNoEntry: false })) return true;
+  try {
+    return readdirSync2(join2(dir, "runs")).some((name2) => name2.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
+function keep(source) {
+  const stat2 = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat2 || stat2.isSymbolicLink()) return false;
+  const name2 = basename(source);
+  return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
+}
+function mergedIndex(dirs) {
+  let merged = null;
+  for (const dir of dirs) {
+    let index;
+    try {
+      index = JSON.parse(readFileSync2(join2(dir, "index.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!index || typeof index !== "object" || Array.isArray(index)) continue;
+    merged ??= {};
+    for (const [key2, map2] of Object.entries(index)) {
+      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) {
+        if (!(key2 in merged)) merged[key2] = map2;
+        continue;
+      }
+      const into = merged[key2] ??= {};
+      for (const [id2, entry] of Object.entries(map2)) if (!(id2 in into)) into[id2] = entry;
+    }
+  }
+  return merged;
+}
+var reason = (error62) => error62 instanceof Error ? error62.message : String(error62);
+function adoptLegacyState(namespace, legacy, log) {
+  try {
+    validateStorePaths(namespace);
+  } catch (error62) {
+    log(`[conductor] state: not adopting into ${namespace}: ${reason(error62)}`);
+    return [];
+  }
+  if (holdsState(namespace)) return [];
+  const sources = legacy.filter((dir) => dir !== namespace && holdsState(dir)).filter((dir) => {
+    try {
+      validateStorePaths(dir);
+      return true;
+    } catch (error62) {
+      log(`[conductor] state: could not adopt ${dir}: ${reason(error62)}`);
+      return false;
+    }
+  });
+  if (!sources.length) return [];
+  const staging = `${namespace}.adopting`;
+  try {
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { mode: 448 });
+    for (const dir of sources) cpSync(dir, staging, { recursive: true, force: false, errorOnExist: false, filter: keep });
+    const index = mergedIndex(sources);
+    if (existsSync(namespace)) {
+      cpSync(staging, namespace, { recursive: true, force: false, errorOnExist: false, filter: keep });
+      if (index) writeFileSync(join2(namespace, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384, flag: "wx" });
+      rmSync(staging, { recursive: true, force: true });
+    } else {
+      if (index) writeFileSync(join2(staging, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384 });
+      renameSync(staging, namespace);
+    }
+  } catch (error62) {
+    rmSync(staging, { recursive: true, force: true });
+    log(`[conductor] state: adopting into ${namespace} failed, will retry next start: ${reason(error62)}`);
+    return [];
+  }
+  log(`[conductor] state: adopted ${sources.join(", ")} into ${namespace}; a version still running keeps writing to its own folder`);
+  return sources;
+}
+
+// src/worker/adapter.ts
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync as existsSync2 } from "node:fs";
+import { homedir as homedir2, platform } from "node:os";
+import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
+
+// src/shared/agents.ts
+var SURFACES = ["chat", "terminal"];
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
+var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
+function surfaceOf(runtime) {
+  const agent = runtime.agent.trim();
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
+  if (runtime.surface === "chat") return "chat";
+  if (!canChat(agent)) return "terminal";
+  return runtime.surface ?? "chat";
+}
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
+var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
+function chatHandleFromPaneKey(paneKey) {
+  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
+  const at = paneKey.indexOf(":");
+  return at < 0 ? paneKey : paneKey.slice(0, at);
+}
+var CLI_MODEL_FLAGS = {
+  pi: { model: "--model", effort: "--thinking" }
+};
+function cliModelArgs(agent, model, effort) {
+  const flags = CLI_MODEL_FLAGS[agent.trim()];
+  if (!flags || !model) return null;
+  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
+}
+var FULL_ACCESS_ARGS = {
+  claude: "--dangerously-skip-permissions",
+  codebuddy: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  gemini: "--yolo",
+  cursor: "--yolo",
+  kimi: "--auto",
+  opencode: "--auto",
+  antigravity: "--dangerously-skip-permissions",
+  zcode: "--mode yolo",
+  "qwen-code": "--approval-mode yolo",
+  droid: "--auto high",
+  grok: "--permission-mode bypassPermissions",
+  kiro: "--trust-all-tools",
+  hermes: "--yolo",
+  copilot: "--yolo"
+};
+var AUTO_ARGS = {
+  claude: "--permission-mode auto",
+  codex: "--approve-for-me"
+};
+var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
+var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
+var PLAIN = { text: (word) => word, make: (text2) => text2 };
+function withFullAccess(agent, words, before, kind = PLAIN) {
+  const full = FULL_ACCESS_ARGS[agent.trim()];
+  if (!full) return { words: [...words], added: 0 };
+  const yolo = wordsOf(full);
+  if (indexOfRun(words, yolo, kind.text) >= 0) return { words: [...words], added: 0 };
+  let next = [...words];
+  let at = before;
+  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
+  const autoAt = auto.length ? indexOfRun(next, auto, kind.text) : -1;
+  if (autoAt > 0) {
+    next.splice(autoAt, auto.length);
+    if (autoAt < at) at -= auto.length;
+  }
+  next = [...next.slice(0, at), ...yolo.map(kind.make), ...next.slice(at)];
+  return { words: next, added: next.length - words.length };
+}
+function parsePiModels(output2) {
+  const models = [];
+  for (const line of output2.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 2 || columns[0] === "provider") continue;
+    const [provider, model] = columns;
+    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
+    models.push(`${provider}/${model}`);
+  }
+  return [...new Set(models)];
+}
+function parseOmpModels(output2) {
+  let catalog;
+  try {
+    catalog = JSON.parse(output2);
+  } catch {
+    return null;
+  }
+  const rows = catalog?.models;
+  if (!Array.isArray(rows)) return null;
+  const selectors = /* @__PURE__ */ new Set();
+  for (const row of rows) {
+    const selector = row?.selector;
+    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
+  }
+  return [...selectors];
+}
+function resolvePiModel(model, known) {
+  const wanted = model.trim();
+  if (!known.length) return { ok: true, model: wanted };
+  const lower = wanted.toLowerCase();
+  const exact = known.find((entry) => entry.toLowerCase() === lower);
+  if (exact) return { ok: true, model: exact };
+  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
+  if (byId.length === 1) return { ok: true, model: byId[0] };
+  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
+  if (wanted.includes("/")) return { ok: true, model: wanted };
+  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
+  return { ok: false, error: "unknown", matches: near };
+}
+
+// src/worker/caller.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var callers = new AsyncLocalStorage();
+function asCaller(caller, work) {
+  return caller ? callers.run(caller, work) : work();
+}
+function currentCaller() {
+  return callers.getStore() ?? null;
+}
+function callerIs(handle) {
+  const caller = currentCaller();
+  return caller && handle && caller.handle === handle ? caller : null;
+}
+
+// src/worker/adapter.ts
+var LaunchRefused = class extends Error {
+  constructor(reason2, message) {
+    super(message);
+    this.reason = reason2;
+  }
+};
+function launchRefusal(message) {
+  if (/can['’]t open as a chat|cannot open as a chat|no structured session/i.test(message)) return "chat";
+  if (/only supports --model and --effort in chat mode/i.test(message)) return "model-chat";
+  if (/does not support launch-time model selection/i.test(message)) return "model";
+  if (/does not support effort/i.test(message)) return "effort";
+  return null;
+}
+function profileFromParent() {
+  if (platform() === "win32") return null;
+  try {
+    const args = execFileSync("ps", ["-o", "args=", "-p", String(process.ppid)], { encoding: "utf8" });
+    const match = args.match(/--user-data-dir=(\S+)/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+function defaultProfile() {
+  if (platform() === "darwin") return join3(homedir2(), "Library", "Application Support", "orca");
+  if (platform() === "win32") return join3(process.env.APPDATA ?? join3(homedir2(), "AppData", "Roaming"), "orca");
+  return join3(process.env.XDG_CONFIG_HOME ?? join3(homedir2(), ".config"), "orca");
+}
+function cliBeside(execPath, os = platform()) {
+  const name2 = orcaCliName(os);
+  if (os === "win32") {
+    const cli = join3(dirname(execPath), "resources", "bin", name2);
+    return existsSync2(cli) ? cli : null;
+  }
+  const marker = ".app/Contents/";
+  const at = execPath.indexOf(marker);
+  if (at >= 0) {
+    const cli = join3(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
+    if (existsSync2(cli)) return cli;
+  }
+  for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
+    for (const candidate of [join3(dir, "resources", "bin", name2), join3(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
+  }
+  return null;
+}
+function cliFromEnv(env = process.env, os = platform()) {
+  const name2 = orcaCliName(os);
+  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join3(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync2(candidate)) return candidate;
+  return null;
+}
+function cliOnPath(env = process.env, os = platform()) {
+  if (os === "win32") return null;
+  const name2 = orcaCliName(os);
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join3(dir, name2);
+    if (existsSync2(candidate)) return candidate;
+  }
+  return null;
+}
+var WINDOWS_ENV = /* @__PURE__ */ new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"]);
+function windowsVar(env, name2) {
+  const upper = name2.toUpperCase();
+  return Object.entries(env).find(([key2, value]) => key2.toUpperCase() === upper && value)?.[1];
+}
+function cliCommand(cli, args, profile, os = platform(), env = process.env) {
+  if (os !== "win32") {
+    return { file: "/bin/bash", args: [cli, ...args], options: { env: { HOME: homedir2(), PATH: `${posix2.dirname(cli)}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: env.TMPDIR ?? "/tmp", ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
+  }
+  const kept = Object.fromEntries(Object.entries(env).filter(([key2, value]) => value && WINDOWS_ENV.has(key2.toUpperCase())));
+  const systemRoot = windowsVar(env, "SystemRoot") ?? "C:\\Windows";
+  const path = [win322.dirname(cli), win322.join(systemRoot, "System32"), systemRoot].join(";");
+  return { file: cli, args, options: { env: { ...kept, PATH: path, ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
+}
+function listModelsCommand(agent, os = platform(), env = process.env, line = `${agent} --list-models`) {
+  if (os === "win32") return { file: windowsVar(env, "ComSpec") ?? "cmd.exe", args: ["/d", "/s", "/c", line] };
+  const shell = env.SHELL && existsSync2(env.SHELL) ? env.SHELL : "/bin/zsh";
+  return { file: shell, args: ["-lc", line] };
+}
+var OrcaAdapter = class _OrcaAdapter {
+  constructor(orca2, cliPath) {
+    this.orca = orca2;
+    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
+    const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
+    this.pinned = !!fromOrca;
+    this.profile = fromOrca ?? profileFromParent();
+  }
+  /** Agents by terminal id, kept from agent.status.changed and agents.list. */
+  agents = /* @__PURE__ */ new Map();
+  /** Chats by their agent's session id, learned from status events: agents.list names a chat only by session. */
+  chatsBySession = /* @__PURE__ */ new Map();
+  /** The workspace path a message to a chat is sent from (the team's), set by the collaboration code. */
+  chatHome = () => null;
+  /** The lead of a chat's team (or the chat itself when it leads), set by the collaboration code. */
+  chatLead = () => null;
+  /** The `agent-team` command, for agents whose shell has no PATH from the launch hook (chats). */
+  teamBin = "agent-team";
+  cli;
+  profile;
+  /** Whether Orca named the profile itself; then nothing an agent reports changes it. */
+  pinned;
+  /** The profile an agent's shell reported; it wins over a guess, never over the one Orca named. */
+  learnProfile(userDataPath) {
+    if (!this.pinned && userDataPath && userDataPath !== this.profile) this.profile = userDataPath;
+  }
+  get cliPath() {
+    return this.cli;
+  }
+  /** The profile folder of the Orca this worker runs in: the one learned or guessed, else the platform default. */
+  get profilePath() {
+    return this.profile ?? defaultProfile();
+  }
+  /**
+   * Runs `orca <args> --json` as the agent `as` when that agent's command is being handled (from its own shell: Orca
+   * knows it as the one acting, and a launch shows in its chat as a handoff), else as the plugin.
+   */
+  cliAs(as, args, timeoutMs = 6e4) {
+    const caller = callerIs(as);
+    return caller ? caller.exec(args, timeoutMs) : this.runCli(args, timeoutMs);
+  }
+  /** Runs `orca <args> --json` against the plugin's Orca; resolves with its `result`. */
+  runCli(args, timeoutMs = 6e4) {
+    const cli = this.cli;
+    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
+    const run = cliCommand(cli, [...args, "--json"], this.profilePath);
+    return new Promise((resolve3, reject) => {
+      try {
+        execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(stdout);
+          } catch {
+          }
+          if (parsed?.ok) return resolve3(parsed.result);
+          const message = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
+          reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
+        });
+      } catch (error62) {
+        const tooLong = commandLineTooLong(error62, platform());
+        reject(tooLong ? new Error(tooLong) : error62);
+      }
+    });
+  }
+  /**
+   * Runs `orca <args>` and resolves with its output when the command succeeds, without expecting JSON: for capability
+   * probes such as `orchestration worker-start --help`, which prints help text and exits 0.
+   */
+  rawCli(args, timeoutMs = 6e4) {
+    const cli = this.cli;
+    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
+    const run = cliCommand(cli, args, this.profilePath);
+    return new Promise((resolve3, reject) => {
+      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => error62 ? reject(error62) : resolve3(String(stdout)));
+    });
+  }
+  // ----- Agents and terminals
+  /** The terminal or chat a status event is about: chats come with a pane key only. */
+  static handleOf(payload) {
+    return payload.terminalId ?? chatHandleFromPaneKey(payload.paneKey);
+  }
+  noteStatus(payload) {
+    const handle = _OrcaAdapter.handleOf(payload);
+    if (!handle) return;
+    if (payload.sessionId && isChatHandle(handle)) this.chatsBySession.set(payload.sessionId, handle);
+    const was = this.agents.get(handle);
+    this.agents.set(handle, {
+      terminalId: handle,
+      title: payload.title ?? was?.title ?? null,
+      agent: was?.agent ?? null,
+      state: payload.state,
+      stateStartedAt: payload.mainAgent?.stateStartedAt ?? Date.now(),
+      sessionId: payload.sessionId ?? was?.sessionId ?? null,
+      workspaceId: payload.workspaceId,
+      workspaceListId: payload.workspaceListId ?? was?.workspaceListId,
+      at: Date.now()
+    });
+  }
+  /** Marks an agent working: it is running a command, so it is in a turn. */
+  noteWorking(terminalId) {
+    const was = this.agents.get(terminalId);
+    if (was) this.agents.set(terminalId, { ...was, state: "working", at: Date.now() });
+  }
+  stateOf(terminalId) {
+    return this.agents.get(terminalId)?.state ?? null;
+  }
+  /** Idle: waiting for input. Unknown counts as not idle, so nothing is typed into an agent mid-turn. */
+  isIdle(terminalId) {
+    const state = this.stateOf(terminalId);
+    return state === "done" || state === "waiting";
+  }
+  /** Agents of a workspace. Before host API 1.10, agents.list knows only the focused workspace. */
+  async listAgents(workspaceId) {
+    const scoped = workspaceId && (this.orca.api.major > 1 || this.orca.api.minor >= 10);
+    try {
+      const listed = await this.orca.host.call("agents.list", scoped ? { workspaceId } : {});
+      const result = { agents: listed.agents.map((row) => row.terminalId || !row.sessionId || !this.chatsBySession.has(row.sessionId) ? row : { ...row, terminalId: this.chatsBySession.get(row.sessionId) }) };
+      if (scoped || !workspaceId) return result.agents;
+      const focused = await this.focusedWorkspace().catch(() => null);
+      const same = (a, b) => !!a && !!b && (a === b || a.endsWith(`::${b.split("::").pop()}`) || b.endsWith(`::${a.split("::").pop()}`));
+      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result.agents : [];
+    } catch {
+      return [];
+    }
+  }
+  /**
+   * An agent's state when no status event told it yet (the worker just started, or its workspace isn't focused):
+   * idle when its terminal printed nothing for a while, else working. Cached for 10 s; null when the terminal is gone.
+   */
+  probes = /* @__PURE__ */ new Map();
+  async probeState(terminalId) {
+    const known = this.agents.get(terminalId);
+    if (known) return known.state;
+    if (isChatHandle(terminalId)) return null;
+    const cached2 = this.probes.get(terminalId);
+    if (cached2 && Date.now() - cached2.at < 1e4) return cached2.state;
+    let state = null;
+    try {
+      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
+      state = result.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
+    } catch {
+      state = null;
+    }
+    this.probes.set(terminalId, { at: Date.now(), state });
+    return state;
+  }
+  async listWorkspaces() {
+    const result = await this.orca.host.call("workspace.list", {});
+    return result.workspaces;
+  }
+  async focusedWorkspace() {
+    return this.orca.host.call("workspace.readContext", {});
+  }
+  async readTerminal(terminalId, maxLines = 400) {
+    if (isChatHandle(terminalId)) return [];
+    try {
+      const result = await this.orca.host.call("terminal.read", { terminalId, maxLines });
+      return result.lines;
+    } catch {
+      return [];
+    }
+  }
+  /** Chats that refused mail as gone: their tab was closed. */
+  goneChats = /* @__PURE__ */ new Set();
+  /**
+   * Whether a chat is still open: Orca lists the agents of its workspace by session, so a chat whose session no longer
+   * shows (and that said nothing for a minute) was closed. Without a way to tell, it counts as open.
+   */
+  async chatAlive(handle) {
+    if (this.goneChats.has(handle)) return false;
+    const known = this.agents.get(handle);
+    const scoped = this.orca.api.major > 1 || this.orca.api.minor >= 10;
+    if (!known?.sessionId || !known.workspaceId || !scoped || Date.now() - known.at < 6e4) return true;
+    const rows = await this.listAgents(known.workspaceId);
+    return !rows.length || rows.some((row) => row.sessionId === known.sessionId);
+  }
+  /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
+  async terminalAlive(terminalId) {
+    if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
+    try {
+      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const { status, connected, writable } = result.terminal;
+      if (status === "exited") return false;
+      return !(connected === false && writable === false);
+    } catch (error62) {
+      return !/not.found|unknown|no terminal|exited/i.test(String(error62.message));
+    }
+  }
+  /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
+  async sendIfIdle(terminalId, text2) {
+    if (!this.isIdle(terminalId)) return false;
+    return this.send(terminalId, text2);
+  }
+  /** Types text into an agent's terminal and submits it, wherever the terminal is; a chat gets it as Orca mail. */
+  async send(terminalId, text2) {
+    if (isChatHandle(terminalId)) return this.mail(terminalId, text2);
+    try {
+      const result = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
+      if (result.send.accepted) this.noteWorking(terminalId);
+      return result.send.accepted;
+    } catch {
+      try {
+        const result = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
+        if (result.accepted) this.noteWorking(terminalId);
+        return result.accepted;
+      } catch {
+        return false;
+      }
+    }
+  }
+  /** A launch's CLI call (as the lead when it is the one calling), with Orca's refusals as LaunchRefused. */
+  async launchCli(args, timeoutMs, as) {
+    try {
+      return await this.cliAs(as, args, timeoutMs);
+    } catch (error62) {
+      const message = error62.message;
+      const refused = launchRefusal(message);
+      throw refused ? new LaunchRefused(refused, message) : error62;
+    }
+  }
+  noteLaunched(handle, agent, surface) {
+    this.agents.set(handle, { terminalId: handle, title: null, agent, state: "working", stateStartedAt: Date.now(), workspaceId: null, at: Date.now() });
+    if (surface === "chat") this.goneChats.delete(handle);
+  }
+  /**
+   * Starts an agent in the workspace at `path`, as a chat or in a terminal, with an optional model, effort and first
+   * prompt. When Orca refuses the model, the launch is retried where the model works (an agent that takes one only as a
+   * chat) or without it, and `note` says which. Throws LaunchRefused when Orca refuses the surface before starting.
+   */
+  async launch(input2) {
+    return this.withModelFallback(input2, (reduced) => this.launchOnce({ ...input2, ...reduced }));
+  }
+  /** A launch exactly as asked; a model Orca won't pass is LaunchRefused, for `launch` to retry. */
+  async launchOnce(input2) {
+    const surface = input2.surface ?? "terminal";
+    const args = ["agent", "launch", "--agent", input2.agent, "--worktree", `path:${input2.path}`, "--surface", surface, "--prompt", input2.prompt];
+    if (input2.model) args.push("--model", input2.model);
+    if (input2.model && input2.effort) args.push("--effort", input2.effort);
+    if (input2.focus) args.push("--focus");
+    const result = await this.launchCli(args, 12e4, input2.as);
+    const terminalId = result.outcome?.handle ?? result.agentTerminalHandle;
+    if (!terminalId) throw new Error(`Orca did not start ${input2.agent}.`);
+    const ran = result.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    this.noteLaunched(terminalId, input2.agent, ran);
+    return { terminalId, surface: ran };
+  }
+  /**
+   * A launch that keeps the model where Orca can pass it: an agent that takes a model only in its chat is started as a
+   * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
+   * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
+   */
+  async withModelFallback(input2, run) {
+    const surface = input2.surface ?? "terminal";
+    try {
+      return { ...await run(input2), note: null };
+    } catch (error62) {
+      if (!(error62 instanceof LaunchRefused)) throw error62;
+      if (error62.reason === "effort") {
+        if (!input2.effort) throw error62;
+        const retried = await this.withModelFallback({ ...input2, effort: void 0 }, run);
+        return { ...retried, note: retried.note ?? "effort" };
+      }
+      if (!input2.model) throw error62;
+      if (error62.reason === "model-chat" && surface !== "chat" && input2.chatPrompt) {
+        const inChat = (effort) => run({ ...input2, effort, surface: "chat", prompt: input2.chatPrompt });
+        try {
+          try {
+            return { ...await inChat(input2.effort), note: "chat" };
+          } catch (again) {
+            if (!(again instanceof LaunchRefused) || again.reason !== "effort" || !input2.effort) throw again;
+            return { ...await inChat(void 0), note: "chat" };
+          }
+        } catch (again) {
+          if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
+        }
+        return { ...await run({ ...input2, model: void 0, effort: void 0, surface: "terminal" }), note: "model" };
+      }
+      if (error62.reason === "model" || error62.reason === "model-chat") return { ...await run({ ...input2, model: void 0, effort: void 0 }), note: "model" };
+      throw error62;
+    }
+  }
+  /** Creates a worktree workspace in a project and starts the lead in it; returns the lead's terminal or chat. */
+  async createWorkspace(input2) {
+    return this.withModelFallback(input2, (reduced) => this.createWorkspaceOnce({ ...input2, ...reduced }));
+  }
+  /** A worktree and its lead exactly as asked; a model Orca won't pass is LaunchRefused, for the retry above. */
+  async createWorkspaceOnce(input2) {
+    const args = ["worktree", "create", "--repo", `path:${input2.projectPath}`, "--name", input2.name, "--agent", input2.agent, "--surface", input2.surface ?? "terminal", "--prompt", input2.prompt, "--activate"];
+    if (input2.model) args.push("--model", input2.model);
+    if (input2.model && input2.effort) args.push("--effort", input2.effort);
+    if (input2.baseBranch) args.push("--base-branch", input2.baseBranch);
+    const result = await this.launchCli(args, 18e4, input2.as);
+    const terminalId = result.launch?.outcome?.handle ?? result.agentTerminalHandle;
+    if (!terminalId) throw new Error("Orca created the workspace but did not start the lead.");
+    const ran = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    this.noteLaunched(terminalId, input2.agent, ran);
+    return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
+  }
+  /** Names an agent's tab: a terminal's title, or a chat's name. */
+  async rename(handle, title) {
+    const args = isChatHandle(handle) ? ["chat", "rename", "--session", chatSessionId(handle), "--name", title] : ["terminal", "rename", "--terminal", handle, "--title", title];
+    await this.runCli(args).catch(() => void 0);
+  }
+  // ----- Mail to chats
+  /** The quiet terminal each workspace's mail to chats is sent from, by workspace path. */
+  senders = /* @__PURE__ */ new Map();
+  /** The terminal mail to chats in the workspace at `path` comes from, made when there is none. */
+  async sender(path) {
+    const known = this.senders.get(path);
+    if (known && await this.terminalAlive(known)) return known;
+    const note = [
+      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
+      "Keep it open while a team works; closing it is safe, it comes back when needed."
+    ].join("\n");
+    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b
+' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
+    this.senders.set(path, created.terminal.handle);
+    return created.terminal.handle;
+  }
+  /**
+   * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
+   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
+   */
+  async mail(handle, text2) {
+    const botTyped = async (send) => {
+      try {
+        await send([]);
+      } catch (error62) {
+        if (!/takes --type/i.test(error62.message)) throw error62;
+        await send(["--type", "question"]);
+      }
+    };
+    const home2 = this.chatHome(handle);
+    if (!home2) return false;
+    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
+    const lead = this.chatLead(handle);
+    if (callerIs(lead)) {
+      try {
+        await botTyped((extra) => this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
+        this.noteWorking(handle);
+        return true;
+      } catch {
+      }
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const from = await this.sender(home2);
+      try {
+        await botTyped((extra) => this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
+        this.noteWorking(handle);
+        return true;
+      } catch (error62) {
+        const code = error62.code ?? "";
+        if (/sender|terminal_not_found|no_active/i.test(code) && attempt === 0) {
+          this.senders.delete(home2);
+          continue;
+        }
+        if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
+        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
+        return false;
+      }
+    }
+    return false;
+  }
+  // ----- Models the host's agents can run
+  modelLists = /* @__PURE__ */ new Map();
+  /**
+   * The model selectors an agent lists, run in a login shell so its own PATH applies (cmd on Windows, where npm
+   * installs them as `.cmd` shims). OMP 19 prints them as JSON (`omp models --json`); OMP before that, and pi, print the
+   * table `--list-models` gave. Cached for 5 minutes; empty when it can't be run.
+   */
+  async agentModels(agent) {
+    const known = this.modelLists.get(agent);
+    if (known && Date.now() - known.at < 5 * 6e4) return known.models;
+    let models = agent === "omp" ? await this.ompModelSelectors() : null;
+    if (models === null) {
+      const run = listModelsCommand(agent);
+      models = await new Promise((resolve3) => {
+        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 && !stdout ? [] : parsePiModels(String(stdout))));
+      });
+    }
+    this.modelLists.set(agent, { at: Date.now(), models });
+    return models;
+  }
+  /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
+  ompModelSelectors() {
+    const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
+    return new Promise((resolve3) => {
+      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 ? null : parseOmpModels(String(stdout))));
+    });
+  }
+  installed = null;
+  /**
+   * The agent CLIs this host has, as `orca agent installed --json` lists them (its `id`s); null when the CLI can't say.
+   * Cached for a minute: it is only read for suggestions, never to decide whether a launch works.
+   */
+  async installedAgents() {
+    if (this.installed && Date.now() - this.installed.at < 6e4) return this.installed.agents;
+    let agents = null;
+    try {
+      const result = await this.runCli(["agent", "installed"], 2e4);
+      agents = (result.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
+    } catch {
+      agents = null;
+    }
+    this.installed = { at: Date.now(), agents };
+    return agents;
+  }
+  /** pi's models as `provider/id`. */
+  piModels() {
+    return this.agentModels("pi");
+  }
+  async focusTerminal(terminalId) {
+    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
+  }
+  async closeTerminal(terminalId) {
+    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => void 0));
+  }
+  async notify(title, body) {
+    await this.orca.host.call("notifications.show", { title, ...body ? { body: body.slice(0, 1e3) } : {} }).catch(() => void 0);
+  }
+  async openFile(workspaceId, path) {
+    await this.orca.host.call("editor.open", { workspaceId, path });
+  }
+};
+
+// src/worker/api.ts
+import { existsSync as existsSync4 } from "node:fs";
+import { mkdir as mkdir5, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname as dirname3, join as join12 } from "node:path";
+
+// src/shared/collab.ts
+var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
+var TASK_STATES = ["todo", "doing", "done", "dropped"];
+var RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"];
+var MAX_NUDGES = 3;
+var MAX_REMINDERS = 2;
+var MAX_DISPATCHES = 6;
+var MAX_TEAM_SIZE = 8;
+var TO_ALL = "all";
+var MAX_ROUNDS = 3;
+var DEFAULT_TEAM_ROUNDS = 2;
+function excerpt(text2, max) {
+  const value = (text2 ?? "").trim();
+  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+}
+function newRunId(random = Math.random) {
+  return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
+}
+function memberName(member) {
+  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
+}
+function memberTitle(role, taken = []) {
+  const name2 = role.trim();
+  const used = new Set(taken.map((title) => title.trim().toLowerCase()));
+  if (!used.has(name2.toLowerCase())) return name2;
+  let n = 2;
+  while (used.has(`${name2} ${n}`.toLowerCase())) n += 1;
+  return `${name2} ${n}`;
+}
+function createRun(input2) {
+  const rounds = input2.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input2.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
+  return {
+    version: 1,
+    id: input2.id,
+    leadAgentId: input2.leadAgentId,
+    workspaceId: input2.workspaceId,
+    mode: input2.mode,
+    title: input2.title.trim() || input2.id,
+    reason: input2.reason?.trim() ?? "",
+    createdAt: input2.now,
+    updatedAt: input2.now,
+    status: "active",
+    endedAt: null,
+    endReason: null,
+    outcome: null,
+    outcomeBy: null,
+    derivedOutcome: null,
+    outcomeNote: "",
+    round: 1,
+    rounds,
+    brief: input2.brief ?? null,
+    ...input2.plan ? { plan: input2.plan } : {},
+    members: [],
+    posts: [],
+    claims: [],
+    tasks: [],
+    planApproval: input2.mode === "team" && input2.planApproval === true,
+    leadInboxSeq: 0,
+    leadMailNotified: 0,
+    leadReadSeq: 0,
+    notifiedRound: 0,
+    events: [],
+    eventSeq: 0,
+    batches: []
+  };
+}
+function normalizeRun(run) {
+  return {
+    ...run,
+    itemId: run.itemId ?? null,
+    endedAt: run.endedAt ?? null,
+    endReason: run.endReason ?? null,
+    outcome: run.outcome ?? null,
+    outcomeBy: run.outcomeBy ?? null,
+    derivedOutcome: run.derivedOutcome ?? null,
+    outcomeNote: run.outcomeNote ?? "",
+    supersededBy: run.supersededBy ?? null,
+    planApproval: run.planApproval ?? false,
+    leadInboxSeq: run.leadInboxSeq ?? 0,
+    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
+    events: Array.isArray(run.events) ? run.events : [],
+    batches: Array.isArray(run.batches) ? run.batches : [],
+    eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
+    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
+    members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
+  };
+}
+function deriveOutcome(run) {
+  let counted = 0;
+  let done = 0;
+  let failed = false;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") {
+      failed ||= task.result.startsWith("failed:");
+    } else {
+      counted += 1;
+      if (task.state === "done") done += 1;
+    }
+  }
+  if (done > 0) return done === counted ? "done" : "partial";
+  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
+  return "cancelled";
+}
+function endRun(run, { endReason, now: now2, lead }) {
+  if (run.status === "closed") return run;
+  const derivedOutcome = deriveOutcome(run);
+  return {
+    ...run,
+    status: "closed",
+    claims: [],
+    updatedAt: now2,
+    endedAt: now2,
+    endReason,
+    derivedOutcome,
+    outcome: lead?.outcome ?? derivedOutcome,
+    outcomeBy: lead ? "lead" : "plugin",
+    outcomeNote: lead?.note ?? ""
+  };
+}
+function memberOf(run, agentId) {
+  return run.members.find((member) => member.agentId === agentId);
+}
+function updateMember(run, agentId, patch, now2) {
+  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId ? { ...member, ...patch } : member) };
+}
+function upsertMember(run, member, now2) {
+  const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
+  const exists2 = memberOf(run, member.agentId) !== void 0;
+  return { ...run, updatedAt: now2, members: exists2 ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
+}
+function addPost(run, post, now2) {
+  const full = { ...post, text: post.text.trim(), seq: (run.posts.at(-1)?.seq ?? 0) + 1, at: now2, round: run.round };
+  let next = { ...run, updatedAt: now2, posts: [...run.posts, full] };
+  if (post.kind === "done" && post.author !== "lead") {
+    next = updateMember(next, post.agentId, { doneRound: run.round }, now2);
+    next = releaseFreeClaims(next, post.agentId);
+  }
+  return { run: next, post: full };
+}
+function normalizePath(path) {
+  const value = path.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+  return value === "." ? "" : value;
+}
+function pathsOverlap(a, b) {
+  const left = normalizePath(a);
+  const right = normalizePath(b);
+  return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+function claimPaths(run, agentId, paths, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return { run, conflicts: [] };
+  const wanted = [...new Set(paths.map(normalizePath))];
+  const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
+  const conflicts = wanted.flatMap(
+    (path) => run.claims.filter((claim2) => claim2.agentId !== agentId && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path)).map((claim2) => ({ path: path || ".", heldBy: claim2.role, held: claim2.path || "." }))
+  );
+  if (conflicts.length) return { run, conflicts };
+  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId).map((claim2) => claim2.path));
+  const added = wanted.filter((path) => !own2.has(path)).map((path) => ({ role: member.role, agentId, path, at: now2 }));
+  return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
+}
+function releaseFreeClaims(run, agentId) {
+  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || held.has(claim2.path)) };
+}
+function releaseClaims(run, agentId, paths) {
+  const drop = paths ? new Set(paths.map(normalizePath)) : null;
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || drop !== null && !drop.has(claim2.path)) };
+}
+var busy = (member) => member.state === "working" || member.state === "attention";
+function roundComplete(run) {
+  return run.members.length > 0 && !run.members.some(busy);
+}
+function runFinished(run) {
+  return roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
+}
+function workingMembers(run) {
+  return run.members.filter(busy);
+}
+function openTasks(run) {
+  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+}
+var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
+function heldTasks(run, agentId) {
+  return run.tasks.filter((task) => task.owner === agentId && task.state === "doing" && !waitsForVerdict(task));
+}
+function owingMembers(run) {
+  if (run.mode !== "team" || run.status !== "active") return [];
+  return run.members.filter((member) => member.state === "done" && !member.retired && (member.roundOwed === run.round || heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS)).map((member) => member.agentId);
+}
+function stalledTasks(run) {
+  if (run.mode !== "team") return [];
+  return run.tasks.filter((task) => task.state === "doing" && !waitsForVerdict(task) && memberOf(run, task.owner ?? "")?.state === "done");
+}
+function untoldForLead(run) {
+  const seen = Math.max(run.leadMailNotified ?? 0, run.leadInboxSeq);
+  const mail = leadInbox(run).filter((post) => post.seq > seen).at(-1)?.seq ?? 0;
+  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
+  return { mail, attention };
+}
+function nextStep(run) {
+  if (run.status !== "active") return { kind: "none" };
+  const untold = untoldForLead(run);
+  const tell = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
+  if (run.mode === "team") {
+    const assignments = dispatchPlan(run);
+    if (assignments.length) return { kind: "dispatch", assignments };
+    const verdicts = undeliveredVerdicts(run);
+    const idleOwners = verdicts.filter((task) => memberOf(run, task.owner)?.state === "done").map((task) => task.id);
+    if (idleOwners.length) return { kind: "verdicts", taskIds: idleOwners };
+    const plans = pendingPlans(run);
+    const unnoticed = plans.filter((task) => !task.plan.notified).map((task) => task.id);
+    if (unnoticed.length) return { kind: "plans", taskIds: unnoticed };
+    const remind = owingMembers(run);
+    if (remind.length) return { kind: "remind", agentIds: remind };
+    if (tell) return tell;
+    if (plans.length || verdicts.length) return { kind: "none" };
+  }
+  if (tell) return tell;
+  if (!roundComplete(run)) return { kind: "none" };
+  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
+  if (run.notifiedRound >= run.round) return { kind: "none" };
+  if (!run.members.some((member) => !member.collected)) return { kind: "none" };
+  return { kind: "notify-lead" };
+}
+function startRound(run, now2) {
+  return {
+    ...run,
+    updatedAt: now2,
+    round: run.round + 1,
+    rounds: Math.max(run.rounds, run.round + 1),
+    members: run.members.map((member) => member.state === "failed" || member.retired ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now2 })
+  };
+}
+function wakeMembers(run, agentIds, now2) {
+  const ids = new Set(agentIds);
+  const complete = roundComplete(run);
+  const round = complete ? run.round + 1 : run.round;
+  return {
+    ...run,
+    updatedAt: now2,
+    round,
+    rounds: Math.max(run.rounds, round),
+    members: run.members.map((member) => ids.has(member.agentId) && member.state !== "working" ? { ...member, state: "working", collected: false, nudges: complete ? 0 : member.nudges, dispatches: complete ? 0 : member.dispatches, reminders: 0, dispatchedAt: now2 } : member)
+  };
+}
+function startBatch(run, now2) {
+  return roundComplete(run) ? { ...run, updatedAt: now2, round: run.round + 1, rounds: run.round + 1 } : run;
+}
+function addBatch(run, batch, now2) {
+  const fresh = { round: run.round, title: batch.title.trim(), reason: batch.reason.trim(), at: now2, taskIds: [], warnings: [...batch.warnings], followUp: batch.followUp, summary: "", summaryAt: null };
+  return { ...run, updatedAt: now2, batches: [...run.batches.filter((entry) => entry.round !== run.round), fresh] };
+}
+function attachPacket(run, taskId) {
+  return { ...run, batches: run.batches.map((batch) => batch.round === run.round && !batch.taskIds.includes(taskId) ? { ...batch, taskIds: [...batch.taskIds, taskId] } : batch) };
+}
+function batchToSummarize(run) {
+  const batch = run.batches.at(-1);
+  if (run.mode !== "delegation" || !batch || batch.summaryAt || !batch.taskIds.length) return void 0;
+  const owners = new Set(batch.taskIds.map((id2) => taskOf(run, id2)?.owner).filter((owner) => !!owner));
+  const members2 = run.members.filter((member) => owners.has(member.agentId));
+  return members2.length && members2.every((member) => !busy(member) && member.collected) ? batch : void 0;
+}
+function summarizeBatch(run, text2, now2) {
+  const batch = batchToSummarize(run);
+  if (!batch) return run;
+  return { ...run, updatedAt: now2, batches: run.batches.map((entry) => entry === batch ? { ...entry, summary: excerpt(text2, 8e3), summaryAt: now2 } : entry) };
+}
+function markCollected(run, now2, readSeq) {
+  return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy(member) ? member : { ...member, collected: true }) };
+}
+function finishMember(run, agentId, outcome, lastMessage2, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return run;
+  const result = excerpt(lastMessage2, 4e3) || null;
+  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
+    return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
+  }
+  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
+  if (run.mode === "team" && member.doneRound !== run.round) {
+    const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
+    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
+    next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text2, to: [], files: [] }, now2).run;
+  }
+  if (run.mode === "delegation") {
+    const finished = outcome === "completed";
+    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
+    return releaseClaims(next, agentId);
+  }
+  const held = heldTasks(next, agentId);
+  if (held.length) {
+    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
+    const ids = held.map((task) => task.id).join(", ");
+    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
+  }
+  const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
+  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
+}
+var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+function taskOf(run, id2) {
+  return run.tasks.find((task) => task.id.toLowerCase() === id2.trim().toLowerCase());
+}
+function waitingOn(run, task) {
+  return task.deps.filter((dep) => {
+    const state = taskOf(run, dep)?.state;
+    return state !== "done" && state !== "dropped";
+  });
+}
+function taskReady(run, task) {
+  return task.state === "todo" && waitingOn(run, task).length === 0;
+}
+function mayTake(member, task) {
+  return task.role === null || sameRole(task.role, member.role);
+}
+function addTasks(run, tasks, createdBy, now2) {
+  const errors = [];
+  const added = [];
+  let number4 = run.tasks.reduce((max, task) => Math.max(max, Number(task.id.slice(1)) || 0), 0);
+  tasks.forEach((input2, index) => {
+    const deps = [];
+    for (const ref of input2.after ?? []) {
+      const trimmed = String(ref).trim();
+      const position = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+      const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : void 0;
+      const known = { ...run, tasks: [...run.tasks, ...added] };
+      const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
+      if (!target) errors.push(`task ${index + 1} ("${input2.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
+      else if (!deps.includes(target.id)) deps.push(target.id);
+    }
+    number4 += 1;
+    added.push({
+      id: `T${number4}`,
+      title: input2.title.trim(),
+      detail: (input2.detail ?? "").trim(),
+      role: input2.role?.trim() ? input2.role.trim() : null,
+      deps,
+      files: [...new Set((input2.files ?? []).map(normalizePath))],
+      state: "todo",
+      owner: null,
+      ownerTitle: null,
+      result: "",
+      plan: null,
+      feedback: "",
+      returnedBy: null,
+      returnedHow: null,
+      returns: 0,
+      createdBy,
+      updatedAt: now2
+    });
+  });
+  if (errors.length) return { run, added: [], errors };
+  return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
+}
+function claimTask(run, agentId, id2, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return { run, error: "You are not a member of this run." };
+  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
+  const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2));
+  const task = id2 ? taskOf(run, id2) : ready.find((entry) => entry.role !== null) ?? ready[0];
+  if (!task) return { run, error: id2 ? `There is no task ${id2}.` : "No open task is ready for you." };
+  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
+  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
+  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
+  const waiting = waitingOn(run, task);
+  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
+  let next = run;
+  if (task.files.length) {
+    const result = claimPaths(next, agentId, task.files, now2);
+    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
+    next = result.run;
+  }
+  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
+}
+function completeTask(run, agentId, id2, result, now2) {
+  const task = taskOf(run, id2);
+  if (!task) return { run, error: `There is no task ${id2}.` };
+  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
+  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
+  const done = { ...task, state: "done", result: result.trim(), updatedAt: now2 };
+  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
+}
+function releaseTask(run, agentId, id2, now2) {
+  const task = taskOf(run, id2);
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on.` };
+  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  const ready = waitingOn(run, task).length === 0;
+  const marks = ready ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
+}
+function updateTasks(run, changes, now2) {
+  const errors = [];
+  let next = run;
+  for (const change of changes) {
+    const task = taskOf(next, change.id);
+    if (!task) {
+      errors.push(`There is no task ${change.id}.`);
+      continue;
+    }
+    let deps = task.deps;
+    if (change.after) {
+      const position = next.tasks.indexOf(task);
+      const earlier = new Set(next.tasks.slice(0, position).map((entry) => entry.id.toLowerCase()));
+      const refs2 = change.after.map((dep) => {
+        const value = String(dep).trim();
+        return /^\d+$/.test(value) ? `T${Number(value)}` : value;
+      });
+      const bad = refs2.filter((dep) => !earlier.has(dep.toLowerCase()));
+      if (bad.length) {
+        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
+        continue;
+      }
+      deps = refs2.map((dep) => taskOf(next, dep).id);
+    }
+    const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
+    const reopen = change.state === "todo" || reassigned && task.state === "doing";
+    const owner = reopen || change.state === "dropped" ? null : task.owner;
+    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
+    const updated = {
+      ...task,
+      title: change.title?.trim() || task.title,
+      detail: change.detail !== void 0 ? change.detail.trim() : task.detail,
+      role: change.role !== void 0 ? change.role?.trim() ? change.role.trim() : null : task.role,
+      deps,
+      state: change.state ?? (reopen ? "todo" : task.state),
+      owner,
+      ownerTitle: owner ? task.ownerTitle : null,
+      plan: owner ? task.plan : null,
+      feedback: change.feedback !== void 0 ? change.feedback.trim() : task.feedback,
+      // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
+      // lead's next say). Reassigned to another role: anyone of it.
+      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
+      returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
+      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
+      returns: reopen || reassigned ? 0 : task.returns ?? 0,
+      updatedAt: now2
+    };
+    next = { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? updated : entry) };
+  }
+  return { run: next, errors };
+}
+function dispatchPlan(run) {
+  if (run.status !== "active" || run.mode !== "team") return [];
+  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
+  const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner));
+  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
+  const used = /* @__PURE__ */ new Set();
+  const assignments = [];
+  for (const task of run.tasks) {
+    if (!taskReady(run, task)) continue;
+    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
+    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
+    const fits = (member2) => !used.has(member2.agentId) && (member2.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
+    const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : void 0);
+    if (!member) continue;
+    used.add(member.agentId);
+    assignments.push({ taskId: task.id, agentId: member.agentId });
+  }
+  return assignments;
+}
+function assignTasks(run, assignments, now2) {
+  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
+  let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
+  for (const { taskId, agentId } of assignments) {
+    const member = memberOf(next, agentId);
+    const task = taskOf(next, taskId);
+    if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
+    const taken = claimTask(next, agentId, task.id, now2);
+    if (!taken.task) continue;
+    next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
+  }
+  return { ...next, updatedAt: now2 };
+}
+function rejectTask(run, id2, feedback, now2) {
+  const task = taskOf(run, id2);
+  if (!task) return { run, error: `There is no task ${id2}.` };
+  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
+  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
+  const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened : entry) }, task: reopened };
+}
+function submitPlan(run, agentId, id2, text2, now2) {
+  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
+  const task = taskOf(run, id2);
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on. Claim it first.` };
+  if (!text2.trim()) return { run, error: "The plan is empty." };
+  const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
+}
+function markPlansNotified(run, taskIds, notified, now2) {
+  const ids = new Set(taskIds);
+  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, notified } } : task) };
+}
+function reviewPlan(run, id2, approve, feedback, now2) {
+  const task = taskOf(run, id2);
+  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id2} has no plan waiting for approval.` };
+  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
+  const reviewed = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reviewed : entry) }, task: reviewed };
+}
+function pendingPlans(run) {
+  return run.tasks.filter((task) => task.state === "doing" && task.plan?.status === "pending");
+}
+function addressedTo(post, member) {
+  return post.to.some((to) => sameRole(to, member.role) || sameRole(to, member.title) || sameRole(to, TO_ALL));
+}
+function inboxOf(run, agentId) {
+  const member = memberOf(run, agentId);
+  if (!member) return [];
+  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member));
+}
+function leadInbox(run) {
+  return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
+}
+function inboxText(posts) {
+  if (!posts.length) return "";
+  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
+}
+function markInbox(run, agentId, seq, now2) {
+  if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
+  return updateMember(run, agentId, { inboxSeq: Math.max(memberOf(run, agentId)?.inboxSeq ?? 0, seq) }, now2);
+}
+function unstaffedRoles(run) {
+  if (run.status !== "active" || run.mode !== "team") return [];
+  const staffed = (role) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
+  const roles = [];
+  for (const task of run.tasks) {
+    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role) => sameRole(role, task.role))) roles.push(task.role);
+  }
+  return roles;
+}
+function retireRole(run, role, now2) {
+  const leaving = run.members.filter((member) => sameRole(member.role, role) && !member.retired).map((member) => member.agentId);
+  if (!leaving.length) return run;
+  return {
+    ...run,
+    updatedAt: now2,
+    members: run.members.map((member) => leaving.includes(member.agentId) ? { ...member, retired: true } : member),
+    tasks: run.tasks.map((task) => task.owner && leaving.includes(task.owner) && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, updatedAt: now2 } : task),
+    claims: run.claims.filter((claim2) => !leaving.includes(claim2.agentId))
+  };
+}
+function undeliveredVerdicts(run) {
+  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null && task.plan.status !== "pending" && !task.plan.delivered);
+}
+function markVerdictsDelivered(run, taskIds, delivered, now2) {
+  const ids = new Set(taskIds);
+  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
+}
+function touchMember(run, agentId, now2) {
+  const member = memberOf(run, agentId);
+  if (!member || member.retired || member.state !== "done") return run;
+  return updateMember(run, agentId, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
+}
+var WORDS = {
+  en: {
+    taskState: { todo: "todo", doing: "doing", done: "done", dropped: "dropped" },
+    waitsFor: "waits for",
+    anyone: "anyone",
+    result: "result",
+    plan: "plan",
+    planStatus: { pending: "pending", approved: "approved", rejected: "rejected" },
+    lead: "lead",
+    sentBack: "sent back",
+    files: "files",
+    noTasks: "No tasks on the board.",
+    tasks: "Tasks",
+    round: "round",
+    empty: "The board is empty.",
+    noNew: (seq) => `No new posts since #${seq}.`,
+    more: (seq) => `… more posts after #${seq}; read again with since ${seq}.`,
+    inbox: (count2) => `📬 ${count2} new message${count2 === 1 ? "" : "s"} for you:`,
+    requirements: "Requirements",
+    acceptance: "Acceptance criteria",
+    constraints: "Constraints",
+    outOfScope: "Out of scope",
+    memberState: { working: "working", done: "finished", attention: "needs attention", failed: "failed" },
+    runState: { closed: "closed", finished: "finished", progress: "in progress" },
+    run: (id2, mode, pattern, title) => `Run ${id2} (${mode} mode, ${pattern}) "${title}"`,
+    roundOf: (round, rounds) => `round ${round} of ${rounds}`,
+    batch: (round) => `batch ${round}`,
+    task: "task",
+    claims: "Claims",
+    noMembers: "no members yet",
+    board: (count2, unread) => `Board: ${count2} posts, ${unread} unread.`,
+    mode: { team: "team", delegation: "delegation" },
+    colon: ": ",
+    comma: ", ",
+    paren: (text2) => ` (${text2})`,
+    shortened: (readOne) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
+    detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" }
+  }
+};
+var LINE_CUT = 200;
+var FEEDBACK_CUT = 160;
+function lineShortens(task) {
+  const long = (text2, max) => (text2 ?? "").trim().length > max;
+  return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
+}
+function taskLine(run, task) {
+  const w = WORDS.en;
+  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
+  const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
+  const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
+  const result = task.result && (task.state === "done" || task.state === "todo") ? `
+    ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
+  const plan = task.plan ? `
+    ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
+  const feedback = task.feedback && task.state !== "done" ? `
+    ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
+  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
+}
+function taskBoardText(run, readOne) {
+  const w = WORDS.en;
+  if (!run.tasks.length) return w.noTasks;
+  const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
+  const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
+  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
+}
+function taskDetail(run, task) {
+  const w = WORDS.en;
+  const d = w.detail;
+  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
+  const facts = [
+    `${d.role}${w.colon}${task.role ?? w.anyone}`,
+    task.ownerTitle ? `${d.owner}${w.colon}${task.ownerTitle}` : "",
+    task.deps.length ? `${d.after}${w.colon}${task.deps.join(", ")}${waiting.length ? w.paren(`${d.waiting} ${waiting.join(", ")}`) : ""}` : "",
+    task.files.length ? `${w.files}${w.colon}${task.files.join(", ")}` : "",
+    `${d.addedBy}${w.colon}${task.createdBy}`,
+    `${d.updated}${w.colon}${task.updatedAt}`
+  ].filter(Boolean);
+  const block2 = (label, text2) => (text2 ?? "").trim() ? [`${label}${w.colon.trimEnd()}`, ...(text2 ?? "").trim().split("\n").map((line) => `  ${line}`)] : [];
+  const plan = task.plan ? [...block2(`${d.plan}${w.paren(w.planStatus[task.plan.status])}`, task.plan.text), ...block2(`  ${d.leadSaid}`, task.plan.feedback)] : [];
+  return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block2(d.detail, task.detail), ...block2(d.result, task.result), ...plan, ...block2(d.sentBack, task.feedback)].join("\n");
+}
+function postLine(post) {
+  const w = WORDS.en;
+  const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
+  const files = post.files.length ? `
+  ${w.files}${w.colon}${post.files.join(", ")}` : "";
+  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}
+${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
+}
+function boardPage(run, since, budget) {
+  const w = WORDS.en;
+  const posts = run.posts.filter((post) => post.seq > since);
+  if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
+  const lines = [];
+  let used = 0;
+  let lastSeq = since;
+  for (const post of posts) {
+    const line = postLine(post);
+    if (lines.length && used + line.length + 2 > budget) break;
+    lines.push(line);
+    used += line.length + 2;
+    lastSeq = post.seq;
+  }
+  const more = lastSeq < posts.at(-1).seq;
+  return { text: lines.join("\n\n") + (more ? `
+
+${w.more(lastSeq)}` : ""), lastSeq, more };
+}
+function briefText(brief) {
+  const w = WORDS.en;
+  const list = (title, items) => items.length ? [`${title}:`, ...items.map((item) => `- ${item}`)] : [];
+  return [
+    `# ${brief.title}`,
+    brief.goal,
+    ...list(w.requirements, brief.requirements),
+    ...list(w.acceptance, brief.acceptance),
+    ...list(w.constraints, brief.constraints),
+    ...list(w.outOfScope, brief.outOfScope)
+  ].join("\n");
+}
+function runSummary(run, readOne) {
+  const w = WORDS.en;
+  const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
+  const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
+  const members2 = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
+  const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim2) => `- ${claim2.role}: ${claim2.path || "."}`)] : [];
+  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
+}
+var squash = (text2) => text2.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();
+function confirmsBrief(conversation, after, quote) {
+  const needle = squash(quote);
+  if (!needle) return false;
+  const position = typeof after === "number" ? { seq: after } : after;
+  const later = (message) => "at" in position ? message.at !== void 0 && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq;
+  return conversation.some((message) => {
+    if (message.role !== "user" || !later(message)) return false;
+    const raw = message.text.trimStart();
+    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
+    const text2 = squash(message.text);
+    return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
+  });
+}
+
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -19799,705 +21389,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/shared/collab.ts
-var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
-var TASK_STATES = ["todo", "doing", "done", "dropped"];
-var RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"];
-var MAX_NUDGES = 3;
-var MAX_REMINDERS = 2;
-var MAX_DISPATCHES = 6;
-var MAX_TEAM_SIZE = 8;
-var TO_ALL = "all";
-var MAX_ROUNDS = 3;
-var DEFAULT_TEAM_ROUNDS = 2;
-function excerpt(text2, max) {
-  const value = (text2 ?? "").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
-}
-function newRunId(random = Math.random) {
-  return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
-}
-function memberName(member) {
-  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
-}
-function memberTitle(role, taken = []) {
-  const name2 = role.trim();
-  const used = new Set(taken.map((title) => title.trim().toLowerCase()));
-  if (!used.has(name2.toLowerCase())) return name2;
-  let n = 2;
-  while (used.has(`${name2} ${n}`.toLowerCase())) n += 1;
-  return `${name2} ${n}`;
-}
-function createRun(input2) {
-  const rounds = input2.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input2.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
-  return {
-    version: 1,
-    id: input2.id,
-    leadAgentId: input2.leadAgentId,
-    workspaceId: input2.workspaceId,
-    mode: input2.mode,
-    title: input2.title.trim() || input2.id,
-    reason: input2.reason?.trim() ?? "",
-    createdAt: input2.now,
-    updatedAt: input2.now,
-    status: "active",
-    endedAt: null,
-    endReason: null,
-    outcome: null,
-    outcomeBy: null,
-    derivedOutcome: null,
-    outcomeNote: "",
-    round: 1,
-    rounds,
-    brief: input2.brief ?? null,
-    ...input2.plan ? { plan: input2.plan } : {},
-    members: [],
-    posts: [],
-    claims: [],
-    tasks: [],
-    planApproval: input2.mode === "team" && input2.planApproval === true,
-    leadInboxSeq: 0,
-    leadMailNotified: 0,
-    leadReadSeq: 0,
-    notifiedRound: 0,
-    events: [],
-    eventSeq: 0,
-    batches: []
-  };
-}
-function normalizeRun(run) {
-  return {
-    ...run,
-    itemId: run.itemId ?? null,
-    endedAt: run.endedAt ?? null,
-    endReason: run.endReason ?? null,
-    outcome: run.outcome ?? null,
-    outcomeBy: run.outcomeBy ?? null,
-    derivedOutcome: run.derivedOutcome ?? null,
-    outcomeNote: run.outcomeNote ?? "",
-    supersededBy: run.supersededBy ?? null,
-    planApproval: run.planApproval ?? false,
-    leadInboxSeq: run.leadInboxSeq ?? 0,
-    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
-    events: Array.isArray(run.events) ? run.events : [],
-    batches: Array.isArray(run.batches) ? run.batches : [],
-    eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
-    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
-    members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
-  };
-}
-function deriveOutcome(run) {
-  let counted = 0;
-  let done = 0;
-  let failed = false;
-  for (const task of run.tasks) {
-    if (task.state === "dropped") {
-      failed ||= task.result.startsWith("failed:");
-    } else {
-      counted += 1;
-      if (task.state === "done") done += 1;
-    }
-  }
-  if (done > 0) return done === counted ? "done" : "partial";
-  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
-  return "cancelled";
-}
-function endRun(run, { endReason, now: now2, lead }) {
-  if (run.status === "closed") return run;
-  const derivedOutcome = deriveOutcome(run);
-  return {
-    ...run,
-    status: "closed",
-    claims: [],
-    updatedAt: now2,
-    endedAt: now2,
-    endReason,
-    derivedOutcome,
-    outcome: lead?.outcome ?? derivedOutcome,
-    outcomeBy: lead ? "lead" : "plugin",
-    outcomeNote: lead?.note ?? ""
-  };
-}
-function memberOf(run, agentId) {
-  return run.members.find((member) => member.agentId === agentId);
-}
-function updateMember(run, agentId, patch, now2) {
-  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId ? { ...member, ...patch } : member) };
-}
-function upsertMember(run, member, now2) {
-  const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
-  const exists2 = memberOf(run, member.agentId) !== void 0;
-  return { ...run, updatedAt: now2, members: exists2 ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
-}
-function addPost(run, post, now2) {
-  const full = { ...post, text: post.text.trim(), seq: (run.posts.at(-1)?.seq ?? 0) + 1, at: now2, round: run.round };
-  let next = { ...run, updatedAt: now2, posts: [...run.posts, full] };
-  if (post.kind === "done" && post.author !== "lead") {
-    next = updateMember(next, post.agentId, { doneRound: run.round }, now2);
-    next = releaseFreeClaims(next, post.agentId);
-  }
-  return { run: next, post: full };
-}
-function normalizePath(path) {
-  const value = path.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
-  return value === "." ? "" : value;
-}
-function pathsOverlap(a, b) {
-  const left = normalizePath(a);
-  const right = normalizePath(b);
-  return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
-}
-function claimPaths(run, agentId, paths, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return { run, conflicts: [] };
-  const wanted = [...new Set(paths.map(normalizePath))];
-  const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
-  const conflicts = wanted.flatMap(
-    (path) => run.claims.filter((claim2) => claim2.agentId !== agentId && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path)).map((claim2) => ({ path: path || ".", heldBy: claim2.role, held: claim2.path || "." }))
-  );
-  if (conflicts.length) return { run, conflicts };
-  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId).map((claim2) => claim2.path));
-  const added = wanted.filter((path) => !own2.has(path)).map((path) => ({ role: member.role, agentId, path, at: now2 }));
-  return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
-}
-function releaseFreeClaims(run, agentId) {
-  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || held.has(claim2.path)) };
-}
-function releaseClaims(run, agentId, paths) {
-  const drop = paths ? new Set(paths.map(normalizePath)) : null;
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || drop !== null && !drop.has(claim2.path)) };
-}
-var busy = (member) => member.state === "working" || member.state === "attention";
-function roundComplete(run) {
-  return run.members.length > 0 && !run.members.some(busy);
-}
-function runFinished(run) {
-  return roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
-}
-function workingMembers(run) {
-  return run.members.filter(busy);
-}
-function openTasks(run) {
-  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-}
-var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
-function heldTasks(run, agentId) {
-  return run.tasks.filter((task) => task.owner === agentId && task.state === "doing" && !waitsForVerdict(task));
-}
-function owingMembers(run) {
-  if (run.mode !== "team" || run.status !== "active") return [];
-  return run.members.filter((member) => member.state === "done" && !member.retired && (member.roundOwed === run.round || heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS)).map((member) => member.agentId);
-}
-function stalledTasks(run) {
-  if (run.mode !== "team") return [];
-  return run.tasks.filter((task) => task.state === "doing" && !waitsForVerdict(task) && memberOf(run, task.owner ?? "")?.state === "done");
-}
-function untoldForLead(run) {
-  const seen = Math.max(run.leadMailNotified ?? 0, run.leadInboxSeq);
-  const mail = leadInbox(run).filter((post) => post.seq > seen).at(-1)?.seq ?? 0;
-  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
-  return { mail, attention };
-}
-function nextStep(run) {
-  if (run.status !== "active") return { kind: "none" };
-  const untold = untoldForLead(run);
-  const tell = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
-  if (run.mode === "team") {
-    const assignments = dispatchPlan(run);
-    if (assignments.length) return { kind: "dispatch", assignments };
-    const verdicts = undeliveredVerdicts(run);
-    const idleOwners = verdicts.filter((task) => memberOf(run, task.owner)?.state === "done").map((task) => task.id);
-    if (idleOwners.length) return { kind: "verdicts", taskIds: idleOwners };
-    const plans = pendingPlans(run);
-    const unnoticed = plans.filter((task) => !task.plan.notified).map((task) => task.id);
-    if (unnoticed.length) return { kind: "plans", taskIds: unnoticed };
-    const remind = owingMembers(run);
-    if (remind.length) return { kind: "remind", agentIds: remind };
-    if (tell) return tell;
-    if (plans.length || verdicts.length) return { kind: "none" };
-  }
-  if (tell) return tell;
-  if (!roundComplete(run)) return { kind: "none" };
-  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
-  if (run.notifiedRound >= run.round) return { kind: "none" };
-  if (!run.members.some((member) => !member.collected)) return { kind: "none" };
-  return { kind: "notify-lead" };
-}
-function startRound(run, now2) {
-  return {
-    ...run,
-    updatedAt: now2,
-    round: run.round + 1,
-    rounds: Math.max(run.rounds, run.round + 1),
-    members: run.members.map((member) => member.state === "failed" || member.retired ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now2 })
-  };
-}
-function wakeMembers(run, agentIds, now2) {
-  const ids = new Set(agentIds);
-  const complete = roundComplete(run);
-  const round = complete ? run.round + 1 : run.round;
-  return {
-    ...run,
-    updatedAt: now2,
-    round,
-    rounds: Math.max(run.rounds, round),
-    members: run.members.map((member) => ids.has(member.agentId) && member.state !== "working" ? { ...member, state: "working", collected: false, nudges: complete ? 0 : member.nudges, dispatches: complete ? 0 : member.dispatches, reminders: 0, dispatchedAt: now2 } : member)
-  };
-}
-function startBatch(run, now2) {
-  return roundComplete(run) ? { ...run, updatedAt: now2, round: run.round + 1, rounds: run.round + 1 } : run;
-}
-function addBatch(run, batch, now2) {
-  const fresh = { round: run.round, title: batch.title.trim(), reason: batch.reason.trim(), at: now2, taskIds: [], warnings: [...batch.warnings], followUp: batch.followUp, summary: "", summaryAt: null };
-  return { ...run, updatedAt: now2, batches: [...run.batches.filter((entry) => entry.round !== run.round), fresh] };
-}
-function attachPacket(run, taskId) {
-  return { ...run, batches: run.batches.map((batch) => batch.round === run.round && !batch.taskIds.includes(taskId) ? { ...batch, taskIds: [...batch.taskIds, taskId] } : batch) };
-}
-function batchToSummarize(run) {
-  const batch = run.batches.at(-1);
-  if (run.mode !== "delegation" || !batch || batch.summaryAt || !batch.taskIds.length) return void 0;
-  const owners = new Set(batch.taskIds.map((id2) => taskOf(run, id2)?.owner).filter((owner) => !!owner));
-  const members2 = run.members.filter((member) => owners.has(member.agentId));
-  return members2.length && members2.every((member) => !busy(member) && member.collected) ? batch : void 0;
-}
-function summarizeBatch(run, text2, now2) {
-  const batch = batchToSummarize(run);
-  if (!batch) return run;
-  return { ...run, updatedAt: now2, batches: run.batches.map((entry) => entry === batch ? { ...entry, summary: excerpt(text2, 8e3), summaryAt: now2 } : entry) };
-}
-function markCollected(run, now2, readSeq) {
-  return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy(member) ? member : { ...member, collected: true }) };
-}
-function finishMember(run, agentId, outcome, lastMessage2, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return run;
-  const result = excerpt(lastMessage2, 4e3) || null;
-  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
-    return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
-  }
-  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
-  if (run.mode === "team" && member.doneRound !== run.round) {
-    const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
-    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
-    next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text2, to: [], files: [] }, now2).run;
-  }
-  if (run.mode === "delegation") {
-    const finished = outcome === "completed";
-    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
-    return releaseClaims(next, agentId);
-  }
-  const held = heldTasks(next, agentId);
-  if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
-    const ids = held.map((task) => task.id).join(", ");
-    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
-  }
-  const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
-}
-var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
-function taskOf(run, id2) {
-  return run.tasks.find((task) => task.id.toLowerCase() === id2.trim().toLowerCase());
-}
-function waitingOn(run, task) {
-  return task.deps.filter((dep) => {
-    const state = taskOf(run, dep)?.state;
-    return state !== "done" && state !== "dropped";
-  });
-}
-function taskReady(run, task) {
-  return task.state === "todo" && waitingOn(run, task).length === 0;
-}
-function mayTake(member, task) {
-  return task.role === null || sameRole(task.role, member.role);
-}
-function addTasks(run, tasks, createdBy, now2) {
-  const errors = [];
-  const added = [];
-  let number4 = run.tasks.reduce((max, task) => Math.max(max, Number(task.id.slice(1)) || 0), 0);
-  tasks.forEach((input2, index) => {
-    const deps = [];
-    for (const ref of input2.after ?? []) {
-      const trimmed = String(ref).trim();
-      const position = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
-      const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : void 0;
-      const known = { ...run, tasks: [...run.tasks, ...added] };
-      const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
-      if (!target) errors.push(`task ${index + 1} ("${input2.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
-      else if (!deps.includes(target.id)) deps.push(target.id);
-    }
-    number4 += 1;
-    added.push({
-      id: `T${number4}`,
-      title: input2.title.trim(),
-      detail: (input2.detail ?? "").trim(),
-      role: input2.role?.trim() ? input2.role.trim() : null,
-      deps,
-      files: [...new Set((input2.files ?? []).map(normalizePath))],
-      state: "todo",
-      owner: null,
-      ownerTitle: null,
-      result: "",
-      plan: null,
-      feedback: "",
-      returnedBy: null,
-      returnedHow: null,
-      returns: 0,
-      createdBy,
-      updatedAt: now2
-    });
-  });
-  if (errors.length) return { run, added: [], errors };
-  return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
-}
-function claimTask(run, agentId, id2, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return { run, error: "You are not a member of this run." };
-  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
-  const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2));
-  const task = id2 ? taskOf(run, id2) : ready.find((entry) => entry.role !== null) ?? ready[0];
-  if (!task) return { run, error: id2 ? `There is no task ${id2}.` : "No open task is ready for you." };
-  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
-  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
-  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
-  const waiting = waitingOn(run, task);
-  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
-  let next = run;
-  if (task.files.length) {
-    const result = claimPaths(next, agentId, task.files, now2);
-    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
-    next = result.run;
-  }
-  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
-}
-function completeTask(run, agentId, id2, result, now2) {
-  const task = taskOf(run, id2);
-  if (!task) return { run, error: `There is no task ${id2}.` };
-  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
-  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
-  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
-  const done = { ...task, state: "done", result: result.trim(), updatedAt: now2 };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
-}
-function releaseTask(run, agentId, id2, now2) {
-  const task = taskOf(run, id2);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on.` };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  const ready = waitingOn(run, task).length === 0;
-  const marks = ready ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
-}
-function updateTasks(run, changes, now2) {
-  const errors = [];
-  let next = run;
-  for (const change of changes) {
-    const task = taskOf(next, change.id);
-    if (!task) {
-      errors.push(`There is no task ${change.id}.`);
-      continue;
-    }
-    let deps = task.deps;
-    if (change.after) {
-      const position = next.tasks.indexOf(task);
-      const earlier = new Set(next.tasks.slice(0, position).map((entry) => entry.id.toLowerCase()));
-      const refs2 = change.after.map((dep) => {
-        const value = String(dep).trim();
-        return /^\d+$/.test(value) ? `T${Number(value)}` : value;
-      });
-      const bad = refs2.filter((dep) => !earlier.has(dep.toLowerCase()));
-      if (bad.length) {
-        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
-        continue;
-      }
-      deps = refs2.map((dep) => taskOf(next, dep).id);
-    }
-    const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
-    const reopen = change.state === "todo" || reassigned && task.state === "doing";
-    const owner = reopen || change.state === "dropped" ? null : task.owner;
-    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
-    const updated = {
-      ...task,
-      title: change.title?.trim() || task.title,
-      detail: change.detail !== void 0 ? change.detail.trim() : task.detail,
-      role: change.role !== void 0 ? change.role?.trim() ? change.role.trim() : null : task.role,
-      deps,
-      state: change.state ?? (reopen ? "todo" : task.state),
-      owner,
-      ownerTitle: owner ? task.ownerTitle : null,
-      plan: owner ? task.plan : null,
-      feedback: change.feedback !== void 0 ? change.feedback.trim() : task.feedback,
-      // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
-      // lead's next say). Reassigned to another role: anyone of it.
-      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
-      returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
-      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
-      returns: reopen || reassigned ? 0 : task.returns ?? 0,
-      updatedAt: now2
-    };
-    next = { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? updated : entry) };
-  }
-  return { run: next, errors };
-}
-function dispatchPlan(run) {
-  if (run.status !== "active" || run.mode !== "team") return [];
-  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
-  const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner));
-  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
-  const used = /* @__PURE__ */ new Set();
-  const assignments = [];
-  for (const task of run.tasks) {
-    if (!taskReady(run, task)) continue;
-    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
-    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
-    const fits = (member2) => !used.has(member2.agentId) && (member2.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
-    const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : void 0);
-    if (!member) continue;
-    used.add(member.agentId);
-    assignments.push({ taskId: task.id, agentId: member.agentId });
-  }
-  return assignments;
-}
-function assignTasks(run, assignments, now2) {
-  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
-  let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
-  for (const { taskId, agentId } of assignments) {
-    const member = memberOf(next, agentId);
-    const task = taskOf(next, taskId);
-    if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
-    const taken = claimTask(next, agentId, task.id, now2);
-    if (!taken.task) continue;
-    next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
-  }
-  return { ...next, updatedAt: now2 };
-}
-function rejectTask(run, id2, feedback, now2) {
-  const task = taskOf(run, id2);
-  if (!task) return { run, error: `There is no task ${id2}.` };
-  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
-  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
-  const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened : entry) }, task: reopened };
-}
-function submitPlan(run, agentId, id2, text2, now2) {
-  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
-  const task = taskOf(run, id2);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on. Claim it first.` };
-  if (!text2.trim()) return { run, error: "The plan is empty." };
-  const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
-}
-function markPlansNotified(run, taskIds, notified, now2) {
-  const ids = new Set(taskIds);
-  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, notified } } : task) };
-}
-function reviewPlan(run, id2, approve, feedback, now2) {
-  const task = taskOf(run, id2);
-  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id2} has no plan waiting for approval.` };
-  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
-  const reviewed = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reviewed : entry) }, task: reviewed };
-}
-function pendingPlans(run) {
-  return run.tasks.filter((task) => task.state === "doing" && task.plan?.status === "pending");
-}
-function addressedTo(post, member) {
-  return post.to.some((to) => sameRole(to, member.role) || sameRole(to, member.title) || sameRole(to, TO_ALL));
-}
-function inboxOf(run, agentId) {
-  const member = memberOf(run, agentId);
-  if (!member) return [];
-  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member));
-}
-function leadInbox(run) {
-  return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
-}
-function inboxText(posts) {
-  if (!posts.length) return "";
-  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
-}
-function markInbox(run, agentId, seq, now2) {
-  if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
-  return updateMember(run, agentId, { inboxSeq: Math.max(memberOf(run, agentId)?.inboxSeq ?? 0, seq) }, now2);
-}
-function unstaffedRoles(run) {
-  if (run.status !== "active" || run.mode !== "team") return [];
-  const staffed = (role) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
-  const roles = [];
-  for (const task of run.tasks) {
-    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role) => sameRole(role, task.role))) roles.push(task.role);
-  }
-  return roles;
-}
-function retireRole(run, role, now2) {
-  const leaving = run.members.filter((member) => sameRole(member.role, role) && !member.retired).map((member) => member.agentId);
-  if (!leaving.length) return run;
-  return {
-    ...run,
-    updatedAt: now2,
-    members: run.members.map((member) => leaving.includes(member.agentId) ? { ...member, retired: true } : member),
-    tasks: run.tasks.map((task) => task.owner && leaving.includes(task.owner) && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, updatedAt: now2 } : task),
-    claims: run.claims.filter((claim2) => !leaving.includes(claim2.agentId))
-  };
-}
-function undeliveredVerdicts(run) {
-  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null && task.plan.status !== "pending" && !task.plan.delivered);
-}
-function markVerdictsDelivered(run, taskIds, delivered, now2) {
-  const ids = new Set(taskIds);
-  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
-}
-function touchMember(run, agentId, now2) {
-  const member = memberOf(run, agentId);
-  if (!member || member.retired || member.state !== "done") return run;
-  return updateMember(run, agentId, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
-}
-var WORDS = {
-  en: {
-    taskState: { todo: "todo", doing: "doing", done: "done", dropped: "dropped" },
-    waitsFor: "waits for",
-    anyone: "anyone",
-    result: "result",
-    plan: "plan",
-    planStatus: { pending: "pending", approved: "approved", rejected: "rejected" },
-    lead: "lead",
-    sentBack: "sent back",
-    files: "files",
-    noTasks: "No tasks on the board.",
-    tasks: "Tasks",
-    round: "round",
-    empty: "The board is empty.",
-    noNew: (seq) => `No new posts since #${seq}.`,
-    more: (seq) => `… more posts after #${seq}; read again with since ${seq}.`,
-    inbox: (count2) => `📬 ${count2} new message${count2 === 1 ? "" : "s"} for you:`,
-    requirements: "Requirements",
-    acceptance: "Acceptance criteria",
-    constraints: "Constraints",
-    outOfScope: "Out of scope",
-    memberState: { working: "working", done: "finished", attention: "needs attention", failed: "failed" },
-    runState: { closed: "closed", finished: "finished", progress: "in progress" },
-    run: (id2, mode, pattern, title) => `Run ${id2} (${mode} mode, ${pattern}) "${title}"`,
-    roundOf: (round, rounds) => `round ${round} of ${rounds}`,
-    batch: (round) => `batch ${round}`,
-    task: "task",
-    claims: "Claims",
-    noMembers: "no members yet",
-    board: (count2, unread) => `Board: ${count2} posts, ${unread} unread.`,
-    mode: { team: "team", delegation: "delegation" },
-    colon: ": ",
-    comma: ", ",
-    paren: (text2) => ` (${text2})`,
-    shortened: (readOne) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
-    detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" }
-  }
-};
-var LINE_CUT = 200;
-var FEEDBACK_CUT = 160;
-function lineShortens(task) {
-  const long = (text2, max) => (text2 ?? "").trim().length > max;
-  return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
-}
-function taskLine(run, task) {
-  const w = WORDS.en;
-  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
-  const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
-  const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
-  const result = task.result && (task.state === "done" || task.state === "todo") ? `
-    ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
-  const plan = task.plan ? `
-    ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
-  const feedback = task.feedback && task.state !== "done" ? `
-    ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
-  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
-}
-function taskBoardText(run, readOne) {
-  const w = WORDS.en;
-  if (!run.tasks.length) return w.noTasks;
-  const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
-  const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
-  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
-}
-function taskDetail(run, task) {
-  const w = WORDS.en;
-  const d = w.detail;
-  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
-  const facts = [
-    `${d.role}${w.colon}${task.role ?? w.anyone}`,
-    task.ownerTitle ? `${d.owner}${w.colon}${task.ownerTitle}` : "",
-    task.deps.length ? `${d.after}${w.colon}${task.deps.join(", ")}${waiting.length ? w.paren(`${d.waiting} ${waiting.join(", ")}`) : ""}` : "",
-    task.files.length ? `${w.files}${w.colon}${task.files.join(", ")}` : "",
-    `${d.addedBy}${w.colon}${task.createdBy}`,
-    `${d.updated}${w.colon}${task.updatedAt}`
-  ].filter(Boolean);
-  const block2 = (label, text2) => (text2 ?? "").trim() ? [`${label}${w.colon.trimEnd()}`, ...(text2 ?? "").trim().split("\n").map((line) => `  ${line}`)] : [];
-  const plan = task.plan ? [...block2(`${d.plan}${w.paren(w.planStatus[task.plan.status])}`, task.plan.text), ...block2(`  ${d.leadSaid}`, task.plan.feedback)] : [];
-  return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block2(d.detail, task.detail), ...block2(d.result, task.result), ...plan, ...block2(d.sentBack, task.feedback)].join("\n");
-}
-function postLine(post) {
-  const w = WORDS.en;
-  const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
-  const files = post.files.length ? `
-  ${w.files}${w.colon}${post.files.join(", ")}` : "";
-  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}
-${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
-}
-function boardPage(run, since, budget) {
-  const w = WORDS.en;
-  const posts = run.posts.filter((post) => post.seq > since);
-  if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
-  const lines = [];
-  let used = 0;
-  let lastSeq = since;
-  for (const post of posts) {
-    const line = postLine(post);
-    if (lines.length && used + line.length + 2 > budget) break;
-    lines.push(line);
-    used += line.length + 2;
-    lastSeq = post.seq;
-  }
-  const more = lastSeq < posts.at(-1).seq;
-  return { text: lines.join("\n\n") + (more ? `
-
-${w.more(lastSeq)}` : ""), lastSeq, more };
-}
-function briefText(brief) {
-  const w = WORDS.en;
-  const list = (title, items) => items.length ? [`${title}:`, ...items.map((item) => `- ${item}`)] : [];
-  return [
-    `# ${brief.title}`,
-    brief.goal,
-    ...list(w.requirements, brief.requirements),
-    ...list(w.acceptance, brief.acceptance),
-    ...list(w.constraints, brief.constraints),
-    ...list(w.outOfScope, brief.outOfScope)
-  ].join("\n");
-}
-function runSummary(run, readOne) {
-  const w = WORDS.en;
-  const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
-  const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
-  const members2 = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
-  const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim2) => `- ${claim2.role}: ${claim2.path || "."}`)] : [];
-  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
-}
-var squash = (text2) => text2.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();
-function confirmsBrief(conversation, after, quote) {
-  const needle = squash(quote);
-  if (!needle) return false;
-  const position = typeof after === "number" ? { seq: after } : after;
-  const later = (message) => "at" in position ? message.at !== void 0 && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq;
-  return conversation.some((message) => {
-    if (message.role !== "user" || !later(message)) return false;
-    const raw = message.text.trimStart();
-    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
-    const text2 = squash(message.text);
-    return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
-  });
-}
-
 // src/shared/item-flow.ts
 var blockId = external_exports.string().regex(/^[^/]+$/);
 var qualifiedBlockKeySchema = external_exports.string().regex(/^[^/]+\/[^/]+$/);
@@ -20596,8 +21487,6 @@ var workItemRoutingSchema = external_exports.object({
   labels: external_exports.array(external_exports.string()).default(() => []),
   goesTo: external_exports.strictObject({ workstream: external_exports.string().regex(/^[^/]+$/), block: external_exports.string().regex(/^[^/]+$/).nullable() }).nullable().default(null)
 });
-var WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
-var EVENT_MONTH = /^\d{4}-\d{2}$/;
 var EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 var TIMESTAMP_WITH_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 function daysInMonth(year, month) {
@@ -20664,12 +21553,6 @@ function itemLabel(item) {
 }
 function newWorkItemId(random = Math.random) {
   return `W${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
-}
-function isWorkItemId(value) {
-  return typeof value === "string" && WORK_ITEM_ID.test(value);
-}
-function isEventMonth(value) {
-  return typeof value === "string" && EVENT_MONTH.test(value);
 }
 function isKind(value) {
   return typeof value === "string" && WORK_ITEM_KINDS.includes(value);
@@ -20873,887 +21756,6 @@ function normalizeEventInput(input2) {
     }
   };
 }
-
-// src/shared/paths.ts
-function rootKey(pluginRoot2) {
-  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
-}
-function folderKey(pluginRoot2, os) {
-  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
-}
-var SOCKET_MAX = 100;
-var STATE_FOLDER = ".orca-conductor";
-function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
-  const key2 = folderKey(pluginRoot2, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key2}`;
-  const own2 = posix.join(home2, STATE_FOLDER, `${key2}.sock`);
-  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-conductor-${uid ?? "user"}/${key2}.sock`;
-}
-function orcaCliName(os = process.platform) {
-  return os === "win32" ? "orca.exe" : "orca";
-}
-function commandLineTooLong(error62, os = process.platform) {
-  return os === "win32" && error62?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
-}
-function baseName(path, os = process.platform) {
-  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
-  return path.split("/").pop() ?? "";
-}
-function isWslPath(path) {
-  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
-}
-var VERSION_FOLDER = /^[0-9a-f]{64}$/;
-var PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
-function versionsFolder(pluginRoot2, os = process.platform) {
-  const path = os === "win32" ? win32 : posix;
-  const parent = path.dirname(pluginRoot2);
-  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
-  const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
-  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version2) ? parent : null;
-}
-function otherVersions(pluginRoot2, os = process.platform) {
-  const parent = versionsFolder(pluginRoot2, os);
-  if (!parent) return [];
-  const path = os === "win32" ? win32 : posix;
-  try {
-    const own2 = path.normalize(pluginRoot2);
-    return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name)).map((entry) => path.join(parent, entry.name)).filter((root) => os === "win32" ? root.toLowerCase() !== own2.toLowerCase() : root !== own2);
-  } catch {
-    return [];
-  }
-}
-function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
-  return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
-}
-function legacyDataDirs(pluginRoot2, os = process.platform, home2 = homedir()) {
-  if (!versionsFolder(pluginRoot2, os)) return [];
-  const mtime = (dir) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-  return [pluginRoot2, ...otherVersions(pluginRoot2, os)].map((root) => join(home2, STATE_FOLDER, folderKey(root, os))).filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).sort((a, b) => mtime(b) - mtime(a));
-}
-var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
-function stateStat(path) {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false });
-  } catch {
-    throw unsafeStatePath(path);
-  }
-}
-function stateDirectory(path) {
-  const stat2 = stateStat(path);
-  if (stat2 && !stat2.isDirectory()) throw unsafeStatePath(path);
-  return stat2;
-}
-function conductorStateRoot(home2 = homedir()) {
-  const root = join(home2, STATE_FOLDER);
-  const stat2 = stateDirectory(root);
-  if (stat2) {
-    const uid = process.getuid?.();
-    if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 63) !== 0)) throw unsafeStatePath(root);
-    try {
-      accessSync(root, constants.R_OK | constants.X_OK);
-    } catch {
-      throw unsafeStatePath(root);
-    }
-  }
-  return root;
-}
-function validateStateFile(file2) {
-  const stat2 = stateStat(file2);
-  if (stat2 && (!stat2.isFile() || stat2.nlink !== 1)) throw unsafeStatePath(file2);
-  return stat2 !== void 0;
-}
-function validateStorePaths(dir) {
-  if (!stateDirectory(dir)) return [];
-  const runs = join(dir, "runs");
-  const existingRuns = stateDirectory(runs);
-  validateStateFile(join(dir, "index.json"));
-  if (!existingRuns) return [];
-  let names;
-  try {
-    names = readdirSync(runs);
-  } catch {
-    throw unsafeStatePath(runs);
-  }
-  const files = [];
-  for (const name2 of names) {
-    if (!name2.endsWith(".json")) continue;
-    const file2 = join(runs, name2);
-    if (validateStateFile(file2)) files.push(file2);
-  }
-  return files;
-}
-function validateFactoryPaths(stateRoot, dir, folder, file2) {
-  if (stateRoot !== void 0) {
-    const rel = relative(stateRoot, dir);
-    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
-    const rootStat = stateDirectory(stateRoot);
-    if (rootStat) {
-      const uid = process.getuid?.();
-      if (uid !== void 0 && (rootStat.uid !== uid || (rootStat.mode & 63) !== 0)) throw unsafeStatePath(stateRoot);
-      try {
-        accessSync(stateRoot, constants.R_OK | constants.X_OK);
-      } catch {
-        throw unsafeStatePath(stateRoot);
-      }
-    } else {
-      return false;
-    }
-  }
-  if (!stateDirectory(dir)) return false;
-  if (!folder) return true;
-  const folderPath = join(dir, folder);
-  if (!stateDirectory(folderPath)) return false;
-  if (file2 === void 0) return true;
-  if (!file2 || file2 === "." || file2 === ".." || file2.includes("/") || file2.includes("\\")) {
-    throw unsafeStatePath(join(folderPath, file2));
-  }
-  return validateStateFile(join(folderPath, file2));
-}
-function workItemFile(dir, id2) {
-  if (!isWorkItemId(id2)) throw new Error(`Invalid work item id: ${id2}`);
-  return join(dir, "items", `${id2}.json`);
-}
-function eventMonthFile(dir, month) {
-  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
-  return join(dir, "events", `${month}.jsonl`);
-}
-function workLockDir(dir) {
-  return join(dir, "work.lock");
-}
-function workLockOwnerFile(dir) {
-  return join(dir, "work.lock", "owner.json");
-}
-function currentFile(home2 = homedir()) {
-  return join(home2, STATE_FOLDER, "current.json");
-}
-var ENV = {
-  socket: "AGENT_TEAM_SOCKET",
-  bin: "AGENT_TEAM_BIN",
-  node: "AGENT_TEAM_NODE"
-};
-
-// src/worker/adopt-state.ts
-function holdsState(dir) {
-  if (lstatSync2(join2(dir, "index.json"), { throwIfNoEntry: false })) return true;
-  try {
-    return readdirSync2(join2(dir, "runs")).some((name2) => name2.endsWith(".json"));
-  } catch {
-    return false;
-  }
-}
-function keep(source) {
-  const stat2 = lstatSync2(source, { throwIfNoEntry: false });
-  if (!stat2 || stat2.isSymbolicLink()) return false;
-  const name2 = basename(source);
-  return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
-}
-function mergedIndex(dirs) {
-  let merged = null;
-  for (const dir of dirs) {
-    let index;
-    try {
-      index = JSON.parse(readFileSync2(join2(dir, "index.json"), "utf8"));
-    } catch {
-      continue;
-    }
-    if (!index || typeof index !== "object" || Array.isArray(index)) continue;
-    merged ??= {};
-    for (const [key2, map2] of Object.entries(index)) {
-      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) {
-        if (!(key2 in merged)) merged[key2] = map2;
-        continue;
-      }
-      const into = merged[key2] ??= {};
-      for (const [id2, entry] of Object.entries(map2)) if (!(id2 in into)) into[id2] = entry;
-    }
-  }
-  return merged;
-}
-var reason = (error62) => error62 instanceof Error ? error62.message : String(error62);
-function adoptLegacyState(namespace, legacy, log) {
-  try {
-    validateStorePaths(namespace);
-  } catch (error62) {
-    log(`[conductor] state: not adopting into ${namespace}: ${reason(error62)}`);
-    return [];
-  }
-  if (holdsState(namespace)) return [];
-  const sources = legacy.filter((dir) => dir !== namespace && holdsState(dir)).filter((dir) => {
-    try {
-      validateStorePaths(dir);
-      return true;
-    } catch (error62) {
-      log(`[conductor] state: could not adopt ${dir}: ${reason(error62)}`);
-      return false;
-    }
-  });
-  if (!sources.length) return [];
-  const staging = `${namespace}.adopting`;
-  try {
-    rmSync(staging, { recursive: true, force: true });
-    mkdirSync(staging, { mode: 448 });
-    for (const dir of sources) cpSync(dir, staging, { recursive: true, force: false, errorOnExist: false, filter: keep });
-    const index = mergedIndex(sources);
-    if (existsSync(namespace)) {
-      cpSync(staging, namespace, { recursive: true, force: false, errorOnExist: false, filter: keep });
-      if (index) writeFileSync(join2(namespace, "index.json"), `${JSON.stringify(index, null, 2)}
-`, { mode: 384, flag: "wx" });
-      rmSync(staging, { recursive: true, force: true });
-    } else {
-      if (index) writeFileSync(join2(staging, "index.json"), `${JSON.stringify(index, null, 2)}
-`, { mode: 384 });
-      renameSync(staging, namespace);
-    }
-  } catch (error62) {
-    rmSync(staging, { recursive: true, force: true });
-    log(`[conductor] state: adopting into ${namespace} failed, will retry next start: ${reason(error62)}`);
-    return [];
-  }
-  log(`[conductor] state: adopted ${sources.join(", ")} into ${namespace}; a version still running keeps writing to its own folder`);
-  return sources;
-}
-
-// src/worker/adapter.ts
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync as existsSync2 } from "node:fs";
-import { homedir as homedir2, platform } from "node:os";
-import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
-
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at = paneKey.indexOf(":");
-  return at < 0 ? paneKey : paneKey.slice(0, at);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" }
-};
-function cliModelArgs(agent, model, effort) {
-  const flags = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags || !model) return null;
-  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
-var PLAIN = { text: (word) => word, make: (text2) => text2 };
-function withFullAccess(agent, words, before, kind = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at) at -= auto.length;
-  }
-  next = [...next.slice(0, at), ...yolo.map(kind.make), ...next.slice(at)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output2) {
-  const models = [];
-  for (const line of output2.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output2) {
-  let catalog;
-  try {
-    catalog = JSON.parse(output2);
-  } catch {
-    return null;
-  }
-  const rows = catalog?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row of rows) {
-    const selector = row?.selector;
-    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
-
-// src/worker/caller.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-var callers = new AsyncLocalStorage();
-function asCaller(caller, work) {
-  return caller ? callers.run(caller, work) : work();
-}
-function currentCaller() {
-  return callers.getStore() ?? null;
-}
-function callerIs(handle) {
-  const caller = currentCaller();
-  return caller && handle && caller.handle === handle ? caller : null;
-}
-
-// src/worker/adapter.ts
-var LaunchRefused = class extends Error {
-  constructor(reason2, message) {
-    super(message);
-    this.reason = reason2;
-  }
-};
-function launchRefusal(message) {
-  if (/can['’]t open as a chat|cannot open as a chat|no structured session/i.test(message)) return "chat";
-  if (/only supports --model and --effort in chat mode/i.test(message)) return "model-chat";
-  if (/does not support launch-time model selection/i.test(message)) return "model";
-  if (/does not support effort/i.test(message)) return "effort";
-  return null;
-}
-function profileFromParent() {
-  if (platform() === "win32") return null;
-  try {
-    const args = execFileSync("ps", ["-o", "args=", "-p", String(process.ppid)], { encoding: "utf8" });
-    const match = args.match(/--user-data-dir=(\S+)/);
-    return match?.[1] ?? null;
-  } catch {
-    return null;
-  }
-}
-function defaultProfile() {
-  if (platform() === "darwin") return join3(homedir2(), "Library", "Application Support", "orca");
-  if (platform() === "win32") return join3(process.env.APPDATA ?? join3(homedir2(), "AppData", "Roaming"), "orca");
-  return join3(process.env.XDG_CONFIG_HOME ?? join3(homedir2(), ".config"), "orca");
-}
-function cliBeside(execPath, os = platform()) {
-  const name2 = orcaCliName(os);
-  if (os === "win32") {
-    const cli = join3(dirname(execPath), "resources", "bin", name2);
-    return existsSync2(cli) ? cli : null;
-  }
-  const marker = ".app/Contents/";
-  const at = execPath.indexOf(marker);
-  if (at >= 0) {
-    const cli = join3(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
-    if (existsSync2(cli)) return cli;
-  }
-  for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
-    for (const candidate of [join3(dir, "resources", "bin", name2), join3(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
-  }
-  return null;
-}
-function cliFromEnv(env = process.env, os = platform()) {
-  const name2 = orcaCliName(os);
-  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join3(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync2(candidate)) return candidate;
-  return null;
-}
-function cliOnPath(env = process.env, os = platform()) {
-  if (os === "win32") return null;
-  const name2 = orcaCliName(os);
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join3(dir, name2);
-    if (existsSync2(candidate)) return candidate;
-  }
-  return null;
-}
-var WINDOWS_ENV = /* @__PURE__ */ new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"]);
-function windowsVar(env, name2) {
-  const upper = name2.toUpperCase();
-  return Object.entries(env).find(([key2, value]) => key2.toUpperCase() === upper && value)?.[1];
-}
-function cliCommand(cli, args, profile, os = platform(), env = process.env) {
-  if (os !== "win32") {
-    return { file: "/bin/bash", args: [cli, ...args], options: { env: { HOME: homedir2(), PATH: `${posix2.dirname(cli)}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: env.TMPDIR ?? "/tmp", ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
-  }
-  const kept = Object.fromEntries(Object.entries(env).filter(([key2, value]) => value && WINDOWS_ENV.has(key2.toUpperCase())));
-  const systemRoot = windowsVar(env, "SystemRoot") ?? "C:\\Windows";
-  const path = [win322.dirname(cli), win322.join(systemRoot, "System32"), systemRoot].join(";");
-  return { file: cli, args, options: { env: { ...kept, PATH: path, ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
-}
-function listModelsCommand(agent, os = platform(), env = process.env, line = `${agent} --list-models`) {
-  if (os === "win32") return { file: windowsVar(env, "ComSpec") ?? "cmd.exe", args: ["/d", "/s", "/c", line] };
-  const shell = env.SHELL && existsSync2(env.SHELL) ? env.SHELL : "/bin/zsh";
-  return { file: shell, args: ["-lc", line] };
-}
-var OrcaAdapter = class _OrcaAdapter {
-  constructor(orca2, cliPath) {
-    this.orca = orca2;
-    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
-    const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
-    this.pinned = !!fromOrca;
-    this.profile = fromOrca ?? profileFromParent();
-  }
-  /** Agents by terminal id, kept from agent.status.changed and agents.list. */
-  agents = /* @__PURE__ */ new Map();
-  /** Chats by their agent's session id, learned from status events: agents.list names a chat only by session. */
-  chatsBySession = /* @__PURE__ */ new Map();
-  /** The workspace path a message to a chat is sent from (the team's), set by the collaboration code. */
-  chatHome = () => null;
-  /** The lead of a chat's team (or the chat itself when it leads), set by the collaboration code. */
-  chatLead = () => null;
-  /** The `agent-team` command, for agents whose shell has no PATH from the launch hook (chats). */
-  teamBin = "agent-team";
-  cli;
-  profile;
-  /** Whether Orca named the profile itself; then nothing an agent reports changes it. */
-  pinned;
-  /** The profile an agent's shell reported; it wins over a guess, never over the one Orca named. */
-  learnProfile(userDataPath) {
-    if (!this.pinned && userDataPath && userDataPath !== this.profile) this.profile = userDataPath;
-  }
-  get cliPath() {
-    return this.cli;
-  }
-  /** The profile folder of the Orca this worker runs in: the one learned or guessed, else the platform default. */
-  get profilePath() {
-    return this.profile ?? defaultProfile();
-  }
-  /**
-   * Runs `orca <args> --json` as the agent `as` when that agent's command is being handled (from its own shell: Orca
-   * knows it as the one acting, and a launch shows in its chat as a handoff), else as the plugin.
-   */
-  cliAs(as, args, timeoutMs = 6e4) {
-    const caller = callerIs(as);
-    return caller ? caller.exec(args, timeoutMs) : this.runCli(args, timeoutMs);
-  }
-  /** Runs `orca <args> --json` against the plugin's Orca; resolves with its `result`. */
-  runCli(args, timeoutMs = 6e4) {
-    const cli = this.cli;
-    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
-    const run = cliCommand(cli, [...args, "--json"], this.profilePath);
-    return new Promise((resolve3, reject) => {
-      try {
-        execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => {
-          let parsed = null;
-          try {
-            parsed = JSON.parse(stdout);
-          } catch {
-          }
-          if (parsed?.ok) return resolve3(parsed.result);
-          const message = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
-        });
-      } catch (error62) {
-        const tooLong = commandLineTooLong(error62, platform());
-        reject(tooLong ? new Error(tooLong) : error62);
-      }
-    });
-  }
-  /**
-   * Runs `orca <args>` and resolves with its output when the command succeeds, without expecting JSON: for capability
-   * probes such as `orchestration worker-start --help`, which prints help text and exits 0.
-   */
-  rawCli(args, timeoutMs = 6e4) {
-    const cli = this.cli;
-    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
-    const run = cliCommand(cli, args, this.profilePath);
-    return new Promise((resolve3, reject) => {
-      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => error62 ? reject(error62) : resolve3(String(stdout)));
-    });
-  }
-  // ----- Agents and terminals
-  /** The terminal or chat a status event is about: chats come with a pane key only. */
-  static handleOf(payload) {
-    return payload.terminalId ?? chatHandleFromPaneKey(payload.paneKey);
-  }
-  noteStatus(payload) {
-    const handle = _OrcaAdapter.handleOf(payload);
-    if (!handle) return;
-    if (payload.sessionId && isChatHandle(handle)) this.chatsBySession.set(payload.sessionId, handle);
-    const was = this.agents.get(handle);
-    this.agents.set(handle, {
-      terminalId: handle,
-      title: payload.title ?? was?.title ?? null,
-      agent: was?.agent ?? null,
-      state: payload.state,
-      stateStartedAt: payload.mainAgent?.stateStartedAt ?? Date.now(),
-      sessionId: payload.sessionId ?? was?.sessionId ?? null,
-      workspaceId: payload.workspaceId,
-      workspaceListId: payload.workspaceListId ?? was?.workspaceListId,
-      at: Date.now()
-    });
-  }
-  /** Marks an agent working: it is running a command, so it is in a turn. */
-  noteWorking(terminalId) {
-    const was = this.agents.get(terminalId);
-    if (was) this.agents.set(terminalId, { ...was, state: "working", at: Date.now() });
-  }
-  stateOf(terminalId) {
-    return this.agents.get(terminalId)?.state ?? null;
-  }
-  /** Idle: waiting for input. Unknown counts as not idle, so nothing is typed into an agent mid-turn. */
-  isIdle(terminalId) {
-    const state = this.stateOf(terminalId);
-    return state === "done" || state === "waiting";
-  }
-  /** Agents of a workspace. Before host API 1.10, agents.list knows only the focused workspace. */
-  async listAgents(workspaceId) {
-    const scoped = workspaceId && (this.orca.api.major > 1 || this.orca.api.minor >= 10);
-    try {
-      const listed = await this.orca.host.call("agents.list", scoped ? { workspaceId } : {});
-      const result = { agents: listed.agents.map((row) => row.terminalId || !row.sessionId || !this.chatsBySession.has(row.sessionId) ? row : { ...row, terminalId: this.chatsBySession.get(row.sessionId) }) };
-      if (scoped || !workspaceId) return result.agents;
-      const focused = await this.focusedWorkspace().catch(() => null);
-      const same = (a, b) => !!a && !!b && (a === b || a.endsWith(`::${b.split("::").pop()}`) || b.endsWith(`::${a.split("::").pop()}`));
-      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result.agents : [];
-    } catch {
-      return [];
-    }
-  }
-  /**
-   * An agent's state when no status event told it yet (the worker just started, or its workspace isn't focused):
-   * idle when its terminal printed nothing for a while, else working. Cached for 10 s; null when the terminal is gone.
-   */
-  probes = /* @__PURE__ */ new Map();
-  async probeState(terminalId) {
-    const known = this.agents.get(terminalId);
-    if (known) return known.state;
-    if (isChatHandle(terminalId)) return null;
-    const cached2 = this.probes.get(terminalId);
-    if (cached2 && Date.now() - cached2.at < 1e4) return cached2.state;
-    let state = null;
-    try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
-      state = result.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
-    } catch {
-      state = null;
-    }
-    this.probes.set(terminalId, { at: Date.now(), state });
-    return state;
-  }
-  async listWorkspaces() {
-    const result = await this.orca.host.call("workspace.list", {});
-    return result.workspaces;
-  }
-  async focusedWorkspace() {
-    return this.orca.host.call("workspace.readContext", {});
-  }
-  async readTerminal(terminalId, maxLines = 400) {
-    if (isChatHandle(terminalId)) return [];
-    try {
-      const result = await this.orca.host.call("terminal.read", { terminalId, maxLines });
-      return result.lines;
-    } catch {
-      return [];
-    }
-  }
-  /** Chats that refused mail as gone: their tab was closed. */
-  goneChats = /* @__PURE__ */ new Set();
-  /**
-   * Whether a chat is still open: Orca lists the agents of its workspace by session, so a chat whose session no longer
-   * shows (and that said nothing for a minute) was closed. Without a way to tell, it counts as open.
-   */
-  async chatAlive(handle) {
-    if (this.goneChats.has(handle)) return false;
-    const known = this.agents.get(handle);
-    const scoped = this.orca.api.major > 1 || this.orca.api.minor >= 10;
-    if (!known?.sessionId || !known.workspaceId || !scoped || Date.now() - known.at < 6e4) return true;
-    const rows = await this.listAgents(known.workspaceId);
-    return !rows.length || rows.some((row) => row.sessionId === known.sessionId);
-  }
-  /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
-  async terminalAlive(terminalId) {
-    if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
-    try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const { status, connected, writable } = result.terminal;
-      if (status === "exited") return false;
-      return !(connected === false && writable === false);
-    } catch (error62) {
-      return !/not.found|unknown|no terminal|exited/i.test(String(error62.message));
-    }
-  }
-  /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
-  async sendIfIdle(terminalId, text2) {
-    if (!this.isIdle(terminalId)) return false;
-    return this.send(terminalId, text2);
-  }
-  /** Types text into an agent's terminal and submits it, wherever the terminal is; a chat gets it as Orca mail. */
-  async send(terminalId, text2) {
-    if (isChatHandle(terminalId)) return this.mail(terminalId, text2);
-    try {
-      const result = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
-      if (result.send.accepted) this.noteWorking(terminalId);
-      return result.send.accepted;
-    } catch {
-      try {
-        const result = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
-        if (result.accepted) this.noteWorking(terminalId);
-        return result.accepted;
-      } catch {
-        return false;
-      }
-    }
-  }
-  /** A launch's CLI call (as the lead when it is the one calling), with Orca's refusals as LaunchRefused. */
-  async launchCli(args, timeoutMs, as) {
-    try {
-      return await this.cliAs(as, args, timeoutMs);
-    } catch (error62) {
-      const message = error62.message;
-      const refused = launchRefusal(message);
-      throw refused ? new LaunchRefused(refused, message) : error62;
-    }
-  }
-  noteLaunched(handle, agent, surface) {
-    this.agents.set(handle, { terminalId: handle, title: null, agent, state: "working", stateStartedAt: Date.now(), workspaceId: null, at: Date.now() });
-    if (surface === "chat") this.goneChats.delete(handle);
-  }
-  /**
-   * Starts an agent in the workspace at `path`, as a chat or in a terminal, with an optional model, effort and first
-   * prompt. When Orca refuses the model, the launch is retried where the model works (an agent that takes one only as a
-   * chat) or without it, and `note` says which. Throws LaunchRefused when Orca refuses the surface before starting.
-   */
-  async launch(input2) {
-    return this.withModelFallback(input2, (reduced) => this.launchOnce({ ...input2, ...reduced }));
-  }
-  /** A launch exactly as asked; a model Orca won't pass is LaunchRefused, for `launch` to retry. */
-  async launchOnce(input2) {
-    const surface = input2.surface ?? "terminal";
-    const args = ["agent", "launch", "--agent", input2.agent, "--worktree", `path:${input2.path}`, "--surface", surface, "--prompt", input2.prompt];
-    if (input2.model) args.push("--model", input2.model);
-    if (input2.model && input2.effort) args.push("--effort", input2.effort);
-    if (input2.focus) args.push("--focus");
-    const result = await this.launchCli(args, 12e4, input2.as);
-    const terminalId = result.outcome?.handle ?? result.agentTerminalHandle;
-    if (!terminalId) throw new Error(`Orca did not start ${input2.agent}.`);
-    const ran = result.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
-    this.noteLaunched(terminalId, input2.agent, ran);
-    return { terminalId, surface: ran };
-  }
-  /**
-   * A launch that keeps the model where Orca can pass it: an agent that takes a model only in its chat is started as a
-   * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
-   * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
-   */
-  async withModelFallback(input2, run) {
-    const surface = input2.surface ?? "terminal";
-    try {
-      return { ...await run(input2), note: null };
-    } catch (error62) {
-      if (!(error62 instanceof LaunchRefused)) throw error62;
-      if (error62.reason === "effort") {
-        if (!input2.effort) throw error62;
-        const retried = await this.withModelFallback({ ...input2, effort: void 0 }, run);
-        return { ...retried, note: retried.note ?? "effort" };
-      }
-      if (!input2.model) throw error62;
-      if (error62.reason === "model-chat" && surface !== "chat" && input2.chatPrompt) {
-        const inChat = (effort) => run({ ...input2, effort, surface: "chat", prompt: input2.chatPrompt });
-        try {
-          try {
-            return { ...await inChat(input2.effort), note: "chat" };
-          } catch (again) {
-            if (!(again instanceof LaunchRefused) || again.reason !== "effort" || !input2.effort) throw again;
-            return { ...await inChat(void 0), note: "chat" };
-          }
-        } catch (again) {
-          if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
-        }
-        return { ...await run({ ...input2, model: void 0, effort: void 0, surface: "terminal" }), note: "model" };
-      }
-      if (error62.reason === "model" || error62.reason === "model-chat") return { ...await run({ ...input2, model: void 0, effort: void 0 }), note: "model" };
-      throw error62;
-    }
-  }
-  /** Creates a worktree workspace in a project and starts the lead in it; returns the lead's terminal or chat. */
-  async createWorkspace(input2) {
-    return this.withModelFallback(input2, (reduced) => this.createWorkspaceOnce({ ...input2, ...reduced }));
-  }
-  /** A worktree and its lead exactly as asked; a model Orca won't pass is LaunchRefused, for the retry above. */
-  async createWorkspaceOnce(input2) {
-    const args = ["worktree", "create", "--repo", `path:${input2.projectPath}`, "--name", input2.name, "--agent", input2.agent, "--surface", input2.surface ?? "terminal", "--prompt", input2.prompt, "--activate"];
-    if (input2.model) args.push("--model", input2.model);
-    if (input2.model && input2.effort) args.push("--effort", input2.effort);
-    if (input2.baseBranch) args.push("--base-branch", input2.baseBranch);
-    const result = await this.launchCli(args, 18e4, input2.as);
-    const terminalId = result.launch?.outcome?.handle ?? result.agentTerminalHandle;
-    if (!terminalId) throw new Error("Orca created the workspace but did not start the lead.");
-    const ran = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
-    this.noteLaunched(terminalId, input2.agent, ran);
-    return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
-  }
-  /** Names an agent's tab: a terminal's title, or a chat's name. */
-  async rename(handle, title) {
-    const args = isChatHandle(handle) ? ["chat", "rename", "--session", chatSessionId(handle), "--name", title] : ["terminal", "rename", "--terminal", handle, "--title", title];
-    await this.runCli(args).catch(() => void 0);
-  }
-  // ----- Mail to chats
-  /** The quiet terminal each workspace's mail to chats is sent from, by workspace path. */
-  senders = /* @__PURE__ */ new Map();
-  /** The terminal mail to chats in the workspace at `path` comes from, made when there is none. */
-  async sender(path) {
-    const known = this.senders.get(path);
-    if (known && await this.terminalAlive(known)) return known;
-    const note = [
-      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
-      "Keep it open while a team works; closing it is safe, it comes back when needed."
-    ].join("\n");
-    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b
-' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
-    this.senders.set(path, created.terminal.handle);
-    return created.terminal.handle;
-  }
-  /**
-   * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
-   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
-   */
-  async mail(handle, text2) {
-    const botTyped = async (send) => {
-      try {
-        await send([]);
-      } catch (error62) {
-        if (!/takes --type/i.test(error62.message)) throw error62;
-        await send(["--type", "question"]);
-      }
-    };
-    const home2 = this.chatHome(handle);
-    if (!home2) return false;
-    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
-    const lead = this.chatLead(handle);
-    if (callerIs(lead)) {
-      try {
-        await botTyped((extra) => this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
-        this.noteWorking(handle);
-        return true;
-      } catch {
-      }
-    }
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const from = await this.sender(home2);
-      try {
-        await botTyped((extra) => this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
-        this.noteWorking(handle);
-        return true;
-      } catch (error62) {
-        const code = error62.code ?? "";
-        if (/sender|terminal_not_found|no_active/i.test(code) && attempt === 0) {
-          this.senders.delete(home2);
-          continue;
-        }
-        if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
-        return false;
-      }
-    }
-    return false;
-  }
-  // ----- Models the host's agents can run
-  modelLists = /* @__PURE__ */ new Map();
-  /**
-   * The model selectors an agent lists, run in a login shell so its own PATH applies (cmd on Windows, where npm
-   * installs them as `.cmd` shims). OMP 19 prints them as JSON (`omp models --json`); OMP before that, and pi, print the
-   * table `--list-models` gave. Cached for 5 minutes; empty when it can't be run.
-   */
-  async agentModels(agent) {
-    const known = this.modelLists.get(agent);
-    if (known && Date.now() - known.at < 5 * 6e4) return known.models;
-    let models = agent === "omp" ? await this.ompModelSelectors() : null;
-    if (models === null) {
-      const run = listModelsCommand(agent);
-      models = await new Promise((resolve3) => {
-        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 && !stdout ? [] : parsePiModels(String(stdout))));
-      });
-    }
-    this.modelLists.set(agent, { at: Date.now(), models });
-    return models;
-  }
-  /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
-  ompModelSelectors() {
-    const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
-    return new Promise((resolve3) => {
-      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 ? null : parseOmpModels(String(stdout))));
-    });
-  }
-  installed = null;
-  /**
-   * The agent CLIs this host has, as `orca agent installed --json` lists them (its `id`s); null when the CLI can't say.
-   * Cached for a minute: it is only read for suggestions, never to decide whether a launch works.
-   */
-  async installedAgents() {
-    if (this.installed && Date.now() - this.installed.at < 6e4) return this.installed.agents;
-    let agents = null;
-    try {
-      const result = await this.runCli(["agent", "installed"], 2e4);
-      agents = (result.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
-    } catch {
-      agents = null;
-    }
-    this.installed = { at: Date.now(), agents };
-    return agents;
-  }
-  /** pi's models as `provider/id`. */
-  piModels() {
-    return this.agentModels("pi");
-  }
-  async focusTerminal(terminalId) {
-    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
-  }
-  async closeTerminal(terminalId) {
-    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => void 0));
-  }
-  async notify(title, body) {
-    await this.orca.host.call("notifications.show", { title, ...body ? { body: body.slice(0, 1e3) } : {} }).catch(() => void 0);
-  }
-  async openFile(workspaceId, path) {
-    await this.orca.host.call("editor.open", { workspaceId, path });
-  }
-};
-
-// src/worker/api.ts
-import { existsSync as existsSync4 } from "node:fs";
-import { mkdir as mkdir5, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname3, join as join12 } from "node:path";
 
 // src/shared/factory-settings.ts
 var workstreamIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
@@ -23676,7 +23678,7 @@ function runCounts(run) {
 
 // src/worker/atomic-write.ts
 import { open as open3, rename, unlink } from "node:fs/promises";
-async function writeAtomic(file2, text2) {
+async function writeAtomic(file2, text2, beforeReplace) {
   const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open3(temp, "wx", 384);
   try {
@@ -23685,6 +23687,7 @@ async function writeAtomic(file2, text2) {
     } finally {
       await handle.close();
     }
+    if (beforeReplace) await beforeReplace(temp);
     await rename(temp, file2);
   } catch (error62) {
     await unlink(temp).catch(() => void 0);
@@ -26321,128 +26324,14 @@ async function factoryRoot(adapter, selector = {}) {
 }
 
 // src/worker/factory-settings.ts
-import { lstat as lstat2, mkdir as mkdir2, readFile as readFile5, realpath as realpath2, stat } from "node:fs/promises";
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
+import { lstat as lstat3, mkdir as mkdir3, readFile as readFile6, realpath as realpath2, stat, unlink as unlink3 } from "node:fs/promises";
 import { dirname as dirname2, join as join9 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-var messages2 = {
-  invalid_json: "Factory settings are not valid JSON.",
-  invalid_settings: "Factory settings do not match the v1 schema.",
-  unsupported_version: "Factory settings version is not supported by this worker.",
-  read_failed: "Cannot read factory settings at this path.",
-  write_failed: "Cannot save factory settings at this path.",
-  invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
-  event_failed: "Factory settings were saved, but their activity event could not be recorded."
-};
-var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-var pendingSaves = /* @__PURE__ */ new Map();
-var settingsPath = (root) => join9(root, PROJECT_DIR, "factory.json");
-function failure3(code, path) {
-  return { ok: false, error: { code, path, message: messages2[code] } };
-}
-function validateSettings(input2) {
-  if (input2 !== null && typeof input2 === "object" && !Array.isArray(input2) && "version" in input2 && Number.isInteger(input2.version) && input2.version !== 1) {
-    return "unsupported_version";
-  }
-  const parsed = FactorySettingsSchema.safeParse(input2);
-  return parsed.success ? parsed.data : "invalid_settings";
-}
-async function locate(root) {
-  let resolved = root;
-  try {
-    resolved = await realpath2(root);
-    const directory = await stat(resolved, { bigint: true });
-    if (directory.isDirectory()) return { ok: true, path: settingsPath(resolved), directory };
-  } catch {
-  }
-  return failure3("read_failed", settingsPath(resolved));
-}
-async function lstatIfPresent(path) {
-  try {
-    return await lstat2(path);
-  } catch (error62) {
-    if (error62.code !== "ENOENT") throw error62;
-  }
-}
-async function inspect(path) {
-  let bytes;
-  try {
-    const projectDir = await lstatIfPresent(dirname2(path));
-    if (!projectDir) return { ok: true, projectDirMissing: true };
-    if (!projectDir.isDirectory()) return failure3("read_failed", path);
-    const file2 = await lstatIfPresent(path);
-    if (!file2) return { ok: true, projectDirMissing: false };
-    if (!file2.isFile()) return failure3("read_failed", path);
-    bytes = await readFile5(path);
-  } catch {
-    return failure3("read_failed", path);
-  }
-  let input2;
-  try {
-    input2 = JSON.parse(decoder.decode(bytes));
-  } catch {
-    return failure3("invalid_json", path);
-  }
-  const settings = validateSettings(input2);
-  return typeof settings === "string" ? failure3(settings, path) : { ok: true, settings };
-}
-async function readFactorySettings(root) {
-  const location = await locate(root);
-  if (!location.ok) return location;
-  const { path } = location;
-  const current = await inspect(path);
-  if (!current.ok) return current;
-  if ("settings" in current) return { ok: true, path, settings: current.settings, source: "file" };
-  return { ok: true, path, settings: defaultFactorySettings(), source: "defaults" };
-}
-async function saveAt(path, settings, options) {
-  const current = await inspect(path);
-  if (!current.ok) return current;
-  const source = "settings" in current ? "file" : "defaults";
-  const previous = "settings" in current ? current.settings : defaultFactorySettings();
-  if (isDeepStrictEqual2(previous, settings)) return { ok: true, path, source, settings: previous };
-  const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
-  for (const rule of settings.routing.rules) {
-    if (isDeepStrictEqual2(oldRules.get(rule.id), rule)) continue;
-    if (!await options.validateTarget?.(rule.goesTo)) return failure3("invalid_routing_target", path);
-  }
-  try {
-    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname2(path));
-    await writeAtomic(path, JSON.stringify(settings, null, 2) + "\n");
-  } catch {
-    return failure3("write_failed", path);
-  }
-  try {
-    await options.onChange?.(path);
-  } catch {
-    return failure3("event_failed", path);
-  }
-  return { ok: true, path, settings, source: "file" };
-}
-async function saveFactorySettings(root, input2, options = {}) {
-  const settings = validateSettings(input2);
-  if (typeof settings === "string") return failure3(settings, settingsPath(root));
-  const location = await locate(root);
-  if (!location.ok) return location;
-  const { path, directory: { dev, ino } } = location;
-  const key2 = `${dev}:${ino}`;
-  const previous = pendingSaves.get(key2);
-  const work = () => saveAt(path, settings, options);
-  const next = previous ? previous.then(work, work) : work();
-  pendingSaves.set(key2, next);
-  try {
-    return await next;
-  } finally {
-    if (pendingSaves.get(key2) === next) pendingSaves.delete(key2);
-  }
-}
-
-// src/worker/factory-state.ts
-import { readFile as readFile7 } from "node:fs/promises";
-import { join as join10 } from "node:path";
 
 // src/worker/work-lock.ts
 import { randomUUID } from "node:crypto";
-import { lstat as lstat3, mkdir as mkdir3, open as open4, readFile as readFile6, rmdir, unlink as unlink2 } from "node:fs/promises";
+import { lstat as lstat2, mkdir as mkdir2, open as open4, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
 import { hostname as hostname3 } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 var WORK_LOCK_ATTEMPTS = 5;
@@ -26483,13 +26372,13 @@ async function readOwner(dir, stateRoot) {
   const exists2 = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
   if (!exists2) return null;
   try {
-    return parseOwner(await readFile6(workLockOwnerFile(dir), "utf8"));
+    return parseOwner(await readFile5(workLockOwnerFile(dir), "utf8"));
   } catch {
     return null;
   }
 }
 async function identityOf(path) {
-  const { dev, ino } = await lstat3(path, { bigint: true });
+  const { dev, ino } = await lstat2(path, { bigint: true });
   return { dev, ino };
 }
 async function stillOurs(path, ours, check2) {
@@ -26509,7 +26398,7 @@ function proves(identity) {
 }
 async function exists(path) {
   try {
-    await lstat3(path);
+    await lstat2(path);
     return true;
   } catch (error62) {
     if (errorCode(error62) === "ENOENT") return false;
@@ -26526,13 +26415,13 @@ async function acquireWorkLock(dir, options = {}) {
   const ownerPath = workLockOwnerFile(dir);
   validateFactoryPaths(stateRoot, dir, "work.lock");
   if (!validateFactoryPaths(stateRoot, dir)) {
-    await mkdir3(dir, { recursive: true, mode: 448 });
+    await mkdir2(dir, { recursive: true, mode: 448 });
     validateFactoryPaths(stateRoot, dir, "work.lock");
   }
   for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
     validateFactoryPaths(stateRoot, dir, "work.lock");
     try {
-      await mkdir3(lockPath, { mode: 448 });
+      await mkdir2(lockPath, { mode: 448 });
     } catch (error62) {
       if (errorCode(error62) !== "EEXIST") throw error62;
       validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
@@ -26621,7 +26510,204 @@ async function acquireWorkLock(dir, options = {}) {
   throw new WorkLockBusyError(lockPath, null);
 }
 
+// src/worker/factory-settings.ts
+var messages2 = {
+  invalid_json: "Factory settings are not valid JSON.",
+  invalid_settings: "Factory settings do not match the v1 schema.",
+  unsupported_version: "Factory settings version is not supported by this worker.",
+  read_failed: "Cannot read factory settings at this path.",
+  write_failed: "Cannot save factory settings at this path.",
+  invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
+  event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save."
+};
+var settingsIntentSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  operationId: external_exports.uuid(),
+  projectId: external_exports.string().min(1),
+  at: external_exports.string().refine(isTimestamp),
+  file: external_exports.strictObject({ dev: external_exports.string(), ino: external_exports.string(), birth: external_exports.string() }),
+  committed: external_exports.boolean()
+});
+var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+var pendingSaves = /* @__PURE__ */ new Map();
+var settingsPath = (root) => join9(root, PROJECT_DIR, "factory.json");
+function failure3(code, path) {
+  return { ok: false, error: { code, path, message: messages2[code] } };
+}
+function validateSettings(input2) {
+  if (input2 !== null && typeof input2 === "object" && !Array.isArray(input2) && "version" in input2 && Number.isInteger(input2.version) && input2.version !== 1) {
+    return "unsupported_version";
+  }
+  const parsed = FactorySettingsSchema.safeParse(input2);
+  return parsed.success ? parsed.data : "invalid_settings";
+}
+async function locate(root) {
+  let resolved = root;
+  try {
+    resolved = await realpath2(root);
+    const directory = await stat(resolved, { bigint: true });
+    if (directory.isDirectory()) return { ok: true, path: settingsPath(resolved), directory };
+  } catch {
+  }
+  return failure3("read_failed", settingsPath(resolved));
+}
+async function lstatIfPresent(path) {
+  try {
+    return await lstat3(path);
+  } catch (error62) {
+    if (error62.code !== "ENOENT") throw error62;
+  }
+}
+async function inspect(path) {
+  let bytes;
+  try {
+    const projectDir = await lstatIfPresent(dirname2(path));
+    if (!projectDir) return { ok: true, projectDirMissing: true };
+    if (!projectDir.isDirectory()) return failure3("read_failed", path);
+    const file2 = await lstatIfPresent(path);
+    if (!file2) return { ok: true, projectDirMissing: false };
+    if (!file2.isFile()) return failure3("read_failed", path);
+    bytes = await readFile6(path);
+  } catch {
+    return failure3("read_failed", path);
+  }
+  let input2;
+  try {
+    input2 = JSON.parse(decoder.decode(bytes));
+  } catch {
+    return failure3("invalid_json", path);
+  }
+  const settings = validateSettings(input2);
+  return typeof settings === "string" ? failure3(settings, path) : { ok: true, settings };
+}
+async function readFactorySettings(root) {
+  const location = await locate(root);
+  if (!location.ok) return location;
+  const { path } = location;
+  const current = await inspect(path);
+  if (!current.ok) return current;
+  if ("settings" in current) return { ok: true, path, settings: current.settings, source: "file" };
+  return { ok: true, path, settings: defaultFactorySettings(), source: "defaults" };
+}
+async function saveAt(path, settings, options, beforeReplace) {
+  const current = await inspect(path);
+  if (!current.ok) return current;
+  const source = "settings" in current ? "file" : "defaults";
+  const previous = "settings" in current ? current.settings : defaultFactorySettings();
+  if (isDeepStrictEqual2(previous, settings)) return { ok: true, path, source, settings: previous };
+  const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
+  for (const rule of settings.routing.rules) {
+    if (isDeepStrictEqual2(oldRules.get(rule.id), rule)) continue;
+    if (!await options.validateTarget?.(rule.goesTo)) return failure3("invalid_routing_target", path);
+  }
+  try {
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir3(dirname2(path));
+    await writeAtomic(path, JSON.stringify(settings, null, 2) + "\n", beforeReplace);
+  } catch {
+    return failure3("write_failed", path);
+  }
+  return { ok: true, path, settings, source: "file" };
+}
+async function fileIdentity(path) {
+  try {
+    const stat2 = await lstat3(path, { bigint: true });
+    if (stat2.isFile()) return { dev: String(stat2.dev), ino: String(stat2.ino), birth: String(stat2.birthtimeNs) };
+  } catch (error62) {
+    if (error62.code !== "ENOENT") throw error62;
+  }
+}
+async function readIntent(path) {
+  if (validateStateFile(path)) return settingsIntentSchema.parse(JSON.parse(await readFile6(path, "utf8")));
+}
+async function withAuditLock(namespace, work) {
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname2(namespace) });
+  try {
+    return await work();
+  } finally {
+    await lock.release();
+  }
+}
+async function saveWithAudit(path, settings, options, audit) {
+  const journal = join9(audit.namespace, `settings-save-${createHash3("sha256").update(path).digest("hex")}.json`);
+  for (; ; ) {
+    const step = await withAuditLock(audit.namespace, async () => {
+      let pending;
+      try {
+        pending = await readIntent(journal);
+        if (pending && !pending.committed && !isDeepStrictEqual2(pending.file, await fileIdentity(path))) {
+          await unlink3(journal);
+          pending = void 0;
+        }
+      } catch {
+        return { result: failure3("read_failed", path) };
+      }
+      const prepared = {};
+      let result;
+      if (!pending) {
+        result = await saveAt(path, settings, options, async (stagedFile) => {
+          const file2 = await fileIdentity(stagedFile);
+          if (!file2) throw new Error("Missing staged settings file.");
+          const intent2 = {
+            version: 1,
+            operationId: randomUUID2(),
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            projectId: audit.projectId,
+            file: file2,
+            committed: false
+          };
+          await writeAtomic(journal, `${JSON.stringify(intent2)}
+`);
+          prepared.intent = intent2;
+        });
+        if (!result.ok || !prepared.intent) return { result };
+        pending = prepared.intent;
+      }
+      if (!pending.committed) {
+        pending.committed = true;
+        try {
+          await writeAtomic(journal, `${JSON.stringify(pending)}
+`);
+        } catch {
+          return { result: failure3("event_failed", path) };
+        }
+      }
+      return { result, intent: pending };
+    });
+    if (!step.intent) return step.result;
+    const intent = step.intent;
+    try {
+      await audit.append(intent);
+      await withAuditLock(audit.namespace, async () => {
+        if ((await readIntent(journal))?.operationId === intent.operationId) await unlink3(journal);
+      });
+    } catch (error62) {
+      if (error62 instanceof WorkLockBusyError) throw error62;
+      return failure3("event_failed", path);
+    }
+    if (step.result) return step.result;
+  }
+}
+async function saveFactorySettings(root, input2, options = {}) {
+  const settings = validateSettings(input2);
+  if (typeof settings === "string") return failure3(settings, settingsPath(root));
+  const location = await locate(root);
+  if (!location.ok) return location;
+  const { path, directory: { dev, ino } } = location;
+  const key2 = `${dev}:${ino}`;
+  const previous = pendingSaves.get(key2);
+  const work = () => options.audit ? saveWithAudit(path, settings, options, options.audit) : saveAt(path, settings, options);
+  const next = previous ? previous.then(work, work) : work();
+  pendingSaves.set(key2, next);
+  try {
+    return await next;
+  } finally {
+    if (pendingSaves.get(key2) === next) pendingSaves.delete(key2);
+  }
+}
+
 // src/worker/factory-state.ts
+import { readFile as readFile7 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 var timestamp = external_exports.string().refine(isTimestamp);
 var operation = external_exports.string().min(1);
 var projectStateSchema = external_exports.strictObject({
@@ -26720,9 +26806,9 @@ var FactoryState = class {
 };
 
 // src/worker/workstream-flows.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
-import { lstat as lstat4, mkdir as mkdir4, open as open5, readdir as readdir3, realpath as realpath3, unlink as unlink3 } from "node:fs/promises";
+import { lstat as lstat4, mkdir as mkdir4, open as open5, readdir as readdir3, realpath as realpath3, unlink as unlink4 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
 // src/shared/flow-presets.ts
@@ -27230,7 +27316,7 @@ async function readFlow(path, id2) {
     }
     const result = parseFlow(text2);
     if (!result.ok) return { id: id2, path, code: result.code, message: result.message, ...result.path && { issuePath: result.path } };
-    return { id: id2, path, flow: result.flow, digest: createHash3("sha256").update(bytes).digest("hex"), modifiedAt: stat2.mtime.toISOString() };
+    return { id: id2, path, flow: result.flow, digest: createHash4("sha256").update(bytes).digest("hex"), modifiedAt: stat2.mtime.toISOString() };
   } catch {
     return unreadable(id2, path);
   }
@@ -27363,7 +27449,7 @@ async function writeFlow(project, id2, input2, resolveTeam, createOnly) {
             await file2.close();
           }
         } catch (error62) {
-          await unlink3(path).catch(() => void 0);
+          await unlink4(path).catch(() => void 0);
           throw error62;
         }
       } else {
@@ -27372,7 +27458,7 @@ async function writeFlow(project, id2, input2, resolveTeam, createOnly) {
         await writeAtomic(path, body);
       }
       const modifiedAt = (await lstat4(path)).mtime.toISOString();
-      const digest = createHash3("sha256").update(body).digest("hex");
+      const digest = createHash4("sha256").update(body).digest("hex");
       return { ...project, ...flowView({ id: id2, path, flow, modifiedAt, digest }, context) };
     } catch {
       return failure4("write_failed", path, "Could not write this workstream file.");
@@ -27865,8 +27951,16 @@ ${prompt}`, focus: false });
       }
       const saved = await saveFactorySettings(project.root, input2.settings, {
         validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
-        onChange: async () => {
-          await factoryWriter.record({ kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId: project.projectId });
+        audit: {
+          namespace: store2.dir,
+          projectId: project.projectId,
+          append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
+            kind: "you",
+            action: "settings-changed",
+            text: "Factory settings changed",
+            actor: "user",
+            projectId
+          }, at)
         }
       });
       return settingsView(project, saved);
