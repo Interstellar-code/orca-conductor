@@ -77,7 +77,7 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 
 ## Origin
 
-- Conductor began as a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) (MIT; keep its copyright notice in `LICENSE`). Since 0.8.2 it is an independent project: no `upstream` remote, no mirror branch, no PRs to DueGin's repo. Ideas from there or from other plugins are rebuilt here by hand when a plan in `docs/plans/` picks them up.
+- Conductor began as a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) (MIT; keep its copyright notice in `LICENSE`). It has been independent since 0.8.2: no upstream remote, mirror branch, or inventory tracking. Evaluate useful upstream fixes or features individually and port them here by hand. The former inventory remains in Git history.
 - Conductor is tailored to Rohit's workflow: members on a remote Orca host, built-in approval gates, evidence and baseline handling, chained sessions, and features from Orca Pod. Research and candidates are in `docs/fork-review.md` and `docs/orca-pod-feature-integration.md`; treat them as proposals until a plan in `docs/plans/` picks one up.
 
 ## Code Navigation (CodeGraph)
@@ -86,14 +86,10 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 - Run `codegraph impact <symbol>` before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`), and `codegraph cycles` before opening a PR.
 - CodeGraph can stop at the socket and IPC boundary or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there.
 
-## Fork Inventory (frozen)
-
-- `fork-inventory.json` records how this repo diverged from DueGin/orca-ensemble while it was a fork, up to 0.8.2 (entries F001 to F041). It is frozen history: don't add entries or update it, and don't consult it for new work.
-
 ## Branches and pull requests
 
 - Work done directly on `main` (in this checkout, on the `main` branch) is committed and pushed to `origin/main`; it needs no PR.
-- Work on any other branch reaches `main` through a PR on the fork (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes cited in plans, release notes and the frozen `fork-inventory.json` stay valid.
+- Work on any other branch reaches `main` through a PR on this repository (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes cited in plans and release notes stay valid.
 - After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-conductor --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
 
 ## Decisions and options
