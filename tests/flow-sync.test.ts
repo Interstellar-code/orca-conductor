@@ -116,7 +116,7 @@ describe("flow-sync reconciliation", () => {
     now = later;
 
     // Hold the project work.lock via withFlowLock: reconcileFlows must NOT reacquire work.lock or call lock-owning setters.
-    const sync = createFlowSync({ items, state, events: log, clock: () => now, load: async () => currentFlows });
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows });
     const result = await items.withFlowLock(async (save) => {
       // Prove work.lock is actively held right now.
       await expect(acquireWorkLock(namespace, { stateRoot: root, sleep: async () => {} })).rejects.toBeInstanceOf(WorkLockBusyError);
@@ -182,7 +182,8 @@ describe("flow-sync reconciliation", () => {
     };
     now = later;
 
-    const sync = createFlowSync({ items, state, events: log, clock: () => now, load: async () => currentFlows });
+    const recoveryOf = (item: { id: string }) => item.id === alphaItem.id ? { kind: "entry" as const, target: { workstream: "alpha", block: "tri" } } : item.id === betaItem.id ? { kind: "entry" as const, target: { workstream: "beta", block: "fix" } } : null;
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows, recoveryOf });
     const result = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
     await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
 
@@ -222,7 +223,7 @@ describe("flow-sync reconciliation", () => {
     const item = await route(projectId, "alpha", "In flight", "fix");
     await engine.tick();
 
-    const sync = createFlowSync({ items, state, events: log, clock: () => now, load: async () => currentFlows });
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows });
     const first = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
     expect(first.problems).toEqual([]);
     expect(sync.lastValidFlow(projectId, "alpha")?.flow.name).toBe("Alpha");
@@ -282,7 +283,8 @@ describe("flow-sync reconciliation", () => {
 
     await state.setPaused(projectId, true, later);
     now = later;
-    const sync = createFlowSync({ items, state, events: log, clock: () => now, load: async () => project });
+    const recoveryOf = (item: { id: string }) => item.id === pausedItem.id ? { kind: "entry" as const, target: { workstream: "alpha", block: "tri" } } : null;
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => project, recoveryOf });
     const whilePaused = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
     expect(whilePaused.resumed).toEqual([]);
     expect(whilePaused.parked).toEqual(expect.arrayContaining([decItem.id, pausedItem.id]));
@@ -325,8 +327,8 @@ describe("flow-sync reconciliation", () => {
     // Run save-triggered reconcile and tick-triggered reconcile concurrently via withFlowLock.
     const load = async (id: string) => (id === projA ? flowsA : flowsB);
     const [first, second] = await Promise.all([
-      items.withFlowLock((save) => reconcileFlows(projA, save, { items, state, events: log, clock: () => now, load })),
-      items.withFlowLock((save) => reconcileFlows(projA, save, { items, state, events: log, clock: () => now, load })),
+      items.withFlowLock((save) => reconcileFlows(projA, save, { items, state, clock: () => now, load })),
+      items.withFlowLock((save) => reconcileFlows(projA, save, { items, state, clock: () => now, load })),
     ]);
     await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
 

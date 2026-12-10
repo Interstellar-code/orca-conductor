@@ -596,7 +596,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           || !!resolveBlockCommand(candidate, target.workstream, (id, ws) => resolveCommand(settings.commands, id, ws));
         if (recovery.kind === "entry") {
           if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source)
-            || context.paused || occupant(recovery.target.workstream, context.itemId)) return;
+            || context.paused || occupant(recovery.target.workstream, context.itemId)
+            || earlierWaiter(recovery.target.workstream, at)) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
