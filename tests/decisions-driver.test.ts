@@ -536,5 +536,44 @@ describe("PR checks port", () => {
     runner.mockRejectedValueOnce(Object.assign(new Error("no pull requests found for branch"), { stderr: "no pull requests found" }));
     const unclearInput = await pollPrChecks(prChecks, waiting2);
     expect(unclearInput).toMatchObject({ type: "exit-result", result: "unclear", detail: expect.stringContaining("No open pull request") });
+
+    // 4. Exit code 8 (pending) with no JSON stdout stays pending -> poll returns null
+    runner.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 8, stderr: "" }));
+    expect(await pollPrChecks(prChecks, waiting2)).toBeNull();
+  });
+
+  it("parses JSON stdout when gh pr checks exits 1 (failed) or 8 (pending) and surfaces missing gh as unclear", async () => {
+    const script = join(root, "fake-gh.mjs");
+    await writeFile(script, `#!/usr/bin/env node
+const mode = process.env.FAKE_GH_MODE;
+if (mode === "fail") {
+  process.stdout.write(JSON.stringify([{ name: "ci", bucket: "fail", state: "FAILURE" }]));
+  process.exit(1);
+}
+if (mode === "pending") {
+  process.stdout.write(JSON.stringify([{ name: "ci", bucket: "pending", state: "IN_PROGRESS" }]));
+  process.exit(8);
+}
+if (mode === "pending-empty") {
+  process.exit(8);
+}
+process.stderr.write("no pull requests found for branch");
+process.exit(1);
+`, { mode: 0o755 });
+
+    const failPort = createPrChecks({ binary: script, env: { ...process.env, FAKE_GH_MODE: "fail" } });
+    expect(await failPort.check(repoDir)).toEqual({ status: "fail", detail: "PR checks failed: ci." });
+
+    const pendingPort = createPrChecks({ binary: script, env: { ...process.env, FAKE_GH_MODE: "pending" } });
+    expect(await pendingPort.check(repoDir)).toEqual({ status: "pending", detail: "Waiting on PR checks: ci." });
+
+    const pendingEmptyPort = createPrChecks({ binary: script, env: { ...process.env, FAKE_GH_MODE: "pending-empty" } });
+    expect(await pendingEmptyPort.check(repoDir)).toEqual({ status: "pending", detail: "Waiting on PR checks." });
+
+    const noPrPort = createPrChecks({ binary: script, env: { ...process.env, FAKE_GH_MODE: "nopr" } });
+    expect(await noPrPort.check(repoDir)).toEqual({ status: "unclear", detail: "No open pull request found for this branch." });
+
+    const missingGhPort = createPrChecks({ binary: join(root, "nonexistent-gh-bin") });
+    expect(await missingGhPort.check(repoDir)).toEqual({ status: "unclear", detail: "GitHub CLI (gh) is not installed." });
   });
 });

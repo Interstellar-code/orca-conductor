@@ -48,17 +48,25 @@ const STATE_STATUS: Record<string, "pass" | "fail" | "pending"> = {
   EXPECTED: "pending",
 };
 
-function defaultRunner(timeoutMs: number): GhRunner {
+export function createGhRunner(timeoutMs: number): GhRunner {
   return async (binary, args, options) => {
-    const { stdout } = await promisify(execFile)(binary, args, {
-      cwd: options.cwd,
-      env: options.env,
-      timeout: timeoutMs,
-      encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
-    return stdout;
+    // `gh pr checks` exits 1 when a check failed and 8 when one is still pending, and still prints the JSON list.
+    // A rejected execFile would discard that list, so the status and output are read from the failure too.
+    try {
+      const { stdout } = await promisify(execFile)(binary, args, {
+        cwd: options.cwd,
+        env: options.env,
+        timeout: timeoutMs,
+        encoding: "utf8",
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      });
+      return stdout;
+    } catch (error) {
+      const failure = error as { stdout?: string; stderr?: string; code?: string | number; killed?: boolean };
+      if (typeof failure.stdout === "string" && failure.stdout.trim()) return failure.stdout;
+      throw error;
+    }
   };
 }
 
@@ -108,7 +116,7 @@ export function parsePrChecksOutput(stdout: string): PrChecksResult {
 }
 
 function errorMessage(error: unknown): string {
-  const err = error as { stderr?: string; message?: string; code?: string };
+  const err = error as { stderr?: string; message?: string; code?: string | number };
   const text = `${err.stderr ?? ""} ${err.message ?? ""}`.trim();
   if (err.code === "ENOENT") return "GitHub CLI (gh) is not installed.";
   if (/no pull requests? found/i.test(text)) return "No open pull request found for this branch.";
@@ -116,9 +124,15 @@ function errorMessage(error: unknown): string {
   return text || "Could not read PR checks.";
 }
 
+/** `gh pr checks` exits 8 while a check is still pending; every other failure leaves the result unclear. */
+function pendingExit(error: unknown): boolean {
+  const err = error as { code?: string | number };
+  return err.code === 8;
+}
+
 export function createPrChecks(options: PrChecksOptions = {}): PrChecks {
   const binary = options.binary ?? "gh";
-  const runner = options.runner ?? defaultRunner(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const runner = options.runner ?? createGhRunner(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const env = options.env ?? process.env;
   return {
     async check(workspacePath: string): Promise<PrChecksResult> {
@@ -126,6 +140,7 @@ export function createPrChecks(options: PrChecksOptions = {}): PrChecks {
         const stdout = await runner(binary, ["pr", "checks", "--json", "name,bucket,state"], { cwd: workspacePath, env });
         return parsePrChecksOutput(stdout);
       } catch (error) {
+        if (pendingExit(error)) return { status: "pending", detail: "Waiting on PR checks." };
         return { status: "unclear", detail: errorMessage(error) };
       }
     },
