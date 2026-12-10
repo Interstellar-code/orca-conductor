@@ -1,10 +1,51 @@
 "use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/cli/orca-conductor.ts
+var orca_conductor_exports = {};
+__export(orca_conductor_exports, {
+  ownerTerminalAllowed: () => ownerTerminalAllowed,
+  requestOwnerAction: () => requestOwnerAction
+});
+module.exports = __toCommonJS(orca_conductor_exports);
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_net = require("node:net");
 var import_node_path2 = require("node:path");
+var import_promises = require("node:readline/promises");
+var import_node_stream = require("node:stream");
+
+// src/shared/agents.ts
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+function callerHandle(env) {
+  if (env.ORCA_TERMINAL_HANDLE) return env.ORCA_TERMINAL_HANDLE;
+  if (env.ORCA_AGENT_SESSION_ID) return `${CHAT_HANDLE_PREFIX}${env.ORCA_AGENT_SESSION_ID}`;
+  return null;
+}
+function sharedToolCaller(env) {
+  if (callerHandle(env)) return null;
+  const provider = env.ORCA_SHARED_TOOL_PROCESS_PROVIDER?.trim() || null;
+  if (provider || env.ORCA_AGENT_SESSION_TOOL_TOKEN?.trim()) return { provider };
+  return null;
+}
 
 // src/shared/paths.ts
 var import_node_crypto = require("node:crypto");
@@ -104,6 +145,55 @@ function pluginRoot() {
 }
 function socketsOf(named) {
   return [...new Set([named, process.env.ORCA_CONDUCTOR_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path) => !!path))];
+}
+function ownerTerminalAllowed(isTTY, env) {
+  return isTTY && !callerHandle(env) && !sharedToolCaller(env) && env.AGENT_TEAM_SOCKET === void 0;
+}
+var terminalRefusal = (code, message) => ({
+  isError: true,
+  text: `${code}: ${message}`,
+  data: { ok: false, code, error: message }
+});
+async function requestOwnerAction(input, io) {
+  const opened = await io.send("owner-action-request", input);
+  if (typeof opened === "string" || opened.isError) return opened;
+  const data = opened.data;
+  if (!data || typeof data.requestId !== "string" || typeof data.expiresAt !== "string" || !Number.isFinite(Date.parse(data.expiresAt))) {
+    return terminalRefusal("GRANT_REQUEST_EXPIRED", "Open a new request and check the Conductor panel.");
+  }
+  const digest = typeof data.digest === "string" && /^sha256:[0-9a-f]{8}$/.test(data.digest) ? ` (${data.digest})` : "";
+  io.report(`This request needs the one-time code shown in the Conductor panel${digest}.`);
+  for (let attempt = 0; ; attempt++) {
+    const code = await io.prompt(data.expiresAt);
+    if (code === null) return terminalRefusal("GRANT_REQUEST_EXPIRED", "No code was entered. Open a new request if needed.");
+    const answer = await io.send("owner-action-redeem", { requestId: data.requestId, code });
+    if (typeof answer === "string" || !answer.isError || attempt === 2 || answer.data?.code !== "GRANT_CODE_INVALID") {
+      return answer;
+    }
+    io.report("The code was not accepted. Check the code in the Conductor panel.");
+  }
+}
+async function promptOwnerCode(expiresAt) {
+  const remaining = Date.parse(expiresAt) - Date.now();
+  if (remaining <= 0) return null;
+  const quiet = new import_node_stream.Writable({ write(_chunk, _encoding, done) {
+    done();
+  } });
+  const reader = (0, import_promises.createInterface)({ input: process.stdin, output: quiet, terminal: true, historySize: 0 });
+  const abort = new AbortController();
+  reader.once("SIGINT", () => abort.abort());
+  reader.once("close", () => abort.abort());
+  const timer = setTimeout(() => abort.abort(), Math.min(remaining, 12e4));
+  process.stderr.write("Code: ");
+  try {
+    return (await reader.question("", { signal: abort.signal })).trim();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    reader.close();
+    process.stderr.write("\n");
+  }
 }
 async function reach(paths, request, timeoutMs, mutation) {
   for (const path of paths) {
@@ -214,13 +304,22 @@ async function main() {
     args.push(item);
   }
   const command = args.shift() ?? "help";
-  const invocation = command.toLowerCase() === "intake" ? intakeInvocation(args) : void 0;
+  const verb = command.trim().toLowerCase();
+  const ownerVerb = verb === "approve" || verb === "revoke" || verb === "undo";
+  if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
+    const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
+    process.stderr.write(json ? `${JSON.stringify(refusal.data)}
+` : `${refusal.text}
+`);
+    return 1;
+  }
+  const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
   const mutation = invocation?.mutation;
   const operationId = mutation ? (0, import_node_crypto2.randomUUID)() : void 0;
   let stdin;
   if (mutation === "add" && invocation?.details === "-") {
     stdin = await readStdin();
-  } else if (command.toLowerCase() !== "intake") {
+  } else if (verb !== "intake") {
     const dash = args.indexOf("-");
     if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
   }
@@ -231,8 +330,36 @@ async function main() {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1e3;
-  const request = { command, input: { args, operationId, stdin }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
-  const reached = await reach(paths, request, timeoutMs, mutation);
+  const wire = async (cmd, input) => {
+    const res = await reach(paths, {
+      command: cmd,
+      input,
+      terminalId: null,
+      workspaceId: null,
+      userDataPath: process.env.ORCA_USER_DATA_PATH ?? null,
+      cwd: process.cwd(),
+      client: true
+    }, timeoutMs);
+    return res ? res.answer : "unreachable";
+  };
+  const separator = args.indexOf("--");
+  const list = args.indexOf("--list");
+  const request = { command, input: verb === "intake" ? { args, operationId, stdin } : { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
+  let reached;
+  if (verb === "approve" && list >= 0 && (separator < 0 || list < separator)) {
+    const answer2 = await wire("approval-records", { args: args.filter((_arg, index) => index !== list) });
+    reached = answer2 === "unreachable" ? null : { answer: answer2, path: "" };
+  } else if (ownerVerb) {
+    const answer2 = await requestOwnerAction({ verb, args }, {
+      send: wire,
+      prompt: promptOwnerCode,
+      report: (text) => process.stderr.write(`${text}
+`)
+    });
+    reached = answer2 === "unreachable" ? null : { answer: answer2, path: "" };
+  } else {
+    reached = await reach(paths, request, timeoutMs, mutation);
+  }
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}
@@ -267,11 +394,18 @@ The outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it u
 `);
   return answer.exitCode ?? (answer.isError ? 1 : 0);
 }
-main().then(
-  (code) => process.exit(code),
-  (error) => {
-    process.stderr.write(`orca-conductor: ${String(error)}
+if (typeof require !== "undefined" && require.main === module) {
+  main().then(
+    (code) => process.exit(code),
+    (error) => {
+      process.stderr.write(`orca-conductor: ${String(error)}
 `);
-    process.exit(1);
-  }
-);
+      process.exit(1);
+    }
+  );
+}
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  ownerTerminalAllowed,
+  requestOwnerAction
+});
