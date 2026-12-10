@@ -147,7 +147,7 @@ describe("owner panel boundary", () => {
       listWorkspaces: async () => [],
       focusedWorkspace: async () => ({ workspaceId: `repo::${workspace}` }),
     } as unknown as OrcaAdapter;
-    const api = createApi({ adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals,
+    const api = createApi({ adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals, intake: {} as never,
       settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
     const records = await api.approvalRecords();
     expect(records).toMatchObject([{ kind: "plan", state: "granted", scope: { repo: "repo" } }]);

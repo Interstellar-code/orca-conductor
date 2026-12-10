@@ -45,7 +45,7 @@ export interface ApiDeps {
   workItems: WorkItems;
   eventLog: EventLog;
   approvals?: ApprovalService;
-  intake?: IntakeApi;
+  intake: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */

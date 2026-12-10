@@ -305,7 +305,7 @@ describe("layer 2: no grant on the socket", () => {
       focusedWorkspace: async () => null,
     } as unknown as OrcaAdapter;
     const api = createApi({
-      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals,
+      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals, intake: {} as never,
       settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
     });
     const apiKeys = Object.keys(api);
@@ -527,7 +527,7 @@ describe("layer 5: the records are out of reach of the work", () => {
       focusedWorkspace: async () => ({ workspaceId: `repo::${workspace}` }),
     } as unknown as OrcaAdapter;
     const api = createApi({
-      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals,
+      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals, intake: {} as never,
       settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
     });
     const records = await api.approvalRecords({ projectId: "repo" });

@@ -96,7 +96,7 @@ describe("gate and dormant brief consumers", () => {
       source: { kind: "inline" }, mode: null, locked: null, roles: [], agentSessionId: null, brief: pending, createdAt: initial, endedAt: null });
     const notify = vi.fn(async () => true);
     const adapter = { orca: {}, send: notify } as unknown as OrcaAdapter;
-    const api = createApi({ adapter, store, workItems: new WorkItems(dir), eventLog: events, approvals,
+    const api = createApi({ adapter, store, workItems: new WorkItems(dir), eventLog: events, approvals, intake: {} as never,
       settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
     await expect(api.confirmBrief({ terminalId: "lead" })).resolves.toEqual({ ok: true, notified: true });
     expect(store.pendingBrief("lead")?.confirmedBy).toBe("panel");
