@@ -1,9 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addTasks, createRun, endRun } from "../src/shared/collab";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { workLockDir } from "../src/shared/paths";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { FlowSchema } from "../src/shared/workstream-flow";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { initCollaboration, startSweep } from "../src/worker/collab";
@@ -12,6 +15,7 @@ import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { reconcileFlows } from "../src/worker/flow-sync";
+import { engineProjects } from "../src/worker/main";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -52,10 +56,10 @@ function driver(store: Store, alive = true) {
   return { engine, start };
 }
 
-async function route() {
+async function route(workstream = "delivery") {
   const item = await items.create({ title: "Build something", kind: "feature", projectId: "repo", source: "manual" }, at);
   const receipt = await items.route(item.id, { origin: "intake", projectId: "repo", operationId: "input" }, at, () => ({
-    outcome: { outcome: "routed", target: { workstream: "delivery", block: "build" }, via: "rule", reason: "Build" }, stage: "build",
+    outcome: { outcome: "routed", target: { workstream, block: "build" }, via: "rule", reason: "Build" }, stage: "build",
   }));
   await log.appendOnce(receipt.auditKey, receipt.event, receipt.at);
   await items.acknowledgeRoute(receipt);
@@ -169,7 +173,7 @@ it("reconciles a removed block under the sweep lock before reserving its pending
     links: [{ id: "skip-build", from: "in", to: "release", on: "next" as const }, { id: "ship", from: "release", to: "done", on: "approved" as const }] };
   const load = async () => ({ ...original, flows: { delivery: { flow: edited } } });
   const start = vi.fn(async () => ({ kind: "stage" as const, leadId: "obsolete-lead", workspacePath: root }));
-  const engine = createEngine({ items, state, writer, project: load, clock: () => now, start, reconcile: async (projectId, save) => {
+  const engine = createEngine({ items, state, writer, project: load, clock: () => now, start, prepareReconcile: async (projectId) => async (save) => {
     await reconcileFlows(projectId, save, { items, state, clock: () => now, load });
     return load();
   } });
@@ -177,4 +181,66 @@ it("reconciles a removed block under the sweep lock before reserving its pending
   expect(start).not.toHaveBeenCalled();
   expect(await items.get(id)).toMatchObject({ status: "open", flow: null, visits: [expect.objectContaining({ stage: "build", leftAt: at })] });
   expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "returned-to-inbox")).toHaveLength(1);
+});
+
+it.each(["malformed", "semantic"])("reads metadata before locking and defers new work until a %s edit is repaired", async (edit) => {
+  const id = await route();
+  const dir = join(root, ".conductor", "workstreams");
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, "delivery.flow.json");
+  const queuedPath = join(dir, "queued.flow.json");
+  const preset = PRESET_TEAMS[0];
+  const current = { ...flow, blocks: flow.blocks.map((block) => block.kind === "team"
+    ? { ...block, team: preset.id, exit: { by: "command", command: "verify" } } : block) };
+  await writeFile(path, JSON.stringify(current));
+  await writeFile(queuedPath, JSON.stringify(current));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({
+    version: 1, commands: [{ id: "verify", name: "Verify", line: "true", timeoutMinutes: 1 }],
+  }));
+  const locked = () => existsSync(workLockDir(namespace));
+  const calls: [string, boolean][] = [];
+  const adapter = { orca: {
+    host: { call: async () => { calls.push(["project", locked()]); return { projects: [{ id: "repo", root, path: root, hostId: "local" }] }; } },
+    storage: { get: async () => { calls.push(["presets", locked()]); return [preset]; } },
+  } } as unknown as OrcaAdapter;
+  const state = new FactoryState(root, namespace);
+  const start = vi.fn(async ({ effect }: { effect: { type: string } }) => {
+    calls.push([effect.type, locked()]);
+    return effect.type === "start-stage" ? { kind: "stage" as const, leadId: "lead", workspacePath: root }
+      : { kind: "command" as const, handle: { terminalId: "terminal", token: "token", line: "true", startedAt: Date.parse(at), timeoutMinutes: 1 } };
+  });
+  const observe = createStageObserver({ runs, terminalAlive: async () => true });
+  const engine = createEngine({ items, state, writer: new FactoryWriter(items, log, () => now), clock: () => now,
+    ...engineProjects(adapter, items, state, () => now), start,
+    observe: (...args) => { calls.push(["observe", locked()]); return observe(...args); },
+  });
+  await engine.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+  const queuedId = await route("queued");
+  await runs.create(endRun(linkedRun(id, "R00000001"), { endReason: "lead-closed", now: next }));
+  const underFlowLock = items.withFlowLock.bind(items);
+  let edited = false;
+  const hook = vi.spyOn(items, "withFlowLock").mockImplementation((take) => underFlowLock(async (save) => {
+    if (!edited) {
+      expect(locked()).toBe(true);
+      expect(calls.slice(-2)).toEqual([["project", false], ["presets", false]]);
+      await writeFile(path, edit === "malformed" ? "{" : JSON.stringify({ ...current,
+        blocks: current.blocks.map((block) => block.kind === "team" ? { ...block, exit: { by: "command", command: "missing" } } : block) }));
+      await writeFile(queuedPath, "{");
+      edited = true;
+    }
+    return take(save);
+  }));
+  await engine.tick();
+  hook.mockRestore();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(await items.get(id)).toMatchObject({ flow: { pendingEffect: { type: "evaluate-exit", how: "command" } } });
+  expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "finished")).toHaveLength(1);
+  expect(await items.get(queuedId)).toMatchObject({ status: "escalated", flow: { pendingEffect: null,
+    awaiting: { code: "flow-problems", reason: expect.stringMatching(/JSON/i) } } });
+  await writeFile(path, JSON.stringify(current));
+  await engine.tick();
+  expect(start.mock.calls.map(([{ effect }]) => effect.type)).toEqual(["start-stage", "evaluate-exit"]);
+  expect(calls).toContainEqual(["observe", false]);
+  expect(calls.filter(([, inside]) => inside)).toEqual([]);
 });

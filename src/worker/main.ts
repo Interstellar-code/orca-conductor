@@ -24,7 +24,7 @@ import { clientPathsFile, installClientCommand, writeCurrent } from "./client-in
 import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
-import { createEngine, createStageObserver, stageExitCommand, type EngineProject } from "./engine";
+import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
 import { EventLog } from "./event-log";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
@@ -131,29 +131,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return null;
       },
     });
-    const loadProject = async (projectId: string): Promise<EngineProject | null> => {
-      const selected = await factoryRoot(adapter, { projectId });
-      if (!selected.ok) return null;
-      const config = await readFactorySettings(selected.root);
-      if (!config.ok) return null;
-      const presets = await readPresets(orca);
-      const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(selected.root, name, presets));
-      if (!rows.ok) return null;
-      return { root: selected.root, settings: config.settings, flows: Object.fromEntries([
-        ...rows.bad.map(({ id, message }) => [id, { error: message }]),
-        ...rows.flows.map(({ id, flow, problems }) => [id, { flow, problems }]),
-      ]) };
-    };
-    const flowCache = new Map<string, Map<string, ValidFlowEntry>>();
     const engine = createEngine({
       items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
-      project: loadProject,
-      reconcile: async (projectId, save) => {
-        const selected = await loadProject(projectId);
-        if (!selected) return null;
-        await reconcileFlows(projectId, save, { items: workItems, clock, state: factoryState, cache: flowCache, load: async () => selected });
-        return selected;
-      },
+      ...engineProjects(adapter, workItems, factoryState, clock),
       start: async (request) => {
         const { item, effect, project } = request;
         if (effect.type === "start-stage") return stages.start(request);
@@ -233,6 +213,44 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     close();
     throw error;
   }
+}
+
+export function engineProjects(adapter: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">,
+  items: WorkItems, state: FactoryState, clock: () => string): Pick<EngineDeps, "project" | "prepareReconcile"> {
+  const cache = new Map<string, Map<string, ValidFlowEntry>>();
+  async function prepare(projectId: string) {
+    const selected = await factoryRoot(adapter, { projectId });
+    if (!selected.ok) return null;
+    const { root } = selected;
+    const presets = await readPresets(adapter.orca);
+    const reload = async (): Promise<EngineProject | null> => {
+      const config = await readFactorySettings(root);
+      if (!config.ok) return null;
+      const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(root, name, presets));
+      if (!rows.ok) return null;
+      const retained = cache.get(projectId);
+      return { root, settings: config.settings, reload,
+        ...(retained && { retainedFlows: Object.fromEntries(retained) }),
+        flows: Object.fromEntries([
+          ...rows.bad.map(({ id, message }) => [id, { error: message }]),
+          ...rows.flows.map(({ id, flow, problems }) => [id, { flow, problems }]),
+        ]) };
+    };
+    return reload;
+  }
+  return {
+    project: async (projectId) => await (await prepare(projectId))?.() ?? null,
+    prepareReconcile: async (projectId) => {
+      const reload = await prepare(projectId);
+      if (!reload) return null;
+      return async (save) => {
+        const selected = await reload();
+        if (!selected) return null;
+        const { flows: retainedFlows } = await reconcileFlows(projectId, save, { items, clock, state, cache, load: async () => selected });
+        return { ...selected, retainedFlows };
+      };
+    },
+  };
 }
 
 /** Empty runs means a global refresh; a later run-specific change cannot narrow that batch. */

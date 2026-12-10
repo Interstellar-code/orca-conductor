@@ -20,7 +20,12 @@ type EngineObservation = EngineInput
   | ({ type: "orphaned-stage"; detail: string } & EffectIdentity)
   | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
   | { type: "rejected-plan"; effectId: string; detail: string; at?: string };
-export type EngineProject = Pick<FlowSet, "flows" | "settings"> & { root: string };
+export type EngineProject = Pick<FlowSet, "flows" | "settings"> & {
+  root: string;
+  retainedFlows?: FlowSet["flows"];
+  /** Disk-only reload for admission under work.lock; host metadata is already resolved. */
+  reload?: () => Promise<EngineProject | null>;
+};
 export interface LaunchRequest {
   item: WorkItem;
   effect: LaunchEffect;
@@ -35,7 +40,7 @@ export interface EngineDeps {
   writer: Pick<FactoryWriter, "recordOnce">;
   clock: () => string;
   project: (projectId: string) => Promise<EngineProject | null>;
-  reconcile?: (projectId: string, save: FlowSave) => Promise<EngineProject | null>;
+  prepareReconcile?: (projectId: string) => Promise<((save: FlowSave) => Promise<EngineProject | null>) | null>;
   routing?: { drain(): Promise<void> };
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
@@ -120,8 +125,28 @@ function entryBlock(project: EngineProject, entry: EngineRouteEntry): string | n
   return visit.stage === block ? block ?? null : null;
 }
 
+function invalidVisit(entry: FlowSet["flows"][string], block: string | null): boolean {
+  return "error" in entry || !!entry.problems?.some(({ blockId, code }) =>
+    blockId === block || (blockId === null && code === "NO_PATH_TO_END"));
+}
+
+function currentBlock(project: EngineProject, flow: NonNullable<WorkItem["flow"]>) {
+  const entry = flow.workstream && project.flows[flow.workstream];
+  if (!entry || !("flow" in entry) || invalidVisit(entry, flow.block)) return;
+  return entry.flow.blocks.find(({ id }) => id === flow.block);
+}
+
+/** A broken replacement may be interpreted only to record the closure/receipt of already admitted work. */
+function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefined): EngineProject {
+  const workstream = flow?.workstream;
+  const current = workstream && project.flows[workstream];
+  if (!workstream || !current || !invalidVisit(current, flow.block)) return project;
+  const retained = project.retainedFlows?.[workstream];
+  return retained && "flow" in retained ? { ...project, flows: { ...project.flows, [workstream]: retained } } : project;
+}
+
 /** Namespace writes serialize item/visit transitions; host effects and audit mirrors never run under that lock. */
-export function createEngine({ items, state, writer, project, reconcile, routing, start, lookup, observe, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, routing, start, lookup, observe, clock }: EngineDeps) {
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -156,6 +181,14 @@ export function createEngine({ items, state, writer, project, reconcile, routing
       const at = input.at ?? clock();
       const flow = item.flow;
       const effect = flow?.pendingEffect;
+      if (admission || input.type === "resume" || input.type === "retry" || input.type === "gate-resolved" || input.type === "rejected-plan"
+        || (input.type === "decision" && input.by === "owner")) {
+        const fresh = selected.reload ? await selected.reload() : selected;
+        if (!fresh) return item;
+        selected = fresh;
+      } else if (input.type === "stage-closed") {
+        selected = interpretVisit(selected, flow);
+      }
       if (input.type === "rejected-plan") {
         if (!flow || flow.takenOver || flow.awaiting?.runId || effect?.type !== "start-stage" || effect.id !== input.effectId) return item;
         const loaded = selected.flows[effect.workstream];
@@ -261,13 +294,22 @@ export function createEngine({ items, state, writer, project, reconcile, routing
         const effect = flow.pendingEffect;
         if (item.status === "shipped" || item.status === "ended" || flow.takenOver || flow.held || flow.pendingHandoff
           || !launchEffect(effect) || effect.started || flow.visit !== effect.visit) return;
-        if (launch?.effectId === effect.id && launch.visit === effect.visit) {
-          return { item, effect, project: selected, admittedAt: launch.at, recovering: true };
+        const recovering = launch?.effectId === effect.id && launch.visit === effect.visit;
+        if (!recovering && (recoverOnly || (await state.isPaused(item.projectId!)).paused)) return;
+        const current = selected.reload ? await selected.reload() : selected;
+        const block = current && currentBlock(current, flow);
+        const canStart = Boolean(block && (effect.type === "run-command" ? block.kind === "command"
+          : block.kind === "team" && (effect.type === "start-stage" || block.exit.by === "command")));
+        if (recovering) {
+          const interpreted = interpretVisit(current ?? selected, flow);
+          const entry = flow.workstream && interpreted.flows[flow.workstream];
+          if (!entry || "error" in entry) return;
+          return { item, effect, project: interpreted, admittedAt: launch.at, recovering, canStart };
         }
-        if (recoverOnly || (await state.isPaused(item.projectId!)).paused) return;
+        if (!current || !canStart) return;
         const at = clock();
         await save(id, flow, item.status, at, { expectedRevision: revision, launch: { effectId: effect.id, visit: effect.visit, at } });
-        return { item, effect, project: selected, admittedAt: at, recovering: false };
+        return { item, effect, project: current, admittedAt: at, recovering, canStart };
       });
       if (!reservation) return;
       const { effect } = reservation;
@@ -278,6 +320,7 @@ export function createEngine({ items, state, writer, project, reconcile, routing
       else if (known.status === "indeterminate") {
         refusal = `Orca launch acceptance is indeterminate for ${effect.type === "start-stage" ? "this stage" : "this command"}; no second launch was attempted.`;
       } else {
+        if (!reservation.canStart) return; // A proven-unaccepted reservation cannot retry against a broken graph.
         try {
           receipt = await start(reservation);
         } catch (error) {
@@ -297,8 +340,8 @@ export function createEngine({ items, state, writer, project, reconcile, routing
           const result: StepResult = effect.type === "evaluate-exit" && receipt.kind === "command"
             ? { state: { ...current, pendingEffect: { ...effect, started: true } }, status: item.status, effects: [], visit: null,
               events: [{ operationId: `${effect.id}:exit-command:started`, at, kind: "command", action: "started", actor: "conductor",
-                text: "Stage exit command started", runId: effect.runId, data: { command: stageExitCommand(current, selected) ?? null, line: receipt.handle.line } }] }
-            : step({ ...selected, itemId: id, projectId: item.projectId, at }, current, { ...input, effectId: effect.id, visit: effect.visit });
+                text: "Stage exit command started", runId: effect.runId, data: { command: stageExitCommand(current, reservation.project) ?? null, line: receipt.handle.line } }] }
+            : step({ ...reservation.project, itemId: id, projectId: item.projectId, at }, current, { ...input, effectId: effect.id, visit: effect.visit });
           if (!result.state || result.state === current) return;
           if (receipt.kind === "stage") result.state.workspacePath = receipt.workspacePath;
           else for (const event of result.events) if (event.kind === "command" && event.action === "started") {
@@ -327,8 +370,21 @@ export function createEngine({ items, state, writer, project, reconcile, routing
     if (snapshot?.item.flow?.pendingEffect?.type !== "start-stage" || !snapshot.item.projectId) return;
     const selected = await project(snapshot.item.projectId);
     if (!selected) return;
-    const signal = await observe(snapshot.item, selected, snapshot.launch);
-    if (signal) await handle(id, signal);
+    const signal = await observation(snapshot, selected);
+    if (signal) {
+      await mirror();
+      await transition(id, selected, signal);
+      await mirror();
+    }
+  }
+
+  function observation(snapshot: NonNullable<Awaited<ReturnType<WorkItems["routeSnapshot"]>>>, selected: EngineProject) {
+    const flow = snapshot.item.flow;
+    if (!observe || !flow?.pendingEffect) return null;
+    // Command polling can close its terminal. Defer that and other graph-driven work until the current visit is valid.
+    const stage = flow.pendingEffect.type === "start-stage" && flow.pendingEffect.started;
+    if (!stage && !currentBlock(selected, flow)) return null;
+    return observe(snapshot.item, stage ? interpretVisit(selected, flow) : selected, snapshot.launch);
   }
 
   async function recover() {
@@ -354,9 +410,10 @@ export function createEngine({ items, state, writer, project, reconcile, routing
     let all = await items.all();
     const projects = new Map<string, EngineProject | null>();
     for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
-      projects.set(projectId, reconcile ? await items.withFlowLock((save) => reconcile(projectId, save)) : await project(projectId));
+      const reconcile = await prepareReconcile?.(projectId);
+      projects.set(projectId, reconcile ? await items.withFlowLock(reconcile) : prepareReconcile ? null : await project(projectId));
     }
-    if (reconcile) {
+    if (prepareReconcile) {
       await mirror();
       all = await items.all();
     }
@@ -386,7 +443,7 @@ export function createEngine({ items, state, writer, project, reconcile, routing
         if (!observe) return;
         const snapshot = await items.routeSnapshot(id);
         if (!snapshot) return;
-        const signal = await observe(snapshot.item, selected, snapshot.launch);
+        const signal = await observation(snapshot, selected);
         if (!signal) return;
         await transition(id, selected, signal);
         await mirror();
