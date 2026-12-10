@@ -122,7 +122,7 @@ The import records the brief and the task plan; the lead shows them, the owner c
 
 A plan run can be pre-approved with a signed, single-use approval record instead of confirming in chat. The Conductor panel is the primary route: click **Approve plan** on a pending plan brief to grant a record bound to that exact Orca project, plan path, phase and SHA-256 plan digest.
 
-**Terminal route.** Headless or scripted owners can grant or withdraw records from an interactive terminal outside an Orca agent session:
+**Terminal route.** Owners working from an interactive terminal outside an Orca agent session can grant or withdraw records:
 
 ```sh
 orca-conductor approve docs/plans/dark-mode.md --phase 1 --ttl 4h --project <id|path>

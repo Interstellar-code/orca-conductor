@@ -12,7 +12,7 @@ import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam } from "../src/shared/team";
 import type { GrantRequestView, OwnerResult } from "../src/shared/views";
 import type { OrcaAdapter } from "../src/worker/adapter";
-import { createApi } from "../src/worker/api";
+import { createApi, type Api } from "../src/worker/api";
 import {
   CONDUCTOR_PANEL_CONTRIBUTION_ID,
   createOwnerRegistry,
@@ -20,10 +20,12 @@ import {
   OWNER_PANEL_NAMES,
   pendingBriefRevision,
   type OwnerActionName,
+  type OwnerApi,
   type OwnerRegistry,
 } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/client";
+import { ownerTerminalAllowed } from "../src/cli/orca-conductor";
 import { handleShim, initCollaboration } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
 import { Store, type LeadSession } from "../src/worker/store";
@@ -36,6 +38,14 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
 ];
+/** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
+type OwnerHandlerName = keyof OwnerApi;
+const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
+  ? true
+  : ["an owner action reached ClientDeps", Extract<keyof ClientDeps, OwnerHandlerName>] = true;
+const noOwnerActionInApi: Extract<keyof Api, OwnerHandlerName> extends never
+  ? true
+  : ["an owner action reached createApi", Extract<keyof Api, OwnerHandlerName>] = true;
 
 const planText = `# Checked plan
 Template: conductor-plan v1
@@ -260,6 +270,9 @@ describe("layer 2: no grant on the socket", () => {
     });
     const apiKeys = Object.keys(api);
     const depsKeys = Object.keys({ api: null, lastReply: null, send: null, state: null, workspaces: null } as unknown as ClientDeps);
+    // The compiler enforces the same rule on the real surfaces: no registered owner handler may be a ClientDeps or Api key.
+    expect(noOwnerActionInClientDeps).toBe(true);
+    expect(noOwnerActionInApi).toBe(true);
     const shimNames = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)].map((tool) => tool.replace("agent-team ", ""));
     for (const name of OWNER_ACTION_NAMES) {
       expect(apiKeys, `${name} must not be in createApi`).not.toContain(name);
@@ -415,6 +428,15 @@ describe("layer 4: the agent environment is refused", () => {
       const marked = await run(["approve", planPath], { [marker]: "agent" });
       expect(marked, `${marker} must stop the owner verb`).toMatchObject({ code: 1 });
       expect(marked.stderr).toContain("GRANT_FORBIDDEN");
+    }
+  });
+
+  it("refuses every Orca agent marker on its own, with a terminal stdin", () => {
+    // The binary above always pipes stdin, so each marker branch is checked here with a terminal stdin.
+    expect(ownerTerminalAllowed(true, {})).toBe(true);
+    expect(ownerTerminalAllowed(false, {})).toBe(false);
+    for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
+      expect(ownerTerminalAllowed(true, { [marker]: "agent" }), `${marker} must stop the owner verb`).toBe(false);
     }
   });
 });
