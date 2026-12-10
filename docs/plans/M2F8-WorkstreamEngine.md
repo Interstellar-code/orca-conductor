@@ -218,6 +218,15 @@ Paths in each task's `Files` remain repo-relative; unlisted paths are read-only.
 
 Task 26 reads the owner-committed `.conductor/factory.json` as a prerequisite, never as an F8 write path.
 
+### Added for M5/M6 (additive; M2 ships the defaults)
+
+- M6: `resolveDecision` calls one `askDecision(request)` between the rule and the fallback. M2's version returns the fallback and writes nothing; the caller records after its own still-current check.
+- M6: `CommandRunner.start` also takes optional `context { trigger, actor, runId, from }` and `keepTerminal`, fires `onFinished(result)` on a final `poll` result, and `poll` may return `outputTail`. M2 passes none and ignores them.
+- M5: start failures are recorded per member and model, not only for the lead.
+- M5: `StageRunner.start(effect, { model?, cause?, successorRunId? })`; a pending replacement intent is persisted before launch (see the M5 handoff in task 13). A run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). M2 passes no options.
+- M5: a restart caused by a limit (`cause: "limit"`) does not count as a try in `step`'s rework counters.
+- M5: admission goes through one `canAdmit(projectId, workstream)` that wraps `workstreamBusy` and returns "one per workstream" in M2; capacity-cycle detection reads its cap.
+
 ## Constraints
 
 1. Follow `AGENTS.md`: two-space indentation, double quotes, named exports; shared domain logic stays free of Orca calls (`src/shared/engine.ts`, `exit-checks.ts`, `decision-fallbacks.ts`, `command-block.ts`, `stage-brief.ts` import nothing from `src/worker/`).

@@ -114,8 +114,8 @@ export interface ApprovalCard {
   escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null /* F9's type, one shape for both plans */; lastFinding: string | null } | null;
   decision: { point: string | null; question: string } | null;   // decision card
   route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;   // route card
-  evidence: { screenshots: { label: string }[] } | null;   // M2 serves null; F21 fills it; design examples carry three labels
-  advice: null;                  // F22
+  evidence: { items: { id: string; label: string; step: number | null; failed: boolean; check: string | null }[]; total: number; recording: { id: string; seconds: number } | null; source: string; failedStep: number | null } | null;   // M2 serves null; F21 fills it (images only in `items`); design examples carry three labels
+  advice: { point: string; answer: string; score: number | null; text: string; note: string | null } | null;   // M2 serves null; F22 fills it; no second undo rule here, Jev's 24 h undo is F22.3's
   run: { id: string; leadAgentId: string; team: string | null; round: number; rounds: number; progress: { done: number; total: number } } | null;
   worktreePath: string | null;   // shown by Take over
   links: ApprovalLink[];
@@ -130,12 +130,12 @@ export interface MemberPlanRow { taskId: string; title: string; role: string | n
 export interface MemberPlanRun { runId: string; title: string; team: string | null; item: { id: string; label: string } | null; counts: { waiting: number; sentBack: number; approved: number }; plans: MemberPlanRow[] }
 export interface ApprovalsView { scope: { projectId: string | null; allProjects: boolean; reason: "no-focused-project" | null }; filter: ApprovalFilter; cards: ApprovalCard[]; counts: ApprovalCounts; last: ApprovalLast | null; comingUp: { entries: ComingUpEntry[]; total: number }; memberPlans: MemberPlanRun[]; problems: string[]; at: string }
 export type ApprovalError = "stale" | "gone" | "note-required" | "unsupported" | "not-owner" | "final" | "grant-failed" | "host-failed" | "failed";
-export type AutomationName = "Intake sweep" | "GitHub label trigger" | "Stage hand-off";   // F6 and F8 spec names
+export type AutomationName = "Intake sweep" | "GitHub label trigger" | "Stage hand-off" | "Stall watch" | "Daily digest";   // F6 and F8 spec names; M5 adds the last two as worker-owned rows enabled from `factory.json` (M2 emits none)
 export interface FactorySummary { scope: ApprovalsView["scope"]; intake: number; automations: { name: AutomationName; enabled: boolean; lastRunAt: string | null; nextAt: string | null /* from F6's sweep interval reader when applicable */; state: "ran" | "skipped" | "error" | "never"; reason: string | null; detail: string | null /* automation-specific event detail */ }[]; inFlight: number; shippedThisWeek: number; escalations: number; waitingOnYou: number; at: string }
 export type ApprovalResult = { ok: true; message: string; last: ApprovalLast | null; worktreePath?: string; workspaceId?: string; cleanupFailures?: string[]; briefConfirmation?: { saved: boolean; notified: boolean; started: boolean } } | { ok: false; error: ApprovalError; message: string };
 ```
 
-`RetryStateView` is defined once by F9 in `src/shared/views.ts` (`{ limit, extra, used, nextRound, pastLimit }`, F9 Design); F10 reuses it so the card and the run header read the same numbers. Card actions and links come from one exported table, `CARD_ACTIONS` in `src/shared/approvals-view.ts`, keyed by card kind and escalation reason; a later plan adds an entry (M4 F12.6 adds "Open in Workstreams" to `flow-problems`) without editing F11.2's card map.
+`RetryStateView` is defined once by F9 in `src/shared/views.ts` (`{ limit, extra, used, nextRound, pastLimit }`, F9 Design); F10 reuses it so the card and the run header read the same numbers. Card actions and links come from one exported table, `CARD_ACTIONS` in `src/shared/approvals-view.ts`, keyed by card kind and escalation reason; a later plan adds an entry (M4 F12.6 adds "Open in Workstreams" to `flow-problems`) without editing F11.2's card map. Added for M6: F21.3 adds `CARD_ACTIONS["ui-check"]` ("Pass it", "Send back to the team"), exempt from the changes-edge rule above; M2 adds no entry.
 
 `worktreePath`, `retryModel`, `decision` and `route` are the only fields beyond what the boards draw (the last two are the new card kinds of Decision 14): Take over says it "gives you its worktree", and Retry's label is "Retry on Opus 5.5" in the design.
 
@@ -177,7 +177,7 @@ The handlers `confirmBriefCard`, `approveCard`, `sendBackCard`, `retryCard`, `ta
 
 ### Take over (applies to: 7)
 
-Take over goes through one exported function, `endRunByOwner(runId, { reason: "taken-over" })` in `src/worker/approval-actions.ts`, which M4 F12.3's Stop reuses with `reason: "stopped"`. It keeps `flow.workstream`, `flow.block`, `flow.seq` and the open visit unchanged, so M4's Return to factory can re-enter the block; `flow.takenOver` is the only marker. Under the engine transition lock, validate the waiting revision and commit `flow.takenOver`, status `needs`, and durable run, lead, terminal, workspace and worktree cleanup identities before publishing any run closure. Then end the run as `taken-over`, end its lead and close only recorded terminals. Persist cleanup progress for idempotent restart and report partial failures explicitly with both `workspaceId` and `worktreePath`. Never reset, clean, checkout or delete worktree files. An immediate closure observer must already see the stop marker.
+Take over goes through one exported function, `endRunByOwner(runId, { reason: "taken-over" })` in `src/worker/approval-actions.ts`, which M4 F12.3's Stop reuses with `reason: "stopped"`; M6 adds the reason `jev-undone` (additive; M2 never passes it). It keeps `flow.workstream`, `flow.block`, `flow.seq` and the open visit unchanged, so M4's Return to factory can re-enter the block; `flow.takenOver` is the only marker. Under the engine transition lock, validate the waiting revision and commit `flow.takenOver`, status `needs`, and durable run, lead, terminal, workspace and worktree cleanup identities before publishing any run closure. Then end the run as `taken-over`, end its lead and close only recorded terminals. Persist cleanup progress for idempotent restart and report partial failures explicitly with both `workspaceId` and `worktreePath`. Never reset, clean, checkout or delete worktree files. An immediate closure observer must already see the stop marker.
 
 ### Coming up (applies to: 3)
 
