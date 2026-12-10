@@ -16,9 +16,9 @@ import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
 import { approvalWorkspace, createOwnerRegistry } from "./approval-grants";
 import { ApprovalService } from "./approvals";
-import { CLIENT_BIN, handleClient } from "./client";
+import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { EventLog } from "./event-log";
 import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
@@ -95,10 +95,17 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
         return open?.stage === blockId ? open.at : null;
       },
     });
+    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const kickoff: ApprovalKickoffDeps = { approvals, item: (id) => workItems.get(id), refreshGate: changed };
+    await approvals.recover(async (intent) => {
+      const restored = await materializeApprovalKickoff(store, intent, kickoff);
+      if ("code" in restored) return restored.code;
+    });
+    if (cancelled) throw cancelledError;
 
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, approvals, ownSocket);
+    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket);
     serve = attached.serve;
     closers.push(attached.stop);
 
@@ -121,8 +128,9 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   }
 }
 
-function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, approvals: ApprovalService, ownSocket: string) {
-  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
+function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string) {
+  const { approvals } = kickoff;
+  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff);
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
 
@@ -144,7 +152,7 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
-    changed: () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } },
+    changed: postChanged,
   });
   owner.registerPanels(orca.panels);
   let pending: ReturnType<typeof setTimeout> | null = null;
@@ -247,6 +255,8 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
 
   // ----- The agents' `agent-team` command
   const serve: ShimHandler = (request, caller) => {
+    const ownerAnswer = handleOwnerAction(request, owner);
+    if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);

@@ -50,6 +50,7 @@ const approvalEntry = z.strictObject({
   grant: ApprovalRecordSchema,
   terminal: ApprovalRecordSchema.optional(),
   kickoff: kickoffPayload.optional(),
+  kickoffRefusal: z.string().optional(),
 }).refine(({ grant, terminal, kickoff }) => grant.status === "granted"
   && (!terminal || (terminal.id === grant.id && terminal.kind === grant.kind && terminal.status !== "granted"))
   && (!kickoff || (terminal?.usedBy?.kind === "kickoff" && terminal.usedBy.runId === kickoff.run.id)));
@@ -248,8 +249,8 @@ export class ApprovalService {
     return this.change((tx) => this.recordAudit(tx, "approval-refused", { code }, opId.safeParse(operationId).data));
   }
 
-  /** A completed run is acknowledged only after the caller has created or adopted it durably. */
-  async finishKickoff(approvalId: string, runId: string): Promise<void> {
+  /** A definitive refusal is terminal, but only a created or adopted run counts as complete. */
+  async finishKickoff(approvalId: string, runId: string, refusal?: ApprovalErrorCode | void): Promise<void> {
     await this.store.withLock(async () => {
       const name = `${approvalId}.json`;
       const entry = approvalName.test(name) ? await this.readJournal(name) : undefined;
@@ -258,13 +259,14 @@ export class ApprovalService {
       }
       if (entry.kickoff) {
         delete entry.kickoff;
+        if (refusal) entry.kickoffRefusal = refusal;
         await this.writeJournal(name, entry);
       }
     });
   }
 
   /** Reconcile approved records before exposing handlers; append is always outside the work lock. */
-  async recover(materialize?: (intent: ApprovalKickoffIntent) => Promise<void>): Promise<void> {
+  async recover(materialize?: (intent: ApprovalKickoffIntent) => Promise<ApprovalErrorCode | void>): Promise<void> {
     const { names, intents } = await this.store.withLock(async (locked) => {
       const names = await this.names();
       const intents: ApprovalKickoffIntent[] = [];
@@ -280,8 +282,8 @@ export class ApprovalService {
       return { names, intents };
     });
     if (materialize) for (const intent of intents) {
-      await materialize(intent);
-      await this.finishKickoff(intent.approvalId, intent.run.id);
+      const refusal = await materialize(intent);
+      await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
     await this.flush(names);
   }
