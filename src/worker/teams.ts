@@ -2,7 +2,9 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod";
 import { toJson } from "../shared/json";
+import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { checkTeam, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
@@ -53,17 +55,75 @@ export async function saveTeamFile(root: string, team: Team, file?: string): Pro
 
 const PRESETS_KEY = "presets";
 
-export async function readPresets(orca: OrcaWorker): Promise<Preset[]> {
-  const value = await orca.storage.get(PRESETS_KEY).catch(() => null);
-  const list = Array.isArray(value) ? value : [];
-  return list.flatMap((entry) => {
-    const parsed = PresetSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+const StoredPresets = z.strictObject({
+  version: z.literal(1),
+  presets: z.array(z.unknown()),
+  seeded: z.array(z.string().min(1)),
+});
+const presetWrites = new WeakMap<OrcaWorker["storage"], Promise<unknown>>();
+
+function unpackPresets(value: unknown): { presets: readonly unknown[]; seeded: readonly string[] } {
+  if (value == null) return { presets: [], seeded: [] };
+  if (Array.isArray(value)) return { presets: value, seeded: [] };
+  return StoredPresets.parse(value);
 }
 
-export async function writePresets(orca: OrcaWorker, presets: readonly Preset[]): Promise<void> {
-  await orca.storage.set(PRESETS_KEY, toJson(presets.map((preset) => PresetSchema.parse(preset))));
+export async function readPresets(orca: OrcaWorker): Promise<Preset[]> {
+  try {
+    const { presets } = unpackPresets(await orca.storage.get(PRESETS_KEY));
+    return presets.flatMap((entry) => {
+      const parsed = PresetSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Serialize the entire strict read, transform and write for this worker's plugin storage. */
+export function mutatePresets<T>(
+  orca: OrcaWorker,
+  transform: (presets: readonly Preset[], seeded: readonly string[]) => { result: T; presets?: readonly Preset[] },
+): Promise<T> {
+  const { storage } = orca;
+  const change = async () => {
+    const stored = unpackPresets(await storage.get(PRESETS_KEY));
+    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
+    const update = transform(presets, stored.seeded);
+    if (update.presets) {
+      const seeded = new Set(stored.seeded);
+      const originals = new Map(presets.map((preset, index) => [preset, stored.presets[index]]));
+      // Remember built-ins both before and after the edit, including a deletion from a legacy array.
+      for (const { id } of presets) if (PRESET_TEAM_IDS.includes(id)) seeded.add(id);
+      const entries = update.presets.map((preset) => {
+        if (PRESET_TEAM_IDS.includes(preset.id)) seeded.add(preset.id);
+        return originals.get(preset) ?? PresetSchema.parse(preset);
+      });
+      await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+    }
+    return update.result;
+  };
+  const previous = presetWrites.get(storage) ?? Promise.resolve();
+  const next = previous.then(change, change);
+  presetWrites.set(storage, next);
+  const clear = () => {
+    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
+  };
+  void next.then(clear, clear);
+  return next;
+}
+
+export function seedPresets(orca: OrcaWorker): Promise<void> {
+  return mutatePresets(orca, (presets, seeded) => {
+    const present = new Set(presets.map(({ id }) => id));
+    const unseeded = PRESET_TEAMS.filter(({ id }) => !seeded.includes(id));
+    const additions = unseeded.filter(({ id }) => !present.has(id));
+    if (additions.length) {
+      const updatedAt = new Date().toISOString();
+      return { result: undefined, presets: [...presets, ...additions.map((preset) => ({ ...preset, updatedAt }))] };
+    }
+    return { result: undefined, presets: unseeded.length ? presets : undefined };
+  });
 }
 
 /** A lead's team: its file read again (so edits apply), its preset, else the copy taken when it started. */

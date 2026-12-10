@@ -21,7 +21,7 @@ import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { Store } from "./store";
-import { teamOfLead } from "./teams";
+import { seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 
 const pluginRoot = (() => {
@@ -78,6 +78,8 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
     validate();
     const store = new Store(namespace, log);
     await store.load();
+    if (cancelled) throw cancelledError;
+    await seedPresets(orca).catch((error) => log(`Conductor presets: unable to seed built-ins: ${error instanceof Error ? error.message : String(error)}`));
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
