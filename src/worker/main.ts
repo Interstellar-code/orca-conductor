@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
+import { currentVisit } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
 import { conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest } from "../shared/ipc";
@@ -13,6 +14,8 @@ import type { Caller } from "./caller";
 import type { AppState } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
+import { approvalWorkspace, createOwnerRegistry } from "./approval-grants";
+import { ApprovalService } from "./approvals";
 import { CLIENT_BIN, handleClient } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
@@ -20,8 +23,9 @@ import { EventLog } from "./event-log";
 import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
+import { resolvePlanTeam } from "./plan-import";
 import { Store } from "./store";
-import { teamOfLead } from "./teams";
+import { readPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 
 const pluginRoot = (() => {
@@ -82,10 +86,19 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
+    const approvals = new ApprovalService(namespace, {
+      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(),
+      openVisit: async (repo, itemId, blockId) => {
+        const item = await workItems.get(itemId);
+        if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended") return null;
+        const open = currentVisit(item);
+        return open?.stage === blockId ? open.at : null;
+      },
+    });
 
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, ownSocket);
+    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, approvals, ownSocket);
     serve = attached.serve;
     closers.push(attached.stop);
 
@@ -108,7 +121,7 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   }
 }
 
-function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, ownSocket: string) {
+function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, approvals: ApprovalService, ownSocket: string) {
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -119,13 +132,21 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, settings, problems: () => problems });
+  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, approvals, settings, problems: () => problems });
   for (const [name, handler] of Object.entries(api)) {
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
       // The answer must be plain JSON too (see shared/json.ts).
       return toJson(await (handler as (input: unknown) => unknown)(input ?? {}));
     });
   }
+  const owner = createOwnerRegistry({
+    approvals, store,
+    workspace: (selector) => approvalWorkspace(adapter, selector),
+    resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
+    notify: (id, text) => adapter.send(id, text),
+    changed: () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } },
+  });
+  owner.registerPanels(orca.panels);
   let pending: ReturnType<typeof setTimeout> | null = null;
   const changed = new Set<string>();
   const scheduleChange = (runId?: string | null) => {
@@ -264,6 +285,7 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   return {
     serve,
     stop: () => {
+      owner.dispose();
       stopSweep();
       clearInterval(liveness);
       clearTimeout(pending ?? undefined);
