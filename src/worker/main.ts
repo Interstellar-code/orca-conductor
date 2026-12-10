@@ -30,6 +30,7 @@ import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
+import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
@@ -130,20 +131,28 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return null;
       },
     });
+    const loadProject = async (projectId: string): Promise<EngineProject | null> => {
+      const selected = await factoryRoot(adapter, { projectId });
+      if (!selected.ok) return null;
+      const config = await readFactorySettings(selected.root);
+      if (!config.ok) return null;
+      const presets = await readPresets(orca);
+      const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(selected.root, name, presets));
+      if (!rows.ok) return null;
+      return { root: selected.root, settings: config.settings, flows: Object.fromEntries([
+        ...rows.bad.map(({ id, message }) => [id, { error: message }]),
+        ...rows.flows.map(({ id, flow, problems }) => [id, { flow, problems }]),
+      ]) };
+    };
+    const flowCache = new Map<string, Map<string, ValidFlowEntry>>();
     const engine = createEngine({
       items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
-      project: async (projectId): Promise<EngineProject | null> => {
-        const selected = await factoryRoot(adapter, { projectId });
-        if (!selected.ok) return null;
-        const config = await readFactorySettings(selected.root);
-        if (!config.ok) return null;
-        const presets = await readPresets(orca);
-        const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(selected.root, name, presets));
-        if (!rows.ok) return null;
-        return { root: selected.root, settings: config.settings, flows: Object.fromEntries([
-          ...rows.bad.map(({ id, message }) => [id, { error: message }]),
-          ...rows.flows.map(({ id, flow, problems }) => [id, { flow, problems }]),
-        ]) };
+      project: loadProject,
+      reconcile: async (projectId, save) => {
+        const selected = await loadProject(projectId);
+        if (!selected) return null;
+        await reconcileFlows(projectId, save, { items: workItems, clock, state: factoryState, cache: flowCache, load: async () => selected });
+        return selected;
       },
       start: async (request) => {
         const { item, effect, project } = request;

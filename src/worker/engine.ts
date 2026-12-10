@@ -35,6 +35,7 @@ export interface EngineDeps {
   writer: Pick<FactoryWriter, "recordOnce">;
   clock: () => string;
   project: (projectId: string) => Promise<EngineProject | null>;
+  reconcile?: (projectId: string, save: FlowSave) => Promise<EngineProject | null>;
   routing?: { drain(): Promise<void> };
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
@@ -120,7 +121,7 @@ function entryBlock(project: EngineProject, entry: EngineRouteEntry): string | n
 }
 
 /** Namespace writes serialize item/visit transitions; host effects and audit mirrors never run under that lock. */
-export function createEngine({ items, state, writer, project, routing, start, lookup, observe, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, reconcile, routing, start, lookup, observe, clock }: EngineDeps) {
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -132,7 +133,11 @@ export function createEngine({ items, state, writer, project, routing, start, lo
 
   async function commitStep(save: FlowSave,
     item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId">) {
-    const events = result.events.map(({ operationId, at, ...event }) => ({ operationId, at, event }));
+    const source = item.flow;
+    const events = result.events.map(({ operationId, at, ...event }) => ({
+      operationId, at, event: event.kind === "command" && source?.workstream && source.block
+        ? { ...event, data: { ...event.data, workstream: source.workstream, blockId: source.block } } : event,
+    }));
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
   }
 
@@ -346,9 +351,15 @@ export function createEngine({ items, state, writer, project, routing, start, lo
 
   async function sweep() {
     await recover();
-    const all = await items.all();
+    let all = await items.all();
     const projects = new Map<string, EngineProject | null>();
-    for (const { projectId } of all) if (projectId && !projects.has(projectId)) projects.set(projectId, await project(projectId));
+    for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
+      projects.set(projectId, reconcile ? await items.withFlowLock((save) => reconcile(projectId, save)) : await project(projectId));
+    }
+    if (reconcile) {
+      await mirror();
+      all = await items.all();
+    }
     const errors: unknown[] = [];
     async function attempt(action: () => Promise<void>): Promise<boolean> {
       try {

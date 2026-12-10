@@ -11,6 +11,7 @@ import { createEngine, createStageObserver } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { reconcileFlows } from "../src/worker/flow-sync";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -154,4 +155,26 @@ it.each([0, 1])("evaluates the closed stage's actual exit command (exit %i) and 
     expect.objectContaining({ action: "finished", data: expect.objectContaining({ command: "verify", exitCode, durationMs: 42 }) }),
   ]));
   expect(await items.get(id)).toMatchObject({ flow: { block: exitCode === 0 ? "release" : "build", tries: { "delivery/build": exitCode === 0 ? 1 : 2 } } });
+});
+
+it("reconciles a removed block under the sweep lock before reserving its pending stage", async () => {
+  const id = await route();
+  const state = new FactoryState(root, namespace);
+  const writer = new FactoryWriter(items, log, () => now);
+  const original = { root, settings: defaultFactorySettings(), flows: { delivery: { flow } } };
+  await createEngine({ items, state, writer, project: async () => original, clock: () => now }).tick();
+  expect(await items.get(id)).toMatchObject({ flow: { pendingEffect: { type: "start-stage" } } });
+
+  const edited = { ...flow, blocks: flow.blocks.filter((block) => block.id !== "build"),
+    links: [{ id: "skip-build", from: "in", to: "release", on: "next" as const }, { id: "ship", from: "release", to: "done", on: "approved" as const }] };
+  const load = async () => ({ ...original, flows: { delivery: { flow: edited } } });
+  const start = vi.fn(async () => ({ kind: "stage" as const, leadId: "obsolete-lead", workspacePath: root }));
+  const engine = createEngine({ items, state, writer, project: load, clock: () => now, start, reconcile: async (projectId, save) => {
+    await reconcileFlows(projectId, save, { items, state, clock: () => now, load });
+    return load();
+  } });
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+  expect(await items.get(id)).toMatchObject({ status: "open", flow: null, visits: [expect.objectContaining({ stage: "build", leftAt: at })] });
+  expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "returned-to-inbox")).toHaveLength(1);
 });
