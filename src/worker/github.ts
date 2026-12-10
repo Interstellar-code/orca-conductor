@@ -68,8 +68,11 @@ function findBinary(env: NodeJS.ProcessEnv): string {
 
 function classify(error: unknown, uncertain: boolean): GithubError {
   if (error instanceof GithubError) return error;
-  const e = error as { code?: string | number; message?: string; stderr?: string };
-  const message = e?.stderr?.trim() || e?.message || String(error);
+  const e = error as { code?: string | number | null; message?: string; stderr?: string; cmd?: string; killed?: boolean; signal?: string | null };
+  const processFailure = e != null && typeof e === "object" && ("stderr" in e || "cmd" in e || "killed" in e || "signal" in e);
+  const interrupted = e?.killed === true || !!e?.signal || e?.code === "ETIMEDOUT" || e?.code === "ABORT_ERR" || e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+  if (interrupted) return new GithubError(e?.code === "ETIMEDOUT" ? "network" : "unknown", "GitHub command interrupted", uncertain);
+  const message = (processFailure ? e?.stderr?.trim() : e?.message) || "GitHub command failed";
   const text = message.toLowerCase();
   let code: GithubErrorCode = "unknown";
   if (e?.code === "ENOENT") code = "gh-missing";

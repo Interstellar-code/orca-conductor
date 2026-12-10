@@ -111,6 +111,40 @@ describe("GitHub client", () => {
     }
   });
 
+  it("does not interpret or expose process argv when a write is interrupted", async () => {
+    for (const stderr of ["", "HTTP 404: not found"]) {
+      const error = Object.assign(new Error("Command failed: gh api secret-body HTTP 404"), {
+        cmd: "gh api secret-body HTTP 404", stderr, killed: true, signal: "SIGTERM", code: null,
+      });
+      const client = createGithubClient({ repository: "owner/repo", cwd: "/project", runner: async () => { throw error; } });
+      try {
+        await client.createIssue("secret-body HTTP 404", "details", "factory");
+        throw new Error("expected rejection");
+      } catch (caught) {
+        expect(caught).toMatchObject({ code: "unknown", uncertain: true });
+        expect((caught as Error).message).not.toContain("secret-body");
+      }
+    }
+  });
+
+  it("uses stderr and structured facts for process failures", async () => {
+    for (const [failure, expected, uncertain] of [
+      [Object.assign(new Error("Command failed: secret HTTP 404"), { cmd: "secret HTTP 404", stderr: "", code: 1 }), "unknown", true],
+      [Object.assign(new Error("Command failed: secret"), { cmd: "secret", stderr: "HTTP 422: validation failed", code: 1 }), "rejected", false],
+      [Object.assign(new Error("spawn secret ENOENT"), { cmd: "secret", stderr: "", code: "ENOENT" }), "gh-missing", false],
+      [Object.assign(new Error("Command failed: secret"), { cmd: "secret", stderr: "HTTP 401: authentication required", code: 1 }), "gh-unauthenticated", false],
+    ] as const) {
+      const client = createGithubClient({ repository: "owner/repo", cwd: "/project", runner: async () => { throw failure; } });
+      try {
+        await client.addLabel(1, "factory");
+        throw new Error("expected rejection");
+      } catch (caught) {
+        expect(caught).toMatchObject({ code: expected, uncertain });
+        expect((caught as Error).message).not.toContain("secret");
+      }
+    }
+  });
+
   it("rejects incomplete issue responses", async () => {
     for (const field of ["created_at", "body", "labels", "number"] as const) {
       const row = { ...issue(1) } as Record<string, unknown>;
