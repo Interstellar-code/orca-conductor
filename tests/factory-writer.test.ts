@@ -114,9 +114,7 @@ describe("factory writer", () => {
     await writeFile(workItemFile(dir, legacy.id), JSON.stringify(legacy));
     await writer.setStatus("W00000002", "needs", "Review");
     const queue = await new FactoryWriter(new WorkItems(dir), events, clock).queuedItems("project-a");
-    expect(queue.map(({ item, visit, operationId }) => [item.id, visit, operationId])).toEqual(
-      ["W00000002", "W00000007", "W00000001"].map((itemId) => [itemId, { itemId, ordinal: 1 }, "route-current"]),
-    );
-    expect(queue[0].item).not.toHaveProperty("receipts");
+    expect(queue.map((item) => item.id)).toEqual(["W00000002", "W00000007", "W00000001"]);
+    expect(queue[0]).not.toHaveProperty("receipts");
   });
 });

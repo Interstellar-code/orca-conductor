@@ -19,12 +19,6 @@ const itemRecordSchema = z.looseObject({
 
 type ItemRecord = { item: WorkItem; privateRecord?: z.infer<typeof itemRecordSchema> };
 
-export interface QueuedWorkItem {
-  item: WorkItem;
-  visit: { itemId: string; ordinal: number };
-  operationId: string;
-}
-
 export class WorkItems {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
@@ -62,17 +56,18 @@ export class WorkItems {
     return (await this.read(id))?.item;
   }
 
-  async queuedItems(projectId: string): Promise<QueuedWorkItem[]> {
-    const queued: { entry: QueuedWorkItem; at: string }[] = [];
+  async queuedItems(projectId: string): Promise<WorkItem[]> {
+    const queued: WorkItem[] = [];
     for await (const { item, privateRecord } of this.records()) {
       if (!privateRecord || item.projectId !== projectId || item.flow !== null || item.status === "shipped" || item.status === "ended") continue;
       const ordinal = item.visits.length - 1;
       const visit = item.visits[ordinal];
       if (!visit || visit.leftAt !== null) continue;
-      const receipt = Object.entries(privateRecord.receipts).find(([, candidate]) => candidate.visitOrdinal === ordinal && candidate.acknowledged);
-      if (receipt) queued.push({ entry: { item, visit: { itemId: item.id, ordinal }, operationId: receipt[0] }, at: visit.at });
+      if (Object.values(privateRecord.receipts).some(({ visitOrdinal, acknowledged }) => visitOrdinal === ordinal && acknowledged)) {
+        queued.push(item);
+      }
     }
-    return queued.sort((a, b) => compareTimestamps(a.at, b.at) || a.entry.item.id.localeCompare(b.entry.item.id)).map(({ entry }) => entry);
+    return queued.sort((a, b) => compareTimestamps(a.visits.at(-1)!.at, b.visits.at(-1)!.at) || a.id.localeCompare(b.id));
   }
 
   /**
