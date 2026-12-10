@@ -14,7 +14,7 @@ import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
-import { approvalWorkspace, createOwnerRegistry } from "./approval-grants";
+import { approvalWorkspace, createOwnerRegistry, fromPanel } from "./approval-grants";
 import { ApprovalService } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
@@ -237,11 +237,16 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, intake: intakeApi, settings, problems: () => problems });
+  const api = createApi({
+    adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    problems: () => problems,
+    authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
+  });
   for (const [name, handler] of Object.entries(api)) {
-    orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
-      // The answer must be plain JSON too (see shared/json.ts).
-      return toJson(await (handler as (input: unknown) => unknown)(input ?? {}));
+    const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
+    orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
+      // Generic requests do not get host authority; only these frame-only settings methods do.
+      return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {}, settingsWrite ? context : undefined));
     });
   }
   const owner = createOwnerRegistry({
@@ -249,6 +254,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
+    routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }) },
+    actions: {
+      routeCard: {
+        execute: async ({ itemId, request, expectedRevision, expectedVisit }, { operationId, projectId }) => ({
+          outcome: (await routing.routeOwner(itemId, { request, expectedRevision, expectedVisit, operationId, projectId })).outcome,
+        }),
+      },
+    },
     changed: postChanged,
   });
   owner.registerPanels(orca.panels);

@@ -273,7 +273,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     takeOverCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
     confirmBriefCard: { terminalId: "lead", expectedRevision: revision },
     answerDecision: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Use SQLite" },
-    routeCard: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
+    routeCard: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
   };
 }
 
@@ -565,8 +565,8 @@ describe("the registry holds the owner actions", () => {
       },
       {
         action: "routeCard" as const,
-        panelInput: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
-        cliInput: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
+        panelInput: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
+        cliInput: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
       },
     ];
 

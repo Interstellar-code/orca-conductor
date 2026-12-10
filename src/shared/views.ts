@@ -2,15 +2,16 @@
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
 import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
-import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
+import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
 import type {
   IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
   IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
 } from "./intake";
 import type { CollabMode, TeamMode } from "./modes";
+import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
-import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
+import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus, WorkItemVisitIdentity } from "./work-items";
 import type { Flow } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
@@ -160,6 +161,39 @@ export type FactorySettingsView = {
   stateError?: FactoryServiceError<"state_unreadable">;
   decisions: ResolvedDecisionPoint[];
 } | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };
+
+export interface RoutingRuleView {
+  id: string;
+  when: string;
+  workstreamId: string;
+  workstream: string;
+  firstStage: string | null;
+  active: boolean;
+  problem: string | null;
+}
+
+export type RoutingFailure = { ok: false; error: FactoryServiceError<string> };
+export type RoutingView = {
+  ok: true;
+  projectId: string;
+  rules: RoutingRuleView[];
+  fallback: DecisionFallback;
+  manual: { when: string; workstream: string; firstStage: string };
+} | RoutingFailure;
+export type RoutesByProject = RoutingView | { ok: true; projects: (RoutingView & { projectId: string })[] };
+export type RoutingTestView = { ok: true; projectId: string; outcome: RouteOutcome } | RoutingFailure;
+export type RouteTargetsView = {
+  ok: true;
+  projectId: string;
+  options: RouteTargetOption[];
+  item?: { expectedRevision: number; expectedVisit: WorkItemVisitIdentity | null };
+} | RoutingFailure;
+export interface OwnerRouteInput extends ProjectSelector {
+  itemId: string;
+  request: Exclude<RouteRequest, { mode: "use-stored-target" }>;
+  expectedRevision: number;
+  expectedVisit: WorkItemVisitIdentity | null;
+}
 
 export type FlowFileErrorCode = "invalid_json" | "invalid_flow" | "read_failed";
 export type FlowServiceErrorCode = FactorySettingsViewErrorCode | FlowFileErrorCode | "exists" | "invalid_id" | "unknown_preset";

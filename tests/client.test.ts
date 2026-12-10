@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam, serializeTeam } from "../src/shared/team";
 import type { Api } from "../src/worker/api";
-import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
+import { handleClient, handleOwnerAction, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
@@ -688,7 +688,7 @@ describe("factory settings and workstreams CLI", () => {
     const calls: [string, unknown][] = [];
     const settings = defaultFactorySettings();
     const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
-      paused: true, pausedSince: null, settings, decisions: resolveDecisionPoints(settings) } as const;
+      paused: true, pausedSince: null, settings, revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
     const list = { ok: true, projectId: "p1", root, flows: [file], bad: [],
       presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed: preset.id === "development" })) } as const;
     const api = {
@@ -697,6 +697,16 @@ describe("factory settings and workstreams CLI", () => {
       installFlowPreset: async (input: unknown) => (calls.push(["installFlowPreset", input]), { ...file, ok: true, projectId: "p1", root }),
       saveFactorySettings: async (input: unknown) => (calls.push(["saveFactorySettings", input]), { ok: true }),
       saveFlow: async (input: unknown) => (calls.push(["saveFlow", input]), { ok: true }),
+      routing: async (input: { allProjects?: boolean }) => {
+        calls.push(["routing", input]);
+        const view = { ok: true, projectId: "p1", fallback: "send-to-owner", rules: [
+          { id: "bug-label", when: "label: bug", workstreamId: "support", workstream: "Support", firstStage: "Triage", active: true, problem: null },
+        ], manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" } };
+        return input.allProjects ? { ok: true, projects: [view] } : view;
+      },
+      routingTest: async (input: unknown) => (calls.push(["routingTest", input]), {
+        ok: true, projectId: "p1", outcome: { outcome: "routed", target: { workstream: "support", block: null }, via: "rule", ruleIndex: 0, reason: "Matched routing rule bug-label" },
+      }),
     } as unknown as Api;
     function run(command: string, ...args: string[]) {
       return handleClient({ command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd, client: true },
@@ -734,6 +744,46 @@ describe("factory settings and workstreams CLI", () => {
     const agentCommands = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)];
     expect(agentCommands).not.toContain("agent-team save-factory-settings");
     expect(agentCommands).not.toContain("agent-team save-flow");
+  });
+
+  it("reads scoped or all-project routing and tests facts without CLI rule writes", async () => {
+    const { run, calls } = commands();
+    expect(await run("routing", "list", "--project", "p1")).toMatchObject({ isError: false, text: expect.stringContaining("label: bug → Support › Triage") });
+    expect(await run("routing", "list", "--all-projects")).toMatchObject({ isError: false, data: { projects: [{ projectId: "p1" }] } });
+    expect(await run("routing", "test", "--label", "Bug, feature", "--files", "src/ui/a.tsx,docs/a.md", "--kind", "chore"))
+      .toMatchObject({ isError: false, text: expect.stringContaining("Routed to support") });
+    for (const action of ["add", "remove", "move"]) {
+      expect(await run("routing", action)).toMatchObject({ isError: true });
+    }
+    expect(await run("routing", "test", "--files")).toMatchObject({ isError: true });
+    expect(await run("routing", "list", "--all-projects", "--project", "p1")).toMatchObject({ isError: true });
+    expect(calls).toEqual([
+      ["routing", { projectId: "p1" }], ["routing", { allProjects: true }],
+      ["routingTest", { workspacePath: cwd, kind: "chore", labels: ["Bug", "feature"], files: ["src/ui/a.tsx", "docs/a.md"] }],
+    ]);
+  });
+
+  it("sends a title pick or auto route only to the verified owner challenge", async () => {
+    const { run, calls } = commands();
+    expect(await run("intake", "route", "W00000000", "Support/Triage")).toMatchObject({ isError: true, text: expect.stringContaining("verified owner") });
+    const owner = {
+      request: vi.fn(async () => ({ ok: false as const, code: "GRANT_FORBIDDEN" as const, error: "refused" })),
+      redeem: vi.fn(async () => ({ ok: false as const, code: "GRANT_FORBIDDEN" as const, error: "refused" })),
+      refuseDirect: vi.fn(async () => ({ ok: false as const, code: "GRANT_FORBIDDEN" as const, error: "refused" })),
+    };
+    const request = (args: string[], terminalId: string | null = null) => handleOwnerAction({
+      command: "owner-action-request", input: { verb: "intake-route", args }, client: true, terminalId, workspaceId: null, userDataPath: null, cwd,
+    }, owner);
+    await request(["route", "W00000000", "Support/Triage", "--project", "p1"]);
+    await request(["route", "W00000000", "--auto", "--project", "p1"]);
+    await request(["route", "W00000000", "--auto", "Support/Triage"]);
+    await request(["route", "W00000000", "Support/Triage"], "agent");
+    expect(owner.request.mock.calls).toEqual([
+      [{ action: "routeCard", input: { projectId: "p1", itemId: "W00000000", mode: "pick-target", targetText: "Support/Triage" } }],
+      [{ action: "routeCard", input: { projectId: "p1", itemId: "W00000000", mode: "force-rules" } }],
+    ]);
+    expect(owner.refuseDirect).toHaveBeenCalledOnce();
+    expect(calls).toEqual([]);
   });
 });
 

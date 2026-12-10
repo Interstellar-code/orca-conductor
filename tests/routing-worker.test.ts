@@ -5,11 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { workItemFile } from "../src/shared/paths";
 import type { WorkItemKind } from "../src/shared/work-items";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { createApi } from "../src/worker/api";
+import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, fromPanel } from "../src/worker/approval-grants";
+import { ApprovalService } from "../src/worker/approvals";
+import { handleOwnerAction } from "../src/worker/client";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createRouting } from "../src/worker/routing";
 import { WorkItems } from "../src/worker/work-items";
+import { Store } from "../src/worker/store";
 import { listWorkstreamFlows } from "../src/worker/workstream-flows";
+import { routeTargetsByProject } from "./fixtures/route-targets";
 
 const original = "2026-03-30T10:00:00Z";
 const later = "2026-04-02T10:00:00Z";
@@ -168,5 +175,150 @@ describe("routing worker receipts", () => {
     const { id } = await create(items, "chore");
     expect(await routing.routeOwner(id, await ownerPick(items, id, "invalid"))).toMatchObject({ outcome: { outcome: "escalated", code: "invalid-flow" } });
     expect(await routing.test(project, { kind: "feature", labels: ["bug"], files: [] })).toMatchObject({ outcome: "routed", target: { workstream: "development" }, ruleIndex: 4 });
+  });
+});
+
+describe("routing API and verified owner actions", () => {
+  const context = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+
+  function boundary(other?: string) {
+    const { items, events, writer, project, routing } = services();
+    const hostProjects = [
+      { id: projectId, path: root, hostId: "local" },
+      ...(other ? [{ id: "docs-demo", path: other, hostId: "local" }] : []),
+    ];
+    const adapter = {
+      orca: { host: { call: async () => ({ projects: hostProjects }) } }, listWorkspaces: async () => [],
+    } as unknown as OrcaAdapter;
+    const store = new Store(dir);
+    const api = createApi({
+      adapter, store, workItems: items, eventLog: events, factoryWriter: writer, routing,
+      authorizeFactoryWrite: async (_action, hostContext) => fromPanel(hostContext),
+      settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
+    });
+    const registry = createOwnerRegistry({
+      approvals: new ApprovalService(dir, { writer, clock: () => original, openVisit: async () => null }),
+      store, workspace: async () => project, resolveTeam: async () => null, ownerUser: () => "owner",
+      changed: () => {}, notify: async () => false,
+      routeDraft: { snapshot: (id) => items.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }) },
+      actions: {
+        routeCard: {
+          execute: async ({ itemId, request, expectedRevision, expectedVisit }, { projectId, operationId }) => ({
+            outcome: (await routing.routeOwner(itemId, { projectId, operationId, request, expectedRevision, expectedVisit })).outcome,
+          }),
+        },
+      },
+    });
+    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+    registry.registerPanels({ handle: (name, handler) => {
+      handlers.set(name, handler);
+      return { dispose: () => { handlers.delete(name); } };
+    } });
+    const panel = (name: string, input: unknown, hostContext: unknown = context) => handlers.get(`api.${name}`)!(input, hostContext);
+    const wire = (command: string, input: unknown, terminalId: string | null = null) => handleOwnerAction({
+      command, input, terminalId, workspaceId: null, userDataPath: null, cwd: root, client: true,
+    }, registry);
+    return { items, api, panel, wire, registry };
+  }
+
+  it("scopes eligible Start and team stages and never mixes in non-team blocks or another project's flows", async () => {
+    const other = join(root, "docs");
+    const flows = join(other, ".conductor", "workstreams");
+    await mkdir(flows, { recursive: true });
+    const docs = FLOW_PRESETS.find(({ id }) => id === "docs")!;
+    await writeFile(join(flows, "docs.flow.json"), JSON.stringify(docs.flow));
+    await writeFile(join(flows, "support.flow.json"), "invalid");
+    const { api, registry, items } = boundary(other);
+    try {
+      const { id } = await create(items, "chore");
+      const scoped = await api.routeTargets({ projectId, itemId: id });
+      expect(scoped).toMatchObject({
+        ok: true, options: expect.arrayContaining([...routeTargetsByProject["factory-demo"]]),
+        item: { expectedRevision: 0, expectedVisit: null },
+      });
+      if (!scoped.ok) throw new Error(scoped.error.message);
+      expect(scoped.options.map(({ block, workstream }) => `${workstream}/${block}`)).not.toContain("support/route");
+      expect(await api.routeTargets({ workspacePath: other })).toEqual({ ok: true, projectId: "docs-demo", options: routeTargetsByProject["docs-demo"] });
+      expect(await api.routeTargets({ projectId: "docs-demo", itemId: id })).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await api.routing({ allProjects: true })).toMatchObject({ ok: true, projects: [{ projectId }, { projectId: "docs-demo" }] });
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("rejects direct, foreign-frame and revision-stale overrides and accepts a verified panel pick", async () => {
+    const { items, api, panel, registry } = boundary();
+    try {
+      const { id } = await create(items, "bug");
+      const { operationId: _operation, ...intent } = await ownerPick(items, id, "ignored");
+      const input = { ...intent, itemId: id };
+      expect(await api.routeItem(input)).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+      expect(await panel("routeCard", input, { caller: { surface: "panel", contributionId: "not-conductor" } })).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await items.setStatus(id, "needs", original);
+      expect(await panel("routeCard", input)).toMatchObject({ ok: false, code: "APPROVAL_SCOPE_MISMATCH" });
+      expect(await items.get(id)).toMatchObject({ visits: [], status: "needs" });
+      expect(await panel("routeCard", { ...input, expectedRevision: 1 })).toMatchObject({ ok: true, outcome: { outcome: "routed", target } });
+      expect(await items.get(id)).toMatchObject({ status: "open", flow: null, visits: [{ stage: "tri" }] });
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("resolves case-insensitive CLI titles before showing the code and binds it to the picked target and mode", async () => {
+    const { items, panel, wire, registry } = boundary();
+    try {
+      const { id } = await create(items, "feature");
+      const request = (args: string[], terminalId: string | null = null) => wire("owner-action-request", { verb: "intake-route", args }, terminalId);
+      expect(await request(["route", id, "Support/Route", "--project", projectId])).toMatchObject({ isError: true });
+      expect(await request(["route", id, "Support/Triage"], "agent-terminal")).toMatchObject({ isError: true });
+      const opened = await request(["route", id, "sUpPoRt/TRIAGE", "--project", projectId]);
+      expect(opened).toMatchObject({ isError: false });
+      const [challenge] = await panel("pendingGrants", {}) as { requestId: string; code: string; detail: string }[];
+      expect(challenge.detail).toContain("Route: support / tri");
+      const proof = { requestId: challenge.requestId, code: challenge.code };
+      expect(await wire("owner-action-redeem", { ...proof, request: { mode: "force-rules" } })).toMatchObject({ isError: true });
+      expect(await wire("owner-action-redeem", { ...proof, target: { workstream: "development", block: "plan" } })).toMatchObject({ isError: true });
+      expect(await items.get(id)).toMatchObject({ visits: [] });
+      expect(await wire("owner-action-redeem", proof)).toMatchObject({ isError: false, data: { outcome: { outcome: "routed", target } } });
+
+      const automatic = await items.create({ kind: "feature", title: "Auto overrides stored support", source: "manual", projectId, goesTo: target }, original);
+      expect(await request(["route", automatic.id, "--auto", "--project", projectId])).toMatchObject({ isError: false });
+      const [autoProof] = await panel("pendingGrants", {}) as { requestId: string; code: string }[];
+      expect(await wire("owner-action-redeem", { requestId: autoProof.requestId, code: autoProof.code })).toMatchObject({
+        isError: false, data: { outcome: { outcome: "routed", target: { workstream: "development", block: null }, via: "rule" } },
+      });
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("keeps tests read-only and applies frame edits under the same settings revision", async () => {
+    const { api, registry } = boundary();
+    try {
+      const scope = { projectId };
+      const initial = await api.factorySettings(scope);
+      if (!initial.ok) throw new Error(initial.error.message);
+      expect(await api.routing(scope)).toMatchObject({
+        ok: true, fallback: "send-to-owner", manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+      });
+      expect(await api.routingTest({ ...scope, labels: ["Bug "], kind: "feature" })).toMatchObject({ ok: true, outcome: { outcome: "routed", target: { workstream: "support" } } });
+      expect(await api.routingTest({ ...scope, kind: "epic" })).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+      await expect(readFile(factory, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      const rule = { id: "custom", when: { labels: ["custom"] }, goesTo: { workstream: "support", block: "tri" } };
+      expect(await api.routingAdd({ ...scope, rule })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+      expect(await api.routingAdd({ ...scope, rule: { ...rule, goesTo: { workstream: "support", block: "missing" } } }, context))
+        .toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
+      expect(await api.routingAdd({ ...scope, rule }, context)).toMatchObject({ ok: true, revision: expect.any(String) });
+      expect(await api.routingMove({ ...scope, id: rule.id, toIndex: 0 }, context)).toMatchObject({
+        ok: true, settings: { routing: { rules: [rule, ...initial.settings.routing.rules] } },
+      });
+      expect(await api.routingRemove({ ...scope, id: "docs-label" }, context)).toMatchObject({ ok: true });
+      const before = await readFile(factory, "utf8");
+      expect(await api.saveFactorySettings({ ...scope, expectedRevision: initial.revision, settings: initial.settings }, context))
+        .toMatchObject({ ok: false, error: { code: "stale_revision" } });
+      expect(await readFile(factory, "utf8")).toBe(before);
+    } finally {
+      registry.dispose();
+    }
   });
 });

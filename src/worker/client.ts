@@ -14,6 +14,7 @@ import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
+import type { RoutingView } from "../shared/views";
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
 import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
@@ -41,6 +42,7 @@ const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language
 const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
 const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
+const ROUTING_VALUED: ReadonlySet<string> = new Set(["kind", "label", "files"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
@@ -120,6 +122,10 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
   ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
+  ${CLIENT_BIN} intake route <id> <workstream>[/<block>] | --auto [--project <id|path>]
+                                                 Route with a one-time code from the Conductor panel
+  ${CLIENT_BIN} routing list [--project <id|path> | --all-projects]
+  ${CLIENT_BIN} routing test [--label <a,b>] [--kind feature|bug|chore] [--files <p,q>] [--project <id|path>]
   ${CLIENT_BIN} intake automations [--create] [--project <id|path>]
                                                  Intake exits 4 for no work, paused, off or busy
   ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]
@@ -217,6 +223,17 @@ export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistr
     }
     const { words, flags } = parseArgs(raw, ownerFlags);
     const isPlan = raw.verb === "approve";
+    if (raw.verb === "intake-route") {
+      const auto = flags.auto === true;
+      const project = text(flags.project);
+      if (words[0] !== "route" || words.length !== (auto ? 2 : 3) || (flags.auto !== undefined && !auto)
+        || Object.keys(flags).some((flag) => flag !== "auto" && flag !== "project") || (flags.project !== undefined && !project)) {
+        return Promise.resolve(fail(`Use ${CLIENT_BIN} intake route <id> <workstream>[/<block>] | --auto.`));
+      }
+      const scoped = { ...factorySelector(request.cwd, project), itemId: words[1] };
+      action = { action: "routeCard", input: auto ? { ...scoped, mode: "force-rules" } : { ...scoped, mode: "pick-target", targetText: words[2] } };
+      return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+    }
     const allowed = isPlan ? ownerFlags : new Set(["project"]);
     const requestedProject = text(flags.project);
     const phaseText = text(flags.phase);
@@ -360,6 +377,7 @@ function intakeAddReply(result: IntakeAddResult, selector: ProjectSelector): Shi
 
 async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Args, factory: boolean): Promise<ShimResponse> {
   const [action, ...args] = words;
+  if (action === "route") return fail(`Route overrides require a verified owner. Run ${CLIENT_BIN} intake route in an interactive owner terminal.`);
   const allowed: Record<string, readonly string[]> = {
     add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], issues: ["filter", "search", "limit"],
     send: ["outcome"], pending: [], sweep: [], automations: ["create"],
@@ -469,6 +487,43 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
   }
 }
 
+function routingLines(view: RoutingView): string[] {
+  if (!view.ok) return [view.error.message];
+  return [
+    `${view.projectId} · fallback: ${view.fallback}`,
+    ...view.rules.map((rule) => `${rule.when} → ${rule.workstream}${rule.firstStage ? ` › ${rule.firstStage}` : ""}${rule.active ? "" : ` · inactive: ${rule.problem}`}`),
+    `${view.manual.when} → ${view.manual.workstream} → ${view.manual.firstStage}`,
+  ];
+}
+
+async function handleRouting(api: Api, cwd: string, { words, flags }: Args): Promise<ShimResponse> {
+  const [action] = words;
+  const project = text(flags.project);
+  const allowed = action === "list" ? ["project", "all-projects"] : action === "test" ? ["project", "label", "kind", "files"] : [];
+  if (words.length !== 1 || allowed.length === 0 || Object.keys(flags).some((flag) => !allowed.includes(flag))
+    || (flags.project !== undefined && !project)) return fail(`Use ${CLIENT_BIN} routing list or routing test. Routing rules are edited in the Conductor panel.`);
+  const scope = factorySelector(cwd, project);
+  if (action === "list") {
+    if (flags["all-projects"] !== undefined && (flags["all-projects"] !== true || project)) return fail("Use --project or --all-projects, not both.");
+    const result = await api.routing(flags["all-projects"] === true ? { allProjects: true } : scope);
+    if (!result.ok) return { isError: true, text: result.error.message, data: result };
+    if ("projects" in result) return ok(result.projects.flatMap(routingLines), result);
+    return ok(routingLines(result), result);
+  }
+  if ([flags.label, flags.kind, flags.files].some(isBlankFlag)) return fail("Provide a value for --label, --kind and --files when used.");
+  const result = await api.routingTest({
+    ...scope, kind: text(flags.kind),
+    labels: text(flags.label)?.split(",").map((label) => label.trim()),
+    files: text(flags.files)?.split(",").map((file) => file.trim()),
+  });
+  if (!result.ok) return { isError: true, text: result.error.message, data: result };
+  const { outcome } = result;
+  const summary = outcome.outcome === "routed"
+    ? `Routed to ${outcome.target.workstream}${outcome.target.block === null ? "" : `/${outcome.target.block}`}`
+    : outcome.outcome === "needs" ? "Needs routing" : "Escalated";
+  return ok([`${summary}: ${outcome.reason}`], result);
+}
+
 /** Runs one `orca-conductor` command. */
 export async function handleClient(request: ShimRequest, deps: ClientDeps): Promise<ShimResponse> {
   const { api } = deps;
@@ -476,8 +531,9 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const now = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
   const parsed = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS
-    : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : undefined);
+    : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : command === "routing" ? ROUTING_VALUED : undefined);
   const { words, flags } = parsed;
+  if (command === "routing") return handleRouting(api, request.cwd, parsed);
   if (command === "intake" || (command === "factory" && words[0] === "pending")) {
     return handleIntake(request, api, parsed, command === "factory");
   }
