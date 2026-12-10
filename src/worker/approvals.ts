@@ -1,0 +1,501 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { lstat, mkdir, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import {
+  APPROVAL_EVENT_ACTIONS, ApprovalError, ApprovalRecordSchema, DIRECT_APPROVAL_TTL_MS, MAX_APPROVAL_TTL_MS,
+  approvalState, canonicalJson, digestBrief,
+  type ApprovalErrorCode, type ApprovalPrincipal, type ApprovalRecord, type BriefApprovalScope,
+  type GateApprovalScope, type PlanApprovalScope,
+} from "../shared/approvals";
+import { newRunId, type Run } from "../shared/collab";
+import { validateFactoryPaths, validateStateFile } from "../shared/paths";
+import type { FactoryEventData } from "../shared/work-items";
+import { writeAtomic } from "./atomic-write";
+import { ApprovalStore, type LockedApprovalStore, type UnsignedApprovalRecord } from "./approval-store";
+import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
+import { readPlanDigest } from "./plan-import";
+
+const timestamp = z.iso.datetime({ offset: true });
+const opId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const approvalName = /^APR-[0-9a-f]{8}\.json$/;
+const auditName = /^audit-[0-9a-f-]{36}\.json$/;
+const action = z.enum([...APPROVAL_EVENT_ACTIONS.you, ...APPROVAL_EVENT_ACTIONS.conductor, "gate-approved"]);
+type Action = z.infer<typeof action>;
+const ordinal: Record<Action, number> = {
+  "approval-requested": 0, "approval-granted": 1, "approval-used": 2, "gate-approved": 3,
+  "approval-expired": 4, "approval-refused": 5, "approval-undone": 6, "approval-revoked": 7,
+};
+const scopeProjection = z.strictObject({
+  approvalId: z.string().optional(), kind: z.enum(["plan", "gate", "brief"]).optional(), repo: z.string().optional(),
+  planPath: z.string().optional(), phase: z.number().nullable().optional(), itemId: z.string().optional(),
+  blockId: z.string().optional(), visitAt: timestamp.optional(), runId: z.string().optional(), code: z.string().optional(),
+});
+const auditRow = z.strictObject({
+  action, ordinal: z.number().int().nonnegative(), operationId: opId, at: timestamp,
+  scope: scopeProjection, delivered: z.boolean(),
+});
+const kickoffPayload = z.strictObject({
+  workspaceRoot: z.string().min(1),
+  run: z.custom<Run>((raw) => typeof raw === "object" && raw !== null && "id" in raw && typeof raw.id === "string"
+    && "createdAt" in raw && typeof raw.createdAt === "string" && "tasks" in raw && Array.isArray(raw.tasks)),
+});
+const entryBase = { version: z.literal(1), rows: z.array(auditRow) };
+const approvalEntry = z.strictObject({
+  ...entryBase,
+  type: z.literal("approval"),
+  order: z.number().int().positive(),
+  boundOperation: opId.optional(),
+  grant: ApprovalRecordSchema,
+  terminal: ApprovalRecordSchema.optional(),
+  kickoff: kickoffPayload.optional(),
+}).refine(({ grant, terminal, kickoff }) => grant.status === "granted"
+  && (!terminal || (terminal.id === grant.id && terminal.kind === grant.kind && terminal.status !== "granted"))
+  && (!kickoff || (terminal?.usedBy?.kind === "kickoff" && terminal.usedBy.runId === kickoff.run.id)));
+const journalSchema = z.discriminatedUnion("type", [approvalEntry, z.strictObject({ ...entryBase, type: z.literal("audit") })]);
+type Journal = z.infer<typeof journalSchema>;
+type ApprovalEntry = z.infer<typeof approvalEntry>;
+type AuditRow = z.infer<typeof auditRow>;
+type ScopeProjection = z.infer<typeof scopeProjection>;
+
+type PlanRecord = Extract<ApprovalRecord, { kind: "plan" }>;
+type GateRecord = Extract<ApprovalRecord, { kind: "gate" }>;
+type BriefRecord = Extract<ApprovalRecord, { kind: "brief" }>;
+export type ApprovalFactoryVisit = NonNullable<PlanRecord["factoryGrant"]>;
+export type ApprovalKickoffIntent = z.infer<typeof kickoffPayload> & { approvalId: string; repo: string; factoryGrant?: ApprovalFactoryVisit };
+
+type GrantPlan = { principal: ApprovalPrincipal; scope: PlanApprovalScope; planDigest: string; workspaceRoot: string; ttlMs?: number }
+  & ({ factoryGrant?: undefined; operationId?: string } | { factoryGrant: ApprovalFactoryVisit; operationId: string });
+type ConsumePlan = { approvalId: string; repo: string; workspaceRoot: string; run: Run; factoryGrant?: ApprovalFactoryVisit };
+
+interface ApprovalDependencies {
+  stateRoot?: string;
+  writer: Pick<FactoryWriter, "recordOnce">;
+  clock: () => string;
+  /** Returns the current open visit only when repo, item and stable block match. */
+  openVisit: (repo: string, itemId: string, blockId: string) => Promise<string | null>;
+  readPlanDigest?: typeof readPlanDigest;
+}
+
+interface Transaction {
+  at: string;
+  locked: LockedApprovalStore;
+  changed: Set<string>;
+  verified?: ApprovalRecord;
+}
+
+const reopened = "The gate was reopened after you approved it. Approve again.";
+const knownOwner = (principal: ApprovalPrincipal) => principal?.type === "owner"
+  && (principal.via === "panel" || principal.via === "cli") && typeof principal.osUser === "string" && principal.osUser !== "";
+const rowKey = ({ operationId, ordinal }: AuditRow) => `approval:${operationId}:${ordinal}`;
+
+function row(at: string, operationId: string, action: Action, scope: ScopeProjection): AuditRow {
+  return { at, action, operationId, ordinal: ordinal[action], scope, delivered: false };
+}
+
+function project(record: ApprovalRecord): ScopeProjection {
+  const { scope } = record;
+  const common = { approvalId: record.id, kind: record.kind, repo: scope.repo };
+  if (record.kind === "plan") return { ...common, planPath: record.scope.planPath, phase: record.scope.phase, ...record.factoryGrant };
+  if (record.kind === "gate") return { ...common, itemId: record.scope.itemId, blockId: record.scope.blockId, visitAt: record.scope.visitAt };
+  return { ...common, itemId: record.scope.itemId };
+}
+
+function eventFor(audit: AuditRow): FactoryWriteEvent {
+  const { action, operationId, scope: { repo, itemId, runId, ...detail } } = audit;
+  const data: FactoryEventData = { operationId };
+  for (const [key, value] of Object.entries({ ...detail, itemId })) if (value !== undefined) data[key] = value;
+  const fields = {
+    projectId: repo ?? null, itemId: itemId ?? null, runId: runId ?? null,
+    text: `${action}${detail.approvalId ? ` ${detail.approvalId}` : ""}`,
+    data,
+  };
+  switch (action) {
+    case "approval-requested": case "approval-granted": case "approval-undone": case "approval-revoked": case "gate-approved":
+      return { ...fields, action, kind: "you", actor: "user" };
+    default: return { ...fields, action, kind: "conductor", actor: "conductor" };
+  }
+}
+
+function sameVisit(a: ApprovalFactoryVisit | undefined, b: ApprovalFactoryVisit | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : a.itemId === b.itemId && a.blockId === b.blockId && a.visitAt === b.visitAt;
+}
+
+export class ApprovalService {
+  private readonly folder: string;
+  private readonly store: ApprovalStore;
+
+  constructor(private readonly dir: string, private readonly deps: ApprovalDependencies) {
+    this.folder = join(dir, "approval-transitions");
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot });
+  }
+
+  grantPlanApproval(input: GrantPlan): Promise<PlanRecord> {
+    return this.change(async (tx) => {
+      if (!knownOwner(input.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const at = Date.parse(tx.at);
+      const ttl = input.factoryGrant ? MAX_APPROVAL_TTL_MS : input.ttlMs ?? DIRECT_APPROVAL_TTL_MS;
+      if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > MAX_APPROVAL_TTL_MS) {
+        throw new ApprovalError("GRANT_PLAN_INVALID", "Choose an approval duration greater than zero and at most seven days.");
+      }
+      if (await this.freshPlan(input.workspaceRoot, input.scope.planPath) !== input.planDigest) throw new ApprovalError("GRANT_DIGEST_STALE");
+      if (input.factoryGrant) await this.requireVisit(input.scope.repo, input.factoryGrant);
+      return this.grant(tx, {
+        kind: "plan", authority: { policy: "owner-v1", allows: ["start-plan"] },
+        scope: input.scope, planDigest: input.planDigest, factoryGrant: input.factoryGrant,
+        expiresAt: new Date(at + ttl).toISOString(),
+      }, input.principal, input.operationId, input.factoryGrant !== undefined);
+    });
+  }
+
+  grantGateApproval(input: { principal: ApprovalPrincipal; scope: GateApprovalScope; operationId: string }): Promise<GateRecord> {
+    return this.change(async (tx) => {
+      if (!knownOwner(input.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      await this.requireVisit(input.scope.repo, input.scope);
+      return this.grant(tx, {
+        kind: "gate", authority: { policy: "owner-v1", allows: ["pass-gate"] }, scope: input.scope, expiresAt: null,
+      }, input.principal, input.operationId, true);
+    });
+  }
+
+  grantBriefApproval(input: { principal: ApprovalPrincipal; scope: BriefApprovalScope; brief: unknown; ttlMs?: number; operationId?: string }): Promise<BriefRecord> {
+    return this.change((tx) => {
+      if (!knownOwner(input.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const ttl = input.ttlMs ?? DIRECT_APPROVAL_TTL_MS;
+      if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > MAX_APPROVAL_TTL_MS) throw new ApprovalError("GRANT_PLAN_INVALID", "Choose an approval duration greater than zero and at most seven days.");
+      return this.grant(tx, {
+        kind: "brief", authority: { policy: "owner-v1", allows: ["confirm-brief"] }, scope: input.scope,
+        briefDigest: digestBrief(input.brief), expiresAt: new Date(Date.parse(tx.at) + ttl).toISOString(),
+      }, input.principal, input.operationId, false);
+    });
+  }
+
+  consumePlanApproval(input: ConsumePlan): Promise<PlanRecord> {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input.approvalId);
+      const record = this.available(entry, tx.at);
+      const plan = input.run.plan;
+      if (record.kind !== "plan" || !plan || record.scope.repo !== input.repo || record.scope.planPath !== plan.path
+        || record.scope.phase !== plan.phase || !sameVisit(record.factoryGrant, input.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (record.factoryGrant) await this.requireVisit(input.repo, record.factoryGrant);
+      if (record.planDigest !== plan.digest || record.planDigest !== await this.freshPlan(input.workspaceRoot, plan.path)) {
+        throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
+      }
+      return this.terminal(tx, entry, { ...record, status: "used", usedBy: { kind: "kickoff", runId: input.run.id, at: tx.at } },
+        "approval-used", randomUUID(), { workspaceRoot: input.workspaceRoot, run: input.run });
+    });
+  }
+
+  consumeGateApproval(input: GateApprovalScope & { approvalId: string; operationId: string }): Promise<GateRecord> {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input.approvalId);
+      const existing = entry.terminal;
+      const replay = existing?.kind === "gate" && existing.usedBy?.operationId === input.operationId;
+      const record = replay ? existing : this.available(entry, tx.at);
+      if (record.kind !== "gate" || entry.boundOperation !== input.operationId || record.scope.repo !== input.repo || !sameVisit(record.scope, input)) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      if (replay) {
+        await this.materializeRecord(tx.locked, record);
+        tx.changed.add(`${record.id}.json`);
+        return record;
+      }
+      await this.requireVisit(input.repo, input);
+      return this.terminal(tx, entry, {
+        ...record,
+        status: "used",
+        usedBy: { kind: "gate", operationId: input.operationId, itemId: input.itemId, blockId: input.blockId, visitAt: input.visitAt, at: tx.at },
+      }, "approval-used", input.operationId);
+    });
+  }
+
+  consumeBriefApproval(input: { approvalId: string; repo: string; itemId?: string; brief: unknown }): Promise<BriefRecord> {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input.approvalId);
+      const record = this.available(entry, tx.at);
+      if (record.kind !== "brief" || record.scope.repo !== input.repo || record.scope.itemId !== input.itemId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (digestBrief(input.brief) !== record.briefDigest) {
+        throw new ApprovalError("APPROVAL_DIGEST_MISMATCH", "The brief changed after you approved it. Review it and approve again.");
+      }
+      return this.terminal(tx, entry, { ...record, status: "used", usedBy: { kind: "kickoff", runId: newRunId(), at: tx.at } }, "approval-used", randomUUID());
+    });
+  }
+
+  undoApproval(approvalId: string, principal: ApprovalPrincipal, repo?: string, operationId: string = randomUUID()): Promise<ApprovalRecord> {
+    return this.withdraw(approvalId, principal, repo, "approval-undone", operationId);
+  }
+
+  revokeApproval(approvalId: string, principal: ApprovalPrincipal, repo?: string, operationId: string = randomUUID()): Promise<ApprovalRecord> {
+    return this.withdraw(approvalId, principal, repo, "approval-revoked", operationId);
+  }
+
+  readApprovalRecords(): Promise<ApprovalRecord[]> {
+    return this.store.withLock(async (locked) => {
+      const records = await locked.list();
+      const current: ApprovalEntry[] = [];
+      for (const record of records) current.push(await this.entry(record));
+      current.sort((a, b) => b.order - a.order);
+      return current.map(({ terminal, grant }) => terminal ?? grant);
+    });
+  }
+
+  recordRequest(operationId: string, repo?: string): Promise<void> {
+    return this.change((tx) => this.recordAudit(tx, "approval-requested", { repo }, opId.parse(operationId)));
+  }
+
+  recordRefusal(code: ApprovalErrorCode, operationId?: string): Promise<void> {
+    return this.change((tx) => this.recordAudit(tx, "approval-refused", { code }, opId.safeParse(operationId).data));
+  }
+
+  /** A completed run is acknowledged only after the caller has created or adopted it durably. */
+  async finishKickoff(approvalId: string, runId: string): Promise<void> {
+    await this.store.withLock(async () => {
+      const name = `${approvalId}.json`;
+      const entry = approvalName.test(name) ? await this.readJournal(name) : undefined;
+      if (entry?.type !== "approval" || entry.terminal?.usedBy?.kind !== "kickoff" || entry.terminal.usedBy.runId !== runId) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      if (entry.kickoff) {
+        delete entry.kickoff;
+        await this.writeJournal(name, entry);
+      }
+    });
+  }
+
+  /** Reconcile approved records before exposing handlers; append is always outside the work lock. */
+  async recover(materialize?: (intent: ApprovalKickoffIntent) => Promise<void>): Promise<void> {
+    const { names, intents } = await this.store.withLock(async (locked) => {
+      const names = await this.names();
+      const intents: ApprovalKickoffIntent[] = [];
+      for (const name of names) {
+        const entry = await this.readJournal(name);
+        if (entry?.type !== "approval") continue;
+        const record = entry.terminal ?? entry.grant;
+        await this.materializeRecord(locked, record);
+        if (entry.kickoff && record.kind === "plan") {
+          intents.push({ ...entry.kickoff, approvalId: record.id, repo: record.scope.repo, factoryGrant: record.factoryGrant });
+        }
+      }
+      return { names, intents };
+    });
+    if (materialize) for (const intent of intents) {
+      await materialize(intent);
+      await this.finishKickoff(intent.approvalId, intent.run.id);
+    }
+    await this.flush(names);
+  }
+
+  private async freshPlan(workspaceRoot: string, planPath: string): Promise<string> {
+    try {
+      return await (this.deps.readPlanDigest ?? readPlanDigest)(workspaceRoot, planPath);
+    } catch {
+      throw new ApprovalError("APPROVAL_PLAN_UNREADABLE");
+    }
+  }
+
+  private async requireVisit(repo: string, visit: ApprovalFactoryVisit): Promise<void> {
+    if (await this.deps.openVisit(repo, visit.itemId, visit.blockId) !== visit.visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", reopened);
+  }
+
+  private async change<T>(effect: (tx: Transaction) => Promise<T>): Promise<T> {
+    const result = await this.store.withLock(async (locked) => {
+      const tx: Transaction = { locked, at: this.deps.clock(), changed: new Set() };
+      try {
+        return { changed: tx.changed, value: await effect(tx) };
+      } catch (failure) {
+        const error = failure instanceof ApprovalError ? failure : new ApprovalError("APPROVAL_UNREADABLE");
+        const safeScope = tx.verified ? project(tx.verified) : {};
+        if (error.code === "APPROVAL_EXPIRED") await this.recordAudit(tx, "approval-expired", safeScope);
+        await this.recordAudit(tx, "approval-refused", { ...safeScope, code: error.code });
+        return { changed: tx.changed, error };
+      }
+    });
+    try {
+      await this.flush(result.changed);
+    } catch (failure) {
+      if (!result.error) {
+        await this.store.withLock((locked) => this.recordAudit(
+          { locked, at: this.deps.clock(), changed: new Set() }, "approval-refused", { code: "APPROVAL_UNREADABLE" },
+        ));
+        throw failure;
+      }
+    }
+    if (result.error) throw result.error;
+    return result.value;
+  }
+
+  private async recordAudit(tx: Transaction, action: Action, scope: ScopeProjection, operationId: string = randomUUID()): Promise<void> {
+    const name = `audit-${randomUUID()}.json`;
+    await this.writeJournal(name, { type: "audit", version: 1, rows: [row(tx.at, operationId, action, scope)] });
+    tx.changed.add(name);
+  }
+
+  private async grant<R extends ApprovalRecord>(tx: Transaction, fields: Pick<R, "kind" | "scope" | "authority" | "expiresAt"> & Partial<Pick<PlanRecord, "planDigest" | "factoryGrant">> & Partial<Pick<BriefRecord, "briefDigest">>, principal: ApprovalPrincipal, operationId: string = randomUUID(), bound: boolean): Promise<R> {
+    if (!opId.safeParse(operationId).success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    let order = 0;
+    for (const name of await this.names()) {
+      if (!approvalName.test(name)) continue;
+      const entry = await this.readJournal(name);
+      if (entry?.type !== "approval") throw new ApprovalError("APPROVAL_UNREADABLE");
+      order = Math.max(order, entry.order);
+      if (entry.boundOperation !== operationId) continue;
+      const { grant } = entry;
+      if (!bound || grant.kind !== fields.kind || canonicalJson(grant.scope) !== canonicalJson(fields.scope)
+        || (grant.kind === "plan" && (grant.planDigest !== fields.planDigest || !sameVisit(grant.factoryGrant, fields.factoryGrant)))) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      const current = entry.terminal ?? grant;
+      await this.materializeRecord(tx.locked, current);
+      tx.changed.add(name);
+      return current as R;
+    }
+    let id: string;
+    do { id = `APR-${randomBytes(4).toString("hex")}`; }
+    while (await tx.locked.get(id) || await this.readJournal(`${id}.json`));
+    const name = `${id}.json`;
+    return await tx.locked.write({
+      ...fields, version: 1, id, principal, grantedAt: tx.at, status: "granted", usedBy: null,
+      history: [{ at: tx.at, action: "approval-granted", by: "owner", note: "" }],
+    } as UnsignedApprovalRecord, {
+      prepare: async (grant) => {
+        await this.writeJournal(name, {
+          type: "approval", version: 1, order: order + 1, boundOperation: bound ? operationId : undefined, grant,
+          rows: [row(tx.at, operationId, "approval-granted", project(grant))],
+        });
+        tx.changed.add(name);
+      },
+    }) as R;
+  }
+
+  private async exact(tx: Transaction, id: string): Promise<ApprovalEntry> {
+    const verified = await tx.locked.get(id);
+    if (!verified) throw new ApprovalError("APPROVAL_NOT_FOUND");
+    tx.verified = verified;
+    return this.entry(verified);
+  }
+
+  private async entry(verified: ApprovalRecord): Promise<ApprovalEntry> {
+    const entry = await this.readJournal(`${verified.id}.json`);
+    if (entry?.type !== "approval" || (entry.grant.mac !== verified.mac && entry.terminal?.mac !== verified.mac)) {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+    return entry;
+  }
+
+  private available(entry: ApprovalEntry, at?: string): ApprovalRecord {
+    if (entry.terminal?.status === "used") throw new ApprovalError("APPROVAL_USED");
+    if (entry.terminal?.status === "revoked") throw new ApprovalError("APPROVAL_REVOKED");
+    if (at !== undefined && approvalState(entry.grant, Date.parse(at)) === "expired") throw new ApprovalError("APPROVAL_EXPIRED");
+    return entry.grant;
+  }
+
+  private withdraw(id: string, principal: ApprovalPrincipal, repo: string | undefined, action: "approval-undone" | "approval-revoked", operationId: string): Promise<ApprovalRecord> {
+    return this.change(async (tx) => {
+      if (!knownOwner(principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const entry = await this.exact(tx, id);
+      if (repo !== undefined && entry.grant.scope.repo !== repo) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const record = this.available(entry, action === "approval-undone" ? tx.at : undefined);
+      if (action === "approval-undone") {
+        if (record.principal.osUser !== principal.osUser) throw new ApprovalError("GRANT_FORBIDDEN");
+        for (const name of await this.names()) {
+          if (!approvalName.test(name)) continue;
+          const later = await this.readJournal(name);
+          if (later?.type === "approval" && later.order > entry.order && later.grant.principal.osUser === principal.osUser
+            && !later.terminal && approvalState(later.grant, Date.parse(tx.at)) === "granted") {
+            throw new ApprovalError("GRANT_FORBIDDEN", "Undo is for your last active grant. Use Revoke for an earlier grant.");
+          }
+        }
+      }
+      return this.terminal(tx, entry, { ...record, status: "revoked", usedBy: null }, action, operationId);
+    });
+  }
+
+  private async terminal<R extends ApprovalRecord>(tx: Transaction, entry: ApprovalEntry, record: R, action: "approval-used" | "approval-undone" | "approval-revoked", operationId: string, kickoff?: z.infer<typeof kickoffPayload>): Promise<R> {
+    const name = `${record.id}.json`;
+    const { mac: _mac, ...fields } = record as ApprovalRecord;
+    return await tx.locked.write({
+      ...fields, history: [...fields.history, { at: tx.at, action, by: action === "approval-used" ? "conductor" : "owner", note: "" }],
+    }, {
+      prepare: async (terminal) => {
+        const scope = project(terminal);
+        if (terminal.usedBy?.kind === "kickoff") scope.runId = terminal.usedBy.runId;
+        const rows = [...entry.rows, row(tx.at, operationId, action, scope)];
+        if (terminal.usedBy?.kind === "gate") rows.push(row(tx.at, operationId, "gate-approved", scope));
+        await this.writeJournal(name, { ...entry, terminal, kickoff, rows });
+        tx.changed.add(name);
+      },
+    }) as R;
+  }
+
+  private async materializeRecord(locked: LockedApprovalStore, record: ApprovalRecord): Promise<void> {
+    if ((await locked.get(record.id))?.mac === record.mac) return;
+    const { mac, ...fields } = record;
+    await locked.write(fields, { expectedMac: mac });
+  }
+
+  private async folderExists(): Promise<boolean> {
+    if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
+    const stat = await lstat(this.folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    });
+    if (!stat) return false;
+    const uid = process.getuid?.();
+    if (!stat.isDirectory() || (uid !== undefined && (stat.uid !== uid || (stat.mode & 0o777) !== 0o700))) {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+    return true;
+  }
+
+  private async names(): Promise<string[]> {
+    if (!await this.folderExists()) return [];
+    const names = (await readdir(this.folder)).filter((name) => name.endsWith(".json"));
+    if (names.some((name) => !approvalName.test(name) && !auditName.test(name))) throw new ApprovalError("APPROVAL_UNREADABLE");
+    return names;
+  }
+
+  private async readJournal(name: string): Promise<Journal | undefined> {
+    const path = join(this.folder, name);
+    try {
+      if (!await this.folderExists() || !validateStateFile(path)) return undefined;
+      const entry = journalSchema.parse(JSON.parse(await readFile(path, "utf8")));
+      if (entry.type === "approval" ? name !== `${entry.grant.id}.json` : !auditName.test(name)) throw new ApprovalError("APPROVAL_UNREADABLE");
+      return entry;
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+  }
+
+  private async writeJournal(name: string, entry: Journal): Promise<void> {
+    try {
+      if (!await this.folderExists()) await mkdir(this.folder, { mode: 0o700 });
+      const path = join(this.folder, name);
+      validateStateFile(path);
+      await writeAtomic(path, canonicalJson(journalSchema.parse(entry)));
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+  }
+
+  private async flush(names: Iterable<string>): Promise<void> {
+    try {
+      for (const name of names) {
+        const entry = await this.readJournal(name);
+        for (const audit of entry?.rows ?? []) {
+          if (audit.delivered) continue;
+          const key = rowKey(audit);
+          await this.deps.writer.recordOnce(key, eventFor(audit), audit.at);
+          await this.store.withLock(async () => {
+            const fresh = await this.readJournal(name);
+            const persisted = fresh?.rows.find((candidate) => rowKey(candidate) === key);
+            if (!fresh || !persisted || persisted.delivered) return;
+            persisted.delivered = true;
+            await this.writeJournal(name, fresh);
+          });
+        }
+      }
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE", "The approval audit could not be delivered. Check Conductor before retrying.");
+    }
+  }
+}
