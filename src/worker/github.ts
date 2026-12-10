@@ -52,8 +52,11 @@ export interface GithubClient {
 }
 
 
+/** A stalled `gh` must not hold the single-flight sweep guard forever; a timeout is classified as an uncertain interruption. */
+const GH_TIMEOUT_MS = 60_000;
+
 const execRunner: GhRunner = async (binary, args, options) => {
-  const { stdout } = await promisify(execFile)(binary, args, { ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await promisify(execFile)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   return stdout;
 };
 function findBinary(env: NodeJS.ProcessEnv): string {

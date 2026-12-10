@@ -324,6 +324,7 @@ const pendingReason = {
   paused: "The factory is paused, so the sweep waits.",
   "intake-off": "Intake is off for this project.",
   busy: "An intake sweep is already running.",
+  "receipt-unwired": "The intake sweep is not enabled yet: routing is not wired, so waiting work stays queued.",
   "quiet-hours": "The factory is in quiet hours.",
 };
 

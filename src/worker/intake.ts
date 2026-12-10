@@ -79,6 +79,12 @@ export function intakeEligibility(context: IntakeContext, source: IntakeSource, 
 }
 
 /** Compare the repository as well as the issue number: repositories can reuse numbers. */
+/** The repository an issue URL names. Keys derive from it, so a renamed or aliased repository still matches its item. */
+function issueRepository(link: { url: string } | null | undefined, fallback: string): string {
+  const match = link ? /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(link.url) : null;
+  return match ? match[1] : fallback;
+}
+
 export function issueKeyForItem(item: WorkItem): string | null {
   const { projectId, sourceRef } = item;
   if (!projectId || sourceRef?.kind !== "github" || !sourceRef.url) return null;
@@ -192,7 +198,9 @@ export class IntakeService {
     const { project, settings } = context;
     const { projectId } = project;
     try {
-      await this.auditRequest(request);
+      // The request is already durable and its audit sits in the outbox, which the sweep and startup replay.
+      // A failed append must not turn a stored request into a failure whose "Resume" advice cannot work.
+      await this.auditRequest(request).catch(() => undefined);
       if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
       const grant = await this.store.reserveCreate(projectId, request.id);
       const original = grant.request;
@@ -352,7 +360,7 @@ export class IntakeService {
     const result: IntakeIssuesResult = { repository: repository!, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
     for (const issue of issues) {
-      const item = itemByKey.get(sourceKeyOf(project.projectId, { kind: "github", repository: repository!, number: issue.number }));
+      const item = itemByKey.get(sourceKeyOf(project.projectId, { kind: "github", repository: issueRepository(issue, repository!), number: issue.number }));
       const state = item ? "in-factory" : labelMatches(issue.labels, label) ? "next-sweep" : "not-in-factory";
       const inFactory = state !== "not-in-factory";
       result.counts[inFactory ? "in" : "notIn"]++;
@@ -438,12 +446,12 @@ export class IntakeService {
     }
     const claimKeys = new Set(claims.map(({ key }) => key));
     const manualCandidate = (request: IntakeInspection["requestAudits"][number], key: string, issue = request.issue, labels: string[] = []): IntakeCandidate => ({
-      key, projectId, source: "manual", requestId: request.id, repository: request.openIssue?.repository ?? null, issue,
+      key, projectId, source: "manual", requestId: request.id, repository: request.openIssue ? issueRepository(issue, request.openIssue.repository) : null, issue,
       title: request.title, details: request.details, kind: request.kind, goesTo: request.goesTo, labels, at: request.createdAt,
       itemId: null, auditAcknowledged: false, routeAcknowledged: false,
     });
     for (const request of requests) {
-      const key = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: request.openIssue.repository, number: request.issue.number })
+      const key = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: issueRepository(request.issue, request.openIssue.repository), number: request.issue.number })
         : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
       if (!request.outbox.acknowledged && intakeEligibility(context, "manual", "committed-audit")) {
         stage.add(key);
@@ -468,7 +476,8 @@ export class IntakeService {
         const discovered = new Set<string>();
         for (const issue of labelIssues) {
           if (issue.state !== "open" || !labelMatches(issue.labels, github.label)) continue;
-          const key = sourceKeyOf(projectId, { kind: "github", repository, number: issue.number });
+          const issueRepo = issueRepository(issue, repository);
+          const key = sourceKeyOf(projectId, { kind: "github", repository: issueRepo, number: issue.number });
           if (itemKeys.has(key) || claimKeys.has(key) || manualRows.has(key) || discovered.has(key)) continue;
           discovered.add(key);
           const markers = issue.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
@@ -501,7 +510,7 @@ export class IntakeService {
             stage.add(key);
             view.github.push({ ...linkOf(issue), source: "github", title: issue.title, labels: issue.labels, labeledAt: knownLabels.get(key) ?? null });
             state.candidates.push({
-              key, projectId, source: "github", requestId: null, repository, issue: linkOf(issue), title: issue.title,
+              key, projectId, source: "github", requestId: null, repository: issueRepo, issue: linkOf(issue), title: issue.title,
               details: issue.body, kind: kindFromLabels(issue.labels), goesTo: null, labels: issue.labels, at: issue.createdAt,
               itemId: null, auditAcknowledged: false, routeAcknowledged: false,
             });
@@ -524,7 +533,7 @@ export class IntakeService {
   async recordPrecheckError(projectId: string, error: { code: string; message: string }): Promise<void> {
     const at = this.now();
     const hour = at.slice(0, 13);
-    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error.code, error.message, hour]), {
+    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error.code, hour]), {
       kind: "automation", action: "sweep-ran", text: "Intake sweep ran", meta: error.message, projectId, actor: "automation",
       data: { result: "error", reason: error.code, claimed: 0, automation: "Intake sweep" },
     }, at);
@@ -535,10 +544,11 @@ export class IntakeService {
     try {
       inspection = await this.inspect(await this.contextFor(project));
     } catch (error) {
-      await this.recordPrecheckError(project.projectId, intakeError(error));
+      await this.recordPrecheckError(project.projectId, intakeError(error)).catch(() => undefined);
       throw error;
     }
-    if (inspection.discoveryError) await this.recordPrecheckError(project.projectId, inspection.discoveryError);
+    // A failed audit append must not replace the precheck result (exit 0 with `githubError` stays exit 0).
+    if (inspection.discoveryError) await this.recordPrecheckError(project.projectId, inspection.discoveryError).catch(() => undefined);
     return inspection.view;
   }
 

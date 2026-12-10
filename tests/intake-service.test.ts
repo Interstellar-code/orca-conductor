@@ -154,7 +154,7 @@ it.each(["before", "after"])("replays request-added exactly once after a crash %
     if (boundary === "after") await writer.recordOnce(...args);
     throw new Error("lost before acknowledgement");
   } } });
-  expect(await failing.add(addInput)).toMatchObject({ ok: false });
+  expect(await failing.add(addInput)).toMatchObject({ ok: true });
   const restarted = new IntakeService({ ...deps, store: new IntakeStore(storage) });
   tick = later;
   const local = await restarted.inspect(await restarted.context(selection), { discover: false });
@@ -323,4 +323,12 @@ it("blocks all work when paused, preserves source-off rows, and audits state or 
   await writeFile(join(root, "factory-state.json"), "not valid JSON");
   await expect(failing.factoryPending(selection)).rejects.toMatchObject({ code: "state_unreadable" });
   expect(await recorded("sweep-ran")).toHaveLength(2);
+});
+
+it("keeps a manual-only request ok when the request-added audit append fails, and replays it later", async () => {
+  const failing = new IntakeService({ ...deps, writer: { recordOnce: async () => { throw new Error("event log busy"); } } });
+  const result = await failing.add(addInput);
+  expect(result).toMatchObject({ ok: true });
+  const local = await new IntakeService({ ...deps, store: new IntakeStore(storage) }).inspect(await failing.context(selection), { discover: false });
+  expect(local.requestAudits).toHaveLength(1);
 });
