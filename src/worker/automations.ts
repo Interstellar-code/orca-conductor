@@ -93,11 +93,11 @@ export async function ensureAutomations(
     ...spec,
     status: probe.kind === "supported" ? (probe.value.includes(spec.name) ? "exists" : "missing") : "unknown",
   }));
-  if (!options.create) {
-    return { automations: rows, ...(probe.kind === "error" ? { reason: probe.message } : {}) };
-  }
   if (probe.kind === "error") return { automations: rows, reason: probe.message };
   if (rows.every((row) => row.status === "exists")) return { automations: rows };
+  if (!options.create) {
+    return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
+  }
   let creation: AutomationPortResult<readonly AutomationSpec["name"][]>;
   try {
     creation = await port.create(specs.filter((_, i) => rows[i].status !== "exists"));

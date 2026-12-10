@@ -50,6 +50,30 @@ describe("intake automations", () => {
     expect(port.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ kind: "supported", value: ["Intake sweep"] }, ["exists", "missing"]],
+    [{ kind: "unsupported" }, ["unknown", "unknown"]],
+  ])("reports verified owner steps or unverified setup on a read-only %j probe", async (probe, statuses) => {
+    const port: AutomationPort = {
+      list: vi.fn().mockResolvedValue(probe), create: vi.fn(),
+    };
+    const unverified = await ensureAutomations(settings, { create: false, port });
+    expect(unverified.automations.map((row) => row.status)).toEqual(statuses);
+    expect(unverified.reason).toBe("Automation setup is unverified.");
+    const verified = await ensureAutomations(settings, { create: false, port, ownerSetup });
+    expect(verified.automations.map((row) => row.status)).toEqual(statuses);
+    expect(verified.reason).toBe(ownerSetup.steps);
+    expect(port.create).not.toHaveBeenCalled();
+  });
+
+  it("does not print setup steps when both automations already exist", async () => {
+    const port: AutomationPort = {
+      list: vi.fn().mockResolvedValue({ kind: "supported", value: specs.map(({ name }) => name) }), create: vi.fn(),
+    };
+    expect((await ensureAutomations(settings, { create: false, port, ownerSetup })).reason).toBeUndefined();
+    expect(port.create).not.toHaveBeenCalled();
+  });
+
   it("creates only missing rows through the injected supported port", async () => {
     const port: AutomationPort = {
       list: vi.fn().mockResolvedValue({ kind: "supported", value: ["Intake sweep"] }),
@@ -79,6 +103,7 @@ describe("intake automations", () => {
       list: vi.fn().mockResolvedValue({ kind: "error", message: "probe failed" }),
       create: vi.fn(),
     };
+    expect((await ensureAutomations(settings, { create: false, port, ownerSetup })).reason).toBe("probe failed");
     expect((await ensureAutomations(settings, { create: true, port, ownerSetup })).reason).toBe("probe failed");
     expect(port.create).not.toHaveBeenCalled();
     port.list = vi.fn().mockResolvedValue({ kind: "supported", value: [] });
