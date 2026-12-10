@@ -5,15 +5,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalError, digestBrief } from "../src/shared/approvals";
 import { addTasks, createRun, type PendingBrief, type PlanProvenance } from "../src/shared/collab";
+import { step } from "../src/shared/engine";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { conductorStateRoot, dataDir } from "../src/shared/paths";
 import { checkTeam } from "../src/shared/team";
 import type { WorkItem } from "../src/shared/work-items";
-import type { OrcaAdapter, OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { ApprovalService } from "../src/worker/approvals";
 import { handleShim, initCollaboration, materializeApprovalKickoff, type ApprovalKickoffDeps } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
 import activate, { deactivate } from "../src/worker/main";
 import { readPlanDigest } from "../src/worker/plan-import";
+import { StageRunner } from "../src/worker/stage-runner";
 import { Store, type FactoryLaunch, type LeadSession } from "../src/worker/store";
 
 const mockHome = vi.hoisted(() => ({ path: "" }));
@@ -74,7 +77,9 @@ beforeEach(async () => {
   const events = new EventLog(namespace, { stateRoot: root });
   service = new ApprovalService(namespace, { stateRoot: root, clock: () => new Date().toISOString(),
     writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
-    openVisit: async () => item?.visits.at(-1)?.leftAt === null ? item.visits.at(-1)!.at : null,
+    openVisit: async (_repo, _item, block) => block === "plan-gate"
+      ? item?.visits.find(({ stage }) => stage === block)?.at ?? firstVisit
+      : item?.visits.at(-1)?.leftAt === null ? item.visits.at(-1)!.at : null,
   });
   options = { approvals: service, item: async () => item, refreshGate };
   initCollaboration(adapter, store, async (lead) => ({ team: lead.team, source: "test" }), "agent-team", options);
@@ -97,9 +102,41 @@ async function lead(factory?: FactoryLaunch, brief: PendingBrief = pending) {
 
 const planGrant = () => service.grantPlanApproval({ principal, scope: { repo, planPath, phase: null }, planDigest: provenance.digest, workspaceRoot: workspace });
 const gateGrant = (operationId: string) => service.grantPlanApproval({ principal, scope: { repo, planPath, phase: null }, planDigest: provenance.digest, workspaceRoot: workspace, operationId, factoryGrant: visit });
-const kickoff = (input: unknown = {}) => handleShim({ command: "kickoff", input, terminalId, workspaceId, userDataPath: null, cwd: workspace });
+const kickoff = (input: unknown = {}, lead = terminalId) => handleShim({ command: "kickoff", input, terminalId: lead, workspaceId, userDataPath: null, cwd: workspace });
 const factory = (authority?: FactoryLaunch["authority"]): FactoryLaunch => ({ ...visit, briefDigest: digestBrief(brief), authority });
 const failure = (code: string) => ({ isError: true, data: { code } });
+
+const factoryPlanGrant = (operationId: string) => service.grantPlanApproval({ principal, scope: { repo, planPath, phase: null },
+  planDigest: provenance.digest, workspaceRoot: workspace, operationId, factoryGrant: { ...visit, blockId: "plan-gate" } });
+
+async function signedStage(handle: string, grantId?: string, retry = false) {
+  const stage = grantId ? "build" : "qa";
+  const meta = { title: "Test", x: 0, y: 0 };
+  const project = { root: workspace, settings: defaultFactorySettings(), flows: { "build-flow": { flow: {
+    version: 1 as const, name: "Build flow", color: "#123456",
+    blocks: [{ ...meta, kind: "team" as const, id: stage, skills: [], team: "builder", exit: { by: "checks" as const } },
+      { ...meta, kind: "gate" as const, id: "plan-gate", purpose: "plan" as const, who: "owner" as const, timeoutHours: 24 }],
+    links: grantId ? [{ id: "plan-build", from: "plan-gate", on: "approved" as const, to: stage }] : [],
+  } } } };
+  const at = retry ? "2026-12-10T12:01:00.000Z" : firstVisit;
+  const result = step({ ...project, itemId: visit.itemId, projectId: repo, at, workspacePath: workspace, previousSeq: retry ? 2 : 0 }, null,
+    { type: "enter", workstream: "build-flow", block: stage, receiptId: "fixture", at });
+  const effect = result.effects.find((entry) => entry.type === "start-stage")!;
+  item!.title = "Build feature";
+  item!.visits = [...(grantId ? [{ workstream: "build-flow", stage: "plan-gate", at: firstVisit, leftAt: firstVisit, runId: null, note: "" }] : []),
+    { workstream: "build-flow", stage, at, leftAt: null, runId: null, note: "" }];
+  item!.flow = { ...result.state!, ...(grantId && { planImport: { repo, canonicalPath: planPath, phase: null, digest: provenance.digest, labels: [1],
+    tasks, review: "required-passed" as const }, gateOutcome: { decision: "approved" as const, operationId: "fixture-approval",
+    visit: "fixture:build-flow/plan-gate", note: "", approvalId: grantId } }) };
+  await mkdir(join(workspace, ".conductor/teams"), { recursive: true });
+  await writeFile(join(workspace, ".conductor/teams/builder.team.json"), JSON.stringify(team));
+  const hostAdapter = new OrcaAdapter(fakeOrca);
+  vi.spyOn(hostAdapter, "listWorkspaces").mockResolvedValue([{ id: workspaceId, path: workspace, projectId: repo, branch: "stage", hostId: "local", kind: "worktree", name: "Stage" }]);
+  vi.spyOn(hostAdapter, "launch").mockResolvedValue({ terminalId: handle, surface: "terminal", note: null });
+  await store.updateIndex((index) => { delete index.leads[handle]; });
+  await new StageRunner({ adapter: hostAdapter, store, clock: () => at, readHead: async () => "a".repeat(40) }).start({ item: item!, project, effect, admittedAt: at });
+  return effect;
+}
 
 async function prepareCrash(approvalId: string, id = "R00000001", factoryGrant?: typeof visit) {
   const run = createRun({ id, leadAgentId: terminalId, workspaceId, mode: "team", title: brief.title,
@@ -149,14 +186,16 @@ describe("approval-bound kickoff", () => {
   });
 
   it("uses only trusted factory visit authority before considering tool arguments", async () => {
-    const grant = await gateGrant("build-op");
-    const sibling = await gateGrant("sibling-op");
+    const grant = await factoryPlanGrant("build-op");
+    const sibling = await factoryPlanGrant("sibling-op");
     await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
     await lead(factory({ kind: "approved", approvalId: grant.id }));
+    await expect(kickoff({ approvalId: grant.id, userConfirmation: "confirm" })).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
+    await signedStage(terminalId, grant.id);
     await expect(kickoff({ approvalId: sibling.id, userConfirmation: "confirm" })).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
-    item!.visits[0]!.at = "2026-12-11T12:00:00.000Z";
+    item!.visits.at(-1)!.at = "2026-12-11T12:00:00.000Z";
     await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
-    item!.visits[0]!.at = firstVisit;
+    item!.visits.at(-1)!.at = firstVisit;
     item!.status = "ended";
     await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
     item!.status = "working";
@@ -175,40 +214,44 @@ describe("approval-bound kickoff", () => {
     await lead({ ...factory(), briefDigest: digestBrief({ ...brief, title: "Not the worker brief" }) }, stage);
     await expect(kickoff({ userConfirmation: "confirm" })).resolves.toMatchObject(failure("APPROVAL_DIGEST_MISMATCH"));
     await lead({ itemId: visit.itemId, blockId: visit.blockId, briefDigest: digestBrief(brief) }, stage);
+    await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
+    await signedStage(terminalId);
     await expect(kickoff()).resolves.toMatchObject({ isError: false });
     expect(store.allRuns()[0]?.approvalId).toBeUndefined();
     expect(await service.readApprovalRecords()).toEqual([]);
   });
 
   it("only retries a prior successful same-visit Build with exact provenance and unused worker authorization", async () => {
-    await lead(factory({ kind: "skip" }));
+    const grant = await factoryPlanGrant("build-op");
+    await signedStage(terminalId, grant.id);
     await expect(kickoff()).resolves.toMatchObject({ isError: false });
     const [previous] = store.allRuns();
-    await store.mutate(previous!.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
-    item!.flow!.retry = { authorizationId: "retry-one", authorized: true, continuation: { kind: "same-stage", target: { workstream: "build-flow", block: visit.blockId } } };
-    const mark = factory({ kind: "retry", authorizationId: "retry-one", priorRunId: previous!.id });
-    await lead(mark, { ...pending, plan: { ...provenance, entry: "different" } });
-    await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
-    await lead(mark);
-    await expect(kickoff()).resolves.toMatchObject({ isError: false });
-    expect(store.allRuns().find((run) => run.id !== previous!.id)?.factoryRetryId).toBe("retry-one");
-    await lead(mark);
-    await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_USED"));
+    await store.mutate(previous!.id, (run) => ({ ...run, status: "closed", endReason: "lead-closed", outcome: "done",
+      tasks: run.tasks.map((task) => ({ ...task, state: "done" })) }));
+    const effect = await signedStage("retry-lead", grant.id, true);
+    const original = store.lead("retry-lead")!;
+    await store.patchLead("retry-lead", { brief: { ...original.brief!, plan: { ...original.brief!.plan!, entry: "different" } } });
+    await expect(kickoff({}, "retry-lead")).resolves.toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
+    await store.setLead(original);
+    await expect(kickoff({}, "retry-lead")).resolves.toMatchObject({ isError: false });
+    expect(store.allRuns().find((run) => run.id !== previous!.id)?.factoryRetryId).toBe(effect.id);
+    await expect(kickoff({}, "retry-lead")).resolves.toMatchObject(failure("APPROVAL_USED"));
   });
 
   it("refuses a spent Retry after the retry run is archived and the worker restarts", async () => {
-    await lead(factory({ kind: "skip" }));
+    const grant = await factoryPlanGrant("build-op");
+    await signedStage(terminalId, grant.id);
     await expect(kickoff()).resolves.toMatchObject({ isError: false });
     const [prior] = store.allRuns();
-    await store.mutate(prior!.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
-    item!.flow!.retry = { authorizationId: "retry-archive", authorized: true, continuation: { kind: "same-stage", target: { workstream: "build-flow", block: visit.blockId } } };
-    const mark = factory({ kind: "retry", authorizationId: "retry-archive", priorRunId: prior!.id });
-    await lead(mark);
-    await expect(kickoff()).resolves.toMatchObject({ isError: false });
-    const retry = store.allRuns().find((run) => run.factoryRetryId === "retry-archive")!;
+    await store.mutate(prior!.id, (run) => ({ ...run, status: "closed", endReason: "lead-closed", outcome: "done",
+      tasks: run.tasks.map((task) => ({ ...task, state: "done" })) }));
+    const effect = await signedStage("archive-lead", grant.id, true);
+    await expect(kickoff({}, "archive-lead")).resolves.toMatchObject({ isError: false });
+    const retry = store.allRuns().find((run) => run.factoryRetryId === effect.id)!;
     await store.mutate(retry.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
     await store.archiveRun(retry.id);
-    await lead(mark); // The worker still holds the original, otherwise valid authorization.
+    // Keep the original signed retry, but exercise the archived authorization index instead of its kickoff receipt.
+    await store.patchLead("archive-lead", { factoryKickoff: undefined });
     const indexPath = join(namespace, "archive", "index.json");
     const cachedRow = { ...store.archivedRuns()[0]!, title: "From the legacy index" };
     for (const cache of ["current", "legacy", "invalid-receipts", "missing"]) {
@@ -221,7 +264,7 @@ describe("approval-bound kickoff", () => {
       store = new Store(namespace, () => undefined);
       await store.load();
       initCollaboration(adapter, store, async (session) => ({ team: session.team, source: "test" }), "agent-team", options);
-      await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_USED"));
+      await expect(kickoff({}, "archive-lead")).resolves.toMatchObject(failure("APPROVAL_USED"));
       expect(store.allRuns().map(({ id }) => id)).toEqual([prior!.id]);
       expect(store.archivedRuns().map(({ id }) => id)).toEqual([retry.id]);
       if (cache === "legacy" || cache === "invalid-receipts") expect(store.archivedRuns()[0]?.title).toBe(cachedRow.title);
