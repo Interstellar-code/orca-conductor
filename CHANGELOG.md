@@ -4,6 +4,14 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.2] - 2026-12-10
+### Fixed
+- Regenerated `package-lock.json` so `npm ci` succeeds with the locked `esbuild` dependencies ([#72](https://github.com/Interstellar-code/orca-conductor/pull/72)).
+### Changed
+- Retired legacy fork tracking: removed the frozen `fork-inventory.json` and stale fork-tracking instructions from `AGENTS.md` and `.conductor/teams/*.team.json`, while preserving original `DueGin/orca-ensemble` attribution and keeping the inventory in Git history (`97aba11`).
+- Docs-only updates to Milestone 2–7 plans, crosscheck reviews, and roadmap timeline ([#65](https://github.com/Interstellar-code/orca-conductor/pull/65)–[#71](https://github.com/Interstellar-code/orca-conductor/pull/71), [#73](https://github.com/Interstellar-code/orca-conductor/pull/73), [#74](https://github.com/Interstellar-code/orca-conductor/pull/74), and `9dd0242`).
+See the [0.9.2 release notes](docs/releases/0.9.2.md).
+
 ## [0.9.1] - 2026-12-10
 ### Added
 - Factory item and event contracts, serialized writer facade, project-scoped settings (`.conductor/factory.json`) and per-project pause state (`~/.orca-conductor/factory-state.json`), workstream flow schemas and graph validation, built-in flow presets (`Development`, `Support`, `Docs`), worker API handlers, and read-only/create-only `factory settings` and `workstreams` CLI commands (M2 F5.6, [#62](https://github.com/Interstellar-code/orca-conductor/pull/62)).
