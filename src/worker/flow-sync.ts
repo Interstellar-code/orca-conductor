@@ -110,8 +110,14 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
 
   for (const [flowId, entry] of Object.entries(loaded.flows)) {
     if ("flow" in entry) {
-      projectCache?.set(flowId, entry);
-      effectiveFlows[flowId] = entry;
+      if (entry.problems?.length) {
+        for (const problem of entry.problems) result.problems.push({ flowId, error: problem.text });
+        const previous = projectCache?.get(flowId);
+        effectiveFlows[flowId] = previous ?? entry;
+      } else {
+        projectCache?.set(flowId, entry);
+        effectiveFlows[flowId] = entry;
+      }
     } else {
       invalid.add(flowId);
       result.problems.push({ flowId, error: entry.error });

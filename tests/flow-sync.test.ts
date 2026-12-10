@@ -242,8 +242,32 @@ describe("flow-sync reconciliation", () => {
     expect(second.flows.alpha).toMatchObject({ flow: { name: "Alpha" } });
     // Item remains in flight, not falsely returned to Inbox.
     expect(await items.get(item.id)).toMatchObject({ status: "working", flow: { workstream: "alpha", block: "fix" } });
-  });
 
+    // A semantic-invalid graph also retains the last clean flow in memory, reports its problems,
+    // and is NOT used to resume a flow-problems escalation on the broken block.
+    const brokenAlpha: Flow = FlowSchema.parse({ ...alphaFlow, name: "Alpha Broken" });
+    currentFlows = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { alpha: { flow: brokenAlpha, problems: [{ blockId: "tri", code: "PICK_TEAM", text: "Triage: pick a team" }] } },
+    };
+    const escalated = await route(projectId, "alpha", "Broken triage", "tri");
+    await items.setFlowState(item.id, { ...(await items.get(item.id))!.flow!, takenOver: { at: now, worktreePath: null } }, "open", now);
+    await engine.tick();
+    expect(await items.get(escalated.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "flow-problems" } } });
+    const third = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    expect(third.problems).toEqual([{ flowId: "alpha", error: "Triage: pick a team" }]);
+    expect(sync.lastValidFlow(projectId, "alpha")?.flow.name).toBe("Alpha");
+    expect(third.flows.alpha).toMatchObject({ flow: { name: "Alpha" } });
+    // Even with a recovery provider, raw current catalog blocks recovery on the broken block.
+    const syncWithRecovery = createFlowSync({
+      items, state, clock: () => now, load: async () => currentFlows,
+      recoveryOf: () => ({ kind: "entry", target: { workstream: "alpha", block: "tri" } }),
+    });
+    const fourth = await items.withFlowLock((save) => syncWithRecovery.reconcileFlows(projectId, save));
+    expect(fourth.resumed).toEqual([]);
+    expect(fourth.parked).toEqual([escalated.id]);
+  });
   it("leaves unrelated decision escalations and legacy flow-problems records parked, and respects Pause", async () => {
     const projectId = "proj-a";
     const settings = defaultFactorySettings();
@@ -377,5 +401,185 @@ describe("flow-sync reconciliation", () => {
     expect(resumed.state?.tries["cmd/verify"]).toBe(1);
     expect(resumed.visit).toBeNull();
     expect(resumed.effects).toEqual([expect.objectContaining({ type: "run-command", command: "unit" })]);
+  });
+
+  it("drives a real persisted escalation through a restart under production default reconciliation (no injected resolver)", async () => {
+    const projectId = "proj-a";
+    let currentFlows: EngineProject = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { alpha: { flow: alphaFlow, problems: [{ blockId: "tri", code: "PICK_TEAM", text: "Triage: pick a team" }] } },
+    };
+    const engine = createEngine({
+      items, state, writer, clock: () => now,
+      project: async () => currentFlows,
+      start: async () => launched("R00000040"),
+    });
+
+    // A real routed item escalates with flow-problems against its own broken flow.
+    const item = await route(projectId, "alpha", "Persisted escalation", "tri");
+    await engine.tick();
+    const escalated = (await items.get(item.id))!;
+    expect(escalated).toMatchObject({ status: "escalated", flow: { awaiting: { kind: "escalation", code: "flow-problems" } } });
+
+    // Restart: fresh WorkItems and EventLog readers over the SAME durable namespace.
+    const restartedItems = new WorkItems(namespace, { stateRoot: root });
+    const restartedLog = new EventLog(namespace, { stateRoot: root });
+    const restartFlows: EngineProject = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { alpha: { flow: alphaFlow } },
+    };
+
+    // Production default reconciliation: NO recoveryOf resolver is supplied.
+    const sync = createFlowSync({
+      items: restartedItems,
+      state,
+      clock: () => now,
+      load: async () => restartFlows,
+    });
+    now = later;
+    const result = await restartedItems.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    await restartedItems.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
+
+    // The persisted escalation cannot be resumed without an exact recovery source: it stays parked.
+    expect(result.resumed).toEqual([]);
+    expect(result.parked).toEqual([item.id]);
+    const parked = (await restartedItems.get(item.id))!;
+    expect(parked).toMatchObject({ status: "escalated", flow: { awaiting: { code: "flow-problems" } } });
+    // No stage was relaunched for the parked item.
+    expect((await restartedLog.list({ itemId: item.id })).events.filter((e) => e.action === "stage-started")).toHaveLength(0);
+  });
+
+  it("keeps an unrelated decision escalation parked and never relaunches an already-completed effect", async () => {
+    const projectId = "proj-a";
+    const settings = defaultFactorySettings();
+    settings.decisions.route = { fallback: "escalate" };
+    const decisionFlow = FlowSchema.parse({
+      version: 1,
+      name: "Decide",
+      color: "#123456",
+      blocks: [
+        intake,
+        { ...point, id: "ask", kind: "decision", title: "Ask", question: "Proceed?", point: "route", by: "rules-then-jev" },
+        end,
+        { ...point, id: "no-end", kind: "end", title: "Stopped", sub: "" },
+      ],
+      links: [link("in", "ask"), link("ask", "done", "yes"), link("ask", "no-end", "no")],
+    });
+    const project: EngineProject = { root, settings, flows: { decide: { flow: decisionFlow }, alpha: { flow: alphaFlow } } };
+    const engine = createEngine({
+      items, state, writer, clock: () => now,
+      project: async () => project,
+      start: async () => launched("R00000041"),
+    });
+
+    // A decision fallback escalation carries no flow recovery: it must stay parked forever.
+    const decItem = await route(projectId, "decide", "Decision escalation");
+    await engine.tick();
+    const atAsk = (await items.get(decItem.id))!;
+    await engine.handle(decItem.id, { type: "decision", visit: atAsk.flow!.visit!, answer: null, by: "fallback", detail: "Undecided" });
+    expect(await items.get(decItem.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "flow-problems" } } });
+
+    // A stage item that already completed its block must not be relaunched by reconciliation.
+    const doneItem = await route(projectId, "alpha", "Already completed", "qa");
+    await engine.tick();
+    const atQa = (await items.get(doneItem.id))!;
+    const qaEffect = atQa.flow!.pendingEffect!;
+    await engine.handle(doneItem.id, {
+      effectId: qaEffect.id,
+      visit: qaEffect.visit,
+      type: "stage-closed",
+      runId: "R00000041",
+      outcome: "done",
+      by: "lead",
+      endReason: "lead-closed",
+      tasks: [{ state: "done" }],
+      note: "Closed",
+      at: initial,
+    });
+    const startedBefore = (await log.list({ itemId: doneItem.id })).events.filter((e) => e.action === "stage-started").length;
+    expect(startedBefore).toBe(1);
+    // Reconciliation with a clean flow leaves the completed item alone and never starts a second stage.
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => project });
+    const result = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    expect(result.returned).toEqual([]);
+    expect(result.resumed).toEqual([]);
+    expect(result.parked).toEqual([decItem.id]);
+    expect((await log.list({ itemId: doneItem.id })).events.filter((e) => e.action === "stage-started")).toHaveLength(1);
+    expect(await items.get(doneItem.id)).toMatchObject({ flow: { block: "qa" } });
+    expect(atQa.flow!.visit).toBe((await items.get(doneItem.id))!.flow!.visit);
+  });
+
+  it("keeps a waiting handoff behind an occupied workstream and commits only after capacity frees", async () => {
+    const projectId = "proj-a";
+    const handoffFlow = FlowSchema.parse({
+      version: 1,
+      name: "Handoff",
+      color: "#f472b6",
+      blocks: [intake, fix, end],
+      links: [link("in", "fix"), link("fix", "beta/fix")],
+    });
+    const betaWorkFlow = FlowSchema.parse({
+      version: 1,
+      name: "Beta",
+      color: "#34d399",
+      blocks: [intake, fix, end],
+      links: [link("in", "fix"), link("fix", "done")],
+    });
+    const currentFlows: EngineProject = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { handoff: { flow: handoffFlow }, beta: { flow: betaWorkFlow } },
+    };
+    const engine = createEngine({
+      items, state, writer, clock: () => now,
+      project: async () => currentFlows,
+      start: async ({ item }) => launched(item.title === "Beta holder" ? "R00000050" : "R00000051"),
+    });
+
+    // An older item already occupies beta's capacity.
+    const holder = await route(projectId, "beta", "Beta holder", "fix");
+    await engine.tick();
+    expect(await items.get(holder.id)).toMatchObject({ status: "working", flow: { workstream: "beta", block: "fix" } });
+
+    // A newer item finishes handoff/fix and waits for beta's capacity.
+    const waiter = await route(projectId, "handoff", "Handoff waiter", "fix");
+    await engine.tick();
+    const startedWaiter = (await items.get(waiter.id))!;
+    const fixEffect = startedWaiter.flow!.pendingEffect!;
+    await engine.handle(waiter.id, {
+      effectId: fixEffect.id,
+      visit: fixEffect.visit,
+      type: "stage-closed",
+      runId: "R00000051",
+      outcome: "done",
+      by: "lead",
+      endReason: "lead-closed",
+      tasks: [{ state: "done" }],
+      note: "Done",
+      at: initial,
+    });
+    const exitEffect = (await items.get(waiter.id))!.flow!.pendingEffect!;
+    await engine.handle(waiter.id, { effectId: exitEffect.id, visit: exitEffect.visit, type: "exit-result", result: "pass", detail: "Passed" });
+
+    const waiting = (await items.get(waiter.id))!;
+    expect(waiting.flow?.pendingHandoff).toMatchObject({ target: { workstream: "beta", block: "fix" } });
+    expect(waiting.flow?.block).toBe("fix");
+    expect((await log.list({ itemId: waiter.id })).events.filter((e) => e.action === "handed-off")).toHaveLength(0);
+
+    // Reconciliation keeps the waiting source in place while beta is occupied.
+    now = later;
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows });
+    const result = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    expect(result.returned).toEqual([]);
+    expect(result.resumed).toEqual([]);
+    expect((await items.get(waiter.id))?.flow?.pendingHandoff).toMatchObject({ target: { workstream: "beta", block: "fix" } });
+    expect((await log.list({ itemId: waiter.id })).events.filter((e) => e.action === "handed-off")).toHaveLength(0);
+
+    // Releasing beta lets the handoff commit on the next tick.
+    await items.setFlowState(holder.id, { ...(await items.get(holder.id))!.flow!, takenOver: { at: now, worktreePath: null } }, "open", now);
+    await engine.tick();
+    expect((await log.list({ itemId: waiter.id })).events.filter((e) => e.action === "handed-off")).toHaveLength(1);
   });
 });
