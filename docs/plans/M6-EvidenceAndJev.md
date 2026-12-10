@@ -1,11 +1,11 @@
 # M6: Evidence and Jev (milestone plan)
 
 *   **Author:** Rohit Sharma (drafted with Claude)
-*   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Amended 2026-12-10 after the Opus review and the crosscheck (section 7, "Amendment ids"). Nothing here is built yet; each feature still needs its own reviewed plan.
+*   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Amended 2026-12-10 after the Opus review and crosschecks (section 7, "Amendment ids"). Nothing is built yet; each feature needs its own reviewed plan.
 *   **Roadmap:** milestone M6 "Evidence and Jev", reached by Dec 26, three cards: F20 "Run command" (Dec 21 to 24, risk R1), F21 "UI testing stage and evidence" (Dec 21 to 26), F22 "Jev decisions, undo, log" (Dec 22 to 26) ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
 *   **Covers:** the three cards, split into eleven features, a spike and a design pass (section 4), plus every item the M2, M3, M4 and M5 plans hand to "M6", "F20", "F21" or "F22" (section 2).
 *   **Grounded in:** the Factory board (`Factory.dc.html`, the pre-D4 board on main at `11beb6d`): the run report's "▷ Run command" menu, Approvals' UI check card and Jev boxes, Overview's Jev node, Inbox's duplicate check, Activity's Decisions pill, Settings › Decisions, Archive's screenshot strip; in `docs/designs/src/wsflow/app.tsx` `CommandsApp`, `UiTestApp`, `UiField`, `UiPicker`, `ArchiveSettings`, `DecRef`; the sidebar boards; risk R1.
-*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. Where a feature plan refines its umbrella, the feature plan wins. M6 edits none of those plans; section 5.3 lists what they should add. **Reviewed 2026-12-10** ([M6 plans review](https://claude.ai/artifact/2nHEGWpJ9Gop9KvvqH1hH5), Rohit: "apply all"); fixes for M2 to M5 stay review tables.
+*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. A feature plan wins over its umbrella. M6 edits none of those plans; section 5.3 lists what they should add. **Reviewed 2026-12-10** ([M6 plans review](https://claude.ai/artifact/2nHEGWpJ9Gop9KvvqH1hH5), Rohit: "apply all"); fixes for M2 to M5 stay review tables.
 
 --------------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ Owner: the building feature. **New**: not on the roadmap cards. **Changed**: bui
 | Concept | Owner |
 | --- | --- |
 | "▷ Run command" menu (one row per command, "Manage commands in Settings →"), disabled on an ended run ("Commands run only in live runs. This run has ended."); progress, result and "See it in Activity →" | F20.2 |
-| UI check evidence in the report (Decisions and checks, live runs) | F21.3 |
+| UI check evidence in the report ("UI checks" section after the outcome block, live runs) | F21.3 |
 
 ### 3.2 Approvals (board and sidebar)
 
@@ -114,7 +114,7 @@ Owner: the building feature. **New**: not on the roadmap cards. **Changed**: bui
 
 | Concept | Owner |
 | --- | --- |
-| Decisions and checks: UI check rows with a screenshot strip, "Deleted on …" line; Brief against result "UI check · 9 screenshots" | F21.3 |
+| Archive detail, Decisions and checks: UI check rows with a screenshot strip, "Deleted on …" line; Brief against result "UI check · 9 screenshots" | F21.3 |
 | Jev rows ("Jev · 0.62 · unsure"), scores and Jev-named summaries | F22.4c |
 | Export ▾ "Screenshots (zip)" (**changed**: a folder in Finder, decision 2) | F21.3 |
 
@@ -148,11 +148,11 @@ Plan: [M6D6-DesignPass.md](./M6D6-DesignPass.md). One PR on `Factory.dc.html` an
 
 ### F20.1 Commands list and Settings › Commands
 
-`api.commands` (list, save, remove, run now) on the M2 slice; `commands[].judge` (`exit`, `exit-then-jev`, `jev`, default `exit`) and `resultFile`; last result and "used by" (flows, role starts, UI testing start command and testers) from worker state and flow files; Settings › Commands as drawn; the picker's "+ New command in Settings…" and "Manage in Settings →". F20.1 owns the shared command-judge renderer; F22.4 uses its availability gate. `orca-conductor commands list` (read-only, a `case` line in `worker/client.ts`; IPC contract unchanged). There is no `commands run` verb in M6 (U4: a CLI has no owner check); any later verb would be its own F7.5-verified owner action, not ordinary Pause. Settings "Run now" is a panel-only verified owner command-launch action, unavailable on an unapproved board; an unverified board call never launches. The manual helper serves Settings only. Remove is refused while in use.
+`api.commands` (list, save, remove, run now) on the M2 slice; `commands[].judge` (`exit`, `exit-then-jev`, `jev`, default `exit`) and `resultFile`; last result and "used by" (flows, role starts, UI testing start command and testers) from worker state and flow files; Settings › Commands as drawn; the picker's "+ New command in Settings…" and "Manage in Settings →". F20.1 owns the shared command-judge renderer; F22.4 uses its availability gate. `orca-conductor commands list` (read-only, a `case` line in `worker/client.ts`; IPC contract unchanged). There is no `commands run` verb in M6; any later verb would be its own F7.5-verified owner action, not ordinary Pause. Settings "Run now" is a panel-only verified owner command-launch action, unavailable on an unapproved board; an unverified board call never launches. The manual helper serves Settings only. Remove is refused while in use.
 
 ### F20.2 Run command on runs
 
-The "▷ Run command" menu on a live run in the board's run report (F12.3) and the report frame, the authorized live-run action: it shares F8's `CommandRunner` with F20.1 but owns its lifecycle and event writes, runs in that run's worktree, judges only the exit code (never a result file), and writes `command/*` events with actor `you`, the run id and `data.trigger: "manual"`, which the engine never reads as a block result; the status line and "See it in Activity →".
+The "▷ Run command" menu on a live run in the board's run report (F12.3) and the report frame, the authorized live-run action: it shares F8's `CommandRunner` with F20.1 but owns its lifecycle and event writes, runs in that run's worktree, judges only the exit code, and writes `command/*` events of kind `command`, actor `user`, the run id and `data.trigger: "manual"`, which the engine never reads as a block result; the status line and "See it in Activity →".
 
 ### F21.1 UI testing settings and the role switch
 
@@ -174,7 +174,7 @@ The live UI check card (board and sidebar, replacing the M3 fixture-only card), 
 
 ### F22.2 Jev at the decision points (worker)
 
-One seam `askDecision(point, question, context)` for F7 (route), F6 (dupe, new), F8 (plancheck, exit `checks-then-jev`, cmdcheck, uicheck, docscheck), F13.5 (rolestart) and F16.2 (stuck): rule first, then Jev when the point's mode is `decide` and the score meets "Sure at", else the fallback; `advise` adds advice to the card and decides nothing. It maps the question to `DecisionModel`'s `text`, the context to allowlisted `fields`, and uses its result and reason vocabulary (`no-input` is local). Asking is unlocked; the caller checks the answer is still current and applies it under its lock, then publishes Activity and the decision record from a typed applied receipt (stable id, effect, Undo snapshot, reopen registration); a stale answer publishes neither. Never for merge, release, deleting anything or the Plan approval and Release gates. Events of kind `decision` with actor `jev`, carrying point, question, answer, score and outcome. Stuck: F22.2 adds its hook to F16.2's `onMemberLimit` in `collab.ts` before the Agents policy, separate from F21.2's task-done hook, after both M5 owners merge.
+One seam `askDecision(request)` for F7 (route), F6 (dupe, new), F8 (plancheck, exit `checks-then-jev`, cmdcheck, uicheck, docscheck), F13.5 (rolestart) and F16.2 (stuck): rule first, then Jev when the point's mode is `decide` and the score meets "Sure at", else the fallback; `advise` adds advice to the card and decides nothing. It maps the question to `DecisionModel`'s `text`, the context to allowlisted `fields`, and uses its result and reason vocabulary (`no-input` is local). Asking is unlocked; the caller checks the answer is still current and applies it under its lock, then publishes Activity and the decision record from a typed applied receipt (stable id, effect, Undo snapshot, reopen registration); a stale answer publishes neither. Never for merge, release, deleting anything or the Plan approval and Release gates. Events of kind `decision` with actor `jev`, carrying point, question, answer, score and outcome. Stuck: F22.2 adds its hook to F16.2's `onMemberLimit` in `collab.ts` before the Agents policy, separate from F21.2's task-done hook, after both M5 owners merge.
 
 ### F22.3 Decision log and Undo
 
@@ -208,7 +208,7 @@ The S3 spike; the F22.1 client, keychain and fake provider (new files only); the
 
 ### 5.2 What M6 needs from M2 to M5 (the contracts)
 
-Gaps: what the named plan does not yet say; 5.3 says what to add.
+Gaps: what the named plan lacks; 5.3 says what to add.
 
 | Gap | M6 feature | What is missing |
 | --- | --- | --- |
@@ -237,13 +237,13 @@ Provided: the strict additive schema for the M6 keys (F5.6 decision 4, M5 decisi
 
 M6 does not edit them; Rohit's EGM rounds pick these up, as M5 decision 9 did. Ids in parentheses are review-table ids.
 
-1.  **F8 (with F7, F13.5, M5 F16.2):** one `askDecision(point, question, context)` between each rule and fallback; M2 returns the fallback and writes nothing; the caller records after its still-current check (M2-48).
-2.  **F5.6, F8, F9:** `command/*` rows allow kind `you` (actor `user`) with `data.trigger` (`manual`, `block`, `exit`, `rolestart`, `uitest`), `commandId`, `from`, `outcome` (`passed`, `failed`, `timed-out`, `unclear`, `cancelled`, `interrupted`, `error`); the engine, F9 clocks and F18 notifier ignore manual rows (M2-49).
+1.  **F8 (with F7, F13.5, M5 F16.2):** one `askDecision(request)` between each rule and fallback; M2 returns the fallback and writes nothing; the caller records after its still-current check (M2-48).
+2.  **F5.6, F8, F9:** `command/*` rows are kind `command`, actor `user`, with `data.trigger` (`manual`, `block`, `exit`, `rolestart`, `uitest`), `commandId`, `from`, `outcome` (`passed`, `failed`, `timed-out`, `unclear`, `cancelled`, `interrupted`, `error`); the engine, F9 clocks and F18 notifier ignore manual rows (M2-49).
 3.  **F8:** `CommandRunner.start` takes `context { trigger, actor, runId, from }` and `keepTerminal`, fires `onFinished(result)` on a final `poll` result, returns `outputTail` (M2-50 to M2-52).
 4.  **M4 F12.3:** `RunActions` takes `commandSlot?`, rendered before "Open worktree" (M4-17).
 5.  **F5.6:** `uicheck` is also asked when a UI-testing task reports done; the rule answers `pass` or undecided (M2-54). Reserve awaiting codes `ui-check-waiting`, `duplicate-suspected`, kind `held` (M2-55).
 6.  **F10:** `evidence: { items: { id, label, step, failed, check }[]; total; recording: { id, seconds } | null; source; failedStep | null } | null` (images only in `items`; M2 serves null) (M2-56); `CARD_ACTIONS["ui-check"]` ("Pass it", "Send back to the team"), exempt from the changes-edge rule (M2-58).
-7.  **F10:** `advice: { point, answer, score, text, note | null } | null`; no second undo rule, Jev's 24 h undo is F22.3's (M2-57). `endRunByOwner` reason `jev-undone` (M2-59). F7.5 flag `panelOnly` for `jevSetKey`, `duplicateAnswer`, Run now and Run command, plus separate verified owner command-launch actions for Run now and the CLI `commands run` (CLI by F7.5 owner verification, not Pause; unverified board calls and local clients never launch) (M2-61).
+7.  **F10:** `advice: { point, answer, score, text, note | null } | null`; no second undo rule, Jev's 24 h undo is F22.3's (M2-57). `endRunByOwner` reason `jev-undone` (M2-59). F7.5 flag `panelOnly` for `jevSetKey`, `duplicateAnswer`, Run now, Run command and `resolveUiCheck`; Undo is not panelOnly (an F7.5 owner-verified action, panel or F22.3's CLI `decisions undo`) (M2-61).
 8.  **F5.6 "Actions M6 writes"** (M2-60; `data` flat): `decision`: `jev-decided`, `jev-advised`, `jev-below-threshold`, `jev-unavailable` (actor `jev`), `jev-undone` (actor `user`); `conductor`: `ui-check-waiting`, `ui-check-auto-passed`, `app-started`, `app-stopped`, `app-failed`, `evidence-deleted`; `team`: `evidence-added`; `you` (actor `user`): `ui-check-passed`, `ui-check-sent-back`, `duplicate-confirmed`, `duplicate-rejected`, `jev-connected`, `jev-disconnected`; `github`: `issue-closed`, `close-failed`.
 9.  **M4 collision point 3, M5 5.4 item 4:** `Role.ui` after F16.3's `Role.fallback` (M4-16, M5-4).
 10. **M4 F14.1, F14.2:** a step registry for conditional wizard steps (M4-18); `CapabilityField` `added` beside `warnings`; `memberCapabilityFacts(ctx, roleName)` exported from `capability-catalog.ts` (M4-19).
@@ -263,13 +263,13 @@ Without 1, 2, 5 and 6, M6 has to reopen merged M2 code.
 
 ### 5.4 Collision points and file ownership
 
-1.  **New files, owned by M6:** `src/shared/{decide,jev,evidence}.ts`, `src/worker/{jev,keychain,decision-log,evidence,app-under-test}.ts` (lock in `<ns>/uitest-lock/<projectId>.json`), F22.2's `ask-decision.ts`, `ui-check-decision.ts`, `advice.ts`, `decide-question.ts`, and settings section files under `src/ui/board/settings/sections/` (`commands`, `uitest`; F22.4a replaces F15.2's `decisions` body).
+1.  **New files, owned by M6:** `src/shared/{decide,jev,jev-points,evidence}.ts`, `src/worker/{jev,keychain,decision-log,evidence,app-under-test}.ts` (lock in `<ns>/uitest-lock/<projectId>.json`), F22.2's `ask-decision.ts`, `stuck-decision.ts`, `decision-effects.ts`, `ui-check-decision.ts`, `advice.ts`, `decide-question.ts`, and settings section files under `src/ui/board/settings/sections/` (`commands`, `uitest`; F22.4a replaces F15.2's `decisions` body).
 2.  **`src/worker/collab.ts`:** two M6 features edit it, after M5's two owners merge: F21.2 (its `TOOLS.member` entry and the task-done hook) and F22.2 (its Stuck hook in F16.2's `onMemberLimit`), as separate small edits. F20.2 listens for run status in `main.ts`; F21.1 edits only `capability-catalog.ts`.
 3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M6 key (`commands[].judge`, `.resultFile`, `uitest`, `jev`, `decisions.<point>.mode` and `.threshold` for the 11 points of decision 9 (no schema default), `archive.evidence` (`"30" | "90" | "keep"`; a missing key means `keep`, so pre-M6 settings keep their evidence), `uitest.evidence.jevReads` (boolean, default false); no `uitest.oneAtATime`), first in F20.1 task 1, which owns the sole `archive.evidence` schema edit; F21.2 owns the sweeper and F21.3 the control. F22.1, F22.2 and F22.4a cite it.
 4.  **`src/shared/team.ts`:** F21.1 adds `Role.ui` after F16.3.
 5.  **`src/shared/ipc.ts`:** F21.2 adds `agent-team evidence`; F20.1 and F22.3 add `orca-conductor commands` and `decisions` as `case` lines in `worker/client.ts`, no `ipc.ts` edit. Run `codegraph impact` first.
 6.  **M4 and M5 UI files:** M6 adds states only, after the owning feature merges; D6 alone edits `Factory.dc.html` and `app.tsx`.
-7.  **M6 canvas row:** D6 reserves a row in `canvas.json` with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html`, F22.4b and c extend it). Its y is computed, not fixed: below the maximum bottom of the final M5 rectangles (D5's row starts at y 6200) plus clearance, with the whole merged D4/D5/D6 canvas checked for overlap.
+7.  **M6 canvas row:** D6 reserves a row in `canvas.json` with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html`; F22.4b, c extend it). Its y is 7720 as the floor (below D5's row at y 6200); D6 task 10 records the real bound, and if it moves D6 updates the feature plans. The merged canvas is checked for overlap.
 8.  **Tracked `dist/` bundles:** rebuild after merging, never by hand.
 
 ### 5.5 Order
@@ -304,4 +304,4 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"). "Amended" notes an
 
 ### Amendment ids
 
-Feature plans cite these: U4 no `commands run` CLI verb in M6 (list only); U13 missing `archive.evidence` means `keep`; U5 sidebar Jev sheet when S1 A1 finds no host-verified board principal (F22.4b, section 4); U6 sharing text and lock (decision 4); U7 Stuck order (decision 9); U11 past Jev rows stay visible and Undo stays reachable while `undo.state` allows (end of section 4); U21 command line 2000 characters everywhere (3.8, 5.3 item 21); U22 three F22.4 plans (decision 1). `jev.model = "rules"` and the `DecisionModel` interface are in F22.1 and F22.2 (section 4).
+Feature plans cite these: U4 no `commands run` CLI verb in M6 (list only; deferred: no verified owner action in M6); U13 missing `archive.evidence` means `keep`; U5 sidebar Jev sheet when S1 A1 finds no host-verified board principal (F22.4b, section 4); U6 sharing text and lock (decision 4); U7 Stuck order (decision 9); U11 past Jev rows stay visible and Undo stays reachable while `undo.state` allows (end of section 4); U21 command line 2000 characters everywhere (3.8, 5.3 item 21); U22 three F22.4 plans (decision 1). `jev.model = "rules"` and the `DecisionModel` interface are in F22.1 and F22.2 (section 4).
