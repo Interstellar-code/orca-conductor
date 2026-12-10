@@ -1586,7 +1586,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         const deps = approvalKickoff;
         if (!pending) {
           if (selectedId !== undefined && deps) {
-            const record = (await deps.approvals.readApprovalRecords()).find((record) => record.id === selectedId);
+            const records = await deps.approvals.readApprovalRecords().catch(() => refuseKickoff("APPROVAL_UNREADABLE", mark));
+            const record = records.find((record) => record.id === selectedId);
             return refuseKickoff(!record ? "APPROVAL_NOT_FOUND" : record.status === "used" ? "APPROVAL_USED"
               : record.status === "revoked" ? "APPROVAL_REVOKED" : "APPROVAL_SCOPE_MISMATCH", mark);
           }

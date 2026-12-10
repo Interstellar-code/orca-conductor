@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import * as osApi from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -124,6 +124,28 @@ describe("approval-bound kickoff", () => {
     expect(JSON.parse(await readFile(join(namespace, "runs", `${run!.id}.json`), "utf8"))).toMatchObject({ approvalId: grant.id, tasks });
     await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject(failure("APPROVAL_USED"));
     expect(store.allRuns()).toHaveLength(1);
+  });
+
+  it("audits an unreadable approval without a pending brief or a trusted record scope", async () => {
+    const grant = await planGrant();
+    await store.setPendingBrief(terminalId, null);
+    const path = join(namespace, "approvals", `${grant.id}.json`);
+    const tampered = JSON.stringify({ ...grant, scope: { ...grant.scope, repo: "unverified-project" } });
+    await writeFile(path, tampered);
+    await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject(failure("APPROVAL_UNREADABLE"));
+    expect(store.allRuns()).toEqual([]);
+    expect(await readFile(path, "utf8")).toBe(tampered);
+
+    const journalDir = join(namespace, "approval-transitions");
+    const auditFiles = (await readdir(journalDir)).filter((name) => name.startsWith("audit-"));
+    expect(auditFiles).toHaveLength(1);
+    const journal = JSON.parse(await readFile(join(journalDir, auditFiles[0]!), "utf8"));
+    expect(journal.rows).toMatchObject([{ action: "approval-refused", operationId: expect.any(String), delivered: true }]);
+    expect(journal.rows[0].scope).toEqual({ code: "APPROVAL_UNREADABLE" });
+    const { events } = await new EventLog(namespace, { stateRoot: root }).list();
+    const refusals = events.filter(({ action }) => action === "approval-refused");
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toMatchObject({ projectId: null, data: { operationId: journal.rows[0].operationId, code: "APPROVAL_UNREADABLE" } });
   });
 
   it("uses only trusted factory visit authority before considering tool arguments", async () => {
