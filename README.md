@@ -351,8 +351,33 @@ Factory settings and workstream definitions are read from the Orca project's roo
 | `workstreams check [<id>]` | Show validation problems for one workstream or all workstreams. |
 | `workstreams presets` | List Development, Support, and Docs with their required teams and commands. |
 | `workstreams install <preset> [--as <id>]` | Copy a preset into the project without overwriting an existing file. |
+| `workstreams show [<id>] [--project <id\|path> \| --all-projects] [--json]` | Show stages, live item counts, running items, team usage, and flow problems. |
 
-Each command accepts `--project <id\|path>` to select the Orca project explicitly. The CLI does not edit factory settings or overwrite workstream definitions. Preset commands are not seeded; define the required commands in `factory.json` to clear missing-command problems.
+Each command accepts `--project <id\|path>` to select the Orca project explicitly (`workstreams show` also accepts `--all-projects` and `--json`). The CLI does not edit factory settings or overwrite workstream definitions. Preset commands are not seeded; define the required commands in `factory.json` to clear missing-command problems.
+
+### Workstream engine and commands
+
+Workstream files live in `.conductor/workstreams/<id>.flow.json` in the project's root checkout and are always read from there, never from a stage worktree.
+
+- **Block kinds:** `start` (entry), `team` (runs a team stage in one worktree per item, created on the first stage and reused on later stages), `decision` (routes by rule or Plan check), `gate` (parks for owner approval or skip), `command` (runs a project command in the item's worktree), and `end` (marks the item `shipped`).
+- **Exit checks:** when a `team` stage run closes, the engine evaluates `exit.by`: `checks` (lead closed with outcome `done` and every non-dropped task `done`), `lead` (the lead's close outcome), `checks-then-jev` (definite pass progresses, definite fail reworks, unclear uses the `exit` fallback), `command` (runs the named project command), or `pr-checks` (waits on PR checks and polls until pass, fail, or unclear).
+- **Decisions and fallbacks:** a `decision` block evaluates its `rule` (or the real plan importer for `plancheck`); an undecided rule or a block without a rule uses `decisions.<point>.fallback` (or the point's default): `send-to-owner` (parks a decision card), `escalate`, or `hold`. `team-lead` applies to Stage exit checks only; a decision block with `by: "lead"` or a `team-lead` fallback resolves to `send-to-owner`.
+- **Rework limit:** counters and extra rounds are qualified per `<workstream>/<block>`. The base limit is the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop past the limit escalates instead of looping; an owner Retry adds one extra round and one start bypass without raising the base limit. Owner gate `changes` is counted and never blocked.
+- **Queue, concurrency, and pause:** at most one item is in flight per workstream at a time. Routed items queue by entry-visit time then item ID; waiting cross-workstream handoffs compete by enqueue time when destination capacity frees. While a project is paused, no new stages or commands start; Resume durably reconciles held transitions and time floors before admitting new work.
+- **Release gate:** approving the Release gate means the owner merged or released the work themselves and marks the item `shipped` (`conductor/shipped`). `gates.runReleaseStage` defaults to `false`, so an approved Release gate skips an optional Release team stage and ships directly; with `true`, the Release stage runs in verify-and-report-only mode. The factory never merges, pushes, or releases.
+- **Commands:** command blocks and `command` exit checks resolve named command IDs from the project root's `.conductor/factory.json` `commands` (never from a worktree-local file) or run an inline `oneOff` line in the item's worktree in a new Orca terminal.
+  - **Modes:** `check` (exit `0` follows `yes`, non-zero follows `no`) and `run` (exit `0` continues).
+  - **Failure modes (`run`):** `stop` escalates with `command-stopped` so the owner can Retry; `warn` records `command/warned` and continues.
+  - **Time limit:** exceeding `timeoutMinutes` (default `10` for `oneOff`) counts as unclear (`command/timed-out`), invoking the Command check fallback in `check` mode or `onFail` in `run` mode.
+- **Archive retention:** Conductor keeps the newest 80 closed runs in memory and archives older ones, except closed runs linked to an open factory item (not `shipped` or `ended`), which stay active until their item finishes.
+
+Example matching `orca-conductor help`:
+
+```sh
+orca-conductor workstreams show
+orca-conductor workstreams show support --project /path/to/repo --json
+orca-conductor workstreams show --all-projects
+```
 
 **Cutover (once per checkout, by hand).**
 
