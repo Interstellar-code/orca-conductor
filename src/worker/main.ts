@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
+import { currentVisit } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
 import { baseName, conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../shared/ipc";
@@ -13,10 +14,12 @@ import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
+import { approvalWorkspace, createOwnerRegistry } from "./approval-grants";
+import { ApprovalService } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
-import { CLIENT_BIN, handleClient } from "./client";
+import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { EventLog } from "./event-log";
 import { factoryRoot } from "./factory-root";
 import { FactoryState } from "./factory-state";
@@ -26,8 +29,9 @@ import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./i
 import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep } from "./intake-sweep";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
+import { resolvePlanTeam } from "./plan-import";
 import { Store } from "./store";
-import { resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
+import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
@@ -93,12 +97,28 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
+    const approvals = new ApprovalService(namespace, {
+      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(),
+      openVisit: async (repo, itemId, blockId) => {
+        const item = await workItems.get(itemId);
+        if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended") return null;
+        const open = currentVisit(item);
+        return open?.stage === blockId ? open.at : null;
+      },
+    });
+    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const kickoff: ApprovalKickoffDeps = { approvals, item: (id) => workItems.get(id), refreshGate: changed };
+    await approvals.recover(async (intent) => {
+      const restored = await materializeApprovalKickoff(store, intent, kickoff);
+      if ("code" in restored) return restored.code;
+    });
+    if (cancelled) throw cancelledError;
 
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     const factoryState = new FactoryState(root, namespace);
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, ownSocket, intakeStore, factoryState, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -125,7 +145,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
-  factoryWriter: FactoryWriter, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState, intakePorts?: ActivateOptions["intakePorts"]) {
+  const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
     hostId === "local" && !hidden && path && isAbsolute(path)
@@ -196,7 +217,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       orca.log(`intake recovery for ${project.projectId}: ${String(error)}`);
     }
   }
-  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
+  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff);
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
 
@@ -206,13 +227,21 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, factoryState, intake: intakeApi, settings, problems: () => problems });
+  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, intake: intakeApi, settings, problems: () => problems });
   for (const [name, handler] of Object.entries(api)) {
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
       // The answer must be plain JSON too (see shared/json.ts).
       return toJson(await (handler as (input: unknown) => unknown)(input ?? {}));
     });
   }
+  const owner = createOwnerRegistry({
+    approvals, store,
+    workspace: (selector) => approvalWorkspace(adapter, selector),
+    resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
+    notify: (id, text) => adapter.send(id, text),
+    changed: postChanged,
+  });
+  owner.registerPanels(orca.panels);
   let pending: ReturnType<typeof setTimeout> | null = null;
   const changed = new Set<string>();
   const scheduleChange = (runId?: string | null) => {
@@ -315,6 +344,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   // ----- The agents' `agent-team` command
   const serve: ShimHandler = (request, caller) => {
+    const ownerAnswer = handleOwnerAction(request, owner);
+    if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
@@ -353,6 +384,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      owner.dispose();
       stopSweep();
       clearInterval(liveness);
       clearTimeout(pending ?? undefined);

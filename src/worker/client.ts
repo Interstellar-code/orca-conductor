@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { ApprovalError } from "../shared/approvals";
 import { formatFlowCounts } from "../shared/flow-presets";
 import type { IntakeRequestResult } from "../shared/intake";
 import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, intakeSendNumbersSchema, type IntakeAddResult, type IntakeExitCode } from "../shared/intake";
@@ -12,9 +13,10 @@ import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
-import type { EventsQuery, ItemsQuery, ProjectSelector } from "../shared/views";
+import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
+import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
 import { intakeError } from "./intake";
 import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
 
@@ -101,6 +103,10 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                                  a brief waits for confirmation, or it needs a permission
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
+  ${CLIENT_BIN} approve <plan> [--phase <k>] [--entry <ref>] [--ttl 4h] [--project <id|path>]
+  ${CLIENT_BIN} approve --list [--project <id|path>]  List approval records in the selected project
+  ${CLIENT_BIN} revoke <id> | undo <id> [--project <id|path>]
+                                                 In an owner terminal, enter the code shown in the Conductor panel
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
   ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
                                                  Work items: label, status, title, stage, project, runs
@@ -176,6 +182,60 @@ function factorySelector(cwd: string, given: string | undefined): ProjectSelecto
     return { workspacePath: realOr(resolve(cwd, expand(given))) };
   }
   return { projectId: given };
+}
+
+const ownerFlags = new Set(["project", "phase", "entry", "ttl"]);
+const ownerNames = new Set(OWNER_PANEL_NAMES.map((name) => name.toLowerCase()));
+const directOwnerVerb = /^(approve|approval|grant|revoke|undo|sendback|retry|takeover|owneraction)/;
+
+function ownerResponse(result: OwnerResult<Record<string, unknown>>, message: string): ShimResponse {
+  return result.ok ? ok([message], result) : { isError: true, text: `${result.code}: ${result.error}`, data: result };
+}
+
+/** Separate from ClientDeps and generic dispatch. A self-asserted client flag never bypasses the challenge. */
+export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistry, "request" | "redeem" | "refuseDirect">): Promise<ShimResponse> | undefined {
+  if (typeof request.command !== "string") return undefined;
+  const command = request.command.trim().toLowerCase();
+  if (command === "approval-records" || command === "approval-for") return undefined;
+  const normalized = command.replace(/^api\./, "").replace(/[-_\s]+/g, "");
+  const challenge = command === "owner-action-request" || command === "owner-action-redeem";
+  if (!challenge && !ownerNames.has(normalized) && !directOwnerVerb.test(normalized)) return undefined;
+  if (!challenge || request.client !== true || request.terminalId != null || request.workspaceId != null) {
+    return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+  }
+  if (command === "owner-action-redeem") return owner.redeem(request.input).then((result) => {
+    const record = result.ok ? result.record as { id?: string; status?: string; expiresAt?: string | null } | undefined : undefined;
+    const message = record?.status === "revoked" ? `Approval ${record.id} withdrawn.`
+      : record ? `Approved ${record.id}${record.expiresAt ? `; expires ${record.expiresAt}` : ""}.` : "Owner action completed.";
+    return ownerResponse(result, message);
+  });
+  let action = request.input;
+  if (action && typeof action === "object" && "verb" in action) {
+    const raw = action as { verb: unknown; args?: unknown };
+    if (Object.keys(raw).some((key) => key !== "verb" && key !== "args") || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")) {
+      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    const { words, flags } = parseArgs(raw, ownerFlags);
+    const isPlan = raw.verb === "approve";
+    const allowed = isPlan ? ownerFlags : new Set(["project"]);
+    const requestedProject = text(flags.project);
+    const phaseText = text(flags.phase);
+    const phase = phaseText === undefined ? undefined : Number(phaseText);
+    const entry = text(flags.entry);
+    const ttl = text(flags.ttl)?.match(/^([1-9]\d*)([mhd])$/i);
+    const ttlMs = ttl ? Number(ttl[1]) * ({ m: 60_000, h: 3_600_000, d: 86_400_000 }[ttl[2]!.toLowerCase() as "m" | "h" | "d"]) : undefined;
+    if ((!isPlan && raw.verb !== "undo" && raw.verb !== "revoke") || words.length !== 1 || Object.keys(flags).some((flag) => !allowed.has(flag))
+      || (flags.project !== undefined && !requestedProject) || (flags.entry !== undefined && !entry)
+      || (flags.phase !== undefined && (!phaseText || !/^[1-9]\d*$/.test(phaseText) || !Number.isSafeInteger(phase)))
+      || (flags.ttl !== undefined && (!ttl || !Number.isSafeInteger(ttlMs)))) {
+      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    const selector = factorySelector(request.cwd, requestedProject);
+    action = isPlan
+      ? { action: "grantApproval", input: { ...selector, planPath: words[0], phase, entry, ttlMs } }
+      : { action: raw.verb === "undo" ? "undoApproval" : "revokeApproval", input: { ...selector, approvalId: words[0] } };
+  }
+  return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
 }
 
 function factoryFailure(result: { error: { message: string } }): ShimResponse {
@@ -478,6 +538,30 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   };
 
   switch (command) {
+    case "approval-records": {
+      const project = text(flags.project);
+      if (words.length || Object.keys(flags).some((flag) => flag !== "project") || (flags.project !== undefined && !project)) {
+        return fail(`Use ${CLIENT_BIN} approve --list [--project <id|path>].`);
+      }
+      try {
+        const records = await api.approvalRecords(factorySelector(request.cwd, project));
+        return ok(records.length ? records.map((record) => `${record.id} · ${record.kind} · ${record.state}${record.expiresAt ? ` · expires ${record.expiresAt}` : ""}`) : ["No approval records."], { records });
+      } catch (error) {
+        if (!(error instanceof ApprovalError)) throw error;
+        return ownerResponse({ ok: false, code: error.code, error: error.message }, "");
+      }
+    }
+    case "approval-for": {
+      if (!request.input || typeof request.input !== "object") return fail("Select an exact plan or gate visit.");
+      const lookup = request.input as ApprovalLookup;
+      try {
+        const record = await api.approvalFor(lookup);
+        return ok([record ? `${record.id} · ${record.kind} · ${record.state}` : "No approval for that target."], { record });
+      } catch (error) {
+        if (!(error instanceof ApprovalError)) throw error;
+        return ownerResponse({ ok: false, code: error.code, error: error.message }, "");
+      }
+    }
     case "":
     case "help":
     case "--help":

@@ -1,4 +1,5 @@
 // What the panel, the team editor and the run report get from the worker.
+import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
 import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
@@ -17,6 +18,24 @@ import type { FlowProblem } from "./workstream-validate";
 export interface ProjectSelector {
   projectId?: string;
   workspacePath?: string;
+}
+
+export type ApprovalSelector = ProjectSelector & { allProjects?: boolean };
+export type ApprovalLookup = ApprovalSelector & ({ planPath: string; phase: number | null } | { itemId: string; blockId: string; visitAt: string });
+export type ApprovalView = {
+  [K in ApprovalRecord["kind"]]: Omit<Extract<ApprovalRecord, { kind: K }>, "mac" | "history" | "principal">;
+}[ApprovalRecord["kind"]] & { state: ApprovalState; principal: Pick<ApprovalRecord["principal"], "type" | "via"> };
+
+export type OwnerResult<T extends object = Record<never, never>> = ({ ok: true } & T) | { ok: false; code: ApprovalErrorCode; error: string };
+
+export interface GrantRequestView {
+  requestId: string;
+  action: string;
+  target: string;
+  detail: string;
+  code: string;
+  openedAt: string;
+  expiresAt: string;
 }
 
 export type {
@@ -360,6 +379,8 @@ export interface PendingBriefView {
   planApproval: boolean;
   tasks: { title: string; detail: string; role: string | null; after: string[]; files: string[] }[];
   at: string;
+  revision?: string;
+  plan?: NonNullable<PendingBrief["plan"]> | null;
   confirmed: boolean;
 }
 
