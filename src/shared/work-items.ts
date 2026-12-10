@@ -97,6 +97,8 @@ export interface WorkItem extends WorkItemRouting {
   projectName: string | null;
   visits: WorkItemVisit[];
   createdAt: string;
+  /** Item worktree retained even when the item returns to the Inbox. */
+  workspacePath?: string | null;
   updatedAt: string;
 }
 
@@ -368,6 +370,7 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (value.details !== undefined && typeof value.details !== "string") return null;
   if (value.projectPath !== undefined && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== undefined && value.projectName !== null && typeof value.projectName !== "string") return null;
+  if (value.workspacePath !== undefined && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;
   if (!isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt)) return null;
   const sourceRef = normalizeSourceRef(value.sourceRef);
   if (sourceRef === undefined) return null;

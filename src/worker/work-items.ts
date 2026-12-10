@@ -6,8 +6,9 @@ import { isWorkItemId } from "../shared/factory-ids";
 import { normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
-import { compareTimestamps, currentVisit, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
+import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
+import type { FactoryWriteEvent } from "./factory-writer";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 
 const id = z.string().min(1);
@@ -48,9 +49,36 @@ const receiptSchema = z.looseObject({
   acknowledged: z.boolean(),
   route: routeSchema.optional(),
 });
+const flowEventSchema = z.strictObject({
+  operationId: id,
+  at: z.string().refine(isTimestamp),
+  event: z.custom<FactoryWriteEvent>((value) => {
+    const result = normalizeEventInput(value as AppendFactoryEventInput);
+    if (!result.ok) return false;
+    const actions: readonly string[] = FACTORY_EVENT_ACTIONS[result.value.kind];
+    return actions.includes(result.value.action);
+  }),
+});
+type PendingFlowEvent = z.infer<typeof flowEventSchema>;
+
+interface FlowCommit {
+  /** Revision read before stepping; fences stale effect/visit results under the write lock. */
+  expectedRevision: number;
+  closeNote?: string;
+  openVisit?: Omit<SetWorkItemStageInput, "status">;
+  events?: readonly PendingFlowEvent[];
+}
+
+export class FlowRevisionMismatchError extends Error {
+  constructor() {
+    super("The item revision changed before the flow transition could commit.");
+  }
+}
+
 const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
+  flowOutbox: z.array(flowEventSchema).optional(),
 });
 type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
 export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
@@ -86,6 +114,19 @@ function receiptFor(record: ItemRecord, operation: RouteOperation): RouteReceipt
   const { visitOrdinal, acknowledged, route } = record.receipts[operation.operationId];
   if (!route || !isDeepStrictEqual(route.operation, operation)) throw new RouteMutationError("route-conflict", "This route operation has a different payload.");
   return { ...route, visitOrdinal, acknowledged };
+}
+
+function closeVisit(item: WorkItem, at: string, note?: string): boolean {
+  const visit = currentVisit(item);
+  if (!visit) return false;
+  visit.leftAt = at;
+  if (note !== undefined) visit.note = note;
+  return true;
+}
+
+function retainWorktree(item: WorkItem, nextFlow?: ItemFlow | null): void {
+  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath;
+  if (path != null) item.workspacePath = path;
 }
 
 function queuedEntry({ item, receipts }: ItemRecord): QueuedRouteEntry | undefined {
@@ -367,8 +408,7 @@ export class WorkItems {
     const fields = normalizeStageInput(input);
     if (!fields.ok) throw new Error(fields.error);
     return this.update(id, now, (item) => {
-      const visit = currentVisit(item);
-      if (visit) visit.leftAt = now;
+      closeVisit(item, now);
       const { status, ...stage } = fields.value;
       item.visits.push({ ...stage, at: now, leftAt: null });
       item.status = status;
@@ -376,14 +416,83 @@ export class WorkItems {
     });
   }
 
-  async setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string): Promise<WorkItem> {
-    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
-    const normalized = normalizeItemFlow(flow);
+  async attachRun(id: string, runId: string, now: string): Promise<WorkItem> {
+    if (typeof runId !== "string" || !runId.trim()) throw new Error("runId must not be blank.");
     return this.update(id, now, (item) => {
-      item.flow = normalized;
-      item.status = status;
+      const visit = currentVisit(item);
+      if (!visit) throw new Error(`Work item ${id} has no open visit.`);
+      if (visit.runId === runId) return false;
+      visit.runId = runId;
       return true;
     });
+  }
+
+  async returnToInbox(id: string, note: string, now: string): Promise<WorkItem> {
+    if (typeof note !== "string") throw new Error("note must be a string.");
+    return this.update(id, now, (item) => {
+      const closed = closeVisit(item, now, note);
+      if (!closed && item.flow === null && item.status === "open") return false;
+      retainWorktree(item);
+      item.flow = null;
+      item.status = "open";
+      return true;
+    });
+  }
+
+  async setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string, commit?: FlowCommit): Promise<WorkItem> {
+    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
+    const normalized = normalizeItemFlow(flow);
+    const open = commit?.openVisit ? normalizeStageInput(commit.openVisit) : undefined;
+    if (open && !open.ok) throw new Error(open.error);
+    return this.update(id, now, (item, record) => {
+      if (commit && record.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
+      if (commit && !open && (commit.closeNote === undefined || !currentVisit(item)) && !commit.events?.length
+        && status === item.status && isDeepStrictEqual(normalized, item.flow)) return false;
+      if (open || commit?.closeNote !== undefined) closeVisit(item, now, commit?.closeNote);
+      if (open) {
+        const { status: _status, ...stage } = open.value;
+        item.visits.push({ ...stage, at: now, leftAt: null });
+      }
+      retainWorktree(item, normalized);
+      item.flow = normalized;
+      item.status = status;
+      if (commit?.events?.length) {
+        const outbox = record.flowOutbox ??= [];
+        for (const entry of commit.events) {
+          const bound = flowEventSchema.parse({ ...entry, event: { ...entry.event, itemId: id, projectId: item.projectId } });
+          const previous = outbox.find(({ operationId }) => operationId === bound.operationId);
+          if (!previous) outbox.push(bound);
+          else if (!isDeepStrictEqual(previous, bound)) throw new Error(`Flow event ${bound.operationId} already has a different payload.`);
+        }
+      }
+      return true;
+    });
+  }
+
+  async *pendingFlowEvents(): AsyncGenerator<{ itemId: string; entry: PendingFlowEvent }> {
+    for await (const { item, flowOutbox } of this.records()) {
+      for (const entry of flowOutbox ?? []) yield { itemId: item.id, entry };
+    }
+  }
+
+  /** Append/notify outside the item lock. If append succeeded before a crash, appendOnce adopts the original row. */
+  async replayFlowEvents(recordOnce: (operationId: string, event: FactoryWriteEvent, at: string) => Promise<unknown>): Promise<void> {
+    for await (const { itemId, entry } of this.pendingFlowEvents()) {
+      await recordOnce(entry.operationId, entry.event, entry.at);
+      const lock = await acquireWorkLock(this.dir, this.lockOptions);
+      try {
+        const record = await this.requireRecord(itemId);
+        const pending = record.flowOutbox;
+        const index = pending?.findIndex((row) => row.operationId === entry.operationId) ?? -1;
+        if (pending && index !== -1) {
+          pending.splice(index, 1);
+          if (!pending.length) delete record.flowOutbox;
+          await this.write(record);
+        }
+      } finally {
+        await lock.release();
+      }
+    }
   }
 
   async setStatus(id: string, status: WorkItemStatus, now: string, note?: string): Promise<WorkItem> {
@@ -399,7 +508,7 @@ export class WorkItems {
     });
   }
 
-  private async update(id: string, now: string, patch: (item: WorkItem) => boolean): Promise<WorkItem> {
+  private async update(id: string, now: string, patch: (item: WorkItem, record: ItemRecord) => boolean): Promise<WorkItem> {
     if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
@@ -407,7 +516,7 @@ export class WorkItems {
     try {
       const existing = await this.requireRecord(id);
       item = existing.item;
-      if (!patch(item)) return item;
+      if (!patch(item, existing)) return item;
       item.updatedAt = now;
       existing.revision++;
       await this.write(existing);
