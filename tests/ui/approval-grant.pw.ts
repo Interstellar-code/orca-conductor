@@ -62,6 +62,26 @@ test("a typed refusal does not turn a changed revision into an approval", async 
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
+for (const [scenario, target] of [["ungranted", "phase 1"], ["unphased", "whole plan"]] as const) {
+  test(`a stale ${target} card cannot approve phase 2 of the same bytes`, async ({ page }) => {
+    await open(page, scenario);
+    const approve = page.getByRole("button", { name: "Approve plan", exact: true });
+    await expect(approve).toBeEnabled();
+    await expect(page.getByText(`docs/plans/X.md · ${target}`, { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      if ("__advanceApprovalPhase" in window && typeof window.__advanceApprovalPhase === "function") window.__advanceApprovalPhase();
+    });
+    await approve.click();
+    await expect(page.getByRole("alert")).toHaveText("The approval is for a different target. Review the current target and approve again.");
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByText("docs/plans/X.md · phase 2", { exact: true })).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await approve.click();
+    await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  });
+}
+
 test("a visible grant expires without leaving its brief and can be renewed", async ({ page }) => {
   await open(page, "granted");
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();

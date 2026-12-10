@@ -71,6 +71,9 @@
   const session = params.get("session");
   const approval = params.get("approval");
   const approvalFixtures = window.__APPROVAL_FIXTURES;
+  let phase = approval === "unphased" ? null : approvalFixtures?.pendingBrief.plan.phase;
+  // Change the worker's pending scope without delivering the panel's refresh yet.
+  window.__advanceApprovalPhase = () => { phase = 2; };
   const changeListeners = new Set();
   const changed = () => { for (const listener of changeListeners) listener({ runs: [] }); };
   let grant = approval ? ({
@@ -124,8 +127,9 @@
       projectId: index === 3 ? "other-project" : "project",
     }));
     if (approval) {
+      const { pendingBrief } = approvalFixtures;
       return {
-        focused, leads: approval === "long" ? [] : [{ ...scopedLeads[0], pendingBrief: approvalFixtures.pendingBrief }],
+        focused, leads: approval === "long" ? [] : [{ ...scopedLeads[0], pendingBrief: { ...pendingBrief, plan: { ...pendingBrief.plan, phase } } }],
         planners: [], projects: [{ id: "project", name: "Settings", path: focusedPath, kind: "git" }], presets: [],
         settings: { directive: false, defaultTeam: "" }, pluginReady: { cli: true, problems: [] },
       };
@@ -192,14 +196,18 @@
         if (approval) {
           const { plan } = approvalFixtures.pendingBrief;
           if (name === "api.approvalFor") {
-            if (input.planPath !== plan.path || input.phase !== plan.phase || input.projectId !== "project") return null;
+            if (!grant || input.planPath !== grant.scope.planPath || input.phase !== grant.scope.phase || input.projectId !== grant.scope.repo) return null;
             return grant?.state === "granted" && Date.parse(grant.expiresAt) <= Date.now() ? { ...grant, state: "expired" } : grant;
           }
           if (name === "api.grantApproval") {
+            if ((input.projectId !== undefined && input.projectId !== "project") || (input.planPath !== undefined && input.planPath !== plan.path)
+              || (input.phase !== undefined && input.phase !== phase)) {
+              return refusal("APPROVAL_SCOPE_MISMATCH", "The approval is for a different target. Review the current target and approve again.");
+            }
             if (input.terminalId !== "lead-1" || input.expectedDigest !== plan.digest || approval === "error") {
               return refusal("GRANT_DIGEST_STALE", "The plan changed. Review the current plan and approve again.");
             }
-            grant = { ...approvalFixtures.grant, grantedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
+            grant = { ...approvalFixtures.grant, scope: { repo: "project", planPath: plan.path, phase }, grantedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
             changed();
             return { ok: true, record: grant };
           }

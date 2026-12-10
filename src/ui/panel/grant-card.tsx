@@ -92,16 +92,22 @@ export function PlanApproval({ lead, plan, canApprove }: { lead: LeadView; plan:
       setBusy(false);
     }
   };
-  const notice = error ?? (readStatus === "error" ? t("app.approval.readFailed") : undefined);
+  const notice = error ?? (canApprove && projectId === null ? t("app.approval.noProject")
+    : readStatus === "error" ? t("app.approval.readFailed") : undefined);
   return (
     <section className="stack" aria-label={t("app.approval.label")}>
       {record ? <GrantChip record={record} disabled={busy} onWithdraw={(action) => {
         void mutate(() => ownerCall(action, { approvalId: record.id, workspacePath: path, projectId: projectId ?? undefined }));
       }} /> : null}
-      {canApprove && record?.state !== "granted" && !(record?.state === "used" && record.planDigest === digest) ? (
-        <ApprovePlanButton digest={digest} disabled={readStatus !== "ready" || busy} onApprove={() => {
-          void mutate(() => ownerCall("grantApproval", { terminalId, expectedDigest: digest }));
-        }} />
+      {canApprove && projectId !== null && record?.state !== "granted" && !(record?.state === "used" && record.planDigest === digest) ? (
+        <>
+          <span className="tiny muted" style={wrapText}>{phase === null
+            ? t("app.approval.wholePlan", { path: planPath })
+            : t("app.approval.phase", { path: planPath, phase })}</span>
+          <ApprovePlanButton digest={digest} disabled={readStatus !== "ready" || busy} onApprove={() => {
+            void mutate(() => ownerCall("grantApproval", { terminalId, projectId, planPath, phase, expectedDigest: digest }));
+          }} />
+        </>
       ) : null}
       {notice ? <span className="small bad" role="alert" style={wrapText}>{notice}</span> : null}
     </section>
