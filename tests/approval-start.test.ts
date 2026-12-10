@@ -174,6 +174,30 @@ describe("approval-bound kickoff", () => {
     await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_USED"));
   });
 
+  it("refuses a spent Retry after the retry run is archived and the worker restarts", async () => {
+    await lead(factory({ kind: "skip" }));
+    await expect(kickoff()).resolves.toMatchObject({ isError: false });
+    const [prior] = store.allRuns();
+    await store.mutate(prior!.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
+    item!.flow!.retry = { authorizationId: "retry-archive", authorized: true, continuation: { kind: "same-stage", target: { workstream: "build-flow", block: visit.blockId } } };
+    const mark = factory({ kind: "retry", authorizationId: "retry-archive", priorRunId: prior!.id });
+    await lead(mark);
+    await expect(kickoff()).resolves.toMatchObject({ isError: false });
+    const retry = store.allRuns().find((run) => run.factoryRetryId === "retry-archive")!;
+    await store.mutate(retry.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
+    await store.archiveRun(retry.id);
+    await lead(mark); // The worker still holds the original, otherwise valid authorization.
+    for (const rebuild of [false, true]) {
+      if (rebuild) await rm(join(namespace, "archive", "index.json"));
+      store = new Store(namespace, () => undefined);
+      await store.load();
+      initCollaboration(adapter, store, async (session) => ({ team: session.team, source: "test" }), "agent-team", options);
+      await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_USED"));
+      expect(store.allRuns().map(({ id }) => id)).toEqual([prior!.id]);
+      expect(store.archivedRuns().map(({ id }) => id)).toEqual([retry.id]);
+    }
+  });
+
   it("recovers the reserved run during activation after the consumed start failed to save", async () => {
     const grant = await planGrant();
     const create = vi.spyOn(store, "create").mockRejectedValueOnce(new Error("interrupted before save"));

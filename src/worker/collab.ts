@@ -536,7 +536,7 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
       || prior.factoryVisit?.blockId !== mark.blockId || prior.factoryVisit.visitAt !== current.visit.at || !isDeepStrictEqual(prior.plan, pending.plan)) {
       return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
     }
-    if (store.allRuns().some((run) => run.itemId === mark.itemId && run.factoryRetryId === authority.authorizationId)) {
+    if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) {
       return refuseKickoff("APPROVAL_USED", mark);
     }
   }

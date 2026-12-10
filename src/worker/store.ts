@@ -137,9 +137,15 @@ const archiveRowSchema = z.object({
   tasks: z.object({ done: z.number(), total: z.number() }),
   members: z.object({ total: z.number(), working: z.number(), attention: z.number(), failed: z.number() }),
 });
+const archiveRetryReceiptSchema = z.object({
+  runId: z.string().regex(ARCHIVED_RUN_ID),
+  itemId: z.string(),
+  authorizationId: z.string(),
+});
 const archiveIndexSchema = z.object({
   version: z.literal(2),
   rows: z.array(archiveRowSchema),
+  retryReceipts: z.array(archiveRetryReceiptSchema),
 });
 type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
 
@@ -176,6 +182,8 @@ export class Store {
   private readonly archiveDir: string;
   /** A damaged archived file still reserves its id. */
   private readonly archiveIndex = new Map<string, ArchivedRunRow | undefined>();
+  /** Private replay evidence derived from archived runs, never included in the public archive rows. */
+  private readonly archivedRetryReceipts: z.infer<typeof archiveRetryReceiptSchema>[] = [];
   private archiveIndexQueue: Promise<void> = Promise.resolve();
   private index: Index = { leads: {}, members: {}, launches: {}, planners: {} };
   private indexQueue: Promise<unknown> = Promise.resolve();
@@ -327,10 +335,24 @@ export class Store {
       const row = archiveRow(run, this.lead(run.leadAgentId));
       await rename(join(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
+      this.rememberArchivedRetry(run);
       this.runs.delete(id);
       await this.saveArchiveIndex();
       this.onChange(id);
     });
+  }
+
+  hasFactoryRetry(itemId: string, authorizationId: string): boolean {
+    for (const run of this.runs.values()) {
+      if (run.itemId === itemId && run.factoryRetryId === authorizationId) return true;
+    }
+    return this.archivedRetryReceipts.some((receipt) => receipt.itemId === itemId && receipt.authorizationId === authorizationId);
+  }
+
+  private rememberArchivedRetry(run: Run): void {
+    if (run.itemId && run.factoryRetryId) {
+      this.archivedRetryReceipts.push({ runId: run.id, itemId: run.itemId, authorizationId: run.factoryRetryId });
+    }
   }
 
   archivedRuns(projectPath?: string): ArchivedRunRow[] {
@@ -357,9 +379,11 @@ export class Store {
     if (validateStateFile(path)) {
       const parsed = await readFile(path, "utf8")
         .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
-      const rows = parsed?.rows;
-      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
+      const { rows, retryReceipts } = parsed ?? {};
+      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))
+        && retryReceipts?.every((receipt) => ids.has(receipt.runId))) {
         for (const row of rows) this.archiveIndex.set(row.id, row);
+        for (const receipt of retryReceipts) this.archivedRetryReceipts.push(receipt);
         return;
       }
     }
@@ -369,12 +393,15 @@ export class Store {
         return undefined;
       });
       this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (run) this.rememberArchivedRetry(run);
     }
     await this.saveArchiveIndex();
   }
 
   private saveArchiveIndex(): Promise<void> {
-    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
+    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify({
+      version: 2, rows: [...this.archiveIndex.values()].filter(Boolean), retryReceipts: this.archivedRetryReceipts,
+    }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
