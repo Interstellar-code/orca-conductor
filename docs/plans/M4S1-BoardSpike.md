@@ -91,7 +91,6 @@ The team builds the throwaway plugin, measurement script, Claude probe and findi
 
    The completed findings and explicit editor-tab go/no-go verdict must be on main before editor implementation begins. A no-go blocks all editor-dependent merges until a separately approved fallback surface and its proof exist; the proposed sidebar fallback is not itself approval. React Flow no-go selects static SVG for Workstreams display only, with editing deferred and editor-dependent work still gated separately.
 
-
    | Area | Go when | No-go when | Fallback | Named by |
    | --- | --- | --- | --- | --- |
    | Editor tab (B1 to B7) | B1: reuse or a harmless second tab (state in the worker, frames are stateless); B3 under 1500 ms warm; B5: `changed` or `onDidChange` reaches the frame | B1 loses unsaved board state on reopen and B5 fails (no live data), or `editor.open` errors for a non-JSON link | Reuse: F12.1 opens one tab per project and keeps its draft state in the worker (`api.boardState`). Duplicates: F12.1 accepts two tabs, no draft in the frame. Else: board stays in the sidebar's wider frame, tab deferred | Risk 2; fallbacks proposed by S1 |
