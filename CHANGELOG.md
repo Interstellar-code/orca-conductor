@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) are documented here.
+All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 

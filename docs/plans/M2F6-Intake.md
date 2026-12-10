@@ -134,7 +134,7 @@ Text output (no `--json`) mirrors the existing style (`items` prints `label stat
 
 ### GitHub client (applies to: 2)
 
-`src/worker/github.ts` uses an injectable argument-array `gh` runner and typed errors. Exhaust the label-filtered open-issue endpoint for claims and both public pending responses. Separately page all open issues for browser counts and title search before filtering and applying the display limit; unlabelled issues count too. Look up each Send number directly and verify open state. Fetch issue body into item `details`; reconcile durable open-issue markers repository-wide, including ambiguous outcomes.
+`src/worker/github.ts` uses an injectable argument-array `gh` runner and typed errors. Added for M5/M6: the client also exposes issue comments (M2 never calls it), and intake calls an optional `beforeRoute(item)` (go on or hold; a hold counts as a finished hand-off) before routing; M2 always goes on. `pausedReason` adds `"quiet-hours"` (M5; M2 never emits it). Exhaust the label-filtered open-issue endpoint for claims and both public pending responses. Separately page all open issues for browser counts and title search before filtering and applying the display limit; unlabelled issues count too. Look up each Send number directly and verify open state. Fetch issue body into item `details`; reconcile durable open-issue markers repository-wide, including ambiguous outcomes.
 
 ### Intake service (applies to: 3, 4)
 
@@ -336,6 +336,6 @@ Q7 — Are several projects swept by one automation run, or one automation per p
 2. Routing rules and the "Conductor decides" fallback (F7); the `conductor` routed event.
 3. The duplicate check, "Routed by Jev" chips and any Jev mode (F22).
 4. Stall watch, quiet hours, Daily digest (F17, F18); the Stage hand-off automation (F8).
-5. Closing, editing, commenting on or unlabelling GitHub issues; removing the label when an item ships; reading pull requests.
+5. Closing, editing, commenting on or unlabelling GitHub issues (M5 and M6 add later: the client exposes issue comments, and F22 may close an issue with a comment as an owner action only); removing the label when an item ships; reading pull requests.
 6. Telegram and other intake sources; Dart items; remote hosts.
 7. Approvals for intake actions (F7.5); intake from `agent-team`.
