@@ -1,11 +1,11 @@
 # M6: Evidence and Jev (milestone plan)
 
 *   **Author:** Rohit Sharma (drafted with Claude)
-*   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Nothing here is built yet; each feature still needs its own reviewed plan.
+*   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Amended 2026-12-10 after the Opus review (section 7, "Review amendments"). Nothing here is built yet; each feature still needs its own reviewed plan.
 *   **Roadmap:** milestone M6 "Evidence and Jev", reached by Dec 26, three cards: F20 "Run command" (Dec 21 to 24, risk R1), F21 "UI testing stage and evidence" (Dec 21 to 26), F22 "Jev decisions, undo, log" (Dec 22 to 26) ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
-*   **Covers:** the three cards, split into nine features, a spike and a design pass (section 4), plus every item the M2, M3, M4 and M5 plans hand to "M6", "F20", "F21" or "F22" (section 2).
-*   **Grounded in:** the Factory board (`Factory.dc.html`, the pre-D4 board on main at `11beb6d`): the run report's "▷ Run command" menu, Approvals' UI check card (#52), the Jev boxes on the plan gate and escalation cards and "Decided by Jev · showing 2 of 29", Overview's Conductor ⇄ Jev node and round trips, Inbox's duplicate check and "Routed by Jev" chips, Activity's Decisions pill and Jev rows, Settings › Decisions (`decTable`, the API sheet), Archive's screenshot strip and evidence retention. In `docs/designs/src/wsflow/app.tsx`: `CommandsApp` (Settings › Commands), `UiTestApp` (Settings › UI testing), `UiField` and `UiPicker` (role switch and the wizard's UI testing step), `ArchiveSettings` (Evidence box), `DecRef` notes, the command panel's "Pass or fail by". The sidebar boards' Jev and UI-check elements (`SidebarApprovals.dc.html`, `SidebarOverview.dc.html`). The settled decisions and risk R1 on the risks board.
-*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. Where a feature plan refines its umbrella, the feature plan wins. M6 edits none of those plans (Rohit's EGM rounds on M3 to M5 are in progress); section 5.3 lists what they should add when next edited.
+*   **Covers:** the three cards, split into eleven features, a spike and a design pass (section 4), plus every item the M2, M3, M4 and M5 plans hand to "M6", "F20", "F21" or "F22" (section 2).
+*   **Grounded in:** the Factory board (`Factory.dc.html`, the pre-D4 board on main at `11beb6d`): the run report's "▷ Run command" menu, Approvals' UI check card and Jev boxes, Overview's Conductor ⇄ Jev node, Inbox's duplicate check and chips, Activity's Decisions pill, Settings › Decisions and the API sheet, Archive's screenshot strip and evidence retention. In `docs/designs/src/wsflow/app.tsx`: `CommandsApp`, `UiTestApp`, `UiField`, `UiPicker`, `ArchiveSettings`, `DecRef`. The sidebar boards' Jev and UI-check elements and the settled decisions and risk R1 on the risks board.
+*   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. Where a feature plan refines its umbrella, the feature plan wins. M6 edits none of those plans (Rohit's EGM rounds on M3 to M5 are in progress); section 5.3 lists what they should add when next edited. **Reviewed 2026-12-10** ([M6 plans review](https://claude.ai/artifact/2nHEGWpJ9Gop9KvvqH1hH5), Rohit: "apply all"); the review's fixes for M2 to M5 stay review tables, not applied here.
 
 --------------------------------------------------------------------------------
 
@@ -41,15 +41,15 @@ Items those plans name for "M6", "F20", "F21" or "F22". M6 owns them.
 | M4 3.10, F15.2 non-goal 2, D4 X6 | Settings › Archive: "Delete screenshots and recordings after" | F21.2 (worker), F21.3 (UI) |
 | M4 F15.1 `HIDDEN_SECTIONS` | Sections `commands` (F20) and `uitest` (F21) register in the F15 shell | F20.1, F21.1 |
 | M4 F12.5 non-goal 2, M5 F17.2 | Activity: UI check rows and the Run command "See it in Activity →" link | F21.3, F20.2 |
-| M1 F5, F5.6 Decision 4 (actor `jev` reserved), F12.5 Q3 | Jev decision events with actor `jev`; the Decisions pill returns | F22.2, F22.4 |
-| M2 3.2, F6 non-goal 3, F7 non-goal 1, M3 F11.3, M4 3.3, D4 I1, I2, I4 | "Conductor decides (Jev)", "Routed by Jev · 0.91", "Jev · Triage 0.92", the duplicate check with "Not a duplicate" and "Same as #33, close it" | F22.2, F22.4 |
-| M2 3.3, F5.6 points, F8 `checks-then-jev`, M4 F13.1, F13.2, D4 W2 | Decision nodes "Jev · 0.85", "Checks, then Jev" as a choice, "Sure at", Jev hints on the palette | F22.4 |
-| M4 F13.5 `check: "jev"`, D4 T5 | Role start "Checked by Jev" and "Command, then Jev" | F22.2, F22.4 |
-| M2 3.5, F7.5 non-goal 4, F10 `advice`, M3 F11.2, F11.4, M4 3.4, F12.6, D4 A1 to A4 | "Jev advises" boxes, "Jev leans pass (0.71) but needs 0.85", "Decided by Jev · showing 2 of 29" with Undo for 24 h, sidebar "Decided by Jev today · 5" | F22.3, F22.4 |
-| M3 3.2, F11.4, M4 3.2, F12.2, D4 O2 | Overview: Conductor ⇄ Jev node, round trips popover, "29 decided · 7 advice only · 3 sent to you", sidebar "Jev decided 5 more today" and Jev chips | F22.4 |
-| M4 3.10, F15.2 Decision 5, Q4, D4 S7 | Settings › Decisions in full: Jev intro, status pill, API sheet (key in the macOS keychain), Default model, Mode, Sure at, Advice only, "Never decides alone", "Every answer is logged", "You can undo" | F22.1, F22.4 |
+| M1 F5, F5.6 Decision 4 (actor `jev` reserved), F12.5 Q3 | Jev decision events with actor `jev`; the Decisions pill returns | F22.2, F22.4c |
+| M2 3.2, F6 non-goal 3, F7 non-goal 1, M3 F11.3, M4 3.3, D4 I1, I2, I4 | "Conductor decides (Jev)", "Routed by Jev · 0.91", "Jev · Triage 0.92", the duplicate check with "Not a duplicate" and "Same as #33, close it" | F22.2, F22.4b |
+| M2 3.3, F5.6 points, F8 `checks-then-jev`, M4 F13.1, F13.2, D4 W2 | Decision nodes "Jev · 0.85", "Checks, then Jev" as a choice, "Sure at", Jev hints on the palette | F22.4c |
+| M4 F13.5 `check: "jev"`, D4 T5 | Role start "Checked by Jev" and "Command, then Jev" | F22.2, F22.4c |
+| M2 3.5, F7.5 non-goal 4, F10 `advice`, M3 F11.2, F11.4, M4 3.4, F12.6, D4 A1 to A4 | "Jev advises" boxes, "Jev leans pass (0.71) but needs 0.85", "Decided by Jev · showing 2 of 29" with Undo for 24 h, sidebar "Decided by Jev today · 5" | F22.3, F22.4b |
+| M3 3.2, F11.4, M4 3.2, F12.2, D4 O2 | Overview: Conductor ⇄ Jev node, round trips popover, "29 decided · 7 advice only · 3 sent to you", sidebar "Jev decided 5 more today" and Jev chips | F22.4c |
+| M4 3.10, F15.2 Decision 5, Q4, D4 S7 | Settings › Decisions in full: Jev intro, status pill, API sheet (key in the macOS keychain), Default model, Mode, Sure at, Advice only, "Never decides alone", "Every answer is logged", "You can undo" | F22.1, F22.4a |
 | F5.6 points table | Readers for `dupe` (F22) and the Jev step before every point's fallback; `inject` stays without a reader (decision 9) | F22.2 |
-| M5 3.3, 3.5, 3.8, F16.2 Decision 7, F16.3, D5 | "Jev makes this call first" under "When a member runs out"; "Switched ui to Sonnet 5.5 instead of waiting" with Undo; "Jev: switch ui now, don't wait" | F22.2, F22.4 |
+| M5 3.3, 3.5, 3.8, F16.2 Decision 7, F16.3, D5 | the Agents line "Jev makes this call first" (below that it asks you in Decisions › Stuck) under "When a member runs out"; "Switched ui to Sonnet 5.5 instead of waiting" with Undo; "Jev: switch ui now, don't wait" | F22.2, F22.4a |
 | M4 D4 `boardHidden`, M5 D5 | Restore the F20 to F22 rows D4 removed, with this plan's changes | D6 |
 
 These stay out of M6: Telegram (v2); Jev's "Later" points (model routing per task, test and CI failure triage, PR risk tier: v2, as the timeline says); the `inject` point and the "Local model" choice (decision 9); "Plan with AI" and "Enhance with AI" (later candidates, M4 decision 5); the Language switch (no owner, M5 flag 9).
@@ -74,26 +74,27 @@ Owner column: the M6 feature that builds it, or the later owner. "Needs" names w
 | UI check card: "UI check · One-off run · tester · waiting 3 min", what happened, "Evidence: 12 screenshots and a 12 s recording from the Orca browser", three labelled thumbnails, "+ 9 screenshots", "▶ 12 s recording", "Open run report", "Send back to the team", "Pass it" | F21.3 (UI), F21.2 (worker) | F10 `ui-check` kind and `evidence` (gap 6), decision 3 |
 | UI filter pill and "Waiting on you" counting UI checks | exists after M2 F10 and M3 F11.2; F21 makes them non-empty | none |
 | Coming up with gate kind `ui-check` | F21.2 | F10 `ComingUpEntry.gateKind` (provided) |
-| "Jev leans pass (0.71) but needs 0.85, so it is yours" on the UI check card | F22.4 | F22.2 advice on a sent-to-you answer |
-| "Jev advises: approve · 0.82 · Advice only: plan gates stay yours" on plan gates | F22.4 | F22.2 advice point `plan`, F10 `advice` (gap 7) |
-| "Jev advises: one more round on Claude · Opus 5.5 · 0.64" on escalations | F22.4 | F22.2 `stuck` point, F16.2 Retry on a model |
-| "Decided by Jev · showing 2 of 29" with each answer and "Undo" (24 h); sidebar "Decided by Jev today · 5. Each can be undone for 24 h in the factory." | F22.3 (worker), F22.4 (UI) | F22 decision log, decision 10 |
+| "Jev leans pass (0.71) but needs 0.85, so it is yours" on the UI check card | F22.4b | F22.2 advice on a sent-to-you answer |
+| "Jev advises: approve · 0.82 · Advice only: plan gates stay yours" on plan gates | F22.4b | F22.2 advice point `plan`, F10 `advice` (gap 7) |
+| "Jev advises: one more round on Claude · Opus 5.5 · 0.64" on escalation cards (out of credits, rework limit) | F22.4b | F22.2 advice ask on those cards, choices `retry:<model>` and `take-over` from F16.2's eligible models |
+| "Decided by Jev · showing 2 of 29" with each answer and "Undo" (24 h); sidebar "Decided by Jev today · 5. Each can be undone for 24 h in the factory." | F22.3 (worker), F22.4b (UI) | F22 decision log, decision 10 |
 
 ### 3.3 Inbox
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| "Goes to" option "Conductor decides (Jev)"; D4's "Auto · intake rules decide" gains "then Jev" when Jev is on | F22.4 | F7 route, F22.2 |
-| Chips "Routed by Jev · 0.91", "Jev · Triage 0.92", "You routed (Jev said Fix at 0.71, below 0.85, so you picked)" | F22.4 | item routing source with actor and score (gap 11) |
-| Duplicate check "Is this the same as #33?" with "Not a duplicate" and "Same as #33, close it" | F22.2 (point), F22.4 (UI) | F6 intake hook (gap 12), GitHub issue close (gap 13) |
+| "Goes to" option "Conductor decides (Jev)"; D4's "Auto · intake rules decide" gains "then Jev" when Jev is on | F22.4b | F7 route, F22.2 |
+| Chips "Routed by Jev · 0.91", "Jev · Triage 0.92", "You routed (Jev said Fix at 0.71, below 0.85, so you picked)" | F22.4b | item routing source with actor and score (gap 11) |
+| Duplicate check "Is this the same as #33?" with "Not a duplicate" and "Same as #33, close it" | F22.2 (point), F22.4b (UI) | F6 intake hook (gap 12), GitHub issue close (gap 13) |
+| Sidebar Inbox Jev chips and duplicate row | Out of M6 | Not drawn on `SidebarInbox.dc.html`; the board Inbox carries them. Mark **new** if Rohit wants them |
 
 ### 3.4 Overview and Activity
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Overview: Jev node with edge labels "ask" and "answer + how sure", decision badge, popover "Conductor ⇄ Jev · last round trips", "Today: 29 decided · 7 advice only · 3 sent to you", "Decision settings →", "All in Activity →" | F22.4 | F22.3 counts |
-| Sidebar Overview: "Jev decided 5 more today", "Jev: approve, 0.86" and "Jev: looks right, 0.72" chips, the Jev activity row | F22.4 | F22.3 |
-| Activity: "Decisions" pill; rows "Jev: …", "Jev routed #43 …", "Jev advised: …"; meta "Jev said Fix at 0.71 …" | F22.4 | F22.2 events (actor `jev`) |
+| Overview: Jev node with edge labels "ask" and "answer + how sure", decision badge, popover "Conductor ⇄ Jev · last round trips", "Today: 29 decided · 7 advice only · 3 sent to you", "Decision settings →", "All in Activity →" | F22.4c | F22.3 counts |
+| Sidebar Overview: "Jev decided 5 more today", "Jev: approve, 0.86" and "Jev: looks right, 0.72" chips, the Jev activity row | F22.4c | F22.3 |
+| Activity: "Decisions" pill; rows "Jev: …", "Jev routed #43 …", "Jev advised: …"; meta "Jev said Fix at 0.71 …" | F22.4c | F22.2 events (actor `jev`) |
 | Activity: UI check rows ("UI check sent back to ui", "UI check passed · 9 screenshots") | F21.3 | F21.2 events |
 | Activity: command rows run by you ("unit passed · exit 0 · 52s · run by you from Runs") | F20.2 | gap 2 |
 | Daily digest line "Jev decided N, you undid M" (**new**) | F22.3 | M5 F18 digest builder (gap 17) |
@@ -102,8 +103,8 @@ Owner column: the M6 feature that builds it, or the later owner. "Needs" names w
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Decision node sub "Jev · 0.85" (D4 drew "Rules · else <fallback>") | F22.4 | F22.1 thresholds |
-| Exit check "Checks, then Jev" as a choice; "Sure at"; Jev hints on the palette; `DecRef` notes ("Jev reads the answer", "Decision point: UI check") | F22.4 | F5.6 `checks-then-jev` (provided) |
+| Decision node sub "Jev · 0.85" (D4 drew "Rules · else <fallback>") | F22.4c | F22.1 thresholds |
+| Exit check "Checks, then Jev" as a choice; "Sure at"; Jev hints on the palette; `DecRef` notes ("Jev reads the answer", "Decision point: UI check") | F22.4c | F5.6 `checks-then-jev` (provided) |
 | Command panel: "+ New command in Settings…", "Manage in Settings →" | F20.1 | F15 shell route `settings/commands` |
 | Command panel judge: "Exit code, then Jev" and "Jev reads the output" | F20.1 (field), F22.2 (reader) | new `commands[].judge` |
 | Command kind "Ask an agent" (`secrev`, "An agent answers the prompt; Jev reads the answer") | Dropped for v1 (decision 6) | none |
@@ -118,39 +119,39 @@ Owner column: the M6 feature that builds it, or the later owner. "Needs" names w
 | "Added by UI testing, whatever this switch says" group in the role's Skills and MCP fields | F21.1 | M4 F14.2 `CapabilityField` (gap 10) |
 | "⚠ … not available on the Ubuntu server, so the lead starts this role on the Mac" | Dropped (Mac only) | none |
 | Orca computer use permission note (Accessibility and Screen Recording on the Mac) | F21.1 | none |
-| Role start "Checked by Jev" and "Command, then Jev" | F22.4 (UI), F22.2 (reader) | F13.5 reserved `check: "jev"` (provided) |
+| Role start "Checked by Jev" and "Command, then Jev" | F22.4c (UI), F22.2 (reader) | F13.5 reserved `check: "jev"` (provided) |
 
 ### 3.7 Archive
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| Decisions and checks: UI check rows with "who: Jev · 0.62 · unsure" and a screenshot strip; "Deleted on …: Settings › Archive deletes screenshots after 30 days." | F21.3 (UI check rows), F22.4 (Jev rows) | F21.2 store and retention |
+| Decisions and checks: UI check rows with "who: Jev · 0.62 · unsure" and a screenshot strip; "Deleted on …: Settings › Archive deletes screenshots after 30 days." | F21.3 (UI check rows), F22.4c (Jev rows) | F21.2 store and retention |
 | Brief against result: "UI check · 9 screenshots" evidence text | F21.3 | F21.2 |
 | Export ▾ "Screenshots (zip)" (**changed**: a folder in Finder, decision 2) | F21.3 | F21.2 |
-| Jev rows, scores and Jev-named summaries | F22.4 | F22.2 events |
+| Jev rows, scores and Jev-named summaries | F22.4c | F22.2 events |
 
 ### 3.8 Settings
 
 | Section and concept | Owner | Notes |
 | --- | --- | --- |
-| Commands: header text, "+ New command", list rows (name, kind, scope pill, last result chip, line, "exit code decides · 10 min · used by 2"), editor (Name, Command with "N / 4000 characters", Scope, Timeout, Pass or fail by, Last run, Used by, "▷ Run now", Remove disabled while in use, unsaved-changes guard) | F20.1 | `factory.json` `commands` (M2 slice) plus `judge` and `resultFile`; last result is worker state, not `factory.json` (decision 6). **Changed:** the multi-line warning says the text runs verbatim in a shell (F8 `wrapLine`), not "Orca joins them with ;" |
+| Commands: header text, "+ New command", list rows (name, kind, scope pill, last result chip, line, "exit code decides · 10 min · used by 2"), editor (Name, Command with "N / 2000 characters" (**changed** from 4000: F5.6 and F20.1 allow 2000; D6 sets the counter), Scope, Timeout, Pass or fail by, Last run, Used by, "▷ Run now", Remove disabled while in use, unsaved-changes guard) | F20.1 | `factory.json` `commands` (M2 slice) plus `judge` and `resultFile`; last result is worker state, not `factory.json` (decision 6). **Changed:** the multi-line warning says the text runs verbatim in a shell (F8 `wrapLine`), not "Orca joins them with ;" |
 | Commands: "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them." | F20.1 | R1 answer; kept as drawn |
 | Commands: "Script writes a result file" (`.conductor/runs/<run>/result.json`) | F20.1, last in slip order | Read from the item's worktree; `.conductor/runs/` is already git-ignored |
 | UI testing › App under test: Address, "Start it with" (a command), ready when the address answers within 60 s, desktop-app note | F21.1 (UI), F21.2 (worker) | needs F20.1 commands; decision 4 |
 | UI testing › UI testers in four groups (Orca built-in, Agent skill, MCP server, Command), Offer switch, "+ Mark a skill / a server / a command", Remove, "used by …" | F21.1 | M5 F19 scan (skills, MCP), F20.1 commands. **Changed:** no "not on Ubuntu server" chips |
-| UI testing › Evidence: Screenshots (Every step, Failures only, End of each test), "Short screen recording when a UI test fails", "Show screenshots on the approval card", "Jev reads the same screenshots …" | F21.1, F21.2 | Recording only if S3 says yes (decision 5). **Changed:** "Saved with the run report under .conductor/runs/<run>/ui/" becomes "Kept on this Mac with the run" (decision 2) |
-| UI testing › Sharing the app: "One UI tester per app window at a time" | F21.2 | decision 4 |
-| Decisions: intro naming Jev, status pill "Not connected" / "Connected · on", "Set up the API" | F22.4 | F22.1 |
-| Decisions › API sheet: API key ("Kept in the macOS keychain, never written to .conductor/factory.json"), Test connection, "Use Jev for decisions", privacy line, Disconnect | F22.1 (worker), F22.4 (UI) | decision 8 |
-| Decisions › Default model: "Jev · TypeSafe", "Local model", "Code rules only" | F22.4 | **Changed:** "Local model" hidden (decision 9) |
-| Decisions › table: Decision point, Asked when, Decided by, Mode (Off, Advise, Decide when sure), Sure at (stepper), Otherwise | F22.4 | F22.1 schema; F15.2's one-column table grows (gap 15) |
-| Decisions › Advice only (plan, review, order), Later, Never decides alone, Every answer is logged, You can undo | F22.4 | `order` hidden (decision 9); Later stays text |
+| UI testing › Evidence: Screenshots (Every step, Failures only, End of each test), "Short screen recording when a UI test fails", "Show screenshots on the approval card", "Jev reads the same screenshots …" | F21.1, F21.2, F22.4a (while Jev is live, on `uitest.evidence.jevReads`) | Recording only if S3 says yes (decision 5). **Changed:** "Saved with the run report under .conductor/runs/<run>/ui/" becomes "Kept on this Mac with the run" (decision 2) |
+| UI testing › Sharing the app | F21.2 (lock), F21.1 (text) | **Changed:** fixed text, no switch and no `oneAtATime` key: "One UI-testing run per project uses the app at a time; the others wait." The app starts in the lock holder's run worktree and restarts when the lock passes; one lock per project |
+| Decisions: intro naming Jev, status pill "Not connected" / "Connected · on", "Set up the API" | F22.4a | F22.1 |
+| Decisions › API sheet: API key ("Kept in the macOS keychain, never written to .conductor/factory.json"), Test connection, "Use Jev for decisions", privacy line, Disconnect | F22.1 (worker), F22.4a (UI) | decision 8 |
+| Decisions › Default model: "Jev · TypeSafe", "Local model", "Code rules only" | F22.4a | **Changed:** "Local model" hidden (decision 9) |
+| Decisions › table: Decision point, Asked when, Decided by, Mode (Off, Advise, Decide when sure), Sure at (stepper), Otherwise | F22.4a | F22.1 schema; F15.2's one-column table grows (gap 15) |
+| Decisions › Advice only (plan, review, order), Later, Never decides alone, Every answer is logged, You can undo | F22.4a | `order` hidden (decision 9); Later stays text |
 | Archive › Evidence: "Delete screenshots and recordings after" 30 days, 90 days, Keep with the run; the warning when runs go first; the impact line counts evidence | F21.2, F21.3 | M4 F15.2 retention pass (gap 16) |
-| Agents › "Jev makes this call first …" under When a member runs out | F22.4 | M5 F16.3 rule line |
+| Agents › "Jev makes this call first …" under When a member runs out | F22.4a | M5 F16.3 rule line (M5-3). Jev decides when sure; below that it asks you (Decisions › Stuck). "This rule applies when Decisions › Stuck is off or advice only." |
 
 ## 4. Work breakdown
 
-One spike, one design pass and nine features. Each feature gets its own plan, `docs/plans/M6F<n>-<Name>.md`, in conductor-plan v1 format.
+One spike, one design pass and eleven features (F22.4 is three plans). Each feature gets its own plan, `docs/plans/M6F<n>-<Name>.md`, in conductor-plan v1 format.
 
 ### S3. Spike: evidence capture and the Jev API (can start now; R1 was due Dec 10)
 
@@ -177,7 +178,7 @@ The "▷ Run command" menu on a live run in the board's run report (F12.3) and t
 
 ### F21.1 UI testing settings and the role switch
 
-`factory.json` `uitest` (app address, start command, wait seconds, testers offered, evidence options, one-at-a-time); Settings › UI testing; `Role.ui { on, testers }` in `src/shared/team.ts`; the role panel switch, the wizard's UI testing step, team page summary and problem; testers that are skills or MCP servers join the role's capabilities as "Added by UI testing" (M4 F14.2 enforcement, R2 and R3 answers).
+`factory.json` `uitest` (app address, start command, wait seconds, testers offered, evidence options, `evidence.jevReads`; no one-at-a-time key); Settings › UI testing; `Role.ui { on, testers }` in `src/shared/team.ts`; the role panel switch, the wizard's UI testing step, team page summary and problem; testers that are skills or MCP servers join the role's capabilities as "Added by UI testing" (M4 F14.2 enforcement, R2 and R3 answers).
 
 ### F21.2 Evidence capture, store and the UI check (worker)
 
@@ -199,9 +200,19 @@ One seam `askDecision(point, question, context)` used by F7 (route), F6 (dupe, n
 
 `api.decisions` (Jev decisions, advice and sent-to-you answers per project, today's counts, round trips), the "Decided by Jev" list with Undo for 24 h (decision 10), `orca-conductor decisions list|undo <id>`, the digest line, and the counts Overview and the sidebar show.
 
-### F22.4 Jev on screen
+### F22.4a Settings › Decisions and the Agents line
 
-Settings › Decisions in full with the API sheet; Approvals advice boxes and the Decided by Jev list (board and sidebar); Inbox chips, "Conductor decides (Jev)" and the duplicate check; Overview's Jev node and popover and the sidebar's Jev line and chips; Activity's Decisions pill and rows; Workstreams decision nodes, "Checks, then Jev", "Sure at" and hints; role start "Checked by Jev"; command judges; Archive Jev rows; Agents' "Jev makes this call first". Every element renders only when `jev.enabled` and connected; with Jev off the board is M5's.
+Settings › Decisions in full: intro, status pill, the API sheet (`jevSetKey`, `jevTest`, `jevDisconnect` are panel-only owner actions; the key never travels in a request that the CLI can send), Default model, the table (Mode, Sure at, Otherwise; `dupe`, `stuck`, `plan`, `review` rows), Advice only, privacy line, "Jev reads the same screenshots" in UI testing, and Agents' "Jev makes this call first". Creates `FactoryJevStates.dc.html` at slot 4 (x 5920, y 5600) with three sections; this plan draws the first.
+
+### F22.4b Jev in Approvals and Inbox
+
+Advice boxes (plan gate, UI check, escalation with `retry:<model>` and `take-over`), "Decided by Jev" with Undo (`undoJevDecision`), Inbox chips, "Conductor decides (Jev)" and the duplicate check (`duplicateAnswer`), and the sidebar's Jev sheet and chips on cards if S1 A1 finds no host-verified board principal. Extends the states board.
+
+### F22.4c Jev read-outs
+
+Overview's Jev node and popover, the sidebar line and the digest-view state; Activity's Decisions pill and rows; Workstreams nodes, "Checks, then Jev", "Sure at", hints and the command chip's Jev suffix; role start "Checked by Jev"; command judge Jev options (F20.1 builds the field, F22.4c adds the options while live); Archive Jev rows. Owns the Jev-off sweep: with Jev never connected, no "Jev" text outside Settings › Decisions. Extends the states board.
+
+Every Jev element renders only when `jev.enabled` and connected; with Jev off the board is M5's. Past Jev rows stay visible after a disconnect and Undo stays reachable for its 24 h; only live controls hide.
 
 ### M6 exit (Dec 26)
 
@@ -213,12 +224,7 @@ M6's dates (Dec 21 to 26) overlap M4 (to Dec 22) and M5 (Dec 18 to 23), with the
 
 ### 5.1 What can start now (Dec 9), with no M2 to M5 code
 
-| Work | Why it is safe |
-| --- | --- |
-| **S3 spike** | Reads Orca, the CLIs and the Jev spec only. |
-| **F22.1 client and keychain** | New files (`src/shared/jev.ts`, `src/worker/jev.ts`, `src/worker/keychain.ts`); the fake provider needs no API. |
-| **F22.2 decision core** | A pure `decide(rule, jevAnswer, mode, threshold, fallback)` in `src/shared/decide.ts`; the call sites wait for the seam (gap 1). |
-| **F21.2 evidence store** | New files (`src/worker/evidence.ts`, `src/shared/evidence.ts`); the `agent-team evidence` command is additive to `src/shared/ipc.ts`. |
+The S3 spike (reads Orca, the CLIs and the Jev spec only); the F22.1 client and keychain (new files `src/shared/jev.ts`, `src/worker/jev.ts`, `src/worker/keychain.ts`, fake provider); the F22.2 pure `decide(rule, jevAnswer, mode, threshold, fallback)` in `src/shared/decide.ts` (call sites wait for the seam); the F21.2 evidence store (new `src/worker/evidence.ts`, `src/shared/evidence.ts`).
 
 ### 5.2 What M6 needs from M2 to M5 (the contracts)
 
@@ -236,20 +242,21 @@ M6's dates (Dec 21 to 26) overlap M4 (to Dec 22) and M5 (Dec 18 to 23), with the
 | F20.1 | Command picker links into Settings | M4 F13.2 (hides them) | Provided as hidden |
 | F21.2 | The `uicheck` point inside a run, not only on a decision block | F8 reads `uicheck` on decision blocks; F5.6 points table | **Gap 5**: no in-run decision trigger; decision 3 |
 | F21.2, F21.3 | A `ui-check` card with real evidence and Pass / Send back | F10 `ApprovalKind` has `ui-check`; `evidence: { screenshots: { label }[] }` | **Gap 6**: evidence lacks ids, total count, recording, failed step |
-| F22.3, F22.4 | Advice on cards; a Jev-decided list with its own undo | F10 `advice: null`, undo "until the next block starts" | **Gap 7**: no advice type; no second undo rule |
-| F21.2, F22.2 | New `awaiting.code` and card reasons (`ui-check-waiting`, `jev-unavailable`) | F5.6 closed list; M5 5.3 item 5 (additive rule) | Provided once M5's item 5 lands |
-| F21.2, F22.2, F20.2 | New event actions | F5.6 "the only list" rule | **Gap 8**: no M6 rows reserved (M5 did this as its item 13) |
+| F22.3, F22.4b | Advice on cards; a Jev-decided list with its own undo | F10 `advice: null`, undo "until the next block starts" | **Gap 7**: no advice type; no second undo rule |
+| F21.2, F22.2 | New `awaiting.code` and card reasons (`ui-check-waiting`, `duplicate-suspected`, kind `held`) | F5.6 closed list; M5 5.3 item 5 (additive rule) | Provided once M5's item 5 lands |
+| F21.2, F22.2 | New event actions | F5.6 "the only list" rule | **Gap 8**: no M6 rows reserved (M5 did this as its item 13) |
 | F21.1 | A fifth `Role` field | M4 collision point 3 (F5.7, F13.5, F14.2), M5 adds F16.3 | **Gap 9**: `Role.ui` not in the order |
 | F21.1 | A conditional wizard step and an extra capabilities group | M4 F14.1 `WSTEPS`, F14.2 `CapabilityField` | **Gap 10**: no step slot; M5 adds `warnings` only |
 | F21.1 | Skills and MCP servers to offer as UI testers | M5 F19 scan, M4 F14.2 enforcement | Provided |
-| F22.2, F22.4 | Item routing source with actor and score | F7 chips ("You routed", "Rule") | **Gap 11**: no `jev` source or score field |
+| F22.2, F22.4b | Item routing source with actor and score | F7 chips ("You routed", "Rule") | **Gap 11**: no `jev` source or score field |
 | F22.2 | A dupe step at intake, before routing | F6 intake claim | **Gap 12**: no hook; F6 non-goal 3 names F22 |
-| F22.4 | Close a GitHub issue with a comment | F6 client (read, create); M5 gap 10 adds comments | **Gap 13**: no close |
-| F22.2 | Stuck point: Jev before the Agents policy | M5 F16.2 Decision 7 ("The Jev call that precedes it is F22") | Provided as a stated order; the seam is gap 1 |
+| F22.4b | Close a GitHub issue with a comment | F6 client (read, create); M5 gap 10 adds comments | **Gap 13**: no close |
+| F22.2 | Stuck point: Jev first, through an injected `beforeLimitPolicy(runId, hit)` hook; the Agents policy only when the point is off or advice only | M5 F16.2 Decision 7, F16.3 | **Gap**: hook missing (5.3 item 20); no `collab.ts` edit by F22.2 |
 | F22.2 | Role start `check: "jev"` | M4 F13.5 Requirement 16 | Provided (resolves to the fallback until F22) |
 | F22.2 | `checks-then-jev` exit | F5.6, F8 | Provided |
-| F22.4 | Activity's Decisions pill for actor `jev` | M4 F12.5 Decision 1, Q3 | **Gap 14**: engine decisions show under Conductor; the pill's return is named but not specified |
-| F22.4 | Decisions table with Mode and Sure at columns | M4 F15.2 (one Otherwise column, seven or eight rows) | **Gap 15**: table built for one column |
+| F22.4c | Activity's Decisions pill for actor `jev` | M4 F12.5 Decision 1, Q3 | **Gap 14**: engine decisions show under Conductor; the pill's return is named but not specified |
+| F22.4a | Decisions table with Mode and Sure at columns | M4 F15.2 (one Otherwise column, seven or eight rows) | **Gap 15**: table built for one column |
+| F20.1, F5.6 | One command line limit | F5.6 and F20.1: 2000 characters | Decided: 2000 everywhere (board counter, 3.8) |
 | F21.2 | Evidence deletion in the nightly pass, and its share of the impact line | M4 F15.2 `src/worker/retention.ts` | **Gap 16**: the pass deletes runs only |
 | F22.3 | A digest line | M5 F18 digest builder | **Gap 17**: digest sections are fixed |
 | F21.3 | Thumbnails and an "Open recording" action through `window.orca` | `src/ui/orca.ts` strips non-JSON | S3 item 4 decides; no plan change needed if data URLs fit |
@@ -260,37 +267,39 @@ M6's dates (Dec 21 to 26) overlap M4 (to Dec 22) and M5 (Dec 18 to 23), with the
 
 M6 does not edit them. Rohit's EGM rounds pick these up, as M5 decision 9 did; each line is the smallest change.
 
-1.  **F8 (with F7, F13.5, M5 F16.2):** every decision point calls one `askDecision(point, input)` that returns rule, then fallback in M2; F22 inserts Jev between them (gap 1).
-2.  **F5.6:** `command/*` rows allow actor `you` with `data.trigger: "manual" | "block" | "exit" | "rolestart" | "uitest"`; the engine reads only non-manual results (gap 2).
-3.  **F8:** `CommandRunner` records each finished command's last result per command id in worker state (`lastResult(projectId, id)`), so Settings reads it without scanning events (gap 3).
-4.  **M4 F12.3:** the run report header has an action slot after "Open worktree" (F20.2 adds "▷ Run command") (gap 4).
-5.  **F5.6 points table:** `uicheck` is asked by F21 when a UI-testing member's task reports done, as well as by decision blocks (gap 5).
-6.  **F10:** `evidence: { items: { id, label, step, failed }[]; total: number; recording: { id, seconds } | null; source: string } | null`; M2 serves null (gap 6).
-7.  **F10:** `advice: { point, answer, score, text } | null`, and a second undo rule for Jev-decided items (24 h, F22.3) beside the owner's "until the next block starts" (gap 7).
-8.  **F5.6:** a reserved "Actions M6 writes" table: `decision` (`jev-decided`, `jev-advised`, `jev-below-threshold`, `jev-unavailable`, `jev-undone`), `conductor` (`ui-check-waiting`, `app-started`, `app-stopped`, `app-failed`, `evidence-deleted`), `team` (`evidence-added`), `you` (`ui-check-passed`, `ui-check-sent-back`, `duplicate-confirmed`, `duplicate-rejected`, `jev-connected`, `jev-disconnected`), `github` (`issue-closed`, `close-failed`) (gap 8).
-9.  **M4 umbrella collision point 3 (and M5 5.4 item 4):** add F21.1 (`Role.ui`) after F16.3's `Role.fallback` (gap 9).
-10. **M4 F14.1, F14.2:** the wizard's step list takes conditional steps from a registry; `CapabilityField` takes an "added by" group beside M5's `warnings` (gap 10).
-11. **F7:** the route record keeps `source: "rule" | "owner" | "jev" | "fallback"` and an optional `score`; the chips read it (gap 11).
-12. **F6:** intake calls a `beforeRoute(item)` hook that returns go on or hold for the owner; M2 returns go on (gap 12).
-13. **F6 (with M5 gap 10):** the GitHub client exposes close with a comment, called only by an owner action (gap 13).
-14. **M4 F12.5:** the Decisions pill returns when any event of actor `jev` exists in scope; engine decisions stay under Conductor (gap 14).
-15. **M4 F15.2:** the Decisions table renders columns from a list so F22.4 adds Decided by, Mode and Sure at (gap 15).
-16. **M4 F15.2:** the retention pass takes extra sweepers (F21.2 registers evidence deletion) and the impact line sums their estimates (gap 16).
-17. **M5 F18:** the digest builder takes extra sections (F22.3 adds Jev counts) (gap 17).
-18. **M3 F11.2, F11.4, M4 F12.6:** name F21.3 as the plan that flips the UI check card from fixture-only to live, and F22.4 for every Jev assertion.
-19. **M4 D4, M5 D5:** `boardHidden` keeps the F20 to F22 rows with their D4 table ids (R1, A1 to A4, O2, I1, I2, I4, V2, V3, W2, W6, T4, T5, S3, S7, X2, X4 to X6) so D6 can restore them by id.
+1.  **F8 (with F7, F13.5, M5 F16.2):** one `askDecision(point, question, context)` between each rule and fallback; M2 returns the fallback; it writes nothing, the caller records after its still-current check (M2-48).
+2.  **F5.6, F8, F9:** `command/*` rows allow kind `you` (actor `user`) with `data.trigger` (`manual`, `block`, `exit`, `rolestart`, `uitest`), `commandId`, `from` and `outcome` (`passed`, `failed`, `timed-out`, `unclear`, `cancelled`, `interrupted`, `error`); the engine, F9 clocks and F18 notifier ignore manual rows (M2-49).
+3.  **F8:** `CommandRunner.start` takes `context { trigger, actor, runId, from }` and `keepTerminal`, fires `onFinished(result)` when `poll` returns a final result, and returns `outputTail` (M2-50 to M2-52).
+4.  **M4 F12.3:** `RunActions` takes `commandSlot?`, rendered first, before "Open worktree" (M4-17).
+5.  **F5.6:** `uicheck` is also asked when a UI-testing task reports done; the rule answers `pass` or undecided (M2-54). Reserve awaiting codes `ui-check-waiting` and `duplicate-suspected`, kind `held` (M2-55).
+6.  **F10:** `evidence: { items: { id, label, step, failed, check }[]; total; recording: { id, seconds } | null; source; failedStep | null } | null`, images only in `items` and `total`; M2 serves null (M2-56). `CARD_ACTIONS["ui-check"]` ("Pass it", "Send back to the team"), exempt from the changes-edge rule (M2-58).
+7.  **F10:** `advice: { point, answer, score, text, note | null } | null`; no second undo rule, Jev's 24 h undo is F22.3's (M2-57). `endRunByOwner` reason `jev-undone` (M2-59). F7.5 flag `panelOnly` for `jevSetKey`, `duplicateAnswer`, Run command, Run now (M2-61).
+8.  **F5.6 "Actions M6 writes", by kind with actors** (M2-60; `data` flat): `decision`: `jev-decided`, `jev-advised`, `jev-below-threshold`, `jev-unavailable` (actor `jev`), `jev-undone` (actor `user`); `conductor`: `ui-check-waiting`, `ui-check-auto-passed`, `app-started`, `app-stopped`, `app-failed`, `evidence-deleted`; `team`: `evidence-added`; `you` (actor `user`): `ui-check-passed`, `ui-check-sent-back`, `duplicate-confirmed`, `duplicate-rejected`, `jev-connected`, `jev-disconnected`; `github`: `issue-closed`, `close-failed`.
+9.  **M4 collision point 3 (and M5 5.4 item 4):** F21.1 `Role.ui` after F16.3's `Role.fallback` (M4-16, M5-4).
+10. **M4 F14.1, F14.2:** a step registry for conditional wizard steps (M4-18); `CapabilityField` `added` beside `warnings`, and `memberCapabilityFacts(ctx, roleName)` exported from `capability-catalog.ts` (M4-19).
+11. **F7:** route record `source: "rule" | "owner" | "jev" | "fallback"`, `score`, `jev { answer, score, threshold } | null` (M2-62).
+12. **F6:** `beforeRoute(item)` (go on or hold; a hold counts as a finished hand-off) (M2-63).
+13. **F6 (with M5 gap 10):** close with a comment, owner action only; reverses F6 non-goal 5 (M2-64).
+14. **M4 F12.5:** keep actor `jev` rows; the Decisions pill returns when any `jev` event is in scope; `ui-check-*` and `evidence-deleted` rows; hide `app-*` and `evidence-added`; optional row `undo` state (M4-20).
+15. **M4 F15.2:** Decisions columns and rows from lists; `decisions.dupe.fallback`; choices for `dupe`, `stuck`, `plan`, `review` (M4-21).
+16. **M4 F15.2:** `registerSweeper({ name, estimate, run })`; the impact line sums estimates; removing a run deletes its evidence (M4-22).
+17. **M5 F18:** `buildDigest` takes `sections`, a section-only day still sends (M5-1).
+18. **M3 F11.2, F11.4, F11.5, M4 F12.6:** name F21.3 for the UI check flip and F22.4a, b or c for Jev assertions; `pickActivity` keeps actor `jev`; sidebar UI check labels from `CARD_ACTIONS`; a report section slot after the outcome block (M3-14 to M3-17, M4-23).
+19. **M4 D4, M5 D5:** `boardHidden` keeps F20 to F22 rows by D4 id (R1, A1 to A4, O2, I1 to I4, V1 to V3, W1 to W6, W8, T4, T5, S2, S3, S7, X2 to X6), source commit in its own field; D5 records each states board's height (M4-28, M5-5).
+20. **M5 F16.2, F16.3:** `beforeLimitPolicy(runId, hit)` before `decideOnLimit`, eligible models exported, `data.decisionId` on the swap; the Agents line ends "applies when Decisions › Stuck is off or advice only" (M5-2, M5-3).
+21. **Further:** F9 Not in scope 4 "Jev never approves gates" (M2-65); `ArchiveDetail` evidence part (M4-24); `layoutFlow` Jev input (M4-25); Jev-off text "Team lead decides" (M4-26); `BoardRoute` settings route takes `command`, `new`, and F12.1 states which owner actions follow S1 A1 (M4-27); line limit stays 2000 (M2-66).
 
 Without 1, 2, 5 and 6, the M6 feature plans have to reopen merged M2 code.
 
 ### 5.4 Collision points and file ownership
 
-1.  **New files, owned by M6:** `src/shared/decide.ts`, `src/shared/jev.ts`, `src/worker/jev.ts`, `src/worker/keychain.ts`, `src/worker/decision-log.ts`, `src/shared/evidence.ts`, `src/worker/evidence.ts`, `src/worker/app-under-test.ts`, and settings section files under `src/ui/board/settings/sections/` (`commands`, `uitest`; F22.4 replaces F15.2's `decisions` body).
-2.  **`src/worker/collab.ts`:** one M6 edit, after M5's two: F21.2 hooks a UI-testing member's task report into the UI check, limited to the task-done path.
-3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M6 key (`commands[].judge`, `commands[].resultFile`, `uitest`, `jev`, `decisions.<point>.mode`, `.threshold`), first in F20.1.
+1.  **New files, owned by M6:** `src/shared/decide.ts`, `src/shared/jev.ts`, `src/worker/jev.ts`, `src/worker/keychain.ts`, `src/worker/decision-log.ts`, `src/shared/evidence.ts`, `src/worker/evidence.ts`, `src/worker/app-under-test.ts` (lock in `<ns>/uitest-lock/<projectId>.json`), F22.2's `ask-decision.ts`, `ui-check-decision.ts`, `advice.ts`, `decide-question.ts`, and settings section files under `src/ui/board/settings/sections/` (`commands`, `uitest`; F22.4a replaces F15.2's `decisions` body).
+2.  **`src/worker/collab.ts`:** one M6 feature edits it, after M5's two: F21.2, two lines (its `TOOLS.member` entry and the task-done hook). F20.2 listens for run status in `main.ts`, F22.2 uses `beforeLimitPolicy` (item 20 of 5.3), and F21.1 edits only `capability-catalog.ts`; none edits `collab.ts`.
+3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M6 key (`commands[].judge`, `commands[].resultFile`, `uitest`, `jev`, `decisions.<point>.mode`, `.threshold` for the 11 points of decision 9 with no schema default, `archive.evidence` (`"30" | "90" | "keep"`, default `"30"`), `uitest.evidence.jevReads` (boolean, default false); no `uitest.oneAtATime`), first in F20.1 task 1. F22.1, F22.2 and F22.4a cite it.
 4.  **`src/shared/team.ts`:** F21.1 adds `Role.ui` after F16.3.
-5.  **`src/shared/ipc.ts`:** F21.2 adds `agent-team evidence`; F20.1 and F22.3 add `orca-conductor commands` and `decisions`. Run `codegraph impact` first (AGENTS.md).
+5.  **`src/shared/ipc.ts`:** F21.2 adds `agent-team evidence`; F20.1 and F22.3 add `orca-conductor commands` and `decisions` as `case` lines in `client.ts`, with no `ipc.ts` edit. Run `codegraph impact` first (AGENTS.md).
 6.  **M4 and M5 UI files:** M6 adds states only, after the owning feature merges. D6 is the only M6 edit of `Factory.dc.html` and `app.tsx`.
-7.  **M6 canvas row:** D6 reserves a row at y 5600 in `canvas.json`, below M5's row (y 4000), with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4 at 4 (F21.3 adds `FactoryEvidenceStates.dc.html`, F22.4 `FactoryJevStates.dc.html`).
+7.  **M6 canvas row:** D6 reserves a row at y 5600 in `canvas.json`, below M5's row (y 4000), with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html` with three sections, F22.4b and c extend it).
 8.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
 
 ### 5.5 Order
@@ -312,8 +321,12 @@ flowchart LR
   F221 --> F222[F22.2 decision points]
   F162[M5 F16.2] --> F222
   F222 --> F223[F22.3 log, undo]
-  F223 --> F224[F22.4 Jev on screen]
-  F152[M4 F15.2, F12.5, F12.2] --> F224
+  F223 --> F224a[F22.4a Settings Decisions]
+  F224a --> F224b[F22.4b Approvals, Inbox]
+  F224a --> F224c[F22.4c Read-outs]
+  F223 --> F224b
+  F223 --> F224c
+  F152[M4 F15.2, F12.5, F12.2] --> F224a
   D5[M5 D5] --> D6[D6 design pass]
 ```
 
@@ -330,7 +343,7 @@ Three lanes: commands (F20.x), evidence (F21.x, needs F20.1 for the start comman
 
 ## 7. Decisions
 
-Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
+Accepted by Rohit on 2026-12-09 as recommended ("apply all"; the twelve decisions below are unchanged):
 
 1.  **Feature split:** the nine features of section 4, plus S3 and D6. *Recommended:* yes; it keeps worker and UI apart, as M4 and M5 do, and lets F22's worker start now.
 2.  **Where evidence lives:** in `~/.orca-conductor/<ns>/evidence/<runId>/`, handed over by members with `agent-team evidence add`, not under `.conductor/runs/<run>/ui/` as drawn; Export opens the folder. *Recommended:* yes; worktrees are deleted after a run, and M4 decision 7 keeps run data out of the repo.
@@ -344,3 +357,15 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 10. **Undo of a Jev decision:** for 24 h as drawn; Undo puts the item back at that point waiting on you and stops any run the decision started (the Take over cleanup); refused once the item has passed one of your gates or shipped. *Recommended:* yes; it keeps your gates final.
 11. **Duplicate check:** in M6, with "Same as #33, close it" closing the issue with a comment only on your click. *Recommended:* yes, first to slip after the recording.
 12. **Date:** Dec 26 stays, with the start-now work of 5.1, the slip order of risk 5, and the M2 to M5 additions of 5.3 asked for in the current EGM rounds. *Recommended:* yes.
+
+### Review amendments 2026-12-10
+
+Rohit said "apply all" to the Opus review; the review's recommendations settle these owner calls. They refine, not reopen, the decisions above.
+
+*   **Decision 1:** F22.4 is three plans (F22.4a, b, c), so eleven features (U22).
+*   **Decision 4 note:** the app under test starts in the lock holder's run worktree and restarts when the lock passes to another run; the lock is keyed per project; the "one tester per window" switch and `uitest.oneAtATime` are dropped for fixed text (U6).
+*   **Decision 7 note:** no spec by Dec 17 closes S3 J1 to J5 as not tested; F22.1's client stays open to Dec 24 (S3-f).
+*   **Sidebar fallback (U5):** if S1 A1 finds no host-verified board principal, the board shows F12.3's hand-off sentence and the sidebar gets a small "Jev" sheet (key, Test, Disconnect) plus Undo.
+*   **Stuck (U7):** Jev is asked first through `beforeLimitPolicy`; a sure answer applies; below the threshold goes to `decisions.stuck.fallback`; the Agents policy applies only when the point is off or advice only.
+*   **Past Jev rows (U11):** they stay visible after a disconnect, Undo stays reachable for 24 h; only live controls hide.
+*   **Evidence retention (U13):** `archive.evidence` defaults to 30 days. **Command line (U21):** 2000 characters everywhere, including the board counter.
