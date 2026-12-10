@@ -597,6 +597,7 @@ const pooled = (mode: Team["mode"]): Team => {
     name: "pool",
     mode,
     lead: { agent: "claude", model: "haiku", surface: "terminal" },
+    sessions: { lazyStart: false },
     roles: [],
     candidates: [
       { name: "fast", agent: "claude", model: "haiku", surface: "terminal", notes: "Good at small edits." },
@@ -697,6 +698,71 @@ describe("team mode through agent-team", () => {
     expect((await shim(writer, "task", { action: "show", id: "T1" })).text).toContain("Result:\n  wrote three lines");
     expect((await shim(writer, "task", { action: "show" })).isError).toBe(true);
     expect((await shim("lead1", "board", { task: "T9" })).text).toContain("There is no task T9. Tasks: T1, T2.");
+  });
+});
+
+describe("tabs of a team run", () => {
+  const tabTeam = (sessions?: Team["sessions"]): Team => {
+    const checked = checkTeam({
+      version: 1,
+      name: "tabs",
+      mode: "team",
+      lead: { agent: "claude", model: "haiku", surface: "terminal" },
+      ...(sessions ? { sessions } : {}),
+      roles: [
+        { name: "builder", agent: "omp", model: "m1", effort: "high", folders: ["src"], instructions: "Builds the code.", surface: "terminal" },
+        { name: "docs", agent: "omp", model: "m1", effort: "high", folders: ["README.md"], instructions: "Writes the docs.", surface: "terminal" },
+        { name: "reviewer", agent: "antigravity", folders: [], instructions: "Reviews.", surface: "terminal" },
+      ],
+    });
+    if (!checked.ok) throw new Error(checked.errors.join("\n"));
+    return checked.team;
+  };
+  const kickoff = async (team: Team) => {
+    await store.setLead({ ...lead("team"), team });
+    const recorded = await shim("lead1", "brief", {
+      brief: { title: "Tabs", goal: "g", requirements: ["r"], acceptance: ["a"] },
+      tasks: [{ title: "Build it", role: "builder" }, { title: "Document it", role: "docs", after: [1] }, { title: "Review it", role: "reviewer", after: [2] }],
+    });
+    expect(recorded.isError).toBe(false);
+    await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
+    expect((await shim("lead1", "kickoff", { userConfirmation: "confirmed in panel" })).isError).toBe(false);
+    return store.leadRun("lead1", true)!;
+  };
+
+  it("opens one tab for roles on the same agent, model and effort, and only the roles with a ready task", async () => {
+    const run = await kickoff(tabTeam());
+    expect(run.tabs).toEqual({ docs: "builder" });
+    // The reviewer's task waits for the docs: no tab for it yet, and none for docs, which builder covers.
+    expect(fake.launched.filter((entry) => entry.agent !== "claude").map((entry) => entry.agent)).toEqual(["omp"]);
+    const builder = fake.launched.find((entry) => entry.prompt.includes('You are "builder"'))!;
+    expect(builder.prompt).toContain("You also cover docs");
+    expect(run.members.map((member) => member.role)).toEqual(["builder"]);
+
+    // The builder takes its own task, then the docs task, in the same tab.
+    expect((await shim(builder.terminalId, "task", { action: "claim" })).text).toContain("T1 is yours");
+    await shim(builder.terminalId, "task", { action: "done", id: "T1", result: "built" });
+    expect((await shim(builder.terminalId, "task", { action: "claim" })).text).toContain("T2 is yours");
+    expect(store.get(run.id)!.tasks.find((task) => task.id === "T2")!.ownerTitle).toBe("builder");
+    await shim(builder.terminalId, "task", { action: "done", id: "T2", result: "documented" });
+    // The reviewer opens once its task is ready.
+    await vi.waitFor(() => expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(true));
+    expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]);
+  });
+
+  it("gives the member the notes and folders of the roles it covers", async () => {
+    await kickoff(tabTeam());
+    const builder = fake.launched.find((entry) => entry.prompt.includes('You are "builder"'))!;
+    expect(builder.prompt).toContain("Builds the code.");
+    expect(builder.prompt).toContain("When a task names the docs role, act as that role. Writes the docs.");
+    expect(builder.prompt).toContain("src, README.md");
+  });
+
+  it("keeps a tab per role and opens every role at kickoff when the team turns both off", async () => {
+    const run = await kickoff(tabTeam({ shareTabs: false, lazyStart: false }));
+    expect(run.tabs).toBeUndefined();
+    expect(fake.launched.filter((entry) => entry.agent !== "claude").map((entry) => entry.agent).sort()).toEqual(["antigravity", "omp", "omp"]);
+    expect(run.members.map((member) => member.role).sort()).toEqual(["builder", "docs", "reviewer"]);
   });
 });
 

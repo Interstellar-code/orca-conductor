@@ -9,7 +9,7 @@ import {
   MAX_ROUNDS, MAX_TEAM_SIZE, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, reviewPlan, roundComplete, RUN_OUTCOMES, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, workingMembers, mayTake,
-  boardPage, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
+  boardPage, homeRole, servesRole, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
 } from "../shared/collab";
 import { logEvents, type FlowParty, type NewEvent } from "../shared/flow";
 import { allowsMode, effectiveMode, LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type CollabMode, type TeamMode } from "../shared/modes";
@@ -17,7 +17,7 @@ import * as P from "../shared/prompt";
 import type { RoleNote } from "../shared/prompt";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
-import { parseTeam, runtimeLabel, type Team } from "../shared/team";
+import { parseTeam, runtimeLabel, sessionsOf, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -203,12 +203,27 @@ function roleSpec(ctx: LeadContext, name: string): MemberSpec | null {
   return null;
 }
 
+/**
+ * The spec of the member that serves a role when roles share tabs (`aliases`, from the team at kickoff or from the run):
+ * the role that leads the tab, with the instructions and folders of the roles it covers added, so one member knows each
+ * role's notes. Without aliases it is the role's own spec.
+ */
+function tabSpec(ctx: LeadContext, aliases: Record<string, string>, name: string): MemberSpec | null {
+  const home = aliases[key(name)] ?? name;
+  const spec = roleSpec(ctx, home);
+  if (!spec || spec.formed) return spec;
+  const covered = ctx.team.roles.filter((role) => key(aliases[key(role.name)] ?? "") === key(spec.name));
+  if (!covered.length) return spec;
+  const notes = covered.map((role) => [`When a task names the ${role.name} role, act as that role.`, role.instructions.trim(), role.folders.length ? `Its folders: ${role.folders.join(", ")}.` : ""].filter(Boolean).join(" "));
+  return { ...spec, folders: [...new Set([...spec.folders, ...covered.flatMap((role) => role.folders)])], instructions: [spec.instructions.trim(), ...notes].filter(Boolean).join("\n\n") };
+}
+
 const headerFor = (spec: MemberSpec) => (spec.formed ? P.roleHeader(spec) : "");
 
 /** The roles of a run as prompts list them: its active members' roles, plus `extra`. */
 function rosterOf(ctx: LeadContext, run: Run, extra: readonly MemberSpec[] = []): RoleNote[] {
   const names = [...new Set([...run.members.filter((member) => !member.retired).map((member) => member.role), ...extra.map((spec) => spec.name)].map(key))];
-  return names.map((name) => roleSpec(ctx, name) ?? { name, folders: [], instructions: "" });
+  return names.map((name) => (run.tabs ? tabSpec(ctx, run.tabs, name) : roleSpec(ctx, name)) ?? { name, folders: [], instructions: "" });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -603,7 +618,7 @@ const isStaffing = (runId: string) => [...staffing].some((lock) => lock.startsWi
 /** Roles with ready work and no member that the plugin can still staff: known roles, while the run has room. */
 function staffableRoles(ctx: LeadContext, run: Run): string[] {
   if (run.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) return [];
-  return unstaffedRoles(run).filter((role) => { const spec = roleSpec(ctx, role); return spec !== null && spec.name !== HELPER; });
+  return unstaffedRoles(run).filter((role) => { const spec = tabSpec(ctx, run.tabs ?? {}, role); return spec !== null && spec.name !== HELPER; });
 }
 
 /** Starts a member for each role that has a ready task but no member in the run yet, up to MAX_TEAM_SIZE. */
@@ -616,7 +631,7 @@ async function staff(runId: string): Promise<void> {
   for (const role of roles) {
     const current = store.get(runId)!;
     if (current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) break;
-    const spec = roleSpec(ctx, role);
+    const spec = tabSpec(ctx, current.tabs ?? {}, role);
     if (!spec) continue; // An unknown role: the task stays open, and the lead sees it on the board.
     const lock = `${runId}:${key(spec.name)}`;
     if (staffing.has(lock)) continue;
@@ -1262,8 +1277,10 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     const wanted = names?.length ? names : fromTasks.length ? fromTasks : ctx.team.roles.length ? ctx.team.roles.map((role) => role.name) : ctx.sessionRoles.map((role) => role.name);
     if (!wanted.length) return `No roles yet. ${hint(ctx)}`;
     const specs: MemberSpec[] = [];
+    const aliases = tabAliases(ctx.team);
     for (const name of [...wanted, ...fromTasks]) {
-      const spec = roleSpec(ctx, name);
+      // Roles that share a tab are one member: the role that leads the tab, with the others' notes.
+      const spec = tabSpec(ctx, aliases, name);
       if (!spec || spec.name === HELPER) return unknownRole(ctx, name);
       if (!specs.some((entry) => key(entry.name) === key(spec.name))) specs.push(spec);
     }
@@ -1567,7 +1584,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
   const kickoffTool = defineTool({
     name: L.kickoff,
     title: "Start a team run",
-    description: `Team mode (${MODE_SPECS.team.pattern}): start the recorded brief and task plan with the owner's confirming words, a plan approval ID, or authority already held for a factory stage. Posts the brief, fills the task board and starts the roles together. Then end your turn: the plugin messages you when the run needs you.`,
+    description: `Team mode (${MODE_SPECS.team.pattern}): start the recorded brief and task plan with the owner's confirming words, a plan approval ID, or authority already held for a factory stage. Posts the brief, fills the task board and starts the roles that have a ready task; a role that waits for others starts when its first task is ready, and roles that share an agent and model share one member. Then end your turn: the plugin messages you when the run needs you.`,
     input: z.object({
       userConfirmation: z.string().min(1).optional().describe("For an ordinary launch without approvalId: quote the user's confirmation of the brief exactly"),
       approvalId: z.string().optional().describe("The owner's approval ID for this exact imported plan; factory authority is already held by the worker"),
@@ -1639,7 +1656,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }));
         const stamp = now();
         let run = createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
-          reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, now: stamp });
+          reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team), now: stamp });
         if (visit) {
           run.itemId = visit.itemId;
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
@@ -1668,7 +1685,14 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
           const roster = rosterOf(ctx, run, specs);
+          // With lazy start, a role whose tasks all wait for others opens when its first task is ready (staff() does it).
+          const readyNow = new Set(unstaffedRoles(run).map(key));
+          const hasTasks = (spec: MemberSpec) => run.tasks.some((task) => task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(spec.name));
           for (const spec of specs) {
+            if (sessionsOf(ctx.team).lazyStart && hasTasks(spec) && !readyNow.has(key(spec.name))) {
+              lines.push(`- ${spec.name}: starts when its first task is ready`);
+              continue;
+            }
             try {
               const started = await dispatch(ctx, agent.id, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
               run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
@@ -1795,7 +1819,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run) return fail(`There is no team run. Start one with ${L.kickoff} after intake.`);
-      const wanted = roles?.length ? new Set(roles.map(key)) : null;
+      const wanted = roles?.length ? new Set(roles.map((role) => key(homeRole(run, role) ?? role))) : null;
       const targets = run.members.filter((member) => member.state !== "failed" && !member.retired && (!wanted || wanted.has(key(member.role))));
       if (!targets.length) return fail(`No member of run ${run.id} matches ${roles?.join(", ")}.`);
       let posted = 0;
@@ -1836,7 +1860,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
       if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role !== undefined && key(entry.role) === key(role) && !entry.retired);
+      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role !== undefined && servesRole(run, entry.role, role) && !entry.retired);
       if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
       if (!(await isIdleAgent(member.agentId, ctx.lead.workspaceId))) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       const spec = roleSpec(ctx, member.role);
@@ -1990,7 +2014,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (task) return withMail(run.id, agent.id, oneTask(run, task));
       const claims = run.claims.length ? `\n\nClaimed paths: ${run.claims.map((claim) => `${claim.path || "."} (${claim.role})`).join(", ")}` : "";
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
-      const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task)).map((task) => task.id);
+      const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
       await store.mutate(run.id, (current) => markInbox(updateMember(current, agent.id, { readSeq: Math.max(memberOf(current, agent.id)?.readSeq ?? 0, page.lastSeq) }, now()), agent.id, page.lastSeq, now()));
       return withMail(run.id, agent.id, ok([
         `Team run ${run.id}, round ${run.round} of ${run.rounds}. You are ${key(member.title) === key(member.role) ? `the ${member.role} member` : memberName(member)}.` + (member.retired ? " You were replaced in this run: take no more tasks." : ""),
@@ -2033,9 +2057,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
-      const targets = run.members.filter((entry) => entry.agentId !== agent.id && !entry.retired && entry.state !== "failed" && (everyone || recipients.some((name) => key(name) === key(entry.role) || key(name) === key(entry.title))));
+      const targets = run.members.filter((entry) => entry.agentId !== agent.id && !entry.retired && entry.state !== "failed" && (everyone || recipients.some((name) => servesRole(run, entry.role, name) || key(name) === key(entry.title))));
       for (const name of recipients) {
-        if (key(name) !== "lead" && key(name) !== TO_ALL && !run.members.some((entry) => key(entry.role) === key(name) || key(entry.title) === key(name))) notes.push(`No member of this run has the role or title "${name}".`);
+        if (key(name) !== "lead" && key(name) !== TO_ALL && !run.members.some((entry) => servesRole(run, entry.role, name) || key(entry.title) === key(name))) notes.push(`No member of this run has the role or title "${name}".`);
       }
       for (const target of targets) {
         if (target.state === "working" || target.state === "attention") {
@@ -2130,7 +2154,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (!error) await store.mutate(runId, (current) => { const result = completeTask(current, agent.id, input.id!, input.result!, now()); error = result.error; return result.run; });
         if (!error) {
           const run = store.get(runId)!;
-          const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task)).map((task) => task.id);
+          const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
           const id = input.id!.toUpperCase();
           reply = ready.length
             ? `${id} is done. Ready for you next: ${ready.join(", ")} (action "claim").`

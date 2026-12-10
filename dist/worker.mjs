@@ -9,7 +9,7 @@ var __export = (target, all) => {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync5, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname6, join as join16 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute6, join as join20 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -71,1606 +71,6 @@ var MEMBER_TOOLS = {
 };
 var PLUGIN_MESSAGE_PREFIX = "[conductor]";
 var LEGACY_MESSAGE_PREFIX = "[agent-team]";
-
-// src/worker/adopt-state.ts
-import { cpSync, existsSync, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync2, readdirSync as readdirSync2, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join as join2 } from "node:path";
-
-// src/shared/paths.ts
-import { createHash } from "node:crypto";
-import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
-
-// src/shared/factory-ids.ts
-var WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
-var EVENT_MONTH = /^\d{4}-\d{2}$/;
-function isWorkItemId(value) {
-  return typeof value === "string" && WORK_ITEM_ID.test(value);
-}
-function isEventMonth(value) {
-  return typeof value === "string" && EVENT_MONTH.test(value);
-}
-
-// src/shared/paths.ts
-function rootKey(pluginRoot2) {
-  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
-}
-function folderKey(pluginRoot2, os) {
-  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
-}
-var SOCKET_MAX = 100;
-var STATE_FOLDER = ".orca-conductor";
-function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
-  const key2 = folderKey(pluginRoot2, os);
-  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key2}`;
-  const own2 = posix.join(home2, STATE_FOLDER, `${key2}.sock`);
-  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-conductor-${uid ?? "user"}/${key2}.sock`;
-}
-function orcaCliName(os = process.platform) {
-  return os === "win32" ? "orca.exe" : "orca";
-}
-function commandLineTooLong(error62, os = process.platform) {
-  return os === "win32" && error62?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
-}
-function baseName(path, os = process.platform) {
-  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
-  return path.split("/").pop() ?? "";
-}
-function isWslPath(path) {
-  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
-}
-var VERSION_FOLDER = /^[0-9a-f]{64}$/;
-var PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
-function versionsFolder(pluginRoot2, os = process.platform) {
-  const path = os === "win32" ? win32 : posix;
-  const parent = path.dirname(pluginRoot2);
-  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
-  const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
-  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version2) ? parent : null;
-}
-function otherVersions(pluginRoot2, os = process.platform) {
-  const parent = versionsFolder(pluginRoot2, os);
-  if (!parent) return [];
-  const path = os === "win32" ? win32 : posix;
-  try {
-    const own2 = path.normalize(pluginRoot2);
-    return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name)).map((entry) => path.join(parent, entry.name)).filter((root) => os === "win32" ? root.toLowerCase() !== own2.toLowerCase() : root !== own2);
-  } catch {
-    return [];
-  }
-}
-function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
-  return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
-}
-function legacyDataDirs(pluginRoot2, os = process.platform, home2 = homedir()) {
-  if (!versionsFolder(pluginRoot2, os)) return [];
-  const mtime = (dir) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-  return [pluginRoot2, ...otherVersions(pluginRoot2, os)].map((root) => join(home2, STATE_FOLDER, folderKey(root, os))).filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).sort((a, b) => mtime(b) - mtime(a));
-}
-var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
-function stateStat(path) {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false });
-  } catch {
-    throw unsafeStatePath(path);
-  }
-}
-function stateDirectory(path) {
-  const stat2 = stateStat(path);
-  if (stat2 && !stat2.isDirectory()) throw unsafeStatePath(path);
-  return stat2;
-}
-function conductorStateRoot(home2 = homedir()) {
-  const root = join(home2, STATE_FOLDER);
-  const stat2 = stateDirectory(root);
-  if (stat2) {
-    const uid = process.getuid?.();
-    if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 63) !== 0)) throw unsafeStatePath(root);
-    try {
-      accessSync(root, constants.R_OK | constants.X_OK);
-    } catch {
-      throw unsafeStatePath(root);
-    }
-  }
-  return root;
-}
-function validateStateFile(file2) {
-  const stat2 = stateStat(file2);
-  if (stat2 && (!stat2.isFile() || stat2.nlink !== 1)) throw unsafeStatePath(file2);
-  return stat2 !== void 0;
-}
-function validateStorePaths(dir) {
-  if (!stateDirectory(dir)) return [];
-  const runs = join(dir, "runs");
-  const existingRuns = stateDirectory(runs);
-  validateStateFile(join(dir, "index.json"));
-  if (!existingRuns) return [];
-  let names;
-  try {
-    names = readdirSync(runs);
-  } catch {
-    throw unsafeStatePath(runs);
-  }
-  const files = [];
-  for (const name2 of names) {
-    if (!name2.endsWith(".json")) continue;
-    const file2 = join(runs, name2);
-    if (validateStateFile(file2)) files.push(file2);
-  }
-  return files;
-}
-function validateFactoryPaths(stateRoot, dir, folder, file2) {
-  if (stateRoot !== void 0) {
-    const rel = relative(stateRoot, dir);
-    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
-    const rootStat = stateDirectory(stateRoot);
-    if (rootStat) {
-      const uid = process.getuid?.();
-      if (uid !== void 0 && (rootStat.uid !== uid || (rootStat.mode & 63) !== 0)) throw unsafeStatePath(stateRoot);
-      try {
-        accessSync(stateRoot, constants.R_OK | constants.X_OK);
-      } catch {
-        throw unsafeStatePath(stateRoot);
-      }
-    } else {
-      return false;
-    }
-  }
-  if (!stateDirectory(dir)) return false;
-  if (!folder) return true;
-  const folderPath = join(dir, folder);
-  if (!stateDirectory(folderPath)) return false;
-  if (file2 === void 0) return true;
-  if (!file2 || file2 === "." || file2 === ".." || file2.includes("/") || file2.includes("\\")) {
-    throw unsafeStatePath(join(folderPath, file2));
-  }
-  return validateStateFile(join(folderPath, file2));
-}
-function workItemFile(dir, id2) {
-  if (!isWorkItemId(id2)) throw new Error(`Invalid work item id: ${id2}`);
-  return join(dir, "items", `${id2}.json`);
-}
-function eventMonthFile(dir, month) {
-  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
-  return join(dir, "events", `${month}.jsonl`);
-}
-function workLockDir(dir) {
-  return join(dir, "work.lock");
-}
-function workLockOwnerFile(dir) {
-  return join(dir, "work.lock", "owner.json");
-}
-function currentFile(home2 = homedir()) {
-  return join(home2, STATE_FOLDER, "current.json");
-}
-var ENV = {
-  socket: "AGENT_TEAM_SOCKET",
-  bin: "AGENT_TEAM_BIN",
-  node: "AGENT_TEAM_NODE"
-};
-
-// src/worker/adopt-state.ts
-function holdsState(dir) {
-  if (lstatSync2(join2(dir, "index.json"), { throwIfNoEntry: false })) return true;
-  try {
-    return readdirSync2(join2(dir, "runs")).some((name2) => name2.endsWith(".json"));
-  } catch {
-    return false;
-  }
-}
-function keep(source) {
-  const stat2 = lstatSync2(source, { throwIfNoEntry: false });
-  if (!stat2 || stat2.isSymbolicLink()) return false;
-  const name2 = basename(source);
-  return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
-}
-function mergedIndex(dirs) {
-  let merged = null;
-  for (const dir of dirs) {
-    let index;
-    try {
-      index = JSON.parse(readFileSync2(join2(dir, "index.json"), "utf8"));
-    } catch {
-      continue;
-    }
-    if (!index || typeof index !== "object" || Array.isArray(index)) continue;
-    merged ??= {};
-    for (const [key2, map2] of Object.entries(index)) {
-      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) {
-        if (!(key2 in merged)) merged[key2] = map2;
-        continue;
-      }
-      const into = merged[key2] ??= {};
-      for (const [id2, entry] of Object.entries(map2)) if (!(id2 in into)) into[id2] = entry;
-    }
-  }
-  return merged;
-}
-var reason = (error62) => error62 instanceof Error ? error62.message : String(error62);
-function adoptLegacyState(namespace, legacy, log) {
-  try {
-    validateStorePaths(namespace);
-  } catch (error62) {
-    log(`[conductor] state: not adopting into ${namespace}: ${reason(error62)}`);
-    return [];
-  }
-  if (holdsState(namespace)) return [];
-  const sources = legacy.filter((dir) => dir !== namespace && holdsState(dir)).filter((dir) => {
-    try {
-      validateStorePaths(dir);
-      return true;
-    } catch (error62) {
-      log(`[conductor] state: could not adopt ${dir}: ${reason(error62)}`);
-      return false;
-    }
-  });
-  if (!sources.length) return [];
-  const staging = `${namespace}.adopting`;
-  try {
-    rmSync(staging, { recursive: true, force: true });
-    mkdirSync(staging, { mode: 448 });
-    for (const dir of sources) cpSync(dir, staging, { recursive: true, force: false, errorOnExist: false, filter: keep });
-    const index = mergedIndex(sources);
-    if (existsSync(namespace)) {
-      cpSync(staging, namespace, { recursive: true, force: false, errorOnExist: false, filter: keep });
-      if (index) writeFileSync(join2(namespace, "index.json"), `${JSON.stringify(index, null, 2)}
-`, { mode: 384, flag: "wx" });
-      rmSync(staging, { recursive: true, force: true });
-    } else {
-      if (index) writeFileSync(join2(staging, "index.json"), `${JSON.stringify(index, null, 2)}
-`, { mode: 384 });
-      renameSync(staging, namespace);
-    }
-  } catch (error62) {
-    rmSync(staging, { recursive: true, force: true });
-    log(`[conductor] state: adopting into ${namespace} failed, will retry next start: ${reason(error62)}`);
-    return [];
-  }
-  log(`[conductor] state: adopted ${sources.join(", ")} into ${namespace}; a version still running keeps writing to its own folder`);
-  return sources;
-}
-
-// src/worker/adapter.ts
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync as existsSync2 } from "node:fs";
-import { homedir as homedir2, platform } from "node:os";
-import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
-
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at = paneKey.indexOf(":");
-  return at < 0 ? paneKey : paneKey.slice(0, at);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" }
-};
-function cliModelArgs(agent, model, effort) {
-  const flags = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags || !model) return null;
-  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
-var PLAIN = { text: (word) => word, make: (text2) => text2 };
-function withFullAccess(agent, words, before, kind = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at) at -= auto.length;
-  }
-  next = [...next.slice(0, at), ...yolo.map(kind.make), ...next.slice(at)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output2) {
-  const models = [];
-  for (const line of output2.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output2) {
-  let catalog;
-  try {
-    catalog = JSON.parse(output2);
-  } catch {
-    return null;
-  }
-  const rows = catalog?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row of rows) {
-    const selector = row?.selector;
-    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
-
-// src/worker/caller.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-var callers = new AsyncLocalStorage();
-function asCaller(caller, work) {
-  return caller ? callers.run(caller, work) : work();
-}
-function currentCaller() {
-  return callers.getStore() ?? null;
-}
-function callerIs(handle) {
-  const caller = currentCaller();
-  return caller && handle && caller.handle === handle ? caller : null;
-}
-
-// src/worker/adapter.ts
-var LaunchRefused = class extends Error {
-  constructor(reason2, message) {
-    super(message);
-    this.reason = reason2;
-  }
-};
-function launchRefusal(message) {
-  if (/can['’]t open as a chat|cannot open as a chat|no structured session/i.test(message)) return "chat";
-  if (/only supports --model and --effort in chat mode/i.test(message)) return "model-chat";
-  if (/does not support launch-time model selection/i.test(message)) return "model";
-  if (/does not support effort/i.test(message)) return "effort";
-  return null;
-}
-function profileFromParent() {
-  if (platform() === "win32") return null;
-  try {
-    const args = execFileSync("ps", ["-o", "args=", "-p", String(process.ppid)], { encoding: "utf8" });
-    const match = args.match(/--user-data-dir=(\S+)/);
-    return match?.[1] ?? null;
-  } catch {
-    return null;
-  }
-}
-function defaultProfile() {
-  if (platform() === "darwin") return join3(homedir2(), "Library", "Application Support", "orca");
-  if (platform() === "win32") return join3(process.env.APPDATA ?? join3(homedir2(), "AppData", "Roaming"), "orca");
-  return join3(process.env.XDG_CONFIG_HOME ?? join3(homedir2(), ".config"), "orca");
-}
-function cliBeside(execPath, os = platform()) {
-  const name2 = orcaCliName(os);
-  if (os === "win32") {
-    const cli = join3(dirname(execPath), "resources", "bin", name2);
-    return existsSync2(cli) ? cli : null;
-  }
-  const marker = ".app/Contents/";
-  const at = execPath.indexOf(marker);
-  if (at >= 0) {
-    const cli = join3(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
-    if (existsSync2(cli)) return cli;
-  }
-  for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
-    for (const candidate of [join3(dir, "resources", "bin", name2), join3(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
-  }
-  return null;
-}
-function cliFromEnv(env = process.env, os = platform()) {
-  const name2 = orcaCliName(os);
-  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join3(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync2(candidate)) return candidate;
-  return null;
-}
-function cliOnPath(env = process.env, os = platform()) {
-  if (os === "win32") return null;
-  const name2 = orcaCliName(os);
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join3(dir, name2);
-    if (existsSync2(candidate)) return candidate;
-  }
-  return null;
-}
-var WINDOWS_ENV = /* @__PURE__ */ new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"]);
-function windowsVar(env, name2) {
-  const upper = name2.toUpperCase();
-  return Object.entries(env).find(([key2, value]) => key2.toUpperCase() === upper && value)?.[1];
-}
-function cliCommand(cli, args, profile, os = platform(), env = process.env) {
-  if (os !== "win32") {
-    return { file: "/bin/bash", args: [cli, ...args], options: { env: { HOME: homedir2(), PATH: `${posix2.dirname(cli)}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: env.TMPDIR ?? "/tmp", ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
-  }
-  const kept = Object.fromEntries(Object.entries(env).filter(([key2, value]) => value && WINDOWS_ENV.has(key2.toUpperCase())));
-  const systemRoot = windowsVar(env, "SystemRoot") ?? "C:\\Windows";
-  const path = [win322.dirname(cli), win322.join(systemRoot, "System32"), systemRoot].join(";");
-  return { file: cli, args, options: { env: { ...kept, PATH: path, ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
-}
-function listModelsCommand(agent, os = platform(), env = process.env, line = `${agent} --list-models`) {
-  if (os === "win32") return { file: windowsVar(env, "ComSpec") ?? "cmd.exe", args: ["/d", "/s", "/c", line] };
-  const shell = env.SHELL && existsSync2(env.SHELL) ? env.SHELL : "/bin/zsh";
-  return { file: shell, args: ["-lc", line] };
-}
-var OrcaAdapter = class _OrcaAdapter {
-  constructor(orca2, cliPath) {
-    this.orca = orca2;
-    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
-    const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
-    this.pinned = !!fromOrca;
-    this.profile = fromOrca ?? profileFromParent();
-  }
-  /** Agents by terminal id, kept from agent.status.changed and agents.list. */
-  agents = /* @__PURE__ */ new Map();
-  /** Chats by their agent's session id, learned from status events: agents.list names a chat only by session. */
-  chatsBySession = /* @__PURE__ */ new Map();
-  /** The workspace path a message to a chat is sent from (the team's), set by the collaboration code. */
-  chatHome = () => null;
-  /** The lead of a chat's team (or the chat itself when it leads), set by the collaboration code. */
-  chatLead = () => null;
-  /** The `agent-team` command, for agents whose shell has no PATH from the launch hook (chats). */
-  teamBin = "agent-team";
-  cli;
-  profile;
-  /** Whether Orca named the profile itself; then nothing an agent reports changes it. */
-  pinned;
-  /** The profile an agent's shell reported; it wins over a guess, never over the one Orca named. */
-  learnProfile(userDataPath) {
-    if (!this.pinned && userDataPath && userDataPath !== this.profile) this.profile = userDataPath;
-  }
-  get cliPath() {
-    return this.cli;
-  }
-  /** The profile folder of the Orca this worker runs in: the one learned or guessed, else the platform default. */
-  get profilePath() {
-    return this.profile ?? defaultProfile();
-  }
-  /**
-   * Runs `orca <args> --json` as the agent `as` when that agent's command is being handled (from its own shell: Orca
-   * knows it as the one acting, and a launch shows in its chat as a handoff), else as the plugin.
-   */
-  cliAs(as, args, timeoutMs = 6e4) {
-    const caller = callerIs(as);
-    return caller ? caller.exec(args, timeoutMs) : this.runCli(args, timeoutMs);
-  }
-  /** Runs `orca <args> --json` against the plugin's Orca; resolves with its `result`. */
-  runCli(args, timeoutMs = 6e4) {
-    const cli = this.cli;
-    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
-    const run = cliCommand(cli, [...args, "--json"], this.profilePath);
-    return new Promise((resolve3, reject) => {
-      try {
-        execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => {
-          let parsed = null;
-          try {
-            parsed = JSON.parse(stdout);
-          } catch {
-          }
-          if (parsed?.ok) return resolve3(parsed.result);
-          const message = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
-        });
-      } catch (error62) {
-        const tooLong = commandLineTooLong(error62, platform());
-        reject(tooLong ? new Error(tooLong) : error62);
-      }
-    });
-  }
-  /**
-   * Runs `orca <args>` and resolves with its output when the command succeeds, without expecting JSON: for capability
-   * probes such as `orchestration worker-start --help`, which prints help text and exits 0.
-   */
-  rawCli(args, timeoutMs = 6e4) {
-    const cli = this.cli;
-    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
-    const run = cliCommand(cli, args, this.profilePath);
-    return new Promise((resolve3, reject) => {
-      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => error62 ? reject(error62) : resolve3(String(stdout)));
-    });
-  }
-  // ----- Agents and terminals
-  /** The terminal or chat a status event is about: chats come with a pane key only. */
-  static handleOf(payload) {
-    return payload.terminalId ?? chatHandleFromPaneKey(payload.paneKey);
-  }
-  noteStatus(payload) {
-    const handle = _OrcaAdapter.handleOf(payload);
-    if (!handle) return;
-    if (payload.sessionId && isChatHandle(handle)) this.chatsBySession.set(payload.sessionId, handle);
-    const was = this.agents.get(handle);
-    this.agents.set(handle, {
-      terminalId: handle,
-      title: payload.title ?? was?.title ?? null,
-      agent: was?.agent ?? null,
-      state: payload.state,
-      stateStartedAt: payload.mainAgent?.stateStartedAt ?? Date.now(),
-      sessionId: payload.sessionId ?? was?.sessionId ?? null,
-      workspaceId: payload.workspaceId,
-      workspaceListId: payload.workspaceListId ?? was?.workspaceListId,
-      at: Date.now()
-    });
-  }
-  /** Marks an agent working: it is running a command, so it is in a turn. */
-  noteWorking(terminalId) {
-    const was = this.agents.get(terminalId);
-    if (was) this.agents.set(terminalId, { ...was, state: "working", at: Date.now() });
-  }
-  stateOf(terminalId) {
-    return this.agents.get(terminalId)?.state ?? null;
-  }
-  /** Idle: waiting for input. Unknown counts as not idle, so nothing is typed into an agent mid-turn. */
-  isIdle(terminalId) {
-    const state = this.stateOf(terminalId);
-    return state === "done" || state === "waiting";
-  }
-  /** Agents of a workspace. Before host API 1.10, agents.list knows only the focused workspace. */
-  async listAgents(workspaceId) {
-    const scoped = workspaceId && (this.orca.api.major > 1 || this.orca.api.minor >= 10);
-    try {
-      const listed = await this.orca.host.call("agents.list", scoped ? { workspaceId } : {});
-      const result = { agents: listed.agents.map((row) => row.terminalId || !row.sessionId || !this.chatsBySession.has(row.sessionId) ? row : { ...row, terminalId: this.chatsBySession.get(row.sessionId) }) };
-      if (scoped || !workspaceId) return result.agents;
-      const focused = await this.focusedWorkspace().catch(() => null);
-      const same = (a, b) => !!a && !!b && (a === b || a.endsWith(`::${b.split("::").pop()}`) || b.endsWith(`::${a.split("::").pop()}`));
-      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result.agents : [];
-    } catch {
-      return [];
-    }
-  }
-  /**
-   * An agent's state when no status event told it yet (the worker just started, or its workspace isn't focused):
-   * idle when its terminal printed nothing for a while, else working. Cached for 10 s; null when the terminal is gone.
-   */
-  probes = /* @__PURE__ */ new Map();
-  async probeState(terminalId) {
-    const known = this.agents.get(terminalId);
-    if (known) return known.state;
-    if (isChatHandle(terminalId)) return null;
-    const cached2 = this.probes.get(terminalId);
-    if (cached2 && Date.now() - cached2.at < 1e4) return cached2.state;
-    let state = null;
-    try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
-      state = result.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
-    } catch {
-      state = null;
-    }
-    this.probes.set(terminalId, { at: Date.now(), state });
-    return state;
-  }
-  async listWorkspaces() {
-    const result = await this.orca.host.call("workspace.list", {});
-    return result.workspaces;
-  }
-  async focusedWorkspace() {
-    return this.orca.host.call("workspace.readContext", {});
-  }
-  async readTerminal(terminalId, maxLines = 400) {
-    if (isChatHandle(terminalId)) return [];
-    try {
-      const result = await this.orca.host.call("terminal.read", { terminalId, maxLines });
-      return result.lines;
-    } catch {
-      return [];
-    }
-  }
-  /** Chats that refused mail as gone: their tab was closed. */
-  goneChats = /* @__PURE__ */ new Set();
-  /**
-   * Whether a chat is still open: Orca lists the agents of its workspace by session, so a chat whose session no longer
-   * shows (and that said nothing for a minute) was closed. Without a way to tell, it counts as open.
-   */
-  async chatAlive(handle) {
-    if (this.goneChats.has(handle)) return false;
-    const known = this.agents.get(handle);
-    const scoped = this.orca.api.major > 1 || this.orca.api.minor >= 10;
-    if (!known?.sessionId || !known.workspaceId || !scoped || Date.now() - known.at < 6e4) return true;
-    const rows = await this.listAgents(known.workspaceId);
-    return !rows.length || rows.some((row) => row.sessionId === known.sessionId);
-  }
-  /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
-  async terminalAlive(terminalId) {
-    if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
-    try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const { status, connected, writable } = result.terminal;
-      if (status === "exited") return false;
-      return !(connected === false && writable === false);
-    } catch (error62) {
-      return !/not.found|unknown|no terminal|exited/i.test(String(error62.message));
-    }
-  }
-  /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
-  async sendIfIdle(terminalId, text2) {
-    if (!this.isIdle(terminalId)) return false;
-    return this.send(terminalId, text2);
-  }
-  /** Types text into an agent's terminal and submits it, wherever the terminal is; a chat gets it as Orca mail. */
-  async send(terminalId, text2) {
-    if (isChatHandle(terminalId)) return this.mail(terminalId, text2);
-    try {
-      const result = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
-      if (result.send.accepted) this.noteWorking(terminalId);
-      return result.send.accepted;
-    } catch {
-      try {
-        const result = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
-        if (result.accepted) this.noteWorking(terminalId);
-        return result.accepted;
-      } catch {
-        return false;
-      }
-    }
-  }
-  /** A launch's CLI call (as the lead when it is the one calling), with Orca's refusals as LaunchRefused. */
-  async launchCli(args, timeoutMs, as) {
-    try {
-      return await this.cliAs(as, args, timeoutMs);
-    } catch (error62) {
-      const message = error62.message;
-      const refused = launchRefusal(message);
-      throw refused ? new LaunchRefused(refused, message) : error62;
-    }
-  }
-  noteLaunched(handle, agent, surface) {
-    this.agents.set(handle, { terminalId: handle, title: null, agent, state: "working", stateStartedAt: Date.now(), workspaceId: null, at: Date.now() });
-    if (surface === "chat") this.goneChats.delete(handle);
-  }
-  /**
-   * Starts an agent in the workspace at `path`, as a chat or in a terminal, with an optional model, effort and first
-   * prompt. When Orca refuses the model, the launch is retried where the model works (an agent that takes one only as a
-   * chat) or without it, and `note` says which. Throws LaunchRefused when Orca refuses the surface before starting.
-   */
-  async launch(input2) {
-    return this.withModelFallback(input2, (reduced) => this.launchOnce({ ...input2, ...reduced }));
-  }
-  /** A launch exactly as asked; a model Orca won't pass is LaunchRefused, for `launch` to retry. */
-  async launchOnce(input2) {
-    const surface = input2.surface ?? "terminal";
-    const args = ["agent", "launch", "--agent", input2.agent, "--worktree", `path:${input2.path}`, "--surface", surface, "--prompt", input2.prompt];
-    if (input2.model) args.push("--model", input2.model);
-    if (input2.model && input2.effort) args.push("--effort", input2.effort);
-    if (input2.focus) args.push("--focus");
-    const result = await this.launchCli(args, 12e4, input2.as);
-    const terminalId = result.outcome?.handle ?? result.agentTerminalHandle;
-    if (!terminalId) throw new Error(`Orca did not start ${input2.agent}.`);
-    const ran = result.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
-    this.noteLaunched(terminalId, input2.agent, ran);
-    return { terminalId, surface: ran };
-  }
-  /**
-   * A launch that keeps the model where Orca can pass it: an agent that takes a model only in its chat is started as a
-   * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
-   * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
-   */
-  async withModelFallback(input2, run) {
-    const surface = input2.surface ?? "terminal";
-    try {
-      return { ...await run(input2), note: null };
-    } catch (error62) {
-      if (!(error62 instanceof LaunchRefused)) throw error62;
-      if (error62.reason === "effort") {
-        if (!input2.effort) throw error62;
-        const retried = await this.withModelFallback({ ...input2, effort: void 0 }, run);
-        return { ...retried, note: retried.note ?? "effort" };
-      }
-      if (!input2.model) throw error62;
-      if (error62.reason === "model-chat" && surface !== "chat" && input2.chatPrompt) {
-        const inChat = (effort) => run({ ...input2, effort, surface: "chat", prompt: input2.chatPrompt });
-        try {
-          try {
-            return { ...await inChat(input2.effort), note: "chat" };
-          } catch (again) {
-            if (!(again instanceof LaunchRefused) || again.reason !== "effort" || !input2.effort) throw again;
-            return { ...await inChat(void 0), note: "chat" };
-          }
-        } catch (again) {
-          if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
-        }
-        return { ...await run({ ...input2, model: void 0, effort: void 0, surface: "terminal" }), note: "model" };
-      }
-      if (error62.reason === "model" || error62.reason === "model-chat") return { ...await run({ ...input2, model: void 0, effort: void 0 }), note: "model" };
-      throw error62;
-    }
-  }
-  /** Creates a worktree workspace in a project and starts the lead in it; returns the lead's terminal or chat. */
-  async createWorkspace(input2) {
-    return this.withModelFallback(input2, (reduced) => this.createWorkspaceOnce({ ...input2, ...reduced }));
-  }
-  /** A worktree and its lead exactly as asked; a model Orca won't pass is LaunchRefused, for the retry above. */
-  async createWorkspaceOnce(input2) {
-    const args = ["worktree", "create", "--repo", `path:${input2.projectPath}`, "--name", input2.name, "--agent", input2.agent, "--surface", input2.surface ?? "terminal", "--prompt", input2.prompt, "--activate"];
-    if (input2.model) args.push("--model", input2.model);
-    if (input2.model && input2.effort) args.push("--effort", input2.effort);
-    if (input2.baseBranch) args.push("--base-branch", input2.baseBranch);
-    const result = await this.launchCli(args, 18e4, input2.as);
-    const terminalId = result.launch?.outcome?.handle ?? result.agentTerminalHandle;
-    if (!terminalId) throw new Error("Orca created the workspace but did not start the lead.");
-    const ran = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
-    this.noteLaunched(terminalId, input2.agent, ran);
-    return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
-  }
-  /** Names an agent's tab: a terminal's title, or a chat's name. */
-  async rename(handle, title) {
-    const args = isChatHandle(handle) ? ["chat", "rename", "--session", chatSessionId(handle), "--name", title] : ["terminal", "rename", "--terminal", handle, "--title", title];
-    await this.runCli(args).catch(() => void 0);
-  }
-  // ----- Mail to chats
-  /** The quiet terminal each workspace's mail to chats is sent from, by workspace path. */
-  senders = /* @__PURE__ */ new Map();
-  /** The terminal mail to chats in the workspace at `path` comes from, made when there is none. */
-  async sender(path) {
-    const known = this.senders.get(path);
-    if (known && await this.terminalAlive(known)) return known;
-    const note = [
-      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
-      "Keep it open while a team works; closing it is safe, it comes back when needed."
-    ].join("\n");
-    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b
-' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
-    this.senders.set(path, created.terminal.handle);
-    return created.terminal.handle;
-  }
-  /**
-   * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
-   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
-   */
-  async mail(handle, text2) {
-    const botTyped = async (send) => {
-      try {
-        await send([]);
-      } catch (error62) {
-        if (!/takes --type/i.test(error62.message)) throw error62;
-        await send(["--type", "question"]);
-      }
-    };
-    const home2 = this.chatHome(handle);
-    if (!home2) return false;
-    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
-    const lead = this.chatLead(handle);
-    if (callerIs(lead)) {
-      try {
-        await botTyped((extra) => this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
-        this.noteWorking(handle);
-        return true;
-      } catch {
-      }
-    }
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const from = await this.sender(home2);
-      try {
-        await botTyped((extra) => this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
-        this.noteWorking(handle);
-        return true;
-      } catch (error62) {
-        const code = error62.code ?? "";
-        if (/sender|terminal_not_found|no_active/i.test(code) && attempt === 0) {
-          this.senders.delete(home2);
-          continue;
-        }
-        if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
-        return false;
-      }
-    }
-    return false;
-  }
-  // ----- Models the host's agents can run
-  modelLists = /* @__PURE__ */ new Map();
-  /**
-   * The model selectors an agent lists, run in a login shell so its own PATH applies (cmd on Windows, where npm
-   * installs them as `.cmd` shims). OMP 19 prints them as JSON (`omp models --json`); OMP before that, and pi, print the
-   * table `--list-models` gave. Cached for 5 minutes; empty when it can't be run.
-   */
-  async agentModels(agent) {
-    const known = this.modelLists.get(agent);
-    if (known && Date.now() - known.at < 5 * 6e4) return known.models;
-    let models = agent === "omp" ? await this.ompModelSelectors() : null;
-    if (models === null) {
-      const run = listModelsCommand(agent);
-      models = await new Promise((resolve3) => {
-        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 && !stdout ? [] : parsePiModels(String(stdout))));
-      });
-    }
-    this.modelLists.set(agent, { at: Date.now(), models });
-    return models;
-  }
-  /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
-  ompModelSelectors() {
-    const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
-    return new Promise((resolve3) => {
-      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 ? null : parseOmpModels(String(stdout))));
-    });
-  }
-  installed = null;
-  /**
-   * The agent CLIs this host has, as `orca agent installed --json` lists them (its `id`s); null when the CLI can't say.
-   * Cached for a minute: it is only read for suggestions, never to decide whether a launch works.
-   */
-  async installedAgents() {
-    if (this.installed && Date.now() - this.installed.at < 6e4) return this.installed.agents;
-    let agents = null;
-    try {
-      const result = await this.runCli(["agent", "installed"], 2e4);
-      agents = (result.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
-    } catch {
-      agents = null;
-    }
-    this.installed = { at: Date.now(), agents };
-    return agents;
-  }
-  /** pi's models as `provider/id`. */
-  piModels() {
-    return this.agentModels("pi");
-  }
-  async focusTerminal(terminalId) {
-    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
-  }
-  async closeTerminal(terminalId) {
-    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => void 0));
-  }
-  async notify(title, body) {
-    await this.orca.host.call("notifications.show", { title, ...body ? { body: body.slice(0, 1e3) } : {} }).catch(() => void 0);
-  }
-  async openFile(workspaceId, path) {
-    await this.orca.host.call("editor.open", { workspaceId, path });
-  }
-};
-
-// src/worker/api.ts
-import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir5, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname3, join as join12 } from "node:path";
-
-// src/shared/collab.ts
-var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
-var TASK_STATES = ["todo", "doing", "done", "dropped"];
-var RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"];
-var MAX_NUDGES = 3;
-var MAX_REMINDERS = 2;
-var MAX_DISPATCHES = 6;
-var MAX_TEAM_SIZE = 8;
-var TO_ALL = "all";
-var MAX_ROUNDS = 3;
-var DEFAULT_TEAM_ROUNDS = 2;
-function excerpt(text2, max) {
-  const value = (text2 ?? "").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
-}
-function newRunId(random = Math.random) {
-  return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
-}
-function memberName(member) {
-  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
-}
-function memberTitle(role2, taken = []) {
-  const name2 = role2.trim();
-  const used = new Set(taken.map((title) => title.trim().toLowerCase()));
-  if (!used.has(name2.toLowerCase())) return name2;
-  let n = 2;
-  while (used.has(`${name2} ${n}`.toLowerCase())) n += 1;
-  return `${name2} ${n}`;
-}
-function createRun(input2) {
-  const rounds = input2.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input2.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
-  return {
-    version: 1,
-    id: input2.id,
-    leadAgentId: input2.leadAgentId,
-    workspaceId: input2.workspaceId,
-    mode: input2.mode,
-    title: input2.title.trim() || input2.id,
-    reason: input2.reason?.trim() ?? "",
-    createdAt: input2.now,
-    updatedAt: input2.now,
-    status: "active",
-    endedAt: null,
-    endReason: null,
-    outcome: null,
-    outcomeBy: null,
-    derivedOutcome: null,
-    outcomeNote: "",
-    round: 1,
-    rounds,
-    brief: input2.brief ?? null,
-    ...input2.plan ? { plan: input2.plan } : {},
-    members: [],
-    posts: [],
-    claims: [],
-    tasks: [],
-    planApproval: input2.mode === "team" && input2.planApproval === true,
-    leadInboxSeq: 0,
-    leadMailNotified: 0,
-    leadReadSeq: 0,
-    notifiedRound: 0,
-    events: [],
-    eventSeq: 0,
-    batches: []
-  };
-}
-function normalizeRun(run) {
-  return {
-    ...run,
-    itemId: run.itemId ?? null,
-    endedAt: run.endedAt ?? null,
-    endReason: run.endReason ?? null,
-    outcome: run.outcome ?? null,
-    outcomeBy: run.outcomeBy ?? null,
-    derivedOutcome: run.derivedOutcome ?? null,
-    outcomeNote: run.outcomeNote ?? "",
-    supersededBy: run.supersededBy ?? null,
-    planApproval: run.planApproval ?? false,
-    leadInboxSeq: run.leadInboxSeq ?? 0,
-    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
-    events: Array.isArray(run.events) ? run.events : [],
-    batches: Array.isArray(run.batches) ? run.batches : [],
-    eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
-    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
-    members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
-  };
-}
-function deriveOutcome(run) {
-  let counted = 0;
-  let done = 0;
-  let failed = false;
-  for (const task of run.tasks) {
-    if (task.state === "dropped") {
-      failed ||= task.result.startsWith("failed:");
-    } else {
-      counted += 1;
-      if (task.state === "done") done += 1;
-    }
-  }
-  if (done > 0) return done === counted ? "done" : "partial";
-  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
-  return "cancelled";
-}
-function endRun(run, { endReason, now: now2, lead }) {
-  if (run.status === "closed") return run;
-  const derivedOutcome = deriveOutcome(run);
-  return {
-    ...run,
-    status: "closed",
-    claims: [],
-    updatedAt: now2,
-    endedAt: now2,
-    endReason,
-    derivedOutcome,
-    outcome: lead?.outcome ?? derivedOutcome,
-    outcomeBy: lead ? "lead" : "plugin",
-    outcomeNote: lead?.note ?? ""
-  };
-}
-function memberOf(run, agentId) {
-  return run.members.find((member) => member.agentId === agentId);
-}
-function updateMember(run, agentId, patch, now2) {
-  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId ? { ...member, ...patch } : member) };
-}
-function upsertMember(run, member, now2) {
-  const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
-  const exists2 = memberOf(run, member.agentId) !== void 0;
-  return { ...run, updatedAt: now2, members: exists2 ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
-}
-function addPost(run, post, now2) {
-  const full = { ...post, text: post.text.trim(), seq: (run.posts.at(-1)?.seq ?? 0) + 1, at: now2, round: run.round };
-  let next = { ...run, updatedAt: now2, posts: [...run.posts, full] };
-  if (post.kind === "done" && post.author !== "lead") {
-    next = updateMember(next, post.agentId, { doneRound: run.round }, now2);
-    next = releaseFreeClaims(next, post.agentId);
-  }
-  return { run: next, post: full };
-}
-function normalizePath(path) {
-  const value = path.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
-  return value === "." ? "" : value;
-}
-function pathsOverlap(a, b) {
-  const left = normalizePath(a);
-  const right = normalizePath(b);
-  return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
-}
-function claimPaths(run, agentId, paths, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return { run, conflicts: [] };
-  const wanted = [...new Set(paths.map(normalizePath))];
-  const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
-  const conflicts = wanted.flatMap(
-    (path) => run.claims.filter((claim2) => claim2.agentId !== agentId && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path)).map((claim2) => ({ path: path || ".", heldBy: claim2.role, held: claim2.path || "." }))
-  );
-  if (conflicts.length) return { run, conflicts };
-  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId).map((claim2) => claim2.path));
-  const added = wanted.filter((path) => !own2.has(path)).map((path) => ({ role: member.role, agentId, path, at: now2 }));
-  return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
-}
-function releaseFreeClaims(run, agentId) {
-  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || held.has(claim2.path)) };
-}
-function releaseClaims(run, agentId, paths) {
-  const drop = paths ? new Set(paths.map(normalizePath)) : null;
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || drop !== null && !drop.has(claim2.path)) };
-}
-var busy = (member) => member.state === "working" || member.state === "attention";
-function roundComplete(run) {
-  return run.members.length > 0 && !run.members.some(busy);
-}
-function runFinished(run) {
-  return roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
-}
-function workingMembers(run) {
-  return run.members.filter(busy);
-}
-function openTasks(run) {
-  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-}
-var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
-function heldTasks(run, agentId) {
-  return run.tasks.filter((task) => task.owner === agentId && task.state === "doing" && !waitsForVerdict(task));
-}
-function owingMembers(run) {
-  if (run.mode !== "team" || run.status !== "active") return [];
-  return run.members.filter((member) => member.state === "done" && !member.retired && (member.roundOwed === run.round || heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS)).map((member) => member.agentId);
-}
-function stalledTasks(run) {
-  if (run.mode !== "team") return [];
-  return run.tasks.filter((task) => task.state === "doing" && !waitsForVerdict(task) && memberOf(run, task.owner ?? "")?.state === "done");
-}
-function untoldForLead(run) {
-  const seen = Math.max(run.leadMailNotified ?? 0, run.leadInboxSeq);
-  const mail = leadInbox(run).filter((post) => post.seq > seen).at(-1)?.seq ?? 0;
-  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
-  return { mail, attention };
-}
-function nextStep(run) {
-  if (run.status !== "active") return { kind: "none" };
-  const untold = untoldForLead(run);
-  const tell = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
-  if (run.mode === "team") {
-    const assignments = dispatchPlan(run);
-    if (assignments.length) return { kind: "dispatch", assignments };
-    const verdicts = undeliveredVerdicts(run);
-    const idleOwners = verdicts.filter((task) => memberOf(run, task.owner)?.state === "done").map((task) => task.id);
-    if (idleOwners.length) return { kind: "verdicts", taskIds: idleOwners };
-    const plans = pendingPlans(run);
-    const unnoticed = plans.filter((task) => !task.plan.notified).map((task) => task.id);
-    if (unnoticed.length) return { kind: "plans", taskIds: unnoticed };
-    const remind = owingMembers(run);
-    if (remind.length) return { kind: "remind", agentIds: remind };
-    if (tell) return tell;
-    if (plans.length || verdicts.length) return { kind: "none" };
-  }
-  if (tell) return tell;
-  if (!roundComplete(run)) return { kind: "none" };
-  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
-  if (run.notifiedRound >= run.round) return { kind: "none" };
-  if (!run.members.some((member) => !member.collected)) return { kind: "none" };
-  return { kind: "notify-lead" };
-}
-function startRound(run, now2) {
-  return {
-    ...run,
-    updatedAt: now2,
-    round: run.round + 1,
-    rounds: Math.max(run.rounds, run.round + 1),
-    members: run.members.map((member) => member.state === "failed" || member.retired ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now2 })
-  };
-}
-function wakeMembers(run, agentIds, now2) {
-  const ids = new Set(agentIds);
-  const complete = roundComplete(run);
-  const round = complete ? run.round + 1 : run.round;
-  return {
-    ...run,
-    updatedAt: now2,
-    round,
-    rounds: Math.max(run.rounds, round),
-    members: run.members.map((member) => ids.has(member.agentId) && member.state !== "working" ? { ...member, state: "working", collected: false, nudges: complete ? 0 : member.nudges, dispatches: complete ? 0 : member.dispatches, reminders: 0, dispatchedAt: now2 } : member)
-  };
-}
-function startBatch(run, now2) {
-  return roundComplete(run) ? { ...run, updatedAt: now2, round: run.round + 1, rounds: run.round + 1 } : run;
-}
-function addBatch(run, batch, now2) {
-  const fresh = { round: run.round, title: batch.title.trim(), reason: batch.reason.trim(), at: now2, taskIds: [], warnings: [...batch.warnings], followUp: batch.followUp, summary: "", summaryAt: null };
-  return { ...run, updatedAt: now2, batches: [...run.batches.filter((entry) => entry.round !== run.round), fresh] };
-}
-function attachPacket(run, taskId) {
-  return { ...run, batches: run.batches.map((batch) => batch.round === run.round && !batch.taskIds.includes(taskId) ? { ...batch, taskIds: [...batch.taskIds, taskId] } : batch) };
-}
-function batchToSummarize(run) {
-  const batch = run.batches.at(-1);
-  if (run.mode !== "delegation" || !batch || batch.summaryAt || !batch.taskIds.length) return void 0;
-  const owners = new Set(batch.taskIds.map((id2) => taskOf(run, id2)?.owner).filter((owner) => !!owner));
-  const members2 = run.members.filter((member) => owners.has(member.agentId));
-  return members2.length && members2.every((member) => !busy(member) && member.collected) ? batch : void 0;
-}
-function summarizeBatch(run, text2, now2) {
-  const batch = batchToSummarize(run);
-  if (!batch) return run;
-  return { ...run, updatedAt: now2, batches: run.batches.map((entry) => entry === batch ? { ...entry, summary: excerpt(text2, 8e3), summaryAt: now2 } : entry) };
-}
-function markCollected(run, now2, readSeq) {
-  return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy(member) ? member : { ...member, collected: true }) };
-}
-function finishMember(run, agentId, outcome, lastMessage2, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return run;
-  const result = excerpt(lastMessage2, 4e3) || null;
-  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
-    return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
-  }
-  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
-  if (run.mode === "team" && member.doneRound !== run.round) {
-    const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
-    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && sameRole(task.role, member.role));
-    next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text2, to: [], files: [] }, now2).run;
-  }
-  if (run.mode === "delegation") {
-    const finished = outcome === "completed";
-    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
-    return releaseClaims(next, agentId);
-  }
-  const held = heldTasks(next, agentId);
-  if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
-    const ids = held.map((task) => task.id).join(", ");
-    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
-  }
-  const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
-}
-var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
-function taskOf(run, id2) {
-  return run.tasks.find((task) => task.id.toLowerCase() === id2.trim().toLowerCase());
-}
-function waitingOn(run, task) {
-  return task.deps.filter((dep) => {
-    const state = taskOf(run, dep)?.state;
-    return state !== "done" && state !== "dropped";
-  });
-}
-function taskReady(run, task) {
-  return task.state === "todo" && waitingOn(run, task).length === 0;
-}
-function mayTake(member, task) {
-  return task.role === null || sameRole(task.role, member.role);
-}
-function addTasks(run, tasks, createdBy, now2) {
-  const errors = [];
-  const added = [];
-  let number4 = run.tasks.reduce((max, task) => Math.max(max, Number(task.id.slice(1)) || 0), 0);
-  tasks.forEach((input2, index) => {
-    const deps = [];
-    for (const ref of input2.after ?? []) {
-      const trimmed = String(ref).trim();
-      const position = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
-      const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : void 0;
-      const known = { ...run, tasks: [...run.tasks, ...added] };
-      const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
-      if (!target) errors.push(`task ${index + 1} ("${input2.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
-      else if (!deps.includes(target.id)) deps.push(target.id);
-    }
-    number4 += 1;
-    added.push({
-      id: `T${number4}`,
-      title: input2.title.trim(),
-      detail: (input2.detail ?? "").trim(),
-      role: input2.role?.trim() ? input2.role.trim() : null,
-      deps,
-      files: [...new Set((input2.files ?? []).map(normalizePath))],
-      state: "todo",
-      owner: null,
-      ownerTitle: null,
-      result: "",
-      plan: null,
-      feedback: "",
-      returnedBy: null,
-      returnedHow: null,
-      returns: 0,
-      createdBy,
-      updatedAt: now2
-    });
-  });
-  if (errors.length) return { run, added: [], errors };
-  return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
-}
-function claimTask(run, agentId, id2, now2) {
-  const member = memberOf(run, agentId);
-  if (!member) return { run, error: "You are not a member of this run." };
-  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
-  const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2));
-  const task = id2 ? taskOf(run, id2) : ready.find((entry) => entry.role !== null) ?? ready[0];
-  if (!task) return { run, error: id2 ? `There is no task ${id2}.` : "No open task is ready for you." };
-  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
-  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
-  if (!mayTake(member, task)) return { run, error: `${task.id} is for the ${task.role} role.` };
-  const waiting = waitingOn(run, task);
-  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
-  let next = run;
-  if (task.files.length) {
-    const result = claimPaths(next, agentId, task.files, now2);
-    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
-    next = result.run;
-  }
-  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
-}
-function completeTask(run, agentId, id2, result, now2) {
-  const task = taskOf(run, id2);
-  if (!task) return { run, error: `There is no task ${id2}.` };
-  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
-  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
-  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
-  const done = { ...task, state: "done", result: result.trim(), updatedAt: now2 };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
-}
-function releaseTask(run, agentId, id2, now2) {
-  const task = taskOf(run, id2);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on.` };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
-  const ready = waitingOn(run, task).length === 0;
-  const marks = ready ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
-  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
-}
-function updateTasks(run, changes, now2) {
-  const errors = [];
-  let next = run;
-  for (const change of changes) {
-    const task = taskOf(next, change.id);
-    if (!task) {
-      errors.push(`There is no task ${change.id}.`);
-      continue;
-    }
-    let deps = task.deps;
-    if (change.after) {
-      const position = next.tasks.indexOf(task);
-      const earlier = new Set(next.tasks.slice(0, position).map((entry) => entry.id.toLowerCase()));
-      const refs2 = change.after.map((dep) => {
-        const value = String(dep).trim();
-        return /^\d+$/.test(value) ? `T${Number(value)}` : value;
-      });
-      const bad = refs2.filter((dep) => !earlier.has(dep.toLowerCase()));
-      if (bad.length) {
-        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
-        continue;
-      }
-      deps = refs2.map((dep) => taskOf(next, dep).id);
-    }
-    const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
-    const reopen = change.state === "todo" || reassigned && task.state === "doing";
-    const owner = reopen || change.state === "dropped" ? null : task.owner;
-    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
-    const updated = {
-      ...task,
-      title: change.title?.trim() || task.title,
-      detail: change.detail !== void 0 ? change.detail.trim() : task.detail,
-      role: change.role !== void 0 ? change.role?.trim() ? change.role.trim() : null : task.role,
-      deps,
-      state: change.state ?? (reopen ? "todo" : task.state),
-      owner,
-      ownerTitle: owner ? task.ownerTitle : null,
-      plan: owner ? task.plan : null,
-      feedback: change.feedback !== void 0 ? change.feedback.trim() : task.feedback,
-      // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
-      // lead's next say). Reassigned to another role: anyone of it.
-      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
-      returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
-      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
-      returns: reopen || reassigned ? 0 : task.returns ?? 0,
-      updatedAt: now2
-    };
-    next = { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? updated : entry) };
-  }
-  return { run: next, errors };
-}
-function dispatchPlan(run) {
-  if (run.status !== "active" || run.mode !== "team") return [];
-  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
-  const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner));
-  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
-  const used = /* @__PURE__ */ new Set();
-  const assignments = [];
-  for (const task of run.tasks) {
-    if (!taskReady(run, task)) continue;
-    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || sameRole(task.role, entry.role)));
-    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
-    const fits = (member2) => !used.has(member2.agentId) && (member2.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
-    const member = idle.find((entry) => fits(entry) && task.role !== null && sameRole(task.role, entry.role)) ?? (task.role === null ? idle.find(fits) : void 0);
-    if (!member) continue;
-    used.add(member.agentId);
-    assignments.push({ taskId: task.id, agentId: member.agentId });
-  }
-  return assignments;
-}
-function assignTasks(run, assignments, now2) {
-  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
-  let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
-  for (const { taskId, agentId } of assignments) {
-    const member = memberOf(next, agentId);
-    const task = taskOf(next, taskId);
-    if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
-    const taken = claimTask(next, agentId, task.id, now2);
-    if (!taken.task) continue;
-    next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
-  }
-  return { ...next, updatedAt: now2 };
-}
-function rejectTask(run, id2, feedback, now2) {
-  const task = taskOf(run, id2);
-  if (!task) return { run, error: `There is no task ${id2}.` };
-  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
-  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
-  const reopened = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened : entry) }, task: reopened };
-}
-function submitPlan(run, agentId, id2, text2, now2) {
-  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
-  const task = taskOf(run, id2);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id2} is not a task you are working on. Claim it first.` };
-  if (!text2.trim()) return { run, error: "The plan is empty." };
-  const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
-}
-function markPlansNotified(run, taskIds, notified, now2) {
-  const ids = new Set(taskIds);
-  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, notified } } : task) };
-}
-function reviewPlan(run, id2, approve, feedback, now2) {
-  const task = taskOf(run, id2);
-  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id2} has no plan waiting for approval.` };
-  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
-  const reviewed = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reviewed : entry) }, task: reviewed };
-}
-function pendingPlans(run) {
-  return run.tasks.filter((task) => task.state === "doing" && task.plan?.status === "pending");
-}
-function addressedTo(post, member) {
-  return post.to.some((to) => sameRole(to, member.role) || sameRole(to, member.title) || sameRole(to, TO_ALL));
-}
-function inboxOf(run, agentId) {
-  const member = memberOf(run, agentId);
-  if (!member) return [];
-  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member));
-}
-function leadInbox(run) {
-  return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
-}
-function inboxText(posts) {
-  if (!posts.length) return "";
-  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
-}
-function markInbox(run, agentId, seq, now2) {
-  if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
-  return updateMember(run, agentId, { inboxSeq: Math.max(memberOf(run, agentId)?.inboxSeq ?? 0, seq) }, now2);
-}
-function unstaffedRoles(run) {
-  if (run.status !== "active" || run.mode !== "team") return [];
-  const staffed = (role2) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role2));
-  const roles = [];
-  for (const task of run.tasks) {
-    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role2) => sameRole(role2, task.role))) roles.push(task.role);
-  }
-  return roles;
-}
-function retireRole(run, role2, now2) {
-  const leaving = run.members.filter((member) => sameRole(member.role, role2) && !member.retired).map((member) => member.agentId);
-  if (!leaving.length) return run;
-  return {
-    ...run,
-    updatedAt: now2,
-    members: run.members.map((member) => leaving.includes(member.agentId) ? { ...member, retired: true } : member),
-    tasks: run.tasks.map((task) => task.owner && leaving.includes(task.owner) && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, updatedAt: now2 } : task),
-    claims: run.claims.filter((claim2) => !leaving.includes(claim2.agentId))
-  };
-}
-function undeliveredVerdicts(run) {
-  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null && task.plan.status !== "pending" && !task.plan.delivered);
-}
-function markVerdictsDelivered(run, taskIds, delivered, now2) {
-  const ids = new Set(taskIds);
-  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
-}
-function touchMember(run, agentId, now2) {
-  const member = memberOf(run, agentId);
-  if (!member || member.retired || member.state !== "done") return run;
-  return updateMember(run, agentId, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
-}
-var WORDS = {
-  en: {
-    taskState: { todo: "todo", doing: "doing", done: "done", dropped: "dropped" },
-    waitsFor: "waits for",
-    anyone: "anyone",
-    result: "result",
-    plan: "plan",
-    planStatus: { pending: "pending", approved: "approved", rejected: "rejected" },
-    lead: "lead",
-    sentBack: "sent back",
-    files: "files",
-    noTasks: "No tasks on the board.",
-    tasks: "Tasks",
-    round: "round",
-    empty: "The board is empty.",
-    noNew: (seq) => `No new posts since #${seq}.`,
-    more: (seq) => `… more posts after #${seq}; read again with since ${seq}.`,
-    inbox: (count2) => `📬 ${count2} new message${count2 === 1 ? "" : "s"} for you:`,
-    requirements: "Requirements",
-    acceptance: "Acceptance criteria",
-    constraints: "Constraints",
-    outOfScope: "Out of scope",
-    memberState: { working: "working", done: "finished", attention: "needs attention", failed: "failed" },
-    runState: { closed: "closed", finished: "finished", progress: "in progress" },
-    run: (id2, mode, pattern, title) => `Run ${id2} (${mode} mode, ${pattern}) "${title}"`,
-    roundOf: (round, rounds) => `round ${round} of ${rounds}`,
-    batch: (round) => `batch ${round}`,
-    task: "task",
-    claims: "Claims",
-    noMembers: "no members yet",
-    board: (count2, unread) => `Board: ${count2} posts, ${unread} unread.`,
-    mode: { team: "team", delegation: "delegation" },
-    colon: ": ",
-    comma: ", ",
-    paren: (text2) => ` (${text2})`,
-    shortened: (readOne) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
-    detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" }
-  }
-};
-var LINE_CUT = 200;
-var FEEDBACK_CUT = 160;
-function lineShortens(task) {
-  const long = (text2, max) => (text2 ?? "").trim().length > max;
-  return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
-}
-function taskLine(run, task) {
-  const w = WORDS.en;
-  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
-  const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
-  const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
-  const result = task.result && (task.state === "done" || task.state === "todo") ? `
-    ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
-  const plan = task.plan ? `
-    ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
-  const feedback = task.feedback && task.state !== "done" ? `
-    ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
-  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
-}
-function taskBoardText(run, readOne) {
-  const w = WORDS.en;
-  if (!run.tasks.length) return w.noTasks;
-  const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
-  const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
-  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
-}
-function taskDetail(run, task) {
-  const w = WORDS.en;
-  const d = w.detail;
-  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
-  const facts = [
-    `${d.role}${w.colon}${task.role ?? w.anyone}`,
-    task.ownerTitle ? `${d.owner}${w.colon}${task.ownerTitle}` : "",
-    task.deps.length ? `${d.after}${w.colon}${task.deps.join(", ")}${waiting.length ? w.paren(`${d.waiting} ${waiting.join(", ")}`) : ""}` : "",
-    task.files.length ? `${w.files}${w.colon}${task.files.join(", ")}` : "",
-    `${d.addedBy}${w.colon}${task.createdBy}`,
-    `${d.updated}${w.colon}${task.updatedAt}`
-  ].filter(Boolean);
-  const block2 = (label, text2) => (text2 ?? "").trim() ? [`${label}${w.colon.trimEnd()}`, ...(text2 ?? "").trim().split("\n").map((line) => `  ${line}`)] : [];
-  const plan = task.plan ? [...block2(`${d.plan}${w.paren(w.planStatus[task.plan.status])}`, task.plan.text), ...block2(`  ${d.leadSaid}`, task.plan.feedback)] : [];
-  return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block2(d.detail, task.detail), ...block2(d.result, task.result), ...plan, ...block2(d.sentBack, task.feedback)].join("\n");
-}
-function postLine(post) {
-  const w = WORDS.en;
-  const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
-  const files = post.files.length ? `
-  ${w.files}${w.colon}${post.files.join(", ")}` : "";
-  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}
-${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
-}
-function boardPage(run, since, budget) {
-  const w = WORDS.en;
-  const posts = run.posts.filter((post) => post.seq > since);
-  if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
-  const lines = [];
-  let used = 0;
-  let lastSeq = since;
-  for (const post of posts) {
-    const line = postLine(post);
-    if (lines.length && used + line.length + 2 > budget) break;
-    lines.push(line);
-    used += line.length + 2;
-    lastSeq = post.seq;
-  }
-  const more = lastSeq < posts.at(-1).seq;
-  return { text: lines.join("\n\n") + (more ? `
-
-${w.more(lastSeq)}` : ""), lastSeq, more };
-}
-function briefText(brief) {
-  const w = WORDS.en;
-  const list = (title, items) => items.length ? [`${title}:`, ...items.map((item) => `- ${item}`)] : [];
-  return [
-    `# ${brief.title}`,
-    brief.goal,
-    ...list(w.requirements, brief.requirements),
-    ...list(w.acceptance, brief.acceptance),
-    ...list(w.constraints, brief.constraints),
-    ...list(w.outOfScope, brief.outOfScope)
-  ].join("\n");
-}
-function runSummary(run, readOne) {
-  const w = WORDS.en;
-  const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
-  const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
-  const members2 = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
-  const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim2) => `- ${claim2.role}: ${claim2.path || "."}`)] : [];
-  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
-}
-var squash = (text2) => text2.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();
-function confirmsBrief(conversation, after, quote) {
-  const needle = squash(quote);
-  if (!needle) return false;
-  const position = typeof after === "number" ? { seq: after } : after;
-  const later = (message) => "at" in position ? message.at !== void 0 && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq;
-  return conversation.some((message) => {
-    if (message.role !== "user" || !later(message)) return false;
-    const raw = message.text.trimStart();
-    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
-    const text2 = squash(message.text);
-    return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
-  });
-}
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -3284,7 +1684,7 @@ function node(obj, key2, make) {
   }
   return obj[key2];
 }
-function flattenError(error62, mapper = (issue2) => issue2.message) {
+function flattenError(error62, mapper = (issue3) => issue3.message) {
   const fieldErrors = {};
   const formErrors = [];
   for (const sub of error62.issues) {
@@ -3296,20 +1696,20 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
   }
   return { formErrors, fieldErrors };
 }
-function formatError(error62, mapper = (issue2) => issue2.message) {
+function formatError(error62, mapper = (issue3) => issue3.message) {
   const fieldErrors = { _errors: [] };
   const processError = (error63, path = []) => {
-    for (const issue2 of error63.issues) {
-      if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path, ...issue2.path]));
-      } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
-      } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+    for (const issue3 of error63.issues) {
+      if (issue3.code === "invalid_union" && issue3.errors.length) {
+        issue3.errors.map((issues) => processError({ issues }, [...path, ...issue3.path]));
+      } else if (issue3.code === "invalid_key") {
+        processError({ issues: issue3.issues }, [...path, ...issue3.path]);
+      } else if (issue3.code === "invalid_element") {
+        processError({ issues: issue3.issues }, [...path, ...issue3.path]);
       } else {
-        const fullpath = [...path, ...issue2.path];
+        const fullpath = [...path, ...issue3.path];
         if (fullpath.length === 0) {
-          fieldErrors._errors.push(mapper(issue2));
+          fieldErrors._errors.push(mapper(issue3));
         } else {
           let curr = fieldErrors;
           let i = 0;
@@ -3318,7 +1718,7 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
             const terminal = i === fullpath.length - 1;
             if (el === "_errors") {
               if (terminal)
-                curr._errors.push(mapper(issue2));
+                curr._errors.push(mapper(issue3));
               i++;
               continue;
             }
@@ -3332,7 +1732,7 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
             }
             const node2 = curr[el];
             if (terminal) {
-              node2._errors.push(mapper(issue2));
+              node2._errors.push(mapper(issue3));
             }
             curr = node2;
             i++;
@@ -3344,21 +1744,21 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
   processError(error62);
   return fieldErrors;
 }
-function treeifyError(error62, mapper = (issue2) => issue2.message) {
+function treeifyError(error62, mapper = (issue3) => issue3.message) {
   const result = { errors: [] };
   const processError = (error63, path = []) => {
     var _a3;
-    for (const issue2 of error63.issues) {
-      if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path, ...issue2.path]));
-      } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
-      } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path, ...issue2.path]);
+    for (const issue3 of error63.issues) {
+      if (issue3.code === "invalid_union" && issue3.errors.length) {
+        issue3.errors.map((issues) => processError({ issues }, [...path, ...issue3.path]));
+      } else if (issue3.code === "invalid_key") {
+        processError({ issues: issue3.issues }, [...path, ...issue3.path]);
+      } else if (issue3.code === "invalid_element") {
+        processError({ issues: issue3.issues }, [...path, ...issue3.path]);
       } else {
-        const fullpath = [...path, ...issue2.path];
+        const fullpath = [...path, ...issue3.path];
         if (fullpath.length === 0) {
-          result.errors.push(mapper(issue2));
+          result.errors.push(mapper(issue3));
           continue;
         }
         let curr = result;
@@ -3383,7 +1783,7 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
             curr = curr.items[el];
           }
           if (terminal) {
-            curr.errors.push(mapper(issue2));
+            curr.errors.push(mapper(issue3));
           }
           i++;
         }
@@ -3414,10 +1814,10 @@ function toDotPath(_path) {
 function prettifyError(error62) {
   const lines = [];
   const issues = [...error62.issues].sort((a, b) => (a.path ?? []).length - (b.path ?? []).length);
-  for (const issue2 of issues) {
-    lines.push(`✖ ${issue2.message}`);
-    if (issue2.path?.length)
-      lines.push(`  → at ${toDotPath(issue2.path)}`);
+  for (const issue3 of issues) {
+    lines.push(`✖ ${issue3.message}`);
+    if (issue3.path?.length)
+      lines.push(`  → at ${toDotPath(issue3.path)}`);
   }
   return lines.join("\n");
 }
@@ -3682,8 +2082,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter2) => {
-  const escapedDelim = escapeRegex(delimiter2 ?? ":");
+var mac = (delimiter3) => {
+  const escapedDelim = escapeRegex(delimiter3 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -5290,15 +3690,15 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     const syms = normalized2.symbolKeys;
     const doc = new Doc(["payload", "ctx"], { shape, inst, memo: memo2, syms });
     const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
-    const prefixStr = (id2, k) => `
-          let ${id2}_ab = false;
-          for (let i = 0; i < ${id2}.issues.length; i++) {
-            const iss = ${id2}.issues[i];
+    const prefixStr = (id4, k) => `
+          let ${id4}_ab = false;
+          for (let i = 0; i < ${id4}.issues.length; i++) {
+            const iss = ${id4}.issues[i];
             iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
             payload.issues.push(iss);
-            if (iss.continue !== true) ${id2}_ab = true;
+            if (iss.continue !== true) ${id4}_ab = true;
           }
-          if (${id2}_ab && ctx && ctx.abortEarly) {
+          if (${id4}_ab && ctx && ctx.abortEarly) {
             payload.value = newResult;
             return payload;
           }`;
@@ -5312,34 +3712,34 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     for (const key2 of normalized2.allKeys) {
       if (key2 === "__proto__")
         continue;
-      const id2 = ids[key2];
+      const id4 = ids[key2];
       const k = typeof key2 === "symbol" ? `syms[${syms.indexOf(key2)}]` : esc(key2);
       const isPresent = `${k} in input`;
       const schema = shape[key2];
       const optin = schema?._zod?.optin;
       const isOptionalIn = optin !== void 0;
       const isOptionalOut = schema?._zod?.optout === "optional";
-      doc.write(`const ${id2} = ${parseStr(k)};`);
+      doc.write(`const ${id4} = ${parseStr(k)};`);
       if (isOptionalIn && isOptionalOut) {
-        const assign = optin === "optional" ? `${id2}_present` : `${id2}.value !== undefined || ${id2}_present`;
+        const assign = optin === "optional" ? `${id4}_present` : `${id4}.value !== undefined || ${id4}_present`;
         doc.write(`
-        const ${id2}_present = ${isPresent};
-        if (!${id2}.issues.length || ${id2}_present) {
-          if (${id2}.issues.length) {${prefixStr(id2, k)}
+        const ${id4}_present = ${isPresent};
+        if (!${id4}.issues.length || ${id4}_present) {
+          if (${id4}.issues.length) {${prefixStr(id4, k)}
           }
 
           if (${assign}) {
-            newResult[${k}] = ${id2}.value;
+            newResult[${k}] = ${id4}.value;
           }
         }
 
       `);
       } else if (!isOptionalIn) {
         doc.write(`
-        const ${id2}_present = ${isPresent};
-        if (${id2}.issues.length) {${prefixStr(id2, k)}
+        const ${id4}_present = ${isPresent};
+        if (${id4}.issues.length) {${prefixStr(id4, k)}
         }
-        if (!${id2}_present && !${id2}.issues.length) {
+        if (!${id4}_present && !${id4}.issues.length) {
           payload.issues.push({
             code: "invalid_type",
             expected: "nonoptional",
@@ -5352,22 +3752,22 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
           }
         }
 
-        if (${id2}_present) {
-          newResult[${k}] = ${id2}.value;
+        if (${id4}_present) {
+          newResult[${k}] = ${id4}.value;
         }
 
       `);
       } else {
         doc.write(`
-        if (${id2}.issues.length) {${prefixStr(id2, k)}
+        if (${id4}.issues.length) {${prefixStr(id4, k)}
         }
       `);
         if (optin === "defaulted") {
-          doc.write(`newResult[${k}] = ${id2}.value;`);
+          doc.write(`newResult[${k}] = ${id4}.value;`);
         } else {
           doc.write(`
-        if (${id2}.value !== undefined || ${isPresent}) {
-          newResult[${k}] = ${id2}.value;
+        if (${id4}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id4}.value;
         }
       `);
         }
@@ -6771,8 +5171,8 @@ function isRecursive(inst, stack, resolve3) {
       result = answer;
   };
   const def = inst._zod.def;
-  const kind = def.type;
-  switch (kind) {
+  const kind2 = def.type;
+  switch (kind2) {
     case "object": {
       const raw = rawShape(def);
       merge2(raw ? shape(raw, true) : ASSUMED);
@@ -6852,7 +5252,7 @@ function isRecursive(inst, stack, resolve3) {
     case "custom":
       break;
     default: {
-      kind;
+      kind2;
       for (const key2 in def) {
         const desc = Object.getOwnPropertyDescriptor(def, key2);
         if (!desc || desc.get)
@@ -7114,58 +5514,58 @@ var error = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `مدخلات غير مقبولة: يفترض إدخال instanceof ${issue2.expected}، ولكن تم إدخال ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `مدخلات غير مقبولة: يفترض إدخال instanceof ${issue3.expected}، ولكن تم إدخال ${received}`;
         }
         return `مدخلات غير مقبولة: يفترض إدخال ${expected}، ولكن تم إدخال ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `مدخلات غير مقبولة: يفترض إدخال ${stringifyPrimitive(issue2.values[0])}`;
-        return `اختيار غير مقبول: يتوقع انتقاء أحد هذه الخيارات: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `مدخلات غير مقبولة: يفترض إدخال ${stringifyPrimitive(issue3.values[0])}`;
+        return `اختيار غير مقبول: يتوقع انتقاء أحد هذه الخيارات: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return ` أكبر من اللازم: يفترض أن تكون ${issue2.origin ?? "القيمة"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "عنصر"}`;
-        return `أكبر من اللازم: يفترض أن تكون ${issue2.origin ?? "القيمة"} ${adj} ${issue2.maximum.toString()}`;
+          return ` أكبر من اللازم: يفترض أن تكون ${issue3.origin ?? "القيمة"} ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "عنصر"}`;
+        return `أكبر من اللازم: يفترض أن تكون ${issue3.origin ?? "القيمة"} ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `أصغر من اللازم: يفترض لـ ${issue2.origin} أن يكون ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+          return `أصغر من اللازم: يفترض لـ ${issue3.origin} أن يكون ${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `أصغر من اللازم: يفترض لـ ${issue2.origin} أن يكون ${adj} ${issue2.minimum.toString()}`;
+        return `أصغر من اللازم: يفترض لـ ${issue3.origin} أن يكون ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
-          return `نَص غير مقبول: يجب أن يبدأ بـ "${issue2.prefix}"`;
+          return `نَص غير مقبول: يجب أن يبدأ بـ "${issue3.prefix}"`;
         if (_issue.format === "ends_with")
           return `نَص غير مقبول: يجب أن ينتهي بـ "${_issue.suffix}"`;
         if (_issue.format === "includes")
           return `نَص غير مقبول: يجب أن يتضمَّن "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `نَص غير مقبول: يجب أن يطابق النمط ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} غير مقبول`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} غير مقبول`;
       }
       case "not_multiple_of":
-        return `رقم غير مقبول: يجب أن يكون من مضاعفات ${issue2.divisor}`;
+        return `رقم غير مقبول: يجب أن يكون من مضاعفات ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `معرف${issue2.keys.length > 1 ? "ات" : ""} غريب${issue2.keys.length > 1 ? "ة" : ""}: ${joinValues(issue2.keys, "، ")}`;
+        return `معرف${issue3.keys.length > 1 ? "ات" : ""} غريب${issue3.keys.length > 1 ? "ة" : ""}: ${joinValues(issue3.keys, "، ")}`;
       case "invalid_key":
-        return `معرف غير مقبول في ${issue2.origin}`;
+        return `معرف غير مقبول في ${issue3.origin}`;
       case "invalid_union":
         return "مدخل غير مقبول";
       case "invalid_element":
-        return `مدخل غير مقبول في ${issue2.origin}`;
+        return `مدخل غير مقبول في ${issue3.origin}`;
       default:
         return "مدخل غير مقبول";
     }
@@ -7226,37 +5626,37 @@ var error2 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Yanlış dəyər: gözlənilən instanceof ${issue2.expected}, daxil olan ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Yanlış dəyər: gözlənilən instanceof ${issue3.expected}, daxil olan ${received}`;
         }
         return `Yanlış dəyər: gözlənilən ${expected}, daxil olan ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Yanlış dəyər: gözlənilən ${stringifyPrimitive(issue2.values[0])}`;
-        return `Yanlış seçim: aşağıdakılardan biri olmalıdır: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Yanlış dəyər: gözlənilən ${stringifyPrimitive(issue3.values[0])}`;
+        return `Yanlış seçim: aşağıdakılardan biri olmalıdır: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Çox böyük: gözlənilən ${issue2.origin ?? "dəyər"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
-        return `Çox böyük: gözlənilən ${issue2.origin ?? "dəyər"} ${adj}${issue2.maximum.toString()}`;
+          return `Çox böyük: gözlənilən ${issue3.origin ?? "dəyər"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "element"}`;
+        return `Çox böyük: gözlənilən ${issue3.origin ?? "dəyər"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Çox kiçik: gözlənilən ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
-        return `Çox kiçik: gözlənilən ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+          return `Çox kiçik: gözlənilən ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
+        return `Çox kiçik: gözlənilən ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Yanlış mətn: "${_issue.prefix}" ilə başlamalıdır`;
         if (_issue.format === "ends_with")
@@ -7265,18 +5665,18 @@ var error2 = () => {
           return `Yanlış mətn: "${_issue.includes}" daxil olmalıdır`;
         if (_issue.format === "regex")
           return `Yanlış mətn: ${_issue.pattern} şablonuna uyğun olmalıdır`;
-        return `Yanlış ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Yanlış ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Yanlış ədəd: ${issue2.divisor} ilə bölünə bilən olmalıdır`;
+        return `Yanlış ədəd: ${issue3.divisor} ilə bölünə bilən olmalıdır`;
       case "unrecognized_keys":
-        return `Tanınmayan açar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Tanınmayan açar${issue3.keys.length > 1 ? "lar" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} daxilində yanlış açar`;
+        return `${issue3.origin} daxilində yanlış açar`;
       case "invalid_union":
         return "Yanlış dəyər";
       case "invalid_element":
-        return `${issue2.origin} daxilində yanlış dəyər`;
+        return `${issue3.origin} daxilində yanlış dəyər`;
       default:
         return `Yanlış dəyər`;
     }
@@ -7389,43 +5789,43 @@ var error3 = () => {
     number: "лік",
     array: "масіў"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Няправільны ўвод: чакаўся instanceof ${issue2.expected}, атрымана ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Няправільны ўвод: чакаўся instanceof ${issue3.expected}, атрымана ${received}`;
         }
         return `Няправільны ўвод: чакаўся ${expected}, атрымана ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Няправільны ўвод: чакалася ${stringifyPrimitive(issue2.values[0])}`;
-        return `Няправільны варыянт: чакаўся адзін з ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Няправільны ўвод: чакалася ${stringifyPrimitive(issue3.values[0])}`;
+        return `Няправільны варыянт: чакаўся адзін з ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const maxValue = Number(issue2.maximum);
+          const maxValue = Number(issue3.maximum);
           const unit = getBelarusianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-          return `Занадта вялікі: чакалася, што ${issue2.origin ?? "значэнне"} павінна ${sizing.verb} ${adj}${issue2.maximum.toString()} ${unit}`;
+          return `Занадта вялікі: чакалася, што ${issue3.origin ?? "значэнне"} павінна ${sizing.verb} ${adj}${issue3.maximum.toString()} ${unit}`;
         }
-        return `Занадта вялікі: чакалася, што ${issue2.origin ?? "значэнне"} павінна быць ${adj}${issue2.maximum.toString()}`;
+        return `Занадта вялікі: чакалася, што ${issue3.origin ?? "значэнне"} павінна быць ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const minValue = Number(issue2.minimum);
+          const minValue = Number(issue3.minimum);
           const unit = getBelarusianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-          return `Занадта малы: чакалася, што ${issue2.origin} павінна ${sizing.verb} ${adj}${issue2.minimum.toString()} ${unit}`;
+          return `Занадта малы: чакалася, што ${issue3.origin} павінна ${sizing.verb} ${adj}${issue3.minimum.toString()} ${unit}`;
         }
-        return `Занадта малы: чакалася, што ${issue2.origin} павінна быць ${adj}${issue2.minimum.toString()}`;
+        return `Занадта малы: чакалася, што ${issue3.origin} павінна быць ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Няправільны радок: павінен пачынацца з "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -7434,18 +5834,18 @@ var error3 = () => {
           return `Няправільны радок: павінен змяшчаць "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Няправільны радок: павінен адпавядаць шаблону ${_issue.pattern}`;
-        return `Няправільны ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Няправільны ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Няправільны лік: павінен быць кратным ${issue2.divisor}`;
+        return `Няправільны лік: павінен быць кратным ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Нераспазнаны ${issue2.keys.length > 1 ? "ключы" : "ключ"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Нераспазнаны ${issue3.keys.length > 1 ? "ключы" : "ключ"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Няправільны ключ у ${issue2.origin}`;
+        return `Няправільны ключ у ${issue3.origin}`;
       case "invalid_union":
         return "Няправільны ўвод";
       case "invalid_element":
-        return `Няправільнае значэнне ў ${issue2.origin}`;
+        return `Няправільнае значэнне ў ${issue3.origin}`;
       default:
         return `Няправільны ўвод`;
     }
@@ -7508,38 +5908,38 @@ var error4 = () => {
     number: "число",
     array: "масив"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Невалиден вход: очакван instanceof ${issue2.expected}, получен ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Невалиден вход: очакван instanceof ${issue3.expected}, получен ${received}`;
         }
         return `Невалиден вход: очакван ${expected}, получен ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Невалиден вход: очакван ${stringifyPrimitive(issue2.values[0])}`;
-        return `Невалидна опция: очаквано едно от ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Невалиден вход: очакван ${stringifyPrimitive(issue3.values[0])}`;
+        return `Невалидна опция: очаквано едно от ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Твърде голямо: очаква се ${issue2.origin ?? "стойност"} да съдържа ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "елемента"}`;
-        return `Твърде голямо: очаква се ${issue2.origin ?? "стойност"} да бъде ${adj}${issue2.maximum.toString()}`;
+          return `Твърде голямо: очаква се ${issue3.origin ?? "стойност"} да съдържа ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "елемента"}`;
+        return `Твърде голямо: очаква се ${issue3.origin ?? "стойност"} да бъде ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Твърде малко: очаква се ${issue2.origin} да съдържа ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Твърде малко: очаква се ${issue3.origin} да съдържа ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Твърде малко: очаква се ${issue2.origin} да бъде ${adj}${issue2.minimum.toString()}`;
+        return `Твърде малко: очаква се ${issue3.origin} да бъде ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Невалиден низ: трябва да започва с "${_issue.prefix}"`;
         }
@@ -7560,18 +5960,18 @@ var error4 = () => {
           invalid_adj = "Невалидно";
         if (_issue.format === "duration")
           invalid_adj = "Невалидна";
-        return `${invalid_adj} ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `${invalid_adj} ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Невалидно число: трябва да бъде кратно на ${issue2.divisor}`;
+        return `Невалидно число: трябва да бъде кратно на ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Неразпознат${issue2.keys.length > 1 ? "и" : ""} ключ${issue2.keys.length > 1 ? "ове" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Неразпознат${issue3.keys.length > 1 ? "и" : ""} ключ${issue3.keys.length > 1 ? "ове" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Невалиден ключ в ${issue2.origin}`;
+        return `Невалиден ключ в ${issue3.origin}`;
       case "invalid_union":
         return "Невалиден вход";
       case "invalid_element":
-        return `Невалидна стойност в ${issue2.origin}`;
+        return `Невалидна стойност в ${issue3.origin}`;
       default:
         return `Невалиден вход`;
     }
@@ -7632,35 +6032,35 @@ var error5 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `অবৈধ ইনপুট: প্রত্যাশিত ${expected}, প্রাপ্ত ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `অবৈধ ইনপুট: প্রত্যাশিত ${stringifyPrimitive(issue2.values[0])}`;
-        return `অবৈধ অপশন: ${joinValues(issue2.values, " | ")} এর মধ্যে একটি প্রত্যাশিত`;
+        if (issue3.values.length === 1)
+          return `অবৈধ ইনপুট: প্রত্যাশিত ${stringifyPrimitive(issue3.values[0])}`;
+        return `অবৈধ অপশন: ${joinValues(issue3.values, " | ")} এর মধ্যে একটি প্রত্যাশিত`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `অনেক বড়: ${issue2.origin ?? "মান"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "এলিমেন্ট"} হতে হবে`;
-        return `অনেক বড়: ${issue2.origin ?? "মান"} ${adj}${issue2.maximum.toString()} হতে হবে`;
+          return `অনেক বড়: ${issue3.origin ?? "মান"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "এলিমেন্ট"} হতে হবে`;
+        return `অনেক বড়: ${issue3.origin ?? "মান"} ${adj}${issue3.maximum.toString()} হতে হবে`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `অনেক ছোট: ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} হতে হবে`;
+          return `অনেক ছোট: ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} হতে হবে`;
         }
-        return `অনেক ছোট: ${issue2.origin} ${adj}${issue2.minimum.toString()} হতে হবে`;
+        return `অনেক ছোট: ${issue3.origin} ${adj}${issue3.minimum.toString()} হতে হবে`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `অবৈধ স্ট্রিং: "${_issue.prefix}" দিয়ে শুরু হতে হবে`;
         }
@@ -7670,22 +6070,22 @@ var error5 = () => {
           return `অবৈধ স্ট্রিং: "${_issue.includes}" অন্তর্ভুক্ত থাকতে হবে`;
         if (_issue.format === "regex")
           return `অবৈধ স্ট্রিং: ${_issue.pattern} প্যাটার্ন মিলতে হবে`;
-        return `অবৈধ ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `অবৈধ ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `অবৈধ নম্বর: ${issue2.divisor} এর গুণিতক হতে হবে`;
+        return `অবৈধ নম্বর: ${issue3.divisor} এর গুণিতক হতে হবে`;
       case "unrecognized_keys":
-        return `অচেনা কী${issue2.keys.length > 1 ? "গুলো" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `অচেনা কী${issue3.keys.length > 1 ? "গুলো" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} এ অবৈধ কী`;
+        return `${issue3.origin} এ অবৈধ কী`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `অবৈধ ডিসক্রিমিনেটর মান। প্রত্যাশিত ${opts}`;
         }
         return "অবৈধ ইনপুট";
       case "invalid_element":
-        return `${issue2.origin} এ অবৈধ মান`;
+        return `${issue3.origin} এ অবৈধ মান`;
       default:
         return "অবৈধ ইনপুট";
     }
@@ -7746,38 +6146,38 @@ var error6 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Tipus invàlid: s'esperava instanceof ${issue2.expected}, s'ha rebut ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Tipus invàlid: s'esperava instanceof ${issue3.expected}, s'ha rebut ${received}`;
         }
         return `Tipus invàlid: s'esperava ${expected}, s'ha rebut ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Valor invàlid: s'esperava ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opció invàlida: s'esperava una de ${joinValues(issue2.values, " o ")}`;
+        if (issue3.values.length === 1)
+          return `Valor invàlid: s'esperava ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opció invàlida: s'esperava una de ${joinValues(issue3.values, " o ")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "com a màxim" : "menys de";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "com a màxim" : "menys de";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Massa gran: s'esperava que ${issue2.origin ?? "el valor"} contingués ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
-        return `Massa gran: s'esperava que ${issue2.origin ?? "el valor"} fos ${adj} ${issue2.maximum.toString()}`;
+          return `Massa gran: s'esperava que ${issue3.origin ?? "el valor"} contingués ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "elements"}`;
+        return `Massa gran: s'esperava que ${issue3.origin ?? "el valor"} fos ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? "com a mínim" : "més de";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "com a mínim" : "més de";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Massa petit: s'esperava que ${issue2.origin} contingués ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Massa petit: s'esperava que ${issue3.origin} contingués ${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Massa petit: s'esperava que ${issue2.origin} fos ${adj} ${issue2.minimum.toString()}`;
+        return `Massa petit: s'esperava que ${issue3.origin} fos ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Format invàlid: ha de començar amb "${_issue.prefix}"`;
         }
@@ -7787,19 +6187,19 @@ var error6 = () => {
           return `Format invàlid: ha d'incloure "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Format invàlid: ha de coincidir amb el patró ${_issue.pattern}`;
-        return `Format invàlid per a ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Format invàlid per a ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Número invàlid: ha de ser múltiple de ${issue2.divisor}`;
+        return `Número invàlid: ha de ser múltiple de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Clau${issue2.keys.length > 1 ? "s" : ""} no reconeguda${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Clau${issue3.keys.length > 1 ? "s" : ""} no reconeguda${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Clau invàlida a ${issue2.origin}`;
+        return `Clau invàlida a ${issue3.origin}`;
       case "invalid_union":
         return "Entrada invàlida";
       // Could also be "Tipus d'unió invàlid" but "Entrada invàlida" is more general
       case "invalid_element":
-        return `Element invàlid a ${issue2.origin}`;
+        return `Element invàlid a ${issue3.origin}`;
       default:
         return `Entrada invàlida`;
     }
@@ -7878,11 +6278,11 @@ var error7 = () => {
     map: "map",
     set: "set"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         const postfix = ["ا", "و", "ۆ", "وو", "ە", "ی", "ێ"].some((p) => received.endsWith(p)) ? "یە" : "ە";
         const isEnglish = /^[a-zA-Z]+$/.test(received);
@@ -7891,23 +6291,23 @@ var error7 = () => {
         return `چاوەڕوانکراوە ${expected} بێت، بەڵام ${received}${isEnglish ? "" : postfix}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `بەهاکە نادرووستە: چاوەڕوانکراوە ${stringifyPrimitive(issue2.values[0])} بێت`;
-        return `هەڵبژاردەی نادروست: چاوەڕوانکراوە یەکێک بێت لە ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `بەهاکە نادرووستە: چاوەڕوانکراوە ${stringifyPrimitive(issue3.values[0])} بێت`;
+        return `هەڵبژاردەی نادروست: چاوەڕوانکراوە یەکێک بێت لە ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const sizing = getSizing(issue2.origin);
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `پێویستە بە لایەنی زۆرەوە ${issue2.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `پێویستە بە لایەنی زۆرەوە ${issue2.maximum.toString()} بێت`;
+          return `پێویستە بە لایەنی زۆرەوە ${issue3.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `پێویستە بە لایەنی زۆرەوە ${issue3.maximum.toString()} بێت`;
       }
       case "too_small": {
-        const sizing = getSizing(issue2.origin);
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `پێویستە بە لایەنی کەمەوە ${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `پێویستە بە لایەنی کەمەوە ${issue2.minimum.toString()} بێت`;
+          return `پێویستە بە لایەنی کەمەوە ${issue3.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `پێویستە بە لایەنی کەمەوە ${issue3.minimum.toString()} بێت`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `دەقی نادروست: پێویستە دەستپێبکات بە "${_issue.prefix}"`;
         }
@@ -7917,22 +6317,22 @@ var error7 = () => {
           return `دەقی نادروست: پێویستە "${_issue.includes}" لەخۆبگرێت`;
         if (_issue.format === "regex")
           return `دەقی نادروست: پێویستە لەگەڵ پاتێرنی ${_issue.pattern} بگونجێت`;
-        return `بەهای ${FormatDictionary[_issue.format] ?? issue2.format} نادروستە`;
+        return `بەهای ${FormatDictionary[_issue.format] ?? issue3.format} نادروستە`;
       }
       case "not_multiple_of":
-        return `ژمارەی نادروست: دەبێت چەند هێندە بێت بۆ ${issue2.divisor}`;
+        return `ژمارەی نادروست: دەبێت چەند هێندە بێت بۆ ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `کلیلی نەناسراو: ${joinValues(issue2.keys, ", ")}`;
+        return `کلیلی نەناسراو: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `کلیلی نادروست لە ${issue2.origin}`;
+        return `کلیلی نادروست لە ${issue3.origin}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `بەهای نەناسراو هەیە. بەهای چاوەڕوانکراو: ${opts}`;
         }
         return "یەکگرتنی نادروست";
       case "invalid_element":
-        return `${issue2.origin} بەهاکە نادروستە`;
+        return `${issue3.origin} بەهاکە نادروستە`;
       default:
         return `تێکردەی نادروست`;
     }
@@ -7997,39 +6397,39 @@ var error8 = () => {
     function: "funkce",
     array: "pole"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Neplatný vstup: očekáváno instanceof ${issue2.expected}, obdrženo ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Neplatný vstup: očekáváno instanceof ${issue3.expected}, obdrženo ${received}`;
         }
         return `Neplatný vstup: očekáváno ${expected}, obdrženo ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Neplatný vstup: očekáváno ${stringifyPrimitive(issue2.values[0])}`;
-        return `Neplatná možnost: očekávána jedna z hodnot ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Neplatný vstup: očekáváno ${stringifyPrimitive(issue3.values[0])}`;
+        return `Neplatná možnost: očekávána jedna z hodnot ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Hodnota je příliš velká: ${issue2.origin ?? "hodnota"} musí mít ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "prvků"}`;
+          return `Hodnota je příliš velká: ${issue3.origin ?? "hodnota"} musí mít ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "prvků"}`;
         }
-        return `Hodnota je příliš velká: ${issue2.origin ?? "hodnota"} musí být ${adj}${issue2.maximum.toString()}`;
+        return `Hodnota je příliš velká: ${issue3.origin ?? "hodnota"} musí být ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Hodnota je příliš malá: ${issue2.origin ?? "hodnota"} musí mít ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "prvků"}`;
+          return `Hodnota je příliš malá: ${issue3.origin ?? "hodnota"} musí mít ${adj}${issue3.minimum.toString()} ${sizing.unit ?? "prvků"}`;
         }
-        return `Hodnota je příliš malá: ${issue2.origin ?? "hodnota"} musí být ${adj}${issue2.minimum.toString()}`;
+        return `Hodnota je příliš malá: ${issue3.origin ?? "hodnota"} musí být ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Neplatný řetězec: musí začínat na "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -8038,18 +6438,18 @@ var error8 = () => {
           return `Neplatný řetězec: musí obsahovat "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Neplatný řetězec: musí odpovídat vzoru ${_issue.pattern}`;
-        return `Neplatný formát ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Neplatný formát ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Neplatné číslo: musí být násobkem ${issue2.divisor}`;
+        return `Neplatné číslo: musí být násobkem ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Neznámé klíče: ${joinValues(issue2.keys, ", ")}`;
+        return `Neznámé klíče: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Neplatný klíč v ${issue2.origin}`;
+        return `Neplatný klíč v ${issue3.origin}`;
       case "invalid_union":
         return "Neplatný vstup";
       case "invalid_element":
-        return `Neplatná hodnota v ${issue2.origin}`;
+        return `Neplatná hodnota v ${issue3.origin}`;
       default:
         return `Neplatný vstup`;
     }
@@ -8117,40 +6517,40 @@ var error9 = () => {
     set: "sæt",
     file: "fil"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ugyldigt input: forventede instanceof ${issue2.expected}, fik ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ugyldigt input: forventede instanceof ${issue3.expected}, fik ${received}`;
         }
         return `Ugyldigt input: forventede ${expected}, fik ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ugyldig værdi: forventede ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ugyldigt valg: forventede en af følgende ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ugyldig værdi: forventede ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ugyldigt valg: forventede en af følgende ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing)
-          return `For stor: forventede ${origin ?? "value"} ${sizing.verb} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elementer"}`;
-        return `For stor: forventede ${origin ?? "value"} havde ${adj} ${issue2.maximum.toString()}`;
+          return `For stor: forventede ${origin ?? "value"} ${sizing.verb} ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "elementer"}`;
+        return `For stor: forventede ${origin ?? "value"} havde ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing) {
-          return `For lille: forventede ${origin} ${sizing.verb} ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+          return `For lille: forventede ${origin} ${sizing.verb} ${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `For lille: forventede ${origin} havde ${adj} ${issue2.minimum.toString()}`;
+        return `For lille: forventede ${origin} havde ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Ugyldig streng: skal starte med "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -8159,18 +6559,18 @@ var error9 = () => {
           return `Ugyldig streng: skal indeholde "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ugyldig streng: skal matche mønsteret ${_issue.pattern}`;
-        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ugyldigt tal: skal være deleligt med ${issue2.divisor}`;
+        return `Ugyldigt tal: skal være deleligt med ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Ukendte nøgler" : "Ukendt nøgle"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Ukendte nøgler" : "Ukendt nøgle"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ugyldig nøgle i ${issue2.origin}`;
+        return `Ugyldig nøgle i ${issue3.origin}`;
       case "invalid_union":
         return "Ugyldigt input: matcher ingen af de tilladte typer";
       case "invalid_element":
-        return `Ugyldig værdi i ${issue2.origin}`;
+        return `Ugyldig værdi i ${issue3.origin}`;
       default:
         return `Ugyldigt input`;
     }
@@ -8233,38 +6633,38 @@ var error10 = () => {
     number: "Zahl",
     array: "Array"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ungültige Eingabe: erwartet instanceof ${issue2.expected}, erhalten ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ungültige Eingabe: erwartet instanceof ${issue3.expected}, erhalten ${received}`;
         }
         return `Ungültige Eingabe: erwartet ${expected}, erhalten ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ungültige Eingabe: erwartet ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ungültige Option: erwartet eine von ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ungültige Eingabe: erwartet ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ungültige Option: erwartet eine von ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Zu groß: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "Elemente"} hat`;
-        return `Zu groß: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ist`;
+          return `Zu groß: erwartet, dass ${issue3.origin ?? "Wert"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "Elemente"} hat`;
+        return `Zu groß: erwartet, dass ${issue3.origin ?? "Wert"} ${adj}${issue3.maximum.toString()} ist`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Zu klein: erwartet, dass ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} hat`;
+          return `Zu klein: erwartet, dass ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} hat`;
         }
-        return `Zu klein: erwartet, dass ${issue2.origin} ${adj}${issue2.minimum.toString()} ist`;
+        return `Zu klein: erwartet, dass ${issue3.origin} ${adj}${issue3.minimum.toString()} ist`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Ungültiger String: muss mit "${_issue.prefix}" beginnen`;
         if (_issue.format === "ends_with")
@@ -8273,18 +6673,18 @@ var error10 = () => {
           return `Ungültiger String: muss "${_issue.includes}" enthalten`;
         if (_issue.format === "regex")
           return `Ungültiger String: muss dem Muster ${_issue.pattern} entsprechen`;
-        return `Ungültig: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ungültig: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ungültige Zahl: muss ein Vielfaches von ${issue2.divisor} sein`;
+        return `Ungültige Zahl: muss ein Vielfaches von ${issue3.divisor} sein`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Unbekannte Schlüssel" : "Unbekannter Schlüssel"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Unbekannte Schlüssel" : "Unbekannter Schlüssel"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ungültiger Schlüssel in ${issue2.origin}`;
+        return `Ungültiger Schlüssel in ${issue3.origin}`;
       case "invalid_union":
         return "Ungültige Eingabe";
       case "invalid_element":
-        return `Ungültiger Wert in ${issue2.origin}`;
+        return `Ungültiger Wert in ${issue3.origin}`;
       default:
         return `Ungültige Eingabe`;
     }
@@ -8345,38 +6745,38 @@ var error11 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (typeof issue2.expected === "string" && /^[A-Z]/.test(issue2.expected)) {
-          return `Μη έγκυρη είσοδος: αναμενόταν instanceof ${issue2.expected}, λήφθηκε ${received}`;
+        if (typeof issue3.expected === "string" && /^[A-Z]/.test(issue3.expected)) {
+          return `Μη έγκυρη είσοδος: αναμενόταν instanceof ${issue3.expected}, λήφθηκε ${received}`;
         }
         return `Μη έγκυρη είσοδος: αναμενόταν ${expected}, λήφθηκε ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Μη έγκυρη είσοδος: αναμενόταν ${stringifyPrimitive(issue2.values[0])}`;
-        return `Μη έγκυρη επιλογή: αναμενόταν ένα από ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Μη έγκυρη είσοδος: αναμενόταν ${stringifyPrimitive(issue3.values[0])}`;
+        return `Μη έγκυρη επιλογή: αναμενόταν ένα από ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Πολύ μεγάλο: αναμενόταν ${issue2.origin ?? "τιμή"} να έχει ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "στοιχεία"}`;
-        return `Πολύ μεγάλο: αναμενόταν ${issue2.origin ?? "τιμή"} να είναι ${adj}${issue2.maximum.toString()}`;
+          return `Πολύ μεγάλο: αναμενόταν ${issue3.origin ?? "τιμή"} να έχει ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "στοιχεία"}`;
+        return `Πολύ μεγάλο: αναμενόταν ${issue3.origin ?? "τιμή"} να είναι ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Πολύ μικρό: αναμενόταν ${issue2.origin} να έχει ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Πολύ μικρό: αναμενόταν ${issue3.origin} να έχει ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Πολύ μικρό: αναμενόταν ${issue2.origin} να είναι ${adj}${issue2.minimum.toString()}`;
+        return `Πολύ μικρό: αναμενόταν ${issue3.origin} να είναι ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Μη έγκυρη συμβολοσειρά: πρέπει να ξεκινά με "${_issue.prefix}"`;
         }
@@ -8386,18 +6786,18 @@ var error11 = () => {
           return `Μη έγκυρη συμβολοσειρά: πρέπει να περιέχει "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Μη έγκυρη συμβολοσειρά: πρέπει να ταιριάζει με το μοτίβο ${_issue.pattern}`;
-        return `Μη έγκυρο: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Μη έγκυρο: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Μη έγκυρος αριθμός: πρέπει να είναι πολλαπλάσιο του ${issue2.divisor}`;
+        return `Μη έγκυρος αριθμός: πρέπει να είναι πολλαπλάσιο του ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Άγνωστ${issue2.keys.length > 1 ? "α" : "ο"} κλειδ${issue2.keys.length > 1 ? "ιά" : "ί"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Άγνωστ${issue3.keys.length > 1 ? "α" : "ο"} κλειδ${issue3.keys.length > 1 ? "ιά" : "ί"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Μη έγκυρο κλειδί στο ${issue2.origin}`;
+        return `Μη έγκυρο κλειδί στο ${issue3.origin}`;
       case "invalid_union":
         return "Μη έγκυρη είσοδος";
       case "invalid_element":
-        return `Μη έγκυρη τιμή στο ${issue2.origin}`;
+        return `Μη έγκυρη τιμή στο ${issue3.origin}`;
       default:
         return `Μη έγκυρη είσοδος`;
     }
@@ -8466,35 +6866,35 @@ var error12 = () => {
     }
     return TypeDictionary[type] ?? type;
   }
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = getTypeName(issue2.expected);
-        const receivedType = parsedType(issue2.input);
-        const received = getTypeName(receivedType, issue2.input);
+        const expected = getTypeName(issue3.expected);
+        const receivedType = parsedType(issue3.input);
+        const received = getTypeName(receivedType, issue3.input);
         return `Invalid input: expected ${expected}, received ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Invalid input: expected ${stringifyPrimitive(issue2.values[0])}`;
-        return `Invalid option: expected one of ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Invalid input: expected ${stringifyPrimitive(issue3.values[0])}`;
+        return `Invalid option: expected one of ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.exact ? "exactly " : issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.exact ? "exactly " : issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Too big: expected ${issue2.origin ?? "value"} to have ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
-        return `Too big: expected ${issue2.origin ?? "value"} to be ${adj}${issue2.maximum.toString()}`;
+          return `Too big: expected ${issue3.origin ?? "value"} to have ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elements"}`;
+        return `Too big: expected ${issue3.origin ?? "value"} to be ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.exact ? "exactly " : issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.exact ? "exactly " : issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Too small: expected ${issue2.origin} to have ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Too small: expected ${issue3.origin} to have ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Too small: expected ${issue2.origin} to be ${adj}${issue2.minimum.toString()}`;
+        return `Too small: expected ${issue3.origin} to be ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Invalid string: must start with "${_issue.prefix}"`;
         }
@@ -8504,25 +6904,25 @@ var error12 = () => {
           return `Invalid string: must include "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Invalid string: must match pattern ${_issue.pattern}`;
-        return `Invalid ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Invalid ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Invalid number: must be a multiple of ${issue2.divisor}`;
+        return `Invalid number: must be a multiple of ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Unrecognized key${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Unrecognized key${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Invalid key in ${issue2.origin}`;
+        return `Invalid key in ${issue3.origin}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `Invalid discriminator value. Expected ${opts}`;
         }
-        if (issue2.inclusive === false) {
+        if (issue3.inclusive === false) {
           return "Invalid input: more than one option matched";
         }
         return "Invalid input";
       case "invalid_element":
-        return `Invalid value in ${issue2.origin}`;
+        return `Invalid value in ${issue3.origin}`;
       default:
         return `Invalid input`;
     }
@@ -8586,38 +6986,38 @@ var error13 = () => {
     array: "tabelo",
     null: "senvalora"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Nevalida enigo: atendiĝis instanceof ${issue2.expected}, riceviĝis ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Nevalida enigo: atendiĝis instanceof ${issue3.expected}, riceviĝis ${received}`;
         }
         return `Nevalida enigo: atendiĝis ${expected}, riceviĝis ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Nevalida enigo: atendiĝis ${stringifyPrimitive(issue2.values[0])}`;
-        return `Nevalida opcio: atendiĝis unu el ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Nevalida enigo: atendiĝis ${stringifyPrimitive(issue3.values[0])}`;
+        return `Nevalida opcio: atendiĝis unu el ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Tro granda: atendiĝis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementojn"}`;
-        return `Tro granda: atendiĝis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()}`;
+          return `Tro granda: atendiĝis ke ${issue3.origin ?? "valoro"} havu ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementojn"}`;
+        return `Tro granda: atendiĝis ke ${issue3.origin ?? "valoro"} havu ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Tro malgranda: atendiĝis ke ${issue2.origin} havu ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Tro malgranda: atendiĝis ke ${issue3.origin} havu ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Tro malgranda: atendiĝis ke ${issue2.origin} estu ${adj}${issue2.minimum.toString()}`;
+        return `Tro malgranda: atendiĝis ke ${issue3.origin} estu ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Nevalida karaktraro: devas komenciĝi per "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -8626,18 +7026,18 @@ var error13 = () => {
           return `Nevalida karaktraro: devas inkluzivi "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Nevalida karaktraro: devas kongrui kun la modelo ${_issue.pattern}`;
-        return `Nevalida ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Nevalida ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Nevalida nombro: devas esti oblo de ${issue2.divisor}`;
+        return `Nevalida nombro: devas esti oblo de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Nekonata${issue2.keys.length > 1 ? "j" : ""} ŝlosilo${issue2.keys.length > 1 ? "j" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Nekonata${issue3.keys.length > 1 ? "j" : ""} ŝlosilo${issue3.keys.length > 1 ? "j" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Nevalida ŝlosilo en ${issue2.origin}`;
+        return `Nevalida ŝlosilo en ${issue3.origin}`;
       case "invalid_union":
         return "Nevalida enigo";
       case "invalid_element":
-        return `Nevalida valoro en ${issue2.origin}`;
+        return `Nevalida valoro en ${issue3.origin}`;
       default:
         return `Nevalida enigo`;
     }
@@ -8721,40 +7121,40 @@ var error14 = () => {
     unknown: "desconocido",
     any: "cualquiera"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Entrada inválida: se esperaba instanceof ${issue2.expected}, recibido ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Entrada inválida: se esperaba instanceof ${issue3.expected}, recibido ${received}`;
         }
         return `Entrada inválida: se esperaba ${expected}, recibido ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Entrada inválida: se esperaba ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opción inválida: se esperaba una de ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Entrada inválida: se esperaba ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opción inválida: se esperaba una de ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing)
-          return `Demasiado grande: se esperaba que ${origin ?? "valor"} tuviera ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementos"}`;
-        return `Demasiado grande: se esperaba que ${origin ?? "valor"} fuera ${adj}${issue2.maximum.toString()}`;
+          return `Demasiado grande: se esperaba que ${origin ?? "valor"} tuviera ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementos"}`;
+        return `Demasiado grande: se esperaba que ${origin ?? "valor"} fuera ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing) {
-          return `Demasiado pequeño: se esperaba que ${origin} tuviera ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Demasiado pequeño: se esperaba que ${origin} tuviera ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Demasiado pequeño: se esperaba que ${origin} fuera ${adj}${issue2.minimum.toString()}`;
+        return `Demasiado pequeño: se esperaba que ${origin} fuera ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Cadena inválida: debe comenzar con "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -8763,18 +7163,18 @@ var error14 = () => {
           return `Cadena inválida: debe incluir "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Cadena inválida: debe coincidir con el patrón ${_issue.pattern}`;
-        return `Inválido ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Inválido ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Número inválido: debe ser múltiplo de ${issue2.divisor}`;
+        return `Número inválido: debe ser múltiplo de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Llave${issue2.keys.length > 1 ? "s" : ""} desconocida${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Llave${issue3.keys.length > 1 ? "s" : ""} desconocida${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Llave inválida en ${TypeDictionary[issue2.origin] ?? issue2.origin}`;
+        return `Llave inválida en ${TypeDictionary[issue3.origin] ?? issue3.origin}`;
       case "invalid_union":
         return "Entrada inválida";
       case "invalid_element":
-        return `Valor inválido en ${TypeDictionary[issue2.origin] ?? issue2.origin}`;
+        return `Valor inválido en ${TypeDictionary[issue3.origin] ?? issue3.origin}`;
       default:
         return `Entrada inválida`;
     }
@@ -8837,40 +7237,40 @@ var error15 = () => {
     number: "عدد",
     array: "آرایه"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `ورودی نامعتبر: می‌بایست instanceof ${issue2.expected} می‌بود، ${received} دریافت شد`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `ورودی نامعتبر: می‌بایست instanceof ${issue3.expected} می‌بود، ${received} دریافت شد`;
         }
         return `ورودی نامعتبر: می‌بایست ${expected} می‌بود، ${received} دریافت شد`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1) {
-          return `ورودی نامعتبر: می‌بایست ${stringifyPrimitive(issue2.values[0])} می‌بود`;
+        if (issue3.values.length === 1) {
+          return `ورودی نامعتبر: می‌بایست ${stringifyPrimitive(issue3.values[0])} می‌بود`;
         }
-        return `گزینه نامعتبر: می‌بایست یکی از ${joinValues(issue2.values, "|")} می‌بود`;
+        return `گزینه نامعتبر: می‌بایست یکی از ${joinValues(issue3.values, "|")} می‌بود`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `خیلی بزرگ: ${issue2.origin ?? "مقدار"} باید ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عنصر"} باشد`;
+          return `خیلی بزرگ: ${issue3.origin ?? "مقدار"} باید ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "عنصر"} باشد`;
         }
-        return `خیلی بزرگ: ${issue2.origin ?? "مقدار"} باید ${adj}${issue2.maximum.toString()} باشد`;
+        return `خیلی بزرگ: ${issue3.origin ?? "مقدار"} باید ${adj}${issue3.maximum.toString()} باشد`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `خیلی کوچک: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} ${sizing.unit} باشد`;
+          return `خیلی کوچک: ${issue3.origin} باید ${adj}${issue3.minimum.toString()} ${sizing.unit} باشد`;
         }
-        return `خیلی کوچک: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} باشد`;
+        return `خیلی کوچک: ${issue3.origin} باید ${adj}${issue3.minimum.toString()} باشد`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `رشته نامعتبر: باید با "${_issue.prefix}" شروع شود`;
         }
@@ -8883,18 +7283,18 @@ var error15 = () => {
         if (_issue.format === "regex") {
           return `رشته نامعتبر: باید با الگوی ${_issue.pattern} مطابقت داشته باشد`;
         }
-        return `${FormatDictionary[_issue.format] ?? issue2.format} نامعتبر`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} نامعتبر`;
       }
       case "not_multiple_of":
-        return `عدد نامعتبر: باید مضرب ${issue2.divisor} باشد`;
+        return `عدد نامعتبر: باید مضرب ${issue3.divisor} باشد`;
       case "unrecognized_keys":
-        return `کلید${issue2.keys.length > 1 ? "های" : ""} ناشناس: ${joinValues(issue2.keys, ", ")}`;
+        return `کلید${issue3.keys.length > 1 ? "های" : ""} ناشناس: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `کلید ناشناس در ${issue2.origin}`;
+        return `کلید ناشناس در ${issue3.origin}`;
       case "invalid_union":
         return `ورودی نامعتبر`;
       case "invalid_element":
-        return `مقدار نامعتبر در ${issue2.origin}`;
+        return `مقدار نامعتبر در ${issue3.origin}`;
       default:
         return `ورودی نامعتبر`;
     }
@@ -8959,39 +7359,39 @@ var error16 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Virheellinen tyyppi: odotettiin instanceof ${issue2.expected}, oli ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Virheellinen tyyppi: odotettiin instanceof ${issue3.expected}, oli ${received}`;
         }
         return `Virheellinen tyyppi: odotettiin ${expected}, oli ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Virheellinen syöte: täytyy olla ${stringifyPrimitive(issue2.values[0])}`;
-        return `Virheellinen valinta: täytyy olla yksi seuraavista: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Virheellinen syöte: täytyy olla ${stringifyPrimitive(issue3.values[0])}`;
+        return `Virheellinen valinta: täytyy olla yksi seuraavista: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Liian suuri: ${sizing.subject} täytyy olla ${adj}${issue2.maximum.toString()} ${sizing.unit}`.trim();
+          return `Liian suuri: ${sizing.subject} täytyy olla ${adj}${issue3.maximum.toString()} ${sizing.unit}`.trim();
         }
-        return `Liian suuri: arvon täytyy olla ${adj}${issue2.maximum.toString()}`;
+        return `Liian suuri: arvon täytyy olla ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Liian pieni: ${sizing.subject} täytyy olla ${adj}${issue2.minimum.toString()} ${sizing.unit}`.trim();
+          return `Liian pieni: ${sizing.subject} täytyy olla ${adj}${issue3.minimum.toString()} ${sizing.unit}`.trim();
         }
-        return `Liian pieni: arvon täytyy olla ${adj}${issue2.minimum.toString()}`;
+        return `Liian pieni: arvon täytyy olla ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Virheellinen syöte: täytyy alkaa "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -9001,12 +7401,12 @@ var error16 = () => {
         if (_issue.format === "regex") {
           return `Virheellinen syöte: täytyy vastata säännöllistä lauseketta ${_issue.pattern}`;
         }
-        return `Virheellinen ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Virheellinen ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Virheellinen luku: täytyy olla luvun ${issue2.divisor} monikerta`;
+        return `Virheellinen luku: täytyy olla luvun ${issue3.divisor} monikerta`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Tuntemattomat avaimet" : "Tuntematon avain"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Tuntemattomat avaimet" : "Tuntematon avain"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
         return "Virheellinen avain tietueessa";
       case "invalid_union":
@@ -9092,37 +7492,37 @@ var error17 = () => {
     nan: "NaN",
     function: "fonction"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Entrée invalide : instance de ${issue2.expected} attendu, ${received} reçu`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Entrée invalide : instance de ${issue3.expected} attendu, ${received} reçu`;
         }
         return `Entrée invalide : ${expected} attendu, ${received} reçu`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Entrée invalide : ${stringifyPrimitive(issue2.values[0])} attendu`;
-        return `Option invalide : une valeur parmi ${joinValues(issue2.values, "|")} attendue`;
+        if (issue3.values.length === 1)
+          return `Entrée invalide : ${stringifyPrimitive(issue3.values[0])} attendu`;
+        return `Option invalide : une valeur parmi ${joinValues(issue3.values, "|")} attendue`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Trop grand : ${TypeDictionary[issue2.origin] ?? "valeur"} doit ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "élément(s)"}`;
-        return `Trop grand : ${TypeDictionary[issue2.origin] ?? "valeur"} doit être ${adj}${issue2.maximum.toString()}`;
+          return `Trop grand : ${TypeDictionary[issue3.origin] ?? "valeur"} doit ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "élément(s)"}`;
+        return `Trop grand : ${TypeDictionary[issue3.origin] ?? "valeur"} doit être ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Trop petit : ${TypeDictionary[issue2.origin] ?? "valeur"} doit ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
-        return `Trop petit : ${TypeDictionary[issue2.origin] ?? "valeur"} doit être ${adj}${issue2.minimum.toString()}`;
+          return `Trop petit : ${TypeDictionary[issue3.origin] ?? "valeur"} doit ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
+        return `Trop petit : ${TypeDictionary[issue3.origin] ?? "valeur"} doit être ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Chaîne de caractères invalide : doit commencer par "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -9131,18 +7531,18 @@ var error17 = () => {
           return `Chaîne de caractères invalide : doit inclure "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Chaîne de caractères invalide : doit correspondre au motif ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} invalide`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} invalide`;
       }
       case "not_multiple_of":
-        return `Nombre invalide : doit être un multiple de ${issue2.divisor}`;
+        return `Nombre invalide : doit être un multiple de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Clé${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
+        return `Clé${issue3.keys.length > 1 ? "s" : ""} non reconnue${issue3.keys.length > 1 ? "s" : ""} : ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Clé invalide dans ${issue2.origin}`;
+        return `Clé invalide dans ${issue3.origin}`;
       case "invalid_union":
         return "Entrée invalide";
       case "invalid_element":
-        return `Valeur invalide dans ${issue2.origin}`;
+        return `Valeur invalide dans ${issue3.origin}`;
       default:
         return `Entrée invalide`;
     }
@@ -9203,38 +7603,38 @@ var error18 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Entrée invalide : attendu instanceof ${issue2.expected}, reçu ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Entrée invalide : attendu instanceof ${issue3.expected}, reçu ${received}`;
         }
         return `Entrée invalide : attendu ${expected}, reçu ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Entrée invalide : attendu ${stringifyPrimitive(issue2.values[0])}`;
-        return `Option invalide : attendu l'une des valeurs suivantes ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Entrée invalide : attendu ${stringifyPrimitive(issue3.values[0])}`;
+        return `Option invalide : attendu l'une des valeurs suivantes ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "≤" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "≤" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Trop grand : attendu que ${issue2.origin ?? "la valeur"} ait ${adj}${issue2.maximum.toString()} ${sizing.unit}`;
-        return `Trop grand : attendu que ${issue2.origin ?? "la valeur"} soit ${adj}${issue2.maximum.toString()}`;
+          return `Trop grand : attendu que ${issue3.origin ?? "la valeur"} ait ${adj}${issue3.maximum.toString()} ${sizing.unit}`;
+        return `Trop grand : attendu que ${issue3.origin ?? "la valeur"} soit ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? "≥" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "≥" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Trop petit : attendu que ${issue2.origin} ait ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Trop petit : attendu que ${issue3.origin} ait ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Trop petit : attendu que ${issue2.origin} soit ${adj}${issue2.minimum.toString()}`;
+        return `Trop petit : attendu que ${issue3.origin} soit ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Chaîne invalide : doit commencer par "${_issue.prefix}"`;
         }
@@ -9244,18 +7644,18 @@ var error18 = () => {
           return `Chaîne invalide : doit inclure "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Chaîne invalide : doit correspondre au motif ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} invalide`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} invalide`;
       }
       case "not_multiple_of":
-        return `Nombre invalide : doit être un multiple de ${issue2.divisor}`;
+        return `Nombre invalide : doit être un multiple de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Clé${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
+        return `Clé${issue3.keys.length > 1 ? "s" : ""} non reconnue${issue3.keys.length > 1 ? "s" : ""} : ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Clé invalide dans ${issue2.origin}`;
+        return `Clé invalide dans ${issue3.origin}`;
       case "invalid_union":
         return "Entrée invalide";
       case "invalid_element":
-        return `Valeur invalide dans ${issue2.origin}`;
+        return `Valeur invalide dans ${issue3.origin}`;
       default:
         return `Entrée invalide`;
     }
@@ -9316,35 +7716,35 @@ var error19 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `અમાન્ય ઇનપુટ: અપેક્ષિત ${expected}, પ્રાપ્ત ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `અમાન્ય ઇનપુટ: અપેક્ષિત ${stringifyPrimitive(issue2.values[0])}`;
-        return `અમાન્ય વિકલ્પ: ${joinValues(issue2.values, " | ")} માધ્યમથી એક અપેક્ષિત`;
+        if (issue3.values.length === 1)
+          return `અમાન્ય ઇનપુટ: અપેક્ષિત ${stringifyPrimitive(issue3.values[0])}`;
+        return `અમાન્ય વિકલ્પ: ${joinValues(issue3.values, " | ")} માધ્યમથી એક અપેક્ષિત`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `ખૂબ મોટું: ${issue2.origin ?? "મૂલ્ય"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "એલિમેન્ટ"} હોવા જોઈએ`;
-        return `ખૂબ મોટું: ${issue2.origin ?? "મૂલ્ય"} ${adj}${issue2.maximum.toString()} હોવું જોઈએ`;
+          return `ખૂબ મોટું: ${issue3.origin ?? "મૂલ્ય"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "એલિમેન્ટ"} હોવા જોઈએ`;
+        return `ખૂબ મોટું: ${issue3.origin ?? "મૂલ્ય"} ${adj}${issue3.maximum.toString()} હોવું જોઈએ`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `ખૂબ નાનું: ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} હોવા જોઈએ`;
+          return `ખૂબ નાનું: ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} હોવા જોઈએ`;
         }
-        return `ખૂબ નાનું: ${issue2.origin} ${adj}${issue2.minimum.toString()} હોવું જોઈએ`;
+        return `ખૂબ નાનું: ${issue3.origin} ${adj}${issue3.minimum.toString()} હોવું જોઈએ`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `અમાન્ય સ્ટ્રિંગ: "${_issue.prefix}" થી શરૂ થવું જોઈએ`;
         }
@@ -9354,22 +7754,22 @@ var error19 = () => {
           return `અમાન્ય સ્ટ્રિંગ: "${_issue.includes}" શામેલ હોવું જોઈએ`;
         if (_issue.format === "regex")
           return `અમાન્ય સ્ટ્રિંગ: પેટર્ન ${_issue.pattern} સાથે મેળ ખાવું જોઈએ`;
-        return `અમાન્ય ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `અમાન્ય ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `અમાન્ય નંબર: ${issue2.divisor} નો ગુણાંક હોવો જોઈએ`;
+        return `અમાન્ય નંબર: ${issue3.divisor} નો ગુણાંક હોવો જોઈએ`;
       case "unrecognized_keys":
-        return `ઓળખી શકાતા નહીં તે કી${issue2.keys.length > 1 ? "ઓ" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `ઓળખી શકાતા નહીં તે કી${issue3.keys.length > 1 ? "ઓ" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} માં અમાન્ય કી`;
+        return `${issue3.origin} માં અમાન્ય કી`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `અમાન્ય ડિસ્ક્રિમિનેટર મૂલ્ય. અપેક્ષિત ${opts}`;
         }
         return "અમાન્ય ઇનપુટ";
       case "invalid_element":
-        return `${issue2.origin} માં અમાન્ય મૂલ્ય`;
+        return `${issue3.origin} માં અમાન્ય મૂલ્ય`;
       default:
         return "અમાન્ય ઇનપુટ";
     }
@@ -9471,24 +7871,24 @@ var error20 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expectedKey = issue2.expected;
+        const expectedKey = issue3.expected;
         const expected = TypeDictionary[expectedKey ?? ""] ?? typeLabel(expectedKey);
-        const receivedType = parsedType(issue2.input);
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? TypeNames[receivedType]?.label ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `קלט לא תקין: צריך להיות instanceof ${issue2.expected}, התקבל ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `קלט לא תקין: צריך להיות instanceof ${issue3.expected}, התקבל ${received}`;
         }
         return `קלט לא תקין: צריך להיות ${expected}, התקבל ${received}`;
       }
       case "invalid_value": {
-        if (issue2.values.length === 1) {
-          return `ערך לא תקין: הערך חייב להיות ${stringifyPrimitive(issue2.values[0])}`;
+        if (issue3.values.length === 1) {
+          return `ערך לא תקין: הערך חייב להיות ${stringifyPrimitive(issue3.values[0])}`;
         }
-        const stringified = issue2.values.map((v) => stringifyPrimitive(v));
-        if (issue2.values.length === 2) {
+        const stringified = issue3.values.map((v) => stringifyPrimitive(v));
+        if (issue3.values.length === 2) {
           return `ערך לא תקין: האפשרויות המתאימות הן ${stringified[0]} או ${stringified[1]}`;
         }
         const lastValue = stringified[stringified.length - 1];
@@ -9496,55 +7896,55 @@ var error20 = () => {
         return `ערך לא תקין: האפשרויות המתאימות הן ${restValues} או ${lastValue}`;
       }
       case "too_big": {
-        const sizing = getSizing(issue2.origin);
-        const subject = withDefinite(issue2.origin ?? "value");
-        if (issue2.origin === "string") {
-          return `${sizing?.longLabel ?? "ארוך"} מדי: ${subject} צריכה להכיל ${issue2.maximum.toString()} ${sizing?.unit ?? ""} ${issue2.inclusive ? "או פחות" : "לכל היותר"}`.trim();
+        const sizing = getSizing(issue3.origin);
+        const subject = withDefinite(issue3.origin ?? "value");
+        if (issue3.origin === "string") {
+          return `${sizing?.longLabel ?? "ארוך"} מדי: ${subject} צריכה להכיל ${issue3.maximum.toString()} ${sizing?.unit ?? ""} ${issue3.inclusive ? "או פחות" : "לכל היותר"}`.trim();
         }
-        if (issue2.origin === "number") {
-          const comparison = issue2.inclusive ? `קטן או שווה ל-${issue2.maximum}` : `קטן מ-${issue2.maximum}`;
+        if (issue3.origin === "number") {
+          const comparison = issue3.inclusive ? `קטן או שווה ל-${issue3.maximum}` : `קטן מ-${issue3.maximum}`;
           return `גדול מדי: ${subject} צריך להיות ${comparison}`;
         }
-        if (issue2.origin === "array" || issue2.origin === "set") {
-          const verb = issue2.origin === "set" ? "צריכה" : "צריך";
-          const comparison = issue2.inclusive ? `${issue2.maximum} ${sizing?.unit ?? ""} או פחות` : `פחות מ-${issue2.maximum} ${sizing?.unit ?? ""}`;
+        if (issue3.origin === "array" || issue3.origin === "set") {
+          const verb = issue3.origin === "set" ? "צריכה" : "צריך";
+          const comparison = issue3.inclusive ? `${issue3.maximum} ${sizing?.unit ?? ""} או פחות` : `פחות מ-${issue3.maximum} ${sizing?.unit ?? ""}`;
           return `גדול מדי: ${subject} ${verb} להכיל ${comparison}`.trim();
         }
-        const adj = issue2.inclusive ? "<=" : "<";
-        const be = verbFor(issue2.origin ?? "value");
+        const adj = issue3.inclusive ? "<=" : "<";
+        const be = verbFor(issue3.origin ?? "value");
         if (sizing?.unit) {
-          return `${sizing.longLabel} מדי: ${subject} ${be} ${adj}${issue2.maximum.toString()} ${sizing.unit}`;
+          return `${sizing.longLabel} מדי: ${subject} ${be} ${adj}${issue3.maximum.toString()} ${sizing.unit}`;
         }
-        return `${sizing?.longLabel ?? "גדול"} מדי: ${subject} ${be} ${adj}${issue2.maximum.toString()}`;
+        return `${sizing?.longLabel ?? "גדול"} מדי: ${subject} ${be} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const sizing = getSizing(issue2.origin);
-        const subject = withDefinite(issue2.origin ?? "value");
-        if (issue2.origin === "string") {
-          return `${sizing?.shortLabel ?? "קצר"} מדי: ${subject} צריכה להכיל ${issue2.minimum.toString()} ${sizing?.unit ?? ""} ${issue2.inclusive ? "או יותר" : "לפחות"}`.trim();
+        const sizing = getSizing(issue3.origin);
+        const subject = withDefinite(issue3.origin ?? "value");
+        if (issue3.origin === "string") {
+          return `${sizing?.shortLabel ?? "קצר"} מדי: ${subject} צריכה להכיל ${issue3.minimum.toString()} ${sizing?.unit ?? ""} ${issue3.inclusive ? "או יותר" : "לפחות"}`.trim();
         }
-        if (issue2.origin === "number") {
-          const comparison = issue2.inclusive ? `גדול או שווה ל-${issue2.minimum}` : `גדול מ-${issue2.minimum}`;
+        if (issue3.origin === "number") {
+          const comparison = issue3.inclusive ? `גדול או שווה ל-${issue3.minimum}` : `גדול מ-${issue3.minimum}`;
           return `קטן מדי: ${subject} צריך להיות ${comparison}`;
         }
-        if (issue2.origin === "array" || issue2.origin === "set") {
-          const verb = issue2.origin === "set" ? "צריכה" : "צריך";
-          if (issue2.minimum === 1 && issue2.inclusive) {
-            const singularPhrase = issue2.origin === "set" ? "לפחות פריט אחד" : "לפחות פריט אחד";
+        if (issue3.origin === "array" || issue3.origin === "set") {
+          const verb = issue3.origin === "set" ? "צריכה" : "צריך";
+          if (issue3.minimum === 1 && issue3.inclusive) {
+            const singularPhrase = issue3.origin === "set" ? "לפחות פריט אחד" : "לפחות פריט אחד";
             return `קטן מדי: ${subject} ${verb} להכיל ${singularPhrase}`;
           }
-          const comparison = issue2.inclusive ? `${issue2.minimum} ${sizing?.unit ?? ""} או יותר` : `יותר מ-${issue2.minimum} ${sizing?.unit ?? ""}`;
+          const comparison = issue3.inclusive ? `${issue3.minimum} ${sizing?.unit ?? ""} או יותר` : `יותר מ-${issue3.minimum} ${sizing?.unit ?? ""}`;
           return `קטן מדי: ${subject} ${verb} להכיל ${comparison}`.trim();
         }
-        const adj = issue2.inclusive ? ">=" : ">";
-        const be = verbFor(issue2.origin ?? "value");
+        const adj = issue3.inclusive ? ">=" : ">";
+        const be = verbFor(issue3.origin ?? "value");
         if (sizing?.unit) {
-          return `${sizing.shortLabel} מדי: ${subject} ${be} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `${sizing.shortLabel} מדי: ${subject} ${be} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `${sizing?.shortLabel ?? "קטן"} מדי: ${subject} ${be} ${adj}${issue2.minimum.toString()}`;
+        return `${sizing?.shortLabel ?? "קטן"} מדי: ${subject} ${be} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `המחרוזת חייבת להתחיל ב "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -9560,16 +7960,16 @@ var error20 = () => {
         return `${noun} לא ${adjective}`;
       }
       case "not_multiple_of":
-        return `מספר לא תקין: חייב להיות מכפלה של ${issue2.divisor}`;
+        return `מספר לא תקין: חייב להיות מכפלה של ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `מפתח${issue2.keys.length > 1 ? "ות" : ""} לא מזוה${issue2.keys.length > 1 ? "ים" : "ה"}: ${joinValues(issue2.keys, ", ")}`;
+        return `מפתח${issue3.keys.length > 1 ? "ות" : ""} לא מזוה${issue3.keys.length > 1 ? "ים" : "ה"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key": {
         return `שדה לא תקין באובייקט`;
       }
       case "invalid_union":
         return "קלט לא תקין";
       case "invalid_element": {
-        const place = withDefinite(issue2.origin ?? "array");
+        const place = withDefinite(issue3.origin ?? "array");
         return `ערך לא תקין ב${place}`;
       }
       default:
@@ -9632,34 +8032,34 @@ var error21 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `अमान्य इनपुट: अपेक्षित ${expected}, प्राप्त ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `अमान्य इनपुट: अपेक्षित ${stringifyPrimitive(issue2.values[0])}`;
-        return `अमान्य विकल्प: अपेक्षित मानों में से एक ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `अमान्य इनपुट: अपेक्षित ${stringifyPrimitive(issue3.values[0])}`;
+        return `अमान्य विकल्प: अपेक्षित मानों में से एक ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `बहुत बड़ा: अपेक्षित था कि ${issue2.origin ?? "मान"} में ${adj}${issue2.maximum} ${sizing.unit} हों`;
-        return `बहुत बड़ा: अपेक्षित था कि ${issue2.origin ?? "मान"} ${adj}${issue2.maximum} हो`;
+          return `बहुत बड़ा: अपेक्षित था कि ${issue3.origin ?? "मान"} में ${adj}${issue3.maximum} ${sizing.unit} हों`;
+        return `बहुत बड़ा: अपेक्षित था कि ${issue3.origin ?? "मान"} ${adj}${issue3.maximum} हो`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `बहुत छोटा: अपेक्षित था कि ${issue2.origin} में ${adj}${issue2.minimum} ${sizing.unit} हों`;
-        return `बहुत छोटा: अपेक्षित था कि ${issue2.origin} ${adj}${issue2.minimum} हो`;
+          return `बहुत छोटा: अपेक्षित था कि ${issue3.origin} में ${adj}${issue3.minimum} ${sizing.unit} हों`;
+        return `बहुत छोटा: अपेक्षित था कि ${issue3.origin} ${adj}${issue3.minimum} हो`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `अमान्य स्ट्रिंग: "${_issue.prefix}" से शुरू होना चाहिए`;
         if (_issue.format === "ends_with")
@@ -9668,22 +8068,22 @@ var error21 = () => {
           return `अमान्य स्ट्रिंग: इसमें "${_issue.includes}" शामिल होना चाहिए`;
         if (_issue.format === "regex")
           return `अमान्य स्ट्रिंग: पैटर्न ${_issue.pattern} से मेल खाना चाहिए`;
-        return `अमान्य ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `अमान्य ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `अमान्य संख्या: यह ${issue2.divisor} का गुणज होना चाहिए`;
+        return `अमान्य संख्या: यह ${issue3.divisor} का गुणज होना चाहिए`;
       case "unrecognized_keys":
-        return `अपरिचित कुंजी${issue2.keys.length > 1 ? "याँ" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `अपरिचित कुंजी${issue3.keys.length > 1 ? "याँ" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `अमान्य कुंजी: ${issue2.origin} में`;
+        return `अमान्य कुंजी: ${issue3.origin} में`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `अमान्य डिस्क्रिमिनेटर मान: अपेक्षित ${opts}`;
         }
         return "अमान्य इनपुट";
       case "invalid_element":
-        return `अमान्य मान: ${issue2.origin} में`;
+        return `अमान्य मान: ${issue3.origin} में`;
       default:
         return `अमान्य इनपुट`;
     }
@@ -9757,40 +8157,40 @@ var error22 = () => {
     function: "funkcija",
     map: "mapa"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Neispravan unos: očekuje se instanceof ${issue2.expected}, a primljeno je ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Neispravan unos: očekuje se instanceof ${issue3.expected}, a primljeno je ${received}`;
         }
         return `Neispravan unos: očekuje se ${expected}, a primljeno je ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Neispravna vrijednost: očekivano ${stringifyPrimitive(issue2.values[0])}`;
-        return `Neispravna opcija: očekivano jedno od ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Neispravna vrijednost: očekivano ${stringifyPrimitive(issue3.values[0])}`;
+        return `Neispravna opcija: očekivano jedno od ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing)
-          return `Preveliko: očekivano da ${origin ?? "vrijednost"} ima ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elemenata"}`;
-        return `Preveliko: očekivano da ${origin ?? "vrijednost"} bude ${adj}${issue2.maximum.toString()}`;
+          return `Preveliko: očekivano da ${origin ?? "vrijednost"} ima ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elemenata"}`;
+        return `Preveliko: očekivano da ${origin ?? "vrijednost"} bude ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
         if (sizing) {
-          return `Premalo: očekivano da ${origin} ima ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Premalo: očekivano da ${origin} ima ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Premalo: očekivano da ${origin} bude ${adj}${issue2.minimum.toString()}`;
+        return `Premalo: očekivano da ${origin} bude ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Neispravan tekst: mora započinjati s "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -9799,18 +8199,18 @@ var error22 = () => {
           return `Neispravan tekst: mora sadržavati "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Neispravan tekst: mora odgovarati uzorku ${_issue.pattern}`;
-        return `Neispravna ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Neispravna ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Neispravan broj: mora biti višekratnik od ${issue2.divisor}`;
+        return `Neispravan broj: mora biti višekratnik od ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Neprepoznat${issue2.keys.length > 1 ? "i ključevi" : " ključ"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Neprepoznat${issue3.keys.length > 1 ? "i ključevi" : " ključ"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Neispravan ključ u ${TypeDictionary[issue2.origin] ?? issue2.origin}`;
+        return `Neispravan ključ u ${TypeDictionary[issue3.origin] ?? issue3.origin}`;
       case "invalid_union":
         return "Neispravan unos";
       case "invalid_element":
-        return `Neispravna vrijednost u ${TypeDictionary[issue2.origin] ?? issue2.origin}`;
+        return `Neispravna vrijednost u ${TypeDictionary[issue3.origin] ?? issue3.origin}`;
       default:
         return `Neispravan unos`;
     }
@@ -9873,38 +8273,38 @@ var error23 = () => {
     number: "szám",
     array: "tömb"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Érvénytelen bemenet: a várt érték instanceof ${issue2.expected}, a kapott érték ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Érvénytelen bemenet: a várt érték instanceof ${issue3.expected}, a kapott érték ${received}`;
         }
         return `Érvénytelen bemenet: a várt érték ${expected}, a kapott érték ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Érvénytelen bemenet: a várt érték ${stringifyPrimitive(issue2.values[0])}`;
-        return `Érvénytelen opció: valamelyik érték várt ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Érvénytelen bemenet: a várt érték ${stringifyPrimitive(issue3.values[0])}`;
+        return `Érvénytelen opció: valamelyik érték várt ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Túl nagy: ${issue2.origin ?? "érték"} mérete túl nagy ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elem"}`;
-        return `Túl nagy: a bemeneti érték ${issue2.origin ?? "érték"} túl nagy: ${adj}${issue2.maximum.toString()}`;
+          return `Túl nagy: ${issue3.origin ?? "érték"} mérete túl nagy ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elem"}`;
+        return `Túl nagy: a bemeneti érték ${issue3.origin ?? "érték"} túl nagy: ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Túl kicsi: a bemeneti érték ${issue2.origin} mérete túl kicsi ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Túl kicsi: a bemeneti érték ${issue3.origin} mérete túl kicsi ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Túl kicsi: a bemeneti érték ${issue2.origin} túl kicsi ${adj}${issue2.minimum.toString()}`;
+        return `Túl kicsi: a bemeneti érték ${issue3.origin} túl kicsi ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Érvénytelen string: "${_issue.prefix}" értékkel kell kezdődnie`;
         if (_issue.format === "ends_with")
@@ -9913,18 +8313,18 @@ var error23 = () => {
           return `Érvénytelen string: "${_issue.includes}" értéket kell tartalmaznia`;
         if (_issue.format === "regex")
           return `Érvénytelen string: ${_issue.pattern} mintának kell megfelelnie`;
-        return `Érvénytelen ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Érvénytelen ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Érvénytelen szám: ${issue2.divisor} többszörösének kell lennie`;
+        return `Érvénytelen szám: ${issue3.divisor} többszörösének kell lennie`;
       case "unrecognized_keys":
-        return `Ismeretlen kulcs${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Ismeretlen kulcs${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Érvénytelen kulcs ${issue2.origin}`;
+        return `Érvénytelen kulcs ${issue3.origin}`;
       case "invalid_union":
         return "Érvénytelen bemenet";
       case "invalid_element":
-        return `Érvénytelen érték: ${issue2.origin}`;
+        return `Érvénytelen érték: ${issue3.origin}`;
       default:
         return `Érvénytelen bemenet`;
     }
@@ -10027,43 +8427,43 @@ var error24 = () => {
     number: "թիվ",
     array: "զանգված"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Սխալ մուտքագրում․ սպասվում էր instanceof ${issue2.expected}, ստացվել է ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Սխալ մուտքագրում․ սպասվում էր instanceof ${issue3.expected}, ստացվել է ${received}`;
         }
         return `Սխալ մուտքագրում․ սպասվում էր ${expected}, ստացվել է ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Սխալ մուտքագրում․ սպասվում էր ${stringifyPrimitive(issue2.values[1])}`;
-        return `Սխալ տարբերակ․ սպասվում էր հետևյալներից մեկը՝ ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Սխալ մուտքագրում․ սպասվում էր ${stringifyPrimitive(issue3.values[1])}`;
+        return `Սխալ տարբերակ․ սպասվում էր հետևյալներից մեկը՝ ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const maxValue = Number(issue2.maximum);
+          const maxValue = Number(issue3.maximum);
           const unit = getArmenianPlural(maxValue, sizing.unit.one, sizing.unit.many);
-          return `Չափազանց մեծ արժեք․ սպասվում է, որ ${withDefiniteArticle(issue2.origin ?? "արժեք")} կունենա ${adj}${issue2.maximum.toString()} ${unit}`;
+          return `Չափազանց մեծ արժեք․ սպասվում է, որ ${withDefiniteArticle(issue3.origin ?? "արժեք")} կունենա ${adj}${issue3.maximum.toString()} ${unit}`;
         }
-        return `Չափազանց մեծ արժեք․ սպասվում է, որ ${withDefiniteArticle(issue2.origin ?? "արժեք")} լինի ${adj}${issue2.maximum.toString()}`;
+        return `Չափազանց մեծ արժեք․ սպասվում է, որ ${withDefiniteArticle(issue3.origin ?? "արժեք")} լինի ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const minValue = Number(issue2.minimum);
+          const minValue = Number(issue3.minimum);
           const unit = getArmenianPlural(minValue, sizing.unit.one, sizing.unit.many);
-          return `Չափազանց փոքր արժեք․ սպասվում է, որ ${withDefiniteArticle(issue2.origin)} կունենա ${adj}${issue2.minimum.toString()} ${unit}`;
+          return `Չափազանց փոքր արժեք․ սպասվում է, որ ${withDefiniteArticle(issue3.origin)} կունենա ${adj}${issue3.minimum.toString()} ${unit}`;
         }
-        return `Չափազանց փոքր արժեք․ սպասվում է, որ ${withDefiniteArticle(issue2.origin)} լինի ${adj}${issue2.minimum.toString()}`;
+        return `Չափազանց փոքր արժեք․ սպասվում է, որ ${withDefiniteArticle(issue3.origin)} լինի ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Սխալ տող․ պետք է սկսվի "${_issue.prefix}"-ով`;
         if (_issue.format === "ends_with")
@@ -10072,18 +8472,18 @@ var error24 = () => {
           return `Սխալ տող․ պետք է պարունակի "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Սխալ տող․ պետք է համապատասխանի ${_issue.pattern} ձևաչափին`;
-        return `Սխալ ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Սխալ ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Սխալ թիվ․ պետք է բազմապատիկ լինի ${issue2.divisor}-ի`;
+        return `Սխալ թիվ․ պետք է բազմապատիկ լինի ${issue3.divisor}-ի`;
       case "unrecognized_keys":
-        return `Չճանաչված բանալի${issue2.keys.length > 1 ? "ներ" : ""}. ${joinValues(issue2.keys, ", ")}`;
+        return `Չճանաչված բանալի${issue3.keys.length > 1 ? "ներ" : ""}. ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Սխալ բանալի ${withDefiniteArticle(issue2.origin)}-ում`;
+        return `Սխալ բանալի ${withDefiniteArticle(issue3.origin)}-ում`;
       case "invalid_union":
         return "Սխալ մուտքագրում";
       case "invalid_element":
-        return `Սխալ արժեք ${withDefiniteArticle(issue2.origin)}-ում`;
+        return `Սխալ արժեք ${withDefiniteArticle(issue3.origin)}-ում`;
       default:
         return `Սխալ մուտքագրում`;
     }
@@ -10144,38 +8544,38 @@ var error25 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Input tidak valid: diharapkan instanceof ${issue2.expected}, diterima ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Input tidak valid: diharapkan instanceof ${issue3.expected}, diterima ${received}`;
         }
         return `Input tidak valid: diharapkan ${expected}, diterima ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Input tidak valid: diharapkan ${stringifyPrimitive(issue2.values[0])}`;
-        return `Pilihan tidak valid: diharapkan salah satu dari ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Input tidak valid: diharapkan ${stringifyPrimitive(issue3.values[0])}`;
+        return `Pilihan tidak valid: diharapkan salah satu dari ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Terlalu besar: diharapkan ${issue2.origin ?? "value"} memiliki ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elemen"}`;
-        return `Terlalu besar: diharapkan ${issue2.origin ?? "value"} menjadi ${adj}${issue2.maximum.toString()}`;
+          return `Terlalu besar: diharapkan ${issue3.origin ?? "value"} memiliki ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elemen"}`;
+        return `Terlalu besar: diharapkan ${issue3.origin ?? "value"} menjadi ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Terlalu kecil: diharapkan ${issue2.origin} memiliki ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Terlalu kecil: diharapkan ${issue3.origin} memiliki ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Terlalu kecil: diharapkan ${issue2.origin} menjadi ${adj}${issue2.minimum.toString()}`;
+        return `Terlalu kecil: diharapkan ${issue3.origin} menjadi ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `String tidak valid: harus dimulai dengan "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -10184,18 +8584,18 @@ var error25 = () => {
           return `String tidak valid: harus menyertakan "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `String tidak valid: harus sesuai pola ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} tidak valid`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} tidak valid`;
       }
       case "not_multiple_of":
-        return `Angka tidak valid: harus kelipatan dari ${issue2.divisor}`;
+        return `Angka tidak valid: harus kelipatan dari ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Kunci tidak dikenali ${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Kunci tidak dikenali ${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Kunci tidak valid di ${issue2.origin}`;
+        return `Kunci tidak valid di ${issue3.origin}`;
       case "invalid_union":
         return "Input tidak valid";
       case "invalid_element":
-        return `Nilai tidak valid di ${issue2.origin}`;
+        return `Nilai tidak valid di ${issue3.origin}`;
       default:
         return `Input tidak valid`;
     }
@@ -10258,38 +8658,38 @@ var error26 = () => {
     number: "númer",
     array: "fylki"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Rangt gildi: Þú slóst inn ${received} þar sem á að vera instanceof ${issue2.expected}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Rangt gildi: Þú slóst inn ${received} þar sem á að vera instanceof ${issue3.expected}`;
         }
         return `Rangt gildi: Þú slóst inn ${received} þar sem á að vera ${expected}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Rangt gildi: gert ráð fyrir ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ógilt val: má vera eitt af eftirfarandi ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Rangt gildi: gert ráð fyrir ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ógilt val: má vera eitt af eftirfarandi ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Of stórt: gert er ráð fyrir að ${issue2.origin ?? "gildi"} hafi ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "hluti"}`;
-        return `Of stórt: gert er ráð fyrir að ${issue2.origin ?? "gildi"} sé ${adj}${issue2.maximum.toString()}`;
+          return `Of stórt: gert er ráð fyrir að ${issue3.origin ?? "gildi"} hafi ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "hluti"}`;
+        return `Of stórt: gert er ráð fyrir að ${issue3.origin ?? "gildi"} sé ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Of lítið: gert er ráð fyrir að ${issue2.origin} hafi ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Of lítið: gert er ráð fyrir að ${issue3.origin} hafi ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Of lítið: gert er ráð fyrir að ${issue2.origin} sé ${adj}${issue2.minimum.toString()}`;
+        return `Of lítið: gert er ráð fyrir að ${issue3.origin} sé ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Ógildur strengur: verður að byrja á "${_issue.prefix}"`;
         }
@@ -10299,18 +8699,18 @@ var error26 = () => {
           return `Ógildur strengur: verður að innihalda "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ógildur strengur: verður að fylgja mynstri ${_issue.pattern}`;
-        return `Rangt ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Rangt ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Röng tala: verður að vera margfeldi af ${issue2.divisor}`;
+        return `Röng tala: verður að vera margfeldi af ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Óþekkt ${issue2.keys.length > 1 ? "ir lyklar" : "ur lykill"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Óþekkt ${issue3.keys.length > 1 ? "ir lyklar" : "ur lykill"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Rangur lykill í ${issue2.origin}`;
+        return `Rangur lykill í ${issue3.origin}`;
       case "invalid_union":
         return "Rangt gildi";
       case "invalid_element":
-        return `Rangt gildi í ${issue2.origin}`;
+        return `Rangt gildi í ${issue3.origin}`;
       default:
         return `Rangt gildi`;
     }
@@ -10373,38 +8773,38 @@ var error27 = () => {
     number: "numero",
     array: "vettore"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Input non valido: atteso instanceof ${issue2.expected}, ricevuto ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Input non valido: atteso instanceof ${issue3.expected}, ricevuto ${received}`;
         }
         return `Input non valido: atteso ${expected}, ricevuto ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Input non valido: atteso ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opzione non valida: atteso uno tra ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Input non valido: atteso ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opzione non valida: atteso uno tra ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Troppo grande: ${issue2.origin ?? "valore"} deve avere ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementi"}`;
-        return `Troppo grande: ${issue2.origin ?? "valore"} deve essere ${adj}${issue2.maximum.toString()}`;
+          return `Troppo grande: ${issue3.origin ?? "valore"} deve avere ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementi"}`;
+        return `Troppo grande: ${issue3.origin ?? "valore"} deve essere ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Troppo piccolo: ${issue2.origin} deve avere ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Troppo piccolo: ${issue3.origin} deve avere ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Troppo piccolo: ${issue2.origin} deve essere ${adj}${issue2.minimum.toString()}`;
+        return `Troppo piccolo: ${issue3.origin} deve essere ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Stringa non valida: deve iniziare con "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -10413,18 +8813,18 @@ var error27 = () => {
           return `Stringa non valida: deve includere "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Stringa non valida: deve corrispondere al pattern ${_issue.pattern}`;
-        return `Input non valido: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Input non valido: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Numero non valido: deve essere un multiplo di ${issue2.divisor}`;
+        return `Numero non valido: deve essere un multiplo di ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Chiav${issue2.keys.length > 1 ? "i" : "e"} non riconosciut${issue2.keys.length > 1 ? "e" : "a"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Chiav${issue3.keys.length > 1 ? "i" : "e"} non riconosciut${issue3.keys.length > 1 ? "e" : "a"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Chiave non valida in ${issue2.origin}`;
+        return `Chiave non valida in ${issue3.origin}`;
       case "invalid_union":
         return "Input non valido";
       case "invalid_element":
-        return `Valore non valido in ${issue2.origin}`;
+        return `Valore non valido in ${issue3.origin}`;
       default:
         return `Input non valido`;
     }
@@ -10487,37 +8887,37 @@ var error28 = () => {
     number: "数値",
     array: "配列"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `無効な入力: instanceof ${issue2.expected}が期待されましたが、${received}が入力されました`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `無効な入力: instanceof ${issue3.expected}が期待されましたが、${received}が入力されました`;
         }
         return `無効な入力: ${expected}が期待されましたが、${received}が入力されました`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `無効な入力: ${stringifyPrimitive(issue2.values[0])}が期待されました`;
-        return `無効な選択: ${joinValues(issue2.values, "、")}のいずれかである必要があります`;
+        if (issue3.values.length === 1)
+          return `無効な入力: ${stringifyPrimitive(issue3.values[0])}が期待されました`;
+        return `無効な選択: ${joinValues(issue3.values, "、")}のいずれかである必要があります`;
       case "too_big": {
-        const adj = issue2.inclusive ? "以下である" : "より小さい";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "以下である" : "より小さい";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `大きすぎる値: ${issue2.origin ?? "値"}は${issue2.maximum.toString()}${sizing.unit ?? "要素"}${adj}必要があります`;
-        return `大きすぎる値: ${issue2.origin ?? "値"}は${issue2.maximum.toString()}${adj}必要があります`;
+          return `大きすぎる値: ${issue3.origin ?? "値"}は${issue3.maximum.toString()}${sizing.unit ?? "要素"}${adj}必要があります`;
+        return `大きすぎる値: ${issue3.origin ?? "値"}は${issue3.maximum.toString()}${adj}必要があります`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? "以上である" : "より大きい";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "以上である" : "より大きい";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `小さすぎる値: ${issue2.origin}は${issue2.minimum.toString()}${sizing.unit}${adj}必要があります`;
-        return `小さすぎる値: ${issue2.origin}は${issue2.minimum.toString()}${adj}必要があります`;
+          return `小さすぎる値: ${issue3.origin}は${issue3.minimum.toString()}${sizing.unit}${adj}必要があります`;
+        return `小さすぎる値: ${issue3.origin}は${issue3.minimum.toString()}${adj}必要があります`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `無効な文字列: "${_issue.prefix}"で始まる必要があります`;
         if (_issue.format === "ends_with")
@@ -10526,18 +8926,18 @@ var error28 = () => {
           return `無効な文字列: "${_issue.includes}"を含む必要があります`;
         if (_issue.format === "regex")
           return `無効な文字列: パターン${_issue.pattern}に一致する必要があります`;
-        return `無効な${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `無効な${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `無効な数値: ${issue2.divisor}の倍数である必要があります`;
+        return `無効な数値: ${issue3.divisor}の倍数である必要があります`;
       case "unrecognized_keys":
-        return `認識されていないキー${issue2.keys.length > 1 ? "群" : ""}: ${joinValues(issue2.keys, "、")}`;
+        return `認識されていないキー${issue3.keys.length > 1 ? "群" : ""}: ${joinValues(issue3.keys, "、")}`;
       case "invalid_key":
-        return `${issue2.origin}内の無効なキー`;
+        return `${issue3.origin}内の無効なキー`;
       case "invalid_union":
         return "無効な入力";
       case "invalid_element":
-        return `${issue2.origin}内の無効な値`;
+        return `${issue3.origin}内の無効な値`;
       default:
         return `無効な入力`;
     }
@@ -10603,38 +9003,38 @@ var error29 = () => {
     function: "ფუნქცია",
     array: "მასივი"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `არასწორი შეყვანა: მოსალოდნელი instanceof ${issue2.expected}, მიღებული ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `არასწორი შეყვანა: მოსალოდნელი instanceof ${issue3.expected}, მიღებული ${received}`;
         }
         return `არასწორი შეყვანა: მოსალოდნელი ${expected}, მიღებული ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `არასწორი შეყვანა: მოსალოდნელი ${stringifyPrimitive(issue2.values[0])}`;
-        return `არასწორი ვარიანტი: მოსალოდნელია ერთ-ერთი ${joinValues(issue2.values, "|")}-დან`;
+        if (issue3.values.length === 1)
+          return `არასწორი შეყვანა: მოსალოდნელი ${stringifyPrimitive(issue3.values[0])}`;
+        return `არასწორი ვარიანტი: მოსალოდნელია ერთ-ერთი ${joinValues(issue3.values, "|")}-დან`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `ზედმეტად დიდი: მოსალოდნელი ${issue2.origin ?? "მნიშვნელობა"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit}`;
-        return `ზედმეტად დიდი: მოსალოდნელი ${issue2.origin ?? "მნიშვნელობა"} იყოს ${adj}${issue2.maximum.toString()}`;
+          return `ზედმეტად დიდი: მოსალოდნელი ${issue3.origin ?? "მნიშვნელობა"} ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit}`;
+        return `ზედმეტად დიდი: მოსალოდნელი ${issue3.origin ?? "მნიშვნელობა"} იყოს ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `ზედმეტად პატარა: მოსალოდნელი ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `ზედმეტად პატარა: მოსალოდნელი ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `ზედმეტად პატარა: მოსალოდნელი ${issue2.origin} იყოს ${adj}${issue2.minimum.toString()}`;
+        return `ზედმეტად პატარა: მოსალოდნელი ${issue3.origin} იყოს ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `არასწორი ველი: უნდა იწყებოდეს "${_issue.prefix}"-ით`;
         }
@@ -10644,18 +9044,18 @@ var error29 = () => {
           return `არასწორი ველი: უნდა შეიცავდეს "${_issue.includes}"-ს`;
         if (_issue.format === "regex")
           return `არასწორი ველი: უნდა შეესაბამებოდეს შაბლონს ${_issue.pattern}`;
-        return `არასწორი ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `არასწორი ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `არასწორი რიცხვი: უნდა იყოს ${issue2.divisor}-ის ჯერადი`;
+        return `არასწორი რიცხვი: უნდა იყოს ${issue3.divisor}-ის ჯერადი`;
       case "unrecognized_keys":
-        return `უცნობი გასაღებ${issue2.keys.length > 1 ? "ები" : "ი"}: ${joinValues(issue2.keys, ", ")}`;
+        return `უცნობი გასაღებ${issue3.keys.length > 1 ? "ები" : "ი"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `არასწორი გასაღები ${issue2.origin}-ში`;
+        return `არასწორი გასაღები ${issue3.origin}-ში`;
       case "invalid_union":
         return "არასწორი შეყვანა";
       case "invalid_element":
-        return `არასწორი მნიშვნელობა ${issue2.origin}-ში`;
+        return `არასწორი მნიშვნელობა ${issue3.origin}-ში`;
       default:
         return `არასწორი შეყვანა`;
     }
@@ -10719,38 +9119,38 @@ var error30 = () => {
     array: "អារេ (Array)",
     null: "គ្មានតម្លៃ (null)"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ instanceof ${issue2.expected} ប៉ុន្តែទទួលបាន ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ instanceof ${issue3.expected} ប៉ុន្តែទទួលបាន ${received}`;
         }
         return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ ${expected} ប៉ុន្តែទទួលបាន ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ ${stringifyPrimitive(issue2.values[0])}`;
-        return `ជម្រើសមិនត្រឹមត្រូវ៖ ត្រូវជាមួយក្នុងចំណោម ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ ${stringifyPrimitive(issue3.values[0])}`;
+        return `ជម្រើសមិនត្រឹមត្រូវ៖ ត្រូវជាមួយក្នុងចំណោម ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `ធំពេក៖ ត្រូវការ ${issue2.origin ?? "តម្លៃ"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "ធាតុ"}`;
-        return `ធំពេក៖ ត្រូវការ ${issue2.origin ?? "តម្លៃ"} ${adj} ${issue2.maximum.toString()}`;
+          return `ធំពេក៖ ត្រូវការ ${issue3.origin ?? "តម្លៃ"} ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "ធាតុ"}`;
+        return `ធំពេក៖ ត្រូវការ ${issue3.origin ?? "តម្លៃ"} ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `តូចពេក៖ ត្រូវការ ${issue2.origin} ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+          return `តូចពេក៖ ត្រូវការ ${issue3.origin} ${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `តូចពេក៖ ត្រូវការ ${issue2.origin} ${adj} ${issue2.minimum.toString()}`;
+        return `តូចពេក៖ ត្រូវការ ${issue3.origin} ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវចាប់ផ្តើមដោយ "${_issue.prefix}"`;
         }
@@ -10760,18 +9160,18 @@ var error30 = () => {
           return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវមាន "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវតែផ្គូផ្គងនឹងទម្រង់ដែលបានកំណត់ ${_issue.pattern}`;
-        return `មិនត្រឹមត្រូវ៖ ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `មិនត្រឹមត្រូវ៖ ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `លេខមិនត្រឹមត្រូវ៖ ត្រូវតែជាពហុគុណនៃ ${issue2.divisor}`;
+        return `លេខមិនត្រឹមត្រូវ៖ ត្រូវតែជាពហុគុណនៃ ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `រកឃើញសោមិនស្គាល់៖ ${joinValues(issue2.keys, ", ")}`;
+        return `រកឃើញសោមិនស្គាល់៖ ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `សោមិនត្រឹមត្រូវនៅក្នុង ${issue2.origin}`;
+        return `សោមិនត្រឹមត្រូវនៅក្នុង ${issue3.origin}`;
       case "invalid_union":
         return `ទិន្នន័យមិនត្រឹមត្រូវ`;
       case "invalid_element":
-        return `ទិន្នន័យមិនត្រឹមត្រូវនៅក្នុង ${issue2.origin}`;
+        return `ទិន្នន័យមិនត្រឹមត្រូវនៅក្នុង ${issue3.origin}`;
       default:
         return `ទិន្នន័យមិនត្រឹមត្រូវ`;
     }
@@ -10839,35 +9239,35 @@ var error31 = () => {
     nan: "NaN"
     // All other type names omitted - they fall back to raw values via ?? operator
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `ಅಮಾನ್ಯ ಇನ್‌ಪುಟ್: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${expected}, ಸ್ವೀಕರಿಸಿದನು ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `ಅಮಾನ್ಯ ಇನ್‌ಪುಟ್: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${stringifyPrimitive(issue2.values[0])}`;
-        return `ಅಮಾನ್ಯ ಆಯ್ಕೆ: ಇವುಗಳಲ್ಲಿ ಒಂದನ್ನು ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `ಅಮಾನ್ಯ ಇನ್‌ಪುಟ್: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${stringifyPrimitive(issue3.values[0])}`;
+        return `ಅಮಾನ್ಯ ಆಯ್ಕೆ: ಇವುಗಳಲ್ಲಿ ಒಂದನ್ನು ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `ತುಂಬಾ ದೊಡ್ಡದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue2.origin ?? "value"} ಹೊಂದಲು ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "ಅಂಶಗಳು"}`;
-        return `ತುಂಬಾ ದೊಡ್ಡದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue2.origin ?? "value"} ಎಂದು ${adj}${issue2.maximum.toString()}`;
+          return `ತುಂಬಾ ದೊಡ್ಡದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue3.origin ?? "value"} ಹೊಂದಲು ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "ಅಂಶಗಳು"}`;
+        return `ತುಂಬಾ ದೊಡ್ಡದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue3.origin ?? "value"} ಎಂದು ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `ತುಂಬಾ ಚಿಕ್ಕದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue2.origin} ಹೊಂದಲು ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `ತುಂಬಾ ಚಿಕ್ಕದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue3.origin} ಹೊಂದಲು ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `ತುಂಬಾ ಚಿಕ್ಕದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue2.origin} ಎಂದು ${adj}${issue2.minimum.toString()}`;
+        return `ತುಂಬಾ ಚಿಕ್ಕದು: ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${issue3.origin} ಎಂದು ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `ಅಮಾನ್ಯವಾದ ಸ್ಟ್ರಿಂಗ್: ಇದರೊಂದಿಗೆ ಪ್ರಾರಂಭಿಸಬೇಕು "${_issue.prefix}"`;
         }
@@ -10877,22 +9277,22 @@ var error31 = () => {
           return `ಅಮಾನ್ಯ ಸ್ಟ್ರಿಂಗ್: ಒಳಗೊಂಡಿರಬೇಕು "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `ಅಮಾನ್ಯವಾದ ಸ್ಟ್ರಿಂಗ್: ಮಾದರಿಗೆ ಹೊಂದಿಕೆಯಾಗಬೇಕು ${_issue.pattern}`;
-        return `ಅಮಾನ್ಯ ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `ಅಮಾನ್ಯ ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `ಅಮಾನ್ಯ ಸಂಖ್ಯೆ: ಬಹುಸಂಖ್ಯೆಯಾಗಿರಬೇಕು ${issue2.divisor}`;
+        return `ಅಮಾನ್ಯ ಸಂಖ್ಯೆ: ಬಹುಸಂಖ್ಯೆಯಾಗಿರಬೇಕು ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `ಗುರುತಿಸಲಾಗದ ಕೀ ${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `ಗುರುತಿಸಲಾಗದ ಕೀ ${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `ಅಮಾನ್ಯವಾದ ಕೀ ಇನ್ ${issue2.origin}`;
+        return `ಅಮಾನ್ಯವಾದ ಕೀ ಇನ್ ${issue3.origin}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `ಅಮಾನ್ಯ ತಾರತಮ್ಯ ಮೌಲ್ಯ. ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ ${opts}`;
         }
         return "ಅಮಾನ್ಯ ಇನ್‌ಪುಟ್";
       case "invalid_element":
-        return `ರಲ್ಲಿ ಅಮಾನ್ಯ ಮೌಲ್ಯ ${issue2.origin}`;
+        return `ರಲ್ಲಿ ಅಮಾನ್ಯ ಮೌಲ್ಯ ${issue3.origin}`;
       default:
         return `ಅಮಾನ್ಯ ಇನ್‌ಪುಟ್`;
     }
@@ -10953,42 +9353,42 @@ var error32 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `잘못된 입력: 예상 타입은 instanceof ${issue2.expected}, 받은 타입은 ${received}입니다`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `잘못된 입력: 예상 타입은 instanceof ${issue3.expected}, 받은 타입은 ${received}입니다`;
         }
         return `잘못된 입력: 예상 타입은 ${expected}, 받은 타입은 ${received}입니다`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `잘못된 입력: 값은 ${stringifyPrimitive(issue2.values[0])} 이어야 합니다`;
-        return `잘못된 옵션: ${joinValues(issue2.values, "또는 ")} 중 하나여야 합니다`;
+        if (issue3.values.length === 1)
+          return `잘못된 입력: 값은 ${stringifyPrimitive(issue3.values[0])} 이어야 합니다`;
+        return `잘못된 옵션: ${joinValues(issue3.values, "또는 ")} 중 하나여야 합니다`;
       case "too_big": {
-        const adj = issue2.inclusive ? "이하" : "미만";
+        const adj = issue3.inclusive ? "이하" : "미만";
         const suffix2 = adj === "미만" ? "이어야 합니다" : "여야 합니다";
-        const sizing = getSizing(issue2.origin);
+        const sizing = getSizing(issue3.origin);
         const unit = sizing?.unit ?? "요소";
         if (sizing)
-          return `${issue2.origin ?? "값"}이 너무 큽니다: ${issue2.maximum.toString()}${unit} ${adj}${suffix2}`;
-        return `${issue2.origin ?? "값"}이 너무 큽니다: ${issue2.maximum.toString()} ${adj}${suffix2}`;
+          return `${issue3.origin ?? "값"}이 너무 큽니다: ${issue3.maximum.toString()}${unit} ${adj}${suffix2}`;
+        return `${issue3.origin ?? "값"}이 너무 큽니다: ${issue3.maximum.toString()} ${adj}${suffix2}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? "이상" : "초과";
+        const adj = issue3.inclusive ? "이상" : "초과";
         const suffix2 = adj === "이상" ? "이어야 합니다" : "여야 합니다";
-        const sizing = getSizing(issue2.origin);
+        const sizing = getSizing(issue3.origin);
         const unit = sizing?.unit ?? "요소";
         if (sizing) {
-          return `${issue2.origin ?? "값"}이 너무 작습니다: ${issue2.minimum.toString()}${unit} ${adj}${suffix2}`;
+          return `${issue3.origin ?? "값"}이 너무 작습니다: ${issue3.minimum.toString()}${unit} ${adj}${suffix2}`;
         }
-        return `${issue2.origin ?? "값"}이 너무 작습니다: ${issue2.minimum.toString()} ${adj}${suffix2}`;
+        return `${issue3.origin ?? "값"}이 너무 작습니다: ${issue3.minimum.toString()} ${adj}${suffix2}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `잘못된 문자열: "${_issue.prefix}"(으)로 시작해야 합니다`;
         }
@@ -10998,18 +9398,18 @@ var error32 = () => {
           return `잘못된 문자열: "${_issue.includes}"을(를) 포함해야 합니다`;
         if (_issue.format === "regex")
           return `잘못된 문자열: 정규식 ${_issue.pattern} 패턴과 일치해야 합니다`;
-        return `잘못된 ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `잘못된 ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `잘못된 숫자: ${issue2.divisor}의 배수여야 합니다`;
+        return `잘못된 숫자: ${issue3.divisor}의 배수여야 합니다`;
       case "unrecognized_keys":
-        return `인식할 수 없는 키: ${joinValues(issue2.keys, ", ")}`;
+        return `인식할 수 없는 키: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `잘못된 키: ${issue2.origin}`;
+        return `잘못된 키: ${issue3.origin}`;
       case "invalid_union":
         return `잘못된 입력`;
       case "invalid_element":
-        return `잘못된 값: ${issue2.origin}`;
+        return `잘못된 값: ${issue3.origin}`;
       default:
         return `잘못된 입력`;
     }
@@ -11162,39 +9562,39 @@ var error33 = () => {
     object: "objektas",
     null: "nulinė reikšmė"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Gautas tipas ${received}, o tikėtasi - instanceof ${issue2.expected}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Gautas tipas ${received}, o tikėtasi - instanceof ${issue3.expected}`;
         }
         return `Gautas tipas ${received}, o tikėtasi - ${expected}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Privalo būti ${stringifyPrimitive(issue2.values[0])}`;
-        return `Privalo būti vienas iš ${joinValues(issue2.values, "|")} pasirinkimų`;
+        if (issue3.values.length === 1)
+          return `Privalo būti ${stringifyPrimitive(issue3.values[0])}`;
+        return `Privalo būti vienas iš ${joinValues(issue3.values, "|")} pasirinkimų`;
       case "too_big": {
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
-        const sizing = getSizing(issue2.origin, getUnitTypeFromNumber(Number(issue2.maximum)), issue2.inclusive ?? false, "smaller");
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
+        const sizing = getSizing(issue3.origin, getUnitTypeFromNumber(Number(issue3.maximum)), issue3.inclusive ?? false, "smaller");
         if (sizing?.verb)
-          return `${capitalizeFirstCharacter(origin ?? issue2.origin ?? "reikšmė")} ${sizing.verb} ${issue2.maximum.toString()} ${sizing.unit ?? "elementų"}`;
-        const adj = issue2.inclusive ? "ne didesnis kaip" : "mažesnis kaip";
-        return `${capitalizeFirstCharacter(origin ?? issue2.origin ?? "reikšmė")} turi būti ${adj} ${issue2.maximum.toString()} ${sizing?.unit}`;
+          return `${capitalizeFirstCharacter(origin ?? issue3.origin ?? "reikšmė")} ${sizing.verb} ${issue3.maximum.toString()} ${sizing.unit ?? "elementų"}`;
+        const adj = issue3.inclusive ? "ne didesnis kaip" : "mažesnis kaip";
+        return `${capitalizeFirstCharacter(origin ?? issue3.origin ?? "reikšmė")} turi būti ${adj} ${issue3.maximum.toString()} ${sizing?.unit}`;
       }
       case "too_small": {
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
-        const sizing = getSizing(issue2.origin, getUnitTypeFromNumber(Number(issue2.minimum)), issue2.inclusive ?? false, "bigger");
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
+        const sizing = getSizing(issue3.origin, getUnitTypeFromNumber(Number(issue3.minimum)), issue3.inclusive ?? false, "bigger");
         if (sizing?.verb)
-          return `${capitalizeFirstCharacter(origin ?? issue2.origin ?? "reikšmė")} ${sizing.verb} ${issue2.minimum.toString()} ${sizing.unit ?? "elementų"}`;
-        const adj = issue2.inclusive ? "ne mažesnis kaip" : "didesnis kaip";
-        return `${capitalizeFirstCharacter(origin ?? issue2.origin ?? "reikšmė")} turi būti ${adj} ${issue2.minimum.toString()} ${sizing?.unit}`;
+          return `${capitalizeFirstCharacter(origin ?? issue3.origin ?? "reikšmė")} ${sizing.verb} ${issue3.minimum.toString()} ${sizing.unit ?? "elementų"}`;
+        const adj = issue3.inclusive ? "ne mažesnis kaip" : "didesnis kaip";
+        return `${capitalizeFirstCharacter(origin ?? issue3.origin ?? "reikšmė")} turi būti ${adj} ${issue3.minimum.toString()} ${sizing?.unit}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Eilutė privalo prasidėti "${_issue.prefix}"`;
         }
@@ -11204,19 +9604,19 @@ var error33 = () => {
           return `Eilutė privalo įtraukti "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Eilutė privalo atitikti ${_issue.pattern}`;
-        return `Neteisingas ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Neteisingas ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Skaičius privalo būti ${issue2.divisor} kartotinis.`;
+        return `Skaičius privalo būti ${issue3.divisor} kartotinis.`;
       case "unrecognized_keys":
-        return `Neatpažint${issue2.keys.length > 1 ? "i" : "as"} rakt${issue2.keys.length > 1 ? "ai" : "as"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Neatpažint${issue3.keys.length > 1 ? "i" : "as"} rakt${issue3.keys.length > 1 ? "ai" : "as"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
         return "Rastas klaidingas raktas";
       case "invalid_union":
         return "Klaidinga įvestis";
       case "invalid_element": {
-        const origin = TypeDictionary[issue2.origin] ?? issue2.origin;
-        return `${capitalizeFirstCharacter(origin ?? issue2.origin ?? "reikšmė")} turi klaidingą įvestį`;
+        const origin = TypeDictionary[issue3.origin] ?? issue3.origin;
+        return `${capitalizeFirstCharacter(origin ?? issue3.origin ?? "reikšmė")} turi klaidingą įvestį`;
       }
       default:
         return "Klaidinga įvestis";
@@ -11280,38 +9680,38 @@ var error34 = () => {
     number: "број",
     array: "низа"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Грешен внес: се очекува instanceof ${issue2.expected}, примено ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Грешен внес: се очекува instanceof ${issue3.expected}, примено ${received}`;
         }
         return `Грешен внес: се очекува ${expected}, примено ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Invalid input: expected ${stringifyPrimitive(issue2.values[0])}`;
-        return `Грешана опција: се очекува една ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Invalid input: expected ${stringifyPrimitive(issue3.values[0])}`;
+        return `Грешана опција: се очекува една ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Премногу голем: се очекува ${issue2.origin ?? "вредноста"} да има ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "елементи"}`;
-        return `Премногу голем: се очекува ${issue2.origin ?? "вредноста"} да биде ${adj}${issue2.maximum.toString()}`;
+          return `Премногу голем: се очекува ${issue3.origin ?? "вредноста"} да има ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "елементи"}`;
+        return `Премногу голем: се очекува ${issue3.origin ?? "вредноста"} да биде ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Премногу мал: се очекува ${issue2.origin} да има ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Премногу мал: се очекува ${issue3.origin} да има ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Премногу мал: се очекува ${issue2.origin} да биде ${adj}${issue2.minimum.toString()}`;
+        return `Премногу мал: се очекува ${issue3.origin} да биде ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Неважечка низа: мора да започнува со "${_issue.prefix}"`;
         }
@@ -11321,18 +9721,18 @@ var error34 = () => {
           return `Неважечка низа: мора да вклучува "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Неважечка низа: мора да одгоара на патернот ${_issue.pattern}`;
-        return `Invalid ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Invalid ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Грешен број: мора да биде делив со ${issue2.divisor}`;
+        return `Грешен број: мора да биде делив со ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Непрепознаени клучеви" : "Непрепознаен клуч"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Непрепознаени клучеви" : "Непрепознаен клуч"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Грешен клуч во ${issue2.origin}`;
+        return `Грешен клуч во ${issue3.origin}`;
       case "invalid_union":
         return "Грешен внес";
       case "invalid_element":
-        return `Грешна вредност во ${issue2.origin}`;
+        return `Грешна вредност во ${issue3.origin}`;
       default:
         return `Грешен внес`;
     }
@@ -11394,38 +9794,38 @@ var error35 = () => {
     nan: "NaN",
     number: "nombor"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Input tidak sah: dijangka instanceof ${issue2.expected}, diterima ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Input tidak sah: dijangka instanceof ${issue3.expected}, diterima ${received}`;
         }
         return `Input tidak sah: dijangka ${expected}, diterima ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Input tidak sah: dijangka ${stringifyPrimitive(issue2.values[0])}`;
-        return `Pilihan tidak sah: dijangka salah satu daripada ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Input tidak sah: dijangka ${stringifyPrimitive(issue3.values[0])}`;
+        return `Pilihan tidak sah: dijangka salah satu daripada ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Terlalu besar: dijangka ${issue2.origin ?? "nilai"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elemen"}`;
-        return `Terlalu besar: dijangka ${issue2.origin ?? "nilai"} adalah ${adj}${issue2.maximum.toString()}`;
+          return `Terlalu besar: dijangka ${issue3.origin ?? "nilai"} ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elemen"}`;
+        return `Terlalu besar: dijangka ${issue3.origin ?? "nilai"} adalah ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Terlalu kecil: dijangka ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Terlalu kecil: dijangka ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Terlalu kecil: dijangka ${issue2.origin} adalah ${adj}${issue2.minimum.toString()}`;
+        return `Terlalu kecil: dijangka ${issue3.origin} adalah ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `String tidak sah: mesti bermula dengan "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -11434,18 +9834,18 @@ var error35 = () => {
           return `String tidak sah: mesti mengandungi "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `String tidak sah: mesti sepadan dengan corak ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} tidak sah`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} tidak sah`;
       }
       case "not_multiple_of":
-        return `Nombor tidak sah: perlu gandaan ${issue2.divisor}`;
+        return `Nombor tidak sah: perlu gandaan ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Kunci tidak dikenali: ${joinValues(issue2.keys, ", ")}`;
+        return `Kunci tidak dikenali: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Kunci tidak sah dalam ${issue2.origin}`;
+        return `Kunci tidak sah dalam ${issue3.origin}`;
       case "invalid_union":
         return "Input tidak sah";
       case "invalid_element":
-        return `Nilai tidak sah dalam ${issue2.origin}`;
+        return `Nilai tidak sah dalam ${issue3.origin}`;
       default:
         return `Input tidak sah`;
     }
@@ -11506,34 +9906,34 @@ var error36 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `अमान्य इनपुट: अपेक्षित ${expected}, प्राप्त ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `अमान्य इनपुट: अपेक्षित ${stringifyPrimitive(issue2.values[0])}`;
-        return `अमान्य विकल्प: अपेक्षित मानहरू मध्ये एक ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `अमान्य इनपुट: अपेक्षित ${stringifyPrimitive(issue3.values[0])}`;
+        return `अमान्य विकल्प: अपेक्षित मानहरू मध्ये एक ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `धेरै ठूलो: ${issue2.origin ?? "मान"} मा ${adj}${issue2.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `धेरै ठूलो: ${issue2.origin ?? "मान"} ${adj}${issue2.maximum.toString()} हुनुपर्छ`;
+          return `धेरै ठूलो: ${issue3.origin ?? "मान"} मा ${adj}${issue3.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `धेरै ठूलो: ${issue3.origin ?? "मान"} ${adj}${issue3.maximum.toString()} हुनुपर्छ`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `धेरै सानो: ${issue2.origin} मा ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `धेरै सानो: ${issue2.origin} ${adj}${issue2.minimum.toString()} हुनुपर्छ`;
+          return `धेरै सानो: ${issue3.origin} मा ${adj}${issue3.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `धेरै सानो: ${issue3.origin} ${adj}${issue3.minimum.toString()} हुनुपर्छ`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `अमान्य स्ट्रिङ: "${_issue.prefix}" बाट सुरु हुनुपर्छ`;
         if (_issue.format === "ends_with")
@@ -11542,22 +9942,22 @@ var error36 = () => {
           return `अमान्य स्ट्रिङ: "${_issue.includes}" समावेश हुनुपर्छ`;
         if (_issue.format === "regex")
           return `अमान्य स्ट्रिङ: ढाँचा ${_issue.pattern} सँग मेल खानुपर्छ`;
-        return `अमान्य ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `अमान्य ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `अमान्य संख्या: ${issue2.divisor} को गुणज हुनुपर्छ`;
+        return `अमान्य संख्या: ${issue3.divisor} को गुणज हुनुपर्छ`;
       case "unrecognized_keys":
-        return `अपरिचित कुञ्जी${issue2.keys.length > 1 ? "हरू" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `अपरिचित कुञ्जी${issue3.keys.length > 1 ? "हरू" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `अमान्य कुञ्जी: ${issue2.origin} मा`;
+        return `अमान्य कुञ्जी: ${issue3.origin} मा`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `अमान्य डिस्क्रिमिनेटर मान: अपेक्षित ${opts}`;
         }
         return "अमान्य इनपुट";
       case "invalid_element":
-        return `अमान्य मान: ${issue2.origin} मा`;
+        return `अमान्य मान: ${issue3.origin} मा`;
       default:
         return `अमान्य इनपुट`;
     }
@@ -11619,40 +10019,40 @@ var error37 = () => {
     nan: "NaN",
     number: "getal"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ongeldige invoer: verwacht instanceof ${issue2.expected}, ontving ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ongeldige invoer: verwacht instanceof ${issue3.expected}, ontving ${received}`;
         }
         return `Ongeldige invoer: verwacht ${expected}, ontving ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ongeldige invoer: verwacht ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ongeldige optie: verwacht één van ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ongeldige invoer: verwacht ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ongeldige optie: verwacht één van ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
-        const longName = issue2.origin === "date" ? "laat" : issue2.origin === "string" ? "lang" : "groot";
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
+        const longName = issue3.origin === "date" ? "laat" : issue3.origin === "string" ? "lang" : "groot";
         if (sizing)
-          return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementen"} ${sizing.verb}`;
-        return `Te ${longName}: verwacht dat ${issue2.origin ?? "waarde"} ${adj}${issue2.maximum.toString()} is`;
+          return `Te ${longName}: verwacht dat ${issue3.origin ?? "waarde"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementen"} ${sizing.verb}`;
+        return `Te ${longName}: verwacht dat ${issue3.origin ?? "waarde"} ${adj}${issue3.maximum.toString()} is`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
-        const shortName = issue2.origin === "date" ? "vroeg" : issue2.origin === "string" ? "kort" : "klein";
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
+        const shortName = issue3.origin === "date" ? "vroeg" : issue3.origin === "string" ? "kort" : "klein";
         if (sizing) {
-          return `Te ${shortName}: verwacht dat ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
+          return `Te ${shortName}: verwacht dat ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
         }
-        return `Te ${shortName}: verwacht dat ${issue2.origin} ${adj}${issue2.minimum.toString()} is`;
+        return `Te ${shortName}: verwacht dat ${issue3.origin} ${adj}${issue3.minimum.toString()} is`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Ongeldige tekst: moet met "${_issue.prefix}" beginnen`;
         }
@@ -11662,18 +10062,18 @@ var error37 = () => {
           return `Ongeldige tekst: moet "${_issue.includes}" bevatten`;
         if (_issue.format === "regex")
           return `Ongeldige tekst: moet overeenkomen met patroon ${_issue.pattern}`;
-        return `Ongeldig: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ongeldig: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ongeldig getal: moet een veelvoud van ${issue2.divisor} zijn`;
+        return `Ongeldig getal: moet een veelvoud van ${issue3.divisor} zijn`;
       case "unrecognized_keys":
-        return `Onbekende key${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Onbekende key${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ongeldige key in ${issue2.origin}`;
+        return `Ongeldige key in ${issue3.origin}`;
       case "invalid_union":
         return "Ongeldige invoer";
       case "invalid_element":
-        return `Ongeldige waarde in ${issue2.origin}`;
+        return `Ongeldige waarde in ${issue3.origin}`;
       default:
         return `Ongeldige invoer`;
     }
@@ -11736,38 +10136,38 @@ var error38 = () => {
     number: "tal",
     array: "liste"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ugyldig input: forventa instanceof ${issue2.expected}, fekk ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ugyldig input: forventa instanceof ${issue3.expected}, fekk ${received}`;
         }
         return `Ugyldig input: forventa ${expected}, fekk ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ugyldig verdi: forventa ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ugyldig val: forventa eitt av ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ugyldig verdi: forventa ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ugyldig val: forventa eitt av ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `For stor(t): forventa ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
-        return `For stor(t): forventa ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()}`;
+          return `For stor(t): forventa ${issue3.origin ?? "value"} til å ha ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "element"}`;
+        return `For stor(t): forventa ${issue3.origin ?? "value"} til å ha ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `For lite(n): forventa ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `For lite(n): forventa ${issue3.origin} til å ha ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `For lite(n): forventa ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()}`;
+        return `For lite(n): forventa ${issue3.origin} til å ha ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Ugyldig streng: må starte med "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -11776,18 +10176,18 @@ var error38 = () => {
           return `Ugyldig streng: må innehalde "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ugyldig streng: må matche mønsteret ${_issue.pattern}`;
-        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ugyldig tal: må vere eit multiplum av ${issue2.divisor}`;
+        return `Ugyldig tal: må vere eit multiplum av ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Ukjende nøklar" : "Ukjend nøkkel"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Ukjende nøklar" : "Ukjend nøkkel"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ugyldig nøkkel i ${issue2.origin}`;
+        return `Ugyldig nøkkel i ${issue3.origin}`;
       case "invalid_union":
         return "Ugyldig input";
       case "invalid_element":
-        return `Ugyldig verdi i ${issue2.origin}`;
+        return `Ugyldig verdi i ${issue3.origin}`;
       default:
         return `Ugyldig input`;
     }
@@ -11850,38 +10250,38 @@ var error39 = () => {
     number: "tall",
     array: "liste"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ugyldig input: forventet instanceof ${issue2.expected}, fikk ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ugyldig input: forventet instanceof ${issue3.expected}, fikk ${received}`;
         }
         return `Ugyldig input: forventet ${expected}, fikk ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ugyldig verdi: forventet ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ugyldig valg: forventet en av ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ugyldig verdi: forventet ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ugyldig valg: forventet en av ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `For stor(t): forventet ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementer"}`;
-        return `For stor(t): forventet ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()}`;
+          return `For stor(t): forventet ${issue3.origin ?? "value"} til å ha ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementer"}`;
+        return `For stor(t): forventet ${issue3.origin ?? "value"} til å ha ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `For lite(n): forventet ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `For lite(n): forventet ${issue3.origin} til å ha ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `For lite(n): forventet ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()}`;
+        return `For lite(n): forventet ${issue3.origin} til å ha ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Ugyldig streng: må starte med "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -11890,18 +10290,18 @@ var error39 = () => {
           return `Ugyldig streng: må inneholde "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ugyldig streng: må matche mønsteret ${_issue.pattern}`;
-        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ugyldig ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ugyldig tall: må være et multiplum av ${issue2.divisor}`;
+        return `Ugyldig tall: må være et multiplum av ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Ukjente nøkler" : "Ukjent nøkkel"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Ukjente nøkler" : "Ukjent nøkkel"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ugyldig nøkkel i ${issue2.origin}`;
+        return `Ugyldig nøkkel i ${issue3.origin}`;
       case "invalid_union":
         return "Ugyldig input";
       case "invalid_element":
-        return `Ugyldig verdi i ${issue2.origin}`;
+        return `Ugyldig verdi i ${issue3.origin}`;
       default:
         return `Ugyldig input`;
     }
@@ -11965,38 +10365,38 @@ var error40 = () => {
     array: "saf",
     null: "gayb"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Fâsit giren: umulan instanceof ${issue2.expected}, alınan ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Fâsit giren: umulan instanceof ${issue3.expected}, alınan ${received}`;
         }
         return `Fâsit giren: umulan ${expected}, alınan ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Fâsit giren: umulan ${stringifyPrimitive(issue2.values[0])}`;
-        return `Fâsit tercih: mûteberler ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Fâsit giren: umulan ${stringifyPrimitive(issue3.values[0])}`;
+        return `Fâsit tercih: mûteberler ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Fazla büyük: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"} sahip olmalıydı.`;
-        return `Fazla büyük: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} olmalıydı.`;
+          return `Fazla büyük: ${issue3.origin ?? "value"}, ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elements"} sahip olmalıydı.`;
+        return `Fazla büyük: ${issue3.origin ?? "value"}, ${adj}${issue3.maximum.toString()} olmalıydı.`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Fazla küçük: ${issue2.origin}, ${adj}${issue2.minimum.toString()} ${sizing.unit} sahip olmalıydı.`;
+          return `Fazla küçük: ${issue3.origin}, ${adj}${issue3.minimum.toString()} ${sizing.unit} sahip olmalıydı.`;
         }
-        return `Fazla küçük: ${issue2.origin}, ${adj}${issue2.minimum.toString()} olmalıydı.`;
+        return `Fazla küçük: ${issue3.origin}, ${adj}${issue3.minimum.toString()} olmalıydı.`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Fâsit metin: "${_issue.prefix}" ile başlamalı.`;
         if (_issue.format === "ends_with")
@@ -12005,18 +10405,18 @@ var error40 = () => {
           return `Fâsit metin: "${_issue.includes}" ihtivâ etmeli.`;
         if (_issue.format === "regex")
           return `Fâsit metin: ${_issue.pattern} nakşına uymalı.`;
-        return `Fâsit ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Fâsit ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Fâsit sayı: ${issue2.divisor} katı olmalıydı.`;
+        return `Fâsit sayı: ${issue3.divisor} katı olmalıydı.`;
       case "unrecognized_keys":
-        return `Tanınmayan anahtar ${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Tanınmayan anahtar ${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} için tanınmayan anahtar var.`;
+        return `${issue3.origin} için tanınmayan anahtar var.`;
       case "invalid_union":
         return "Giren tanınamadı.";
       case "invalid_element":
-        return `${issue2.origin} için tanınmayan kıymet var.`;
+        return `${issue3.origin} için tanınmayan kıymet var.`;
       default:
         return `Kıymet tanınamadı.`;
     }
@@ -12079,40 +10479,40 @@ var error41 = () => {
     number: "عدد",
     array: "ارې"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `ناسم ورودي: باید instanceof ${issue2.expected} وای, مګر ${received} ترلاسه شو`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `ناسم ورودي: باید instanceof ${issue3.expected} وای, مګر ${received} ترلاسه شو`;
         }
         return `ناسم ورودي: باید ${expected} وای, مګر ${received} ترلاسه شو`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1) {
-          return `ناسم ورودي: باید ${stringifyPrimitive(issue2.values[0])} وای`;
+        if (issue3.values.length === 1) {
+          return `ناسم ورودي: باید ${stringifyPrimitive(issue3.values[0])} وای`;
         }
-        return `ناسم انتخاب: باید یو له ${joinValues(issue2.values, "|")} څخه وای`;
+        return `ناسم انتخاب: باید یو له ${joinValues(issue3.values, "|")} څخه وای`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `ډیر لوی: ${issue2.origin ?? "ارزښت"} باید ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عنصرونه"} ولري`;
+          return `ډیر لوی: ${issue3.origin ?? "ارزښت"} باید ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "عنصرونه"} ولري`;
         }
-        return `ډیر لوی: ${issue2.origin ?? "ارزښت"} باید ${adj}${issue2.maximum.toString()} وي`;
+        return `ډیر لوی: ${issue3.origin ?? "ارزښت"} باید ${adj}${issue3.maximum.toString()} وي`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `ډیر کوچنی: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} ${sizing.unit} ولري`;
+          return `ډیر کوچنی: ${issue3.origin} باید ${adj}${issue3.minimum.toString()} ${sizing.unit} ولري`;
         }
-        return `ډیر کوچنی: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} وي`;
+        return `ډیر کوچنی: ${issue3.origin} باید ${adj}${issue3.minimum.toString()} وي`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `ناسم متن: باید د "${_issue.prefix}" سره پیل شي`;
         }
@@ -12125,18 +10525,18 @@ var error41 = () => {
         if (_issue.format === "regex") {
           return `ناسم متن: باید د ${_issue.pattern} سره مطابقت ولري`;
         }
-        return `${FormatDictionary[_issue.format] ?? issue2.format} ناسم دی`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} ناسم دی`;
       }
       case "not_multiple_of":
-        return `ناسم عدد: باید د ${issue2.divisor} مضرب وي`;
+        return `ناسم عدد: باید د ${issue3.divisor} مضرب وي`;
       case "unrecognized_keys":
-        return `ناسم ${issue2.keys.length > 1 ? "کلیډونه" : "کلیډ"}: ${joinValues(issue2.keys, ", ")}`;
+        return `ناسم ${issue3.keys.length > 1 ? "کلیډونه" : "کلیډ"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `ناسم کلیډ په ${issue2.origin} کې`;
+        return `ناسم کلیډ په ${issue3.origin} کې`;
       case "invalid_union":
         return `ناسمه ورودي`;
       case "invalid_element":
-        return `ناسم عنصر په ${issue2.origin} کې`;
+        return `ناسم عنصر په ${issue3.origin} کې`;
       default:
         return `ناسمه ورودي`;
     }
@@ -12199,39 +10599,39 @@ var error42 = () => {
     number: "liczba",
     array: "tablica"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Nieprawidłowe dane wejściowe: oczekiwano instanceof ${issue2.expected}, otrzymano ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Nieprawidłowe dane wejściowe: oczekiwano instanceof ${issue3.expected}, otrzymano ${received}`;
         }
         return `Nieprawidłowe dane wejściowe: oczekiwano ${expected}, otrzymano ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Nieprawidłowe dane wejściowe: oczekiwano ${stringifyPrimitive(issue2.values[0])}`;
-        return `Nieprawidłowa opcja: oczekiwano jednej z wartości ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Nieprawidłowe dane wejściowe: oczekiwano ${stringifyPrimitive(issue3.values[0])}`;
+        return `Nieprawidłowa opcja: oczekiwano jednej z wartości ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Za duża wartość: oczekiwano, że ${issue2.origin ?? "wartość"} będzie mieć ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementów"}`;
+          return `Za duża wartość: oczekiwano, że ${issue3.origin ?? "wartość"} będzie mieć ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementów"}`;
         }
-        return `Zbyt duż(y/a/e): oczekiwano, że ${issue2.origin ?? "wartość"} będzie wynosić ${adj}${issue2.maximum.toString()}`;
+        return `Zbyt duż(y/a/e): oczekiwano, że ${issue3.origin ?? "wartość"} będzie wynosić ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Za mała wartość: oczekiwano, że ${issue2.origin ?? "wartość"} będzie mieć ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "elementów"}`;
+          return `Za mała wartość: oczekiwano, że ${issue3.origin ?? "wartość"} będzie mieć ${adj}${issue3.minimum.toString()} ${sizing.unit ?? "elementów"}`;
         }
-        return `Zbyt mał(y/a/e): oczekiwano, że ${issue2.origin ?? "wartość"} będzie wynosić ${adj}${issue2.minimum.toString()}`;
+        return `Zbyt mał(y/a/e): oczekiwano, że ${issue3.origin ?? "wartość"} będzie wynosić ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Nieprawidłowy ciąg znaków: musi zaczynać się od "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -12240,18 +10640,18 @@ var error42 = () => {
           return `Nieprawidłowy ciąg znaków: musi zawierać "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Nieprawidłowy ciąg znaków: musi odpowiadać wzorcowi ${_issue.pattern}`;
-        return `Nieprawidłow(y/a/e) ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Nieprawidłow(y/a/e) ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Nieprawidłowa liczba: musi być wielokrotnością ${issue2.divisor}`;
+        return `Nieprawidłowa liczba: musi być wielokrotnością ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Nierozpoznane klucze${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Nierozpoznane klucze${issue3.keys.length > 1 ? "s" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Nieprawidłowy klucz w ${issue2.origin}`;
+        return `Nieprawidłowy klucz w ${issue3.origin}`;
       case "invalid_union":
         return "Nieprawidłowe dane wejściowe";
       case "invalid_element":
-        return `Nieprawidłowa wartość w ${issue2.origin}`;
+        return `Nieprawidłowa wartość w ${issue3.origin}`;
       default:
         return `Nieprawidłowe dane wejściowe`;
     }
@@ -12341,35 +10741,35 @@ var error43 = () => {
     const translatedValue = TypeDictionary[type] ?? { name: `valor "${type}"`, articles: Gender.masculine };
     return `${translatedValue.articles[articleType]} ${translatedValue.name}`;
   }
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = translateOriginWithArticle(issue2.expected, "indefinite");
-        const receivedType = parsedType(issue2.input);
+        const expected = translateOriginWithArticle(issue3.expected, "indefinite");
+        const receivedType = parsedType(issue3.input);
         const received = translateOriginWithArticle(receivedType, "indefinite");
         return `Entrada inválida: esperava ${expected}, recebeu ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Entrada inválida: esperava ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opção inválida: esperava uma das seguintes opções: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Entrada inválida: esperava ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opção inválida: esperava uma das seguintes opções: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Demasiado grande: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} tivesse ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elementos"}`;
-        return `Demasiado grande: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} fosse ${adj} ${issue2.maximum.toString()}`;
+          return `Demasiado grande: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} tivesse ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "elementos"}`;
+        return `Demasiado grande: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} fosse ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Demasiado pequeno: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} tivesse ${adj} ${issue2.minimum.toString()} ${sizing.unit ?? "elementos"}`;
+          return `Demasiado pequeno: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} tivesse ${adj} ${issue3.minimum.toString()} ${sizing.unit ?? "elementos"}`;
         }
-        return `Demasiado pequeno: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} fosse ${adj} ${issue2.minimum.toString()}`;
+        return `Demasiado pequeno: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} fosse ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Texto inválido: deve começar por "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -12378,24 +10778,24 @@ var error43 = () => {
           return `Texto inválido: deve incluir "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Texto inválido: deve corresponder ao padrão ${_issue.pattern}`;
-        return `Formato d${FormatDictionary[_issue.format] ?? issue2.format} inválido`;
+        return `Formato d${FormatDictionary[_issue.format] ?? issue3.format} inválido`;
       }
       case "not_multiple_of":
-        return `Número inválido: deve ser múltiplo de ${issue2.divisor}`;
+        return `Número inválido: deve ser múltiplo de ${issue3.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inválida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural2 = issue3.keys.length > 1 ? "s" : "";
+        return `Chave${plural2} inválida${plural2}: ${joinValues(issue3.keys, ", ")}`;
       }
       case "invalid_key":
-        return `Entrada inválida n${translateOriginWithArticle(issue2.origin, "definite")}`;
+        return `Entrada inválida n${translateOriginWithArticle(issue3.origin, "definite")}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `Valor de discriminação inválido. Esperava ${opts}`;
         }
         return "Entrada inválida";
       case "invalid_element":
-        return `Entrada inválida n${translateOriginWithArticle(issue2.origin, "definite")}`;
+        return `Entrada inválida n${translateOriginWithArticle(issue3.origin, "definite")}`;
       default:
         return `Entrada inválida`;
     }
@@ -12485,35 +10885,35 @@ var error44 = () => {
     const translatedValue = TypeDictionary[type] ?? { name: `valor "${type}"`, articles: Gender.masculine };
     return `${translatedValue.articles[articleType]} ${translatedValue.name}`;
   }
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = translateOriginWithArticle(issue2.expected, "indefinite");
-        const receivedType = parsedType(issue2.input);
+        const expected = translateOriginWithArticle(issue3.expected, "indefinite");
+        const receivedType = parsedType(issue3.input);
         const received = translateOriginWithArticle(receivedType, "indefinite");
         return `Entrada inválida: esperava ${expected}, recebeu ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Entrada inválida: esperava ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opção inválida: esperava uma das seguintes opções: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Entrada inválida: esperava ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opção inválida: esperava uma das seguintes opções: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Grande demais: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} tivesse ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elementos"}`;
-        return `Grande demais: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} fosse ${adj} ${issue2.maximum.toString()}`;
+          return `Grande demais: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} tivesse ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "elementos"}`;
+        return `Grande demais: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} fosse ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Pequeno demais: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} tivesse ${adj} ${issue2.minimum.toString()} ${sizing.unit ?? "elementos"}`;
+          return `Pequeno demais: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} tivesse ${adj} ${issue3.minimum.toString()} ${sizing.unit ?? "elementos"}`;
         }
-        return `Pequeno demais: esperava que ${translateOriginWithArticle(issue2.origin, "definite")} fosse ${adj} ${issue2.minimum.toString()}`;
+        return `Pequeno demais: esperava que ${translateOriginWithArticle(issue3.origin, "definite")} fosse ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Texto inválido: deve começar com "${_issue.prefix}"`;
         }
@@ -12523,24 +10923,24 @@ var error44 = () => {
           return `Texto inválido: deve incluir "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Texto inválido: deve corresponder ao padrão ${_issue.pattern}`;
-        return `Formato d${FormatDictionary[_issue.format] ?? issue2.format} inválido`;
+        return `Formato d${FormatDictionary[_issue.format] ?? issue3.format} inválido`;
       }
       case "not_multiple_of":
-        return `Número inválido: deve ser múltiplo de ${issue2.divisor}`;
+        return `Número inválido: deve ser múltiplo de ${issue3.divisor}`;
       case "unrecognized_keys": {
-        const plural2 = issue2.keys.length > 1 ? "s" : "";
-        return `Chave${plural2} inválida${plural2}: ${joinValues(issue2.keys, ", ")}`;
+        const plural2 = issue3.keys.length > 1 ? "s" : "";
+        return `Chave${plural2} inválida${plural2}: ${joinValues(issue3.keys, ", ")}`;
       }
       case "invalid_key":
-        return `Entrada inválida n${translateOriginWithArticle(issue2.origin, "definite")}`;
+        return `Entrada inválida n${translateOriginWithArticle(issue3.origin, "definite")}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `Valor de discriminação inválido. Esperava ${opts}`;
         }
         return "Entrada inválida";
       case "invalid_element":
-        return `Entrada inválida n${translateOriginWithArticle(issue2.origin, "definite")}`;
+        return `Entrada inválida n${translateOriginWithArticle(issue3.origin, "definite")}`;
       default:
         return `Entrada inválida`;
     }
@@ -12614,35 +11014,35 @@ var error45 = () => {
     map: "hartă",
     set: "set"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `Intrare invalidă: așteptat ${expected}, primit ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Intrare invalidă: așteptat ${stringifyPrimitive(issue2.values[0])}`;
-        return `Opțiune invalidă: așteptat una dintre ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Intrare invalidă: așteptat ${stringifyPrimitive(issue3.values[0])}`;
+        return `Opțiune invalidă: așteptat una dintre ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Prea mare: așteptat ca ${issue2.origin ?? "valoarea"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elemente"}`;
-        return `Prea mare: așteptat ca ${issue2.origin ?? "valoarea"} să fie ${adj}${issue2.maximum.toString()}`;
+          return `Prea mare: așteptat ca ${issue3.origin ?? "valoarea"} ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elemente"}`;
+        return `Prea mare: așteptat ca ${issue3.origin ?? "valoarea"} să fie ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Prea mic: așteptat ca ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Prea mic: așteptat ca ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Prea mic: așteptat ca ${issue2.origin} să fie ${adj}${issue2.minimum.toString()}`;
+        return `Prea mic: așteptat ca ${issue3.origin} să fie ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Șir invalid: trebuie să înceapă cu "${_issue.prefix}"`;
         }
@@ -12652,18 +11052,18 @@ var error45 = () => {
           return `Șir invalid: trebuie să includă "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Șir invalid: trebuie să se potrivească cu modelul ${_issue.pattern}`;
-        return `Format invalid: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Format invalid: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Număr invalid: trebuie să fie multiplu de ${issue2.divisor}`;
+        return `Număr invalid: trebuie să fie multiplu de ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Chei nerecunoscute: ${joinValues(issue2.keys, ", ")}`;
+        return `Chei nerecunoscute: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Cheie invalidă în ${issue2.origin}`;
+        return `Cheie invalidă în ${issue3.origin}`;
       case "invalid_union":
         return "Intrare invalidă";
       case "invalid_element":
-        return `Valoare invalidă în ${issue2.origin}`;
+        return `Valoare invalidă în ${issue3.origin}`;
       default:
         return `Intrare invalidă`;
     }
@@ -12776,43 +11176,43 @@ var error46 = () => {
     number: "число",
     array: "массив"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Неверный ввод: ожидалось instanceof ${issue2.expected}, получено ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Неверный ввод: ожидалось instanceof ${issue3.expected}, получено ${received}`;
         }
         return `Неверный ввод: ожидалось ${expected}, получено ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Неверный ввод: ожидалось ${stringifyPrimitive(issue2.values[0])}`;
-        return `Неверный вариант: ожидалось одно из ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Неверный ввод: ожидалось ${stringifyPrimitive(issue3.values[0])}`;
+        return `Неверный вариант: ожидалось одно из ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const maxValue = Number(issue2.maximum);
+          const maxValue = Number(issue3.maximum);
           const unit = getRussianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-          return `Слишком большое значение: ожидалось, что ${issue2.origin ?? "значение"} будет иметь ${adj}${issue2.maximum.toString()} ${unit}`;
+          return `Слишком большое значение: ожидалось, что ${issue3.origin ?? "значение"} будет иметь ${adj}${issue3.maximum.toString()} ${unit}`;
         }
-        return `Слишком большое значение: ожидалось, что ${issue2.origin ?? "значение"} будет ${adj}${issue2.maximum.toString()}`;
+        return `Слишком большое значение: ожидалось, что ${issue3.origin ?? "значение"} будет ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          const minValue = Number(issue2.minimum);
+          const minValue = Number(issue3.minimum);
           const unit = getRussianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-          return `Слишком маленькое значение: ожидалось, что ${issue2.origin} будет иметь ${adj}${issue2.minimum.toString()} ${unit}`;
+          return `Слишком маленькое значение: ожидалось, что ${issue3.origin} будет иметь ${adj}${issue3.minimum.toString()} ${unit}`;
         }
-        return `Слишком маленькое значение: ожидалось, что ${issue2.origin} будет ${adj}${issue2.minimum.toString()}`;
+        return `Слишком маленькое значение: ожидалось, что ${issue3.origin} будет ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Неверная строка: должна начинаться с "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -12821,18 +11221,18 @@ var error46 = () => {
           return `Неверная строка: должна содержать "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Неверная строка: должна соответствовать шаблону ${_issue.pattern}`;
-        return `Неверный ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Неверный ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Неверное число: должно быть кратным ${issue2.divisor}`;
+        return `Неверное число: должно быть кратным ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Нераспознанн${issue2.keys.length > 1 ? "ые" : "ый"} ключ${issue2.keys.length > 1 ? "и" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Нераспознанн${issue3.keys.length > 1 ? "ые" : "ый"} ключ${issue3.keys.length > 1 ? "и" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Неверный ключ в ${issue2.origin}`;
+        return `Неверный ключ в ${issue3.origin}`;
       case "invalid_union":
         return "Неверные входные данные";
       case "invalid_element":
-        return `Неверное значение в ${issue2.origin}`;
+        return `Неверное значение в ${issue3.origin}`;
       default:
         return `Неверные входные данные`;
     }
@@ -12897,39 +11297,39 @@ var error47 = () => {
     function: "funkcia",
     array: "pole"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Neplatný vstup: očakávané instanceof ${issue2.expected}, obdržané ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Neplatný vstup: očakávané instanceof ${issue3.expected}, obdržané ${received}`;
         }
         return `Neplatný vstup: očakávané ${expected}, obdržané ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Neplatný vstup: očakávané ${stringifyPrimitive(issue2.values[0])}`;
-        return `Neplatný vstup: očakávaná jedna z hodnôt ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Neplatný vstup: očakávané ${stringifyPrimitive(issue3.values[0])}`;
+        return `Neplatný vstup: očakávaná jedna z hodnôt ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Hodnota je príliš veľká: ${issue2.origin ?? "hodnota"} musí mať ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "prvkov"}`;
+          return `Hodnota je príliš veľká: ${issue3.origin ?? "hodnota"} musí mať ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "prvkov"}`;
         }
-        return `Hodnota je príliš veľká: ${issue2.origin ?? "hodnota"} musí byť ${adj}${issue2.maximum.toString()}`;
+        return `Hodnota je príliš veľká: ${issue3.origin ?? "hodnota"} musí byť ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Hodnota je príliš malá: ${issue2.origin ?? "hodnota"} musí mať ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "prvkov"}`;
+          return `Hodnota je príliš malá: ${issue3.origin ?? "hodnota"} musí mať ${adj}${issue3.minimum.toString()} ${sizing.unit ?? "prvkov"}`;
         }
-        return `Hodnota je príliš malá: ${issue2.origin ?? "hodnota"} musí byť ${adj}${issue2.minimum.toString()}`;
+        return `Hodnota je príliš malá: ${issue3.origin ?? "hodnota"} musí byť ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Neplatný reťazec: musí začínať na "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -12938,18 +11338,18 @@ var error47 = () => {
           return `Neplatný reťazec: musí obsahovať "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Neplatný reťazec: musí zodpovedať vzoru ${_issue.pattern}`;
-        return `Neplatný formát ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Neplatný formát ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Neplatné číslo: musí byť násobkom ${issue2.divisor}`;
+        return `Neplatné číslo: musí byť násobkom ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Neznáme klúče: ${joinValues(issue2.keys, ", ")}`;
+        return `Neznáme klúče: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Neplatný klúč v ${issue2.origin}`;
+        return `Neplatný klúč v ${issue3.origin}`;
       case "invalid_union":
         return "Neplatný vstup";
       case "invalid_element":
-        return `Neplatná hodnota v ${issue2.origin}`;
+        return `Neplatná hodnota v ${issue3.origin}`;
       default:
         return `Neplatný vstup`;
     }
@@ -13012,38 +11412,38 @@ var error48 = () => {
     number: "število",
     array: "tabela"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Neveljaven vnos: pričakovano instanceof ${issue2.expected}, prejeto ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Neveljaven vnos: pričakovano instanceof ${issue3.expected}, prejeto ${received}`;
         }
         return `Neveljaven vnos: pričakovano ${expected}, prejeto ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Neveljaven vnos: pričakovano ${stringifyPrimitive(issue2.values[0])}`;
-        return `Neveljavna možnost: pričakovano eno izmed ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Neveljaven vnos: pričakovano ${stringifyPrimitive(issue3.values[0])}`;
+        return `Neveljavna možnost: pričakovano eno izmed ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Preveliko: pričakovano, da bo ${issue2.origin ?? "vrednost"} imelo ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementov"}`;
-        return `Preveliko: pričakovano, da bo ${issue2.origin ?? "vrednost"} ${adj}${issue2.maximum.toString()}`;
+          return `Preveliko: pričakovano, da bo ${issue3.origin ?? "vrednost"} imelo ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "elementov"}`;
+        return `Preveliko: pričakovano, da bo ${issue3.origin ?? "vrednost"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Premajhno: pričakovano, da bo ${issue2.origin} imelo ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Premajhno: pričakovano, da bo ${issue3.origin} imelo ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Premajhno: pričakovano, da bo ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+        return `Premajhno: pričakovano, da bo ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Neveljaven niz: mora se začeti z "${_issue.prefix}"`;
         }
@@ -13053,18 +11453,18 @@ var error48 = () => {
           return `Neveljaven niz: mora vsebovati "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Neveljaven niz: mora ustrezati vzorcu ${_issue.pattern}`;
-        return `Neveljaven ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Neveljaven ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Neveljavno število: mora biti večkratnik ${issue2.divisor}`;
+        return `Neveljavno število: mora biti večkratnik ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Neprepoznan${issue2.keys.length > 1 ? "i ključi" : " ključ"}: ${joinValues(issue2.keys, ", ")}`;
+        return `Neprepoznan${issue3.keys.length > 1 ? "i ključi" : " ključ"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Neveljaven ključ v ${issue2.origin}`;
+        return `Neveljaven ključ v ${issue3.origin}`;
       case "invalid_union":
         return "Neveljaven vnos";
       case "invalid_element":
-        return `Neveljavna vrednost v ${issue2.origin}`;
+        return `Neveljavna vrednost v ${issue3.origin}`;
       default:
         return "Neveljaven vnos";
     }
@@ -13127,39 +11527,39 @@ var error49 = () => {
     number: "antal",
     array: "lista"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ogiltig inmatning: förväntat instanceof ${issue2.expected}, fick ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ogiltig inmatning: förväntat instanceof ${issue3.expected}, fick ${received}`;
         }
         return `Ogiltig inmatning: förväntat ${expected}, fick ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ogiltig inmatning: förväntat ${stringifyPrimitive(issue2.values[0])}`;
-        return `Ogiltigt val: förväntade en av ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ogiltig inmatning: förväntat ${stringifyPrimitive(issue3.values[0])}`;
+        return `Ogiltigt val: förväntade en av ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `För stor(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
+          return `För stor(t): förväntade ${issue3.origin ?? "värdet"} att ha ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "element"}`;
         }
-        return `För stor(t): förväntat ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.maximum.toString()}`;
+        return `För stor(t): förväntat ${issue3.origin ?? "värdet"} att ha ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `För lite(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `För lite(t): förväntade ${issue3.origin ?? "värdet"} att ha ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `För lite(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.minimum.toString()}`;
+        return `För lite(t): förväntade ${issue3.origin ?? "värdet"} att ha ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `Ogiltig sträng: måste börja med "${_issue.prefix}"`;
         }
@@ -13169,18 +11569,18 @@ var error49 = () => {
           return `Ogiltig sträng: måste innehålla "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ogiltig sträng: måste matcha mönstret "${_issue.pattern}"`;
-        return `Ogiltig(t) ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Ogiltig(t) ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Ogiltigt tal: måste vara en multipel av ${issue2.divisor}`;
+        return `Ogiltigt tal: måste vara en multipel av ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `${issue2.keys.length > 1 ? "Okända nycklar" : "Okänd nyckel"}: ${joinValues(issue2.keys, ", ")}`;
+        return `${issue3.keys.length > 1 ? "Okända nycklar" : "Okänd nyckel"}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Ogiltig nyckel i ${issue2.origin ?? "värdet"}`;
+        return `Ogiltig nyckel i ${issue3.origin ?? "värdet"}`;
       case "invalid_union":
         return "Ogiltig input";
       case "invalid_element":
-        return `Ogiltigt värde i ${issue2.origin ?? "värdet"}`;
+        return `Ogiltigt värde i ${issue3.origin ?? "värdet"}`;
       default:
         return `Ogiltig input`;
     }
@@ -13244,39 +11644,39 @@ var error50 = () => {
     array: "அணி",
     null: "வெறுமை"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது instanceof ${issue2.expected}, பெறப்பட்டது ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது instanceof ${issue3.expected}, பெறப்பட்டது ${received}`;
         }
         return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது ${expected}, பெறப்பட்டது ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது ${stringifyPrimitive(issue2.values[0])}`;
-        return `தவறான விருப்பம்: எதிர்பார்க்கப்பட்டது ${joinValues(issue2.values, "|")} இல் ஒன்று`;
+        if (issue3.values.length === 1)
+          return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது ${stringifyPrimitive(issue3.values[0])}`;
+        return `தவறான விருப்பம்: எதிர்பார்க்கப்பட்டது ${joinValues(issue3.values, "|")} இல் ஒன்று`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue2.origin ?? "மதிப்பு"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "உறுப்புகள்"} ஆக இருக்க வேண்டும்`;
+          return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue3.origin ?? "மதிப்பு"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "உறுப்புகள்"} ஆக இருக்க வேண்டும்`;
         }
-        return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue2.origin ?? "மதிப்பு"} ${adj}${issue2.maximum.toString()} ஆக இருக்க வேண்டும்`;
+        return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue3.origin ?? "மதிப்பு"} ${adj}${issue3.maximum.toString()} ஆக இருக்க வேண்டும்`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ஆக இருக்க வேண்டும்`;
+          return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} ஆக இருக்க வேண்டும்`;
         }
-        return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue2.origin} ${adj}${issue2.minimum.toString()} ஆக இருக்க வேண்டும்`;
+        return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue3.origin} ${adj}${issue3.minimum.toString()} ஆக இருக்க வேண்டும்`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `தவறான சரம்: "${_issue.prefix}" இல் தொடங்க வேண்டும்`;
         if (_issue.format === "ends_with")
@@ -13285,18 +11685,18 @@ var error50 = () => {
           return `தவறான சரம்: "${_issue.includes}" ஐ உள்ளடக்க வேண்டும்`;
         if (_issue.format === "regex")
           return `தவறான சரம்: ${_issue.pattern} முறைபாட்டுடன் பொருந்த வேண்டும்`;
-        return `தவறான ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `தவறான ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `தவறான எண்: ${issue2.divisor} இன் பலமாக இருக்க வேண்டும்`;
+        return `தவறான எண்: ${issue3.divisor} இன் பலமாக இருக்க வேண்டும்`;
       case "unrecognized_keys":
-        return `அடையாளம் தெரியாத விசை${issue2.keys.length > 1 ? "கள்" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `அடையாளம் தெரியாத விசை${issue3.keys.length > 1 ? "கள்" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} இல் தவறான விசை`;
+        return `${issue3.origin} இல் தவறான விசை`;
       case "invalid_union":
         return "தவறான உள்ளீடு";
       case "invalid_element":
-        return `${issue2.origin} இல் தவறான மதிப்பு`;
+        return `${issue3.origin} இல் தவறான மதிப்பு`;
       default:
         return `தவறான உள்ளீடு`;
     }
@@ -13362,34 +11762,34 @@ var error51 = () => {
     object: "объект",
     date: "сана"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `Вуруди нодуруст: ${expected} интизор мерафт, ${received} гирифта шуд`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Вуруди нодуруст: ${stringifyPrimitive(issue2.values[0])} интизор мерафт`;
-        return `Интихоби нодуруст: яке аз ${joinValues(issue2.values, "|")} интизор мерафт`;
+        if (issue3.values.length === 1)
+          return `Вуруди нодуруст: ${stringifyPrimitive(issue3.values[0])} интизор мерафт`;
+        return `Интихоби нодуруст: яке аз ${joinValues(issue3.values, "|")} интизор мерафт`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Хеле калон: ${issue2.origin ?? "қимат"} бояд ${adj}${issue2.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `Хеле калон: ${issue2.origin ?? "қимат"} бояд ${adj}${issue2.maximum.toString()} бошад`;
+          return `Хеле калон: ${issue3.origin ?? "қимат"} бояд ${adj}${issue3.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `Хеле калон: ${issue3.origin ?? "қимат"} бояд ${adj}${issue3.maximum.toString()} бошад`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Хеле хурд: ${issue2.origin} бояд ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `Хеле хурд: ${issue2.origin} бояд ${adj}${issue2.minimum.toString()} бошад`;
+          return `Хеле хурд: ${issue3.origin} бояд ${adj}${issue3.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `Хеле хурд: ${issue3.origin} бояд ${adj}${issue3.minimum.toString()} бошад`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Сатри нодуруст: бояд бо "${_issue.prefix}" оғоз шавад`;
         if (_issue.format === "ends_with")
@@ -13398,22 +11798,22 @@ var error51 = () => {
           return `Сатри нодуруст: бояд "${_issue.includes}"-ро дар бар гирад`;
         if (_issue.format === "regex")
           return `Сатри нодуруст: бояд ба намунаи ${_issue.pattern} мувофиқат кунад`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format}-и нодуруст`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format}-и нодуруст`;
       }
       case "not_multiple_of":
-        return `Рақами нодуруст: бояд ба ${issue2.divisor} бе бақия тақсим шавад`;
+        return `Рақами нодуруст: бояд ба ${issue3.divisor} бе бақия тақсим шавад`;
       case "unrecognized_keys":
-        return `Калид${issue2.keys.length > 1 ? "ҳои" : "и"} номаълум: ${joinValues(issue2.keys, ", ")}`;
+        return `Калид${issue3.keys.length > 1 ? "ҳои" : "и"} номаълум: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Калиди нодуруст дар ${issue2.origin}`;
+        return `Калиди нодуруст дар ${issue3.origin}`;
       case "invalid_union":
-        if (issue2.options && Array.isArray(issue2.options) && issue2.options.length > 0) {
-          const opts = issue2.options.map((o) => `'${o}'`).join(" | ");
+        if (issue3.options && Array.isArray(issue3.options) && issue3.options.length > 0) {
+          const opts = issue3.options.map((o) => `'${o}'`).join(" | ");
           return `Қимати нодурусти дискриминатор: ${opts} интизор мерафт`;
         }
         return "Вуруди нодуруст";
       case "invalid_element":
-        return `Қимати нодуруст дар ${issue2.origin}`;
+        return `Қимати нодуруст дар ${issue3.origin}`;
       default:
         return `Вуруди нодуруст`;
     }
@@ -13477,38 +11877,38 @@ var error52 = () => {
     array: "อาร์เรย์ (Array)",
     null: "ไม่มีค่า (null)"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `ประเภทข้อมูลไม่ถูกต้อง: ควรเป็น instanceof ${issue2.expected} แต่ได้รับ ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `ประเภทข้อมูลไม่ถูกต้อง: ควรเป็น instanceof ${issue3.expected} แต่ได้รับ ${received}`;
         }
         return `ประเภทข้อมูลไม่ถูกต้อง: ควรเป็น ${expected} แต่ได้รับ ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `ค่าไม่ถูกต้อง: ควรเป็น ${stringifyPrimitive(issue2.values[0])}`;
-        return `ตัวเลือกไม่ถูกต้อง: ควรเป็นหนึ่งใน ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `ค่าไม่ถูกต้อง: ควรเป็น ${stringifyPrimitive(issue3.values[0])}`;
+        return `ตัวเลือกไม่ถูกต้อง: ควรเป็นหนึ่งใน ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "ไม่เกิน" : "น้อยกว่า";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "ไม่เกิน" : "น้อยกว่า";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `เกินกำหนด: ${issue2.origin ?? "ค่า"} ควรมี${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "รายการ"}`;
-        return `เกินกำหนด: ${issue2.origin ?? "ค่า"} ควรมี${adj} ${issue2.maximum.toString()}`;
+          return `เกินกำหนด: ${issue3.origin ?? "ค่า"} ควรมี${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "รายการ"}`;
+        return `เกินกำหนด: ${issue3.origin ?? "ค่า"} ควรมี${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? "อย่างน้อย" : "มากกว่า";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "อย่างน้อย" : "มากกว่า";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `น้อยกว่ากำหนด: ${issue2.origin} ควรมี${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+          return `น้อยกว่ากำหนด: ${issue3.origin} ควรมี${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `น้อยกว่ากำหนด: ${issue2.origin} ควรมี${adj} ${issue2.minimum.toString()}`;
+        return `น้อยกว่ากำหนด: ${issue3.origin} ควรมี${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `รูปแบบไม่ถูกต้อง: ข้อความต้องขึ้นต้นด้วย "${_issue.prefix}"`;
         }
@@ -13518,18 +11918,18 @@ var error52 = () => {
           return `รูปแบบไม่ถูกต้อง: ข้อความต้องมี "${_issue.includes}" อยู่ในข้อความ`;
         if (_issue.format === "regex")
           return `รูปแบบไม่ถูกต้อง: ต้องตรงกับรูปแบบที่กำหนด ${_issue.pattern}`;
-        return `รูปแบบไม่ถูกต้อง: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `รูปแบบไม่ถูกต้อง: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `ตัวเลขไม่ถูกต้อง: ต้องเป็นจำนวนที่หารด้วย ${issue2.divisor} ได้ลงตัว`;
+        return `ตัวเลขไม่ถูกต้อง: ต้องเป็นจำนวนที่หารด้วย ${issue3.divisor} ได้ลงตัว`;
       case "unrecognized_keys":
-        return `พบคีย์ที่ไม่รู้จัก: ${joinValues(issue2.keys, ", ")}`;
+        return `พบคีย์ที่ไม่รู้จัก: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `คีย์ไม่ถูกต้องใน ${issue2.origin}`;
+        return `คีย์ไม่ถูกต้องใน ${issue3.origin}`;
       case "invalid_union":
         return "ข้อมูลไม่ถูกต้อง: ไม่ตรงกับรูปแบบยูเนียนที่กำหนดไว้";
       case "invalid_element":
-        return `ข้อมูลไม่ถูกต้องใน ${issue2.origin}`;
+        return `ข้อมูลไม่ถูกต้องใน ${issue3.origin}`;
       default:
         return `ข้อมูลไม่ถูกต้อง`;
     }
@@ -13590,34 +11990,34 @@ var error53 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
         return `Nädogry baha: garaşylan ${expected} ýerine ${received} alyndy`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Nädogry baha: ${stringifyPrimitive(issue2.values[0])} bolmaly`;
-        return `Nädogry saýlaw: aşakdakylardan biri bolmaly: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Nädogry baha: ${stringifyPrimitive(issue3.values[0])} bolmaly`;
+        return `Nädogry saýlaw: aşakdakylardan biri bolmaly: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Has uly: garaşylýan ${issue2.origin ?? "baha"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
-        return `Has uly: garaşylýan ${issue2.origin ?? "baha"} ${adj} ${issue2.maximum.toString()}`;
+          return `Has uly: garaşylýan ${issue3.origin ?? "baha"} ${adj} ${issue3.maximum.toString()} ${sizing.unit ?? "element"}`;
+        return `Has uly: garaşylýan ${issue3.origin ?? "baha"} ${adj} ${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Has kiçi: garaşylýan ${issue2.origin} ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
-        return `Has kiçi: garaşylýan ${issue2.origin} ${adj} ${issue2.minimum.toString()}`;
+          return `Has kiçi: garaşylýan ${issue3.origin} ${adj} ${issue3.minimum.toString()} ${sizing.unit}`;
+        return `Has kiçi: garaşylýan ${issue3.origin} ${adj} ${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Nädogry setir: "${_issue.prefix}" bilen başlamaly`;
         if (_issue.format === "ends_with")
@@ -13626,18 +12026,18 @@ var error53 = () => {
           return `Nädogry setir: "${_issue.includes}" saklamaly`;
         if (_issue.format === "regex")
           return `Nädogry setir: ${_issue.pattern} nusga laýyk bolmaly`;
-        return `Nädogry ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Nädogry ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Nädogry san: ${issue2.divisor} bilen galyndysyz bölünmeli`;
+        return `Nädogry san: ${issue3.divisor} bilen galyndysyz bölünmeli`;
       case "unrecognized_keys":
-        return `Tanalmaýan açar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Tanalmaýan açar${issue3.keys.length > 1 ? "lar" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} içinde nädogry açar`;
+        return `${issue3.origin} içinde nädogry açar`;
       case "invalid_union":
         return "Nädogry baha";
       case "invalid_element":
-        return `${issue2.origin} içinde nädogry baha`;
+        return `${issue3.origin} içinde nädogry baha`;
       default:
         return `Nädogry baha`;
     }
@@ -13698,37 +12098,37 @@ var error54 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Geçersiz değer: beklenen instanceof ${issue2.expected}, alınan ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Geçersiz değer: beklenen instanceof ${issue3.expected}, alınan ${received}`;
         }
         return `Geçersiz değer: beklenen ${expected}, alınan ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Geçersiz değer: beklenen ${stringifyPrimitive(issue2.values[0])}`;
-        return `Geçersiz seçenek: aşağıdakilerden biri olmalı: ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Geçersiz değer: beklenen ${stringifyPrimitive(issue3.values[0])}`;
+        return `Geçersiz seçenek: aşağıdakilerden biri olmalı: ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Çok büyük: beklenen ${issue2.origin ?? "değer"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "öğe"}`;
-        return `Çok büyük: beklenen ${issue2.origin ?? "değer"} ${adj}${issue2.maximum.toString()}`;
+          return `Çok büyük: beklenen ${issue3.origin ?? "değer"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "öğe"}`;
+        return `Çok büyük: beklenen ${issue3.origin ?? "değer"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Çok küçük: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
-        return `Çok küçük: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+          return `Çok küçük: beklenen ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
+        return `Çok küçük: beklenen ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Geçersiz metin: "${_issue.prefix}" ile başlamalı`;
         if (_issue.format === "ends_with")
@@ -13737,18 +12137,18 @@ var error54 = () => {
           return `Geçersiz metin: "${_issue.includes}" içermeli`;
         if (_issue.format === "regex")
           return `Geçersiz metin: ${_issue.pattern} desenine uymalı`;
-        return `Geçersiz ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Geçersiz ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Geçersiz sayı: ${issue2.divisor} ile tam bölünebilmeli`;
+        return `Geçersiz sayı: ${issue3.divisor} ile tam bölünebilmeli`;
       case "unrecognized_keys":
-        return `Tanınmayan anahtar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Tanınmayan anahtar${issue3.keys.length > 1 ? "lar" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} içinde geçersiz anahtar`;
+        return `${issue3.origin} içinde geçersiz anahtar`;
       case "invalid_union":
         return "Geçersiz değer";
       case "invalid_element":
-        return `${issue2.origin} içinde geçersiz değer`;
+        return `${issue3.origin} içinde geçersiz değer`;
       default:
         return `Geçersiz değer`;
     }
@@ -13811,38 +12211,38 @@ var error55 = () => {
     number: "число",
     array: "масив"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Неправильні вхідні дані: очікується instanceof ${issue2.expected}, отримано ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Неправильні вхідні дані: очікується instanceof ${issue3.expected}, отримано ${received}`;
         }
         return `Неправильні вхідні дані: очікується ${expected}, отримано ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Неправильні вхідні дані: очікується ${stringifyPrimitive(issue2.values[0])}`;
-        return `Неправильна опція: очікується одне з ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Неправильні вхідні дані: очікується ${stringifyPrimitive(issue3.values[0])}`;
+        return `Неправильна опція: очікується одне з ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Занадто велике: очікується, що ${issue2.origin ?? "значення"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "елементів"}`;
-        return `Занадто велике: очікується, що ${issue2.origin ?? "значення"} буде ${adj}${issue2.maximum.toString()}`;
+          return `Занадто велике: очікується, що ${issue3.origin ?? "значення"} ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "елементів"}`;
+        return `Занадто велике: очікується, що ${issue3.origin ?? "значення"} буде ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Занадто мале: очікується, що ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Занадто мале: очікується, що ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Занадто мале: очікується, що ${issue2.origin} буде ${adj}${issue2.minimum.toString()}`;
+        return `Занадто мале: очікується, що ${issue3.origin} буде ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Неправильний рядок: повинен починатися з "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -13851,18 +12251,18 @@ var error55 = () => {
           return `Неправильний рядок: повинен містити "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Неправильний рядок: повинен відповідати шаблону ${_issue.pattern}`;
-        return `Неправильний ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Неправильний ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Неправильне число: повинно бути кратним ${issue2.divisor}`;
+        return `Неправильне число: повинно бути кратним ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Нерозпізнаний ключ${issue2.keys.length > 1 ? "і" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Нерозпізнаний ключ${issue3.keys.length > 1 ? "і" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Неправильний ключ у ${issue2.origin}`;
+        return `Неправильний ключ у ${issue3.origin}`;
       case "invalid_union":
         return "Неправильні вхідні дані";
       case "invalid_element":
-        return `Неправильне значення у ${issue2.origin}`;
+        return `Неправильне значення у ${issue3.origin}`;
       default:
         return `Неправильні вхідні дані`;
     }
@@ -13931,38 +12331,38 @@ var error56 = () => {
     array: "آرے",
     null: "نل"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `غلط ان پٹ: instanceof ${issue2.expected} متوقع تھا، ${received} موصول ہوا`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `غلط ان پٹ: instanceof ${issue3.expected} متوقع تھا، ${received} موصول ہوا`;
         }
         return `غلط ان پٹ: ${expected} متوقع تھا، ${received} موصول ہوا`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `غلط ان پٹ: ${stringifyPrimitive(issue2.values[0])} متوقع تھا`;
-        return `غلط آپشن: ${joinValues(issue2.values, "|")} میں سے ایک متوقع تھا`;
+        if (issue3.values.length === 1)
+          return `غلط ان پٹ: ${stringifyPrimitive(issue3.values[0])} متوقع تھا`;
+        return `غلط آپشن: ${joinValues(issue3.values, "|")} میں سے ایک متوقع تھا`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `بہت بڑا: ${issue2.origin ?? "ویلیو"} کے ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عناصر"} ہونے متوقع تھے`;
-        return `بہت بڑا: ${issue2.origin ?? "ویلیو"} کا ${adj}${issue2.maximum.toString()} ہونا متوقع تھا`;
+          return `بہت بڑا: ${issue3.origin ?? "ویلیو"} کے ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "عناصر"} ہونے متوقع تھے`;
+        return `بہت بڑا: ${issue3.origin ?? "ویلیو"} کا ${adj}${issue3.maximum.toString()} ہونا متوقع تھا`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `بہت چھوٹا: ${issue2.origin} کے ${adj}${issue2.minimum.toString()} ${sizing.unit} ہونے متوقع تھے`;
+          return `بہت چھوٹا: ${issue3.origin} کے ${adj}${issue3.minimum.toString()} ${sizing.unit} ہونے متوقع تھے`;
         }
-        return `بہت چھوٹا: ${issue2.origin} کا ${adj}${issue2.minimum.toString()} ہونا متوقع تھا`;
+        return `بہت چھوٹا: ${issue3.origin} کا ${adj}${issue3.minimum.toString()} ہونا متوقع تھا`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `غلط سٹرنگ: "${_issue.prefix}" سے شروع ہونا چاہیے`;
         }
@@ -13972,18 +12372,18 @@ var error56 = () => {
           return `غلط سٹرنگ: "${_issue.includes}" شامل ہونا چاہیے`;
         if (_issue.format === "regex")
           return `غلط سٹرنگ: پیٹرن ${_issue.pattern} سے میچ ہونا چاہیے`;
-        return `غلط ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `غلط ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `غلط نمبر: ${issue2.divisor} کا مضاعف ہونا چاہیے`;
+        return `غلط نمبر: ${issue3.divisor} کا مضاعف ہونا چاہیے`;
       case "unrecognized_keys":
-        return `غیر تسلیم شدہ کی${issue2.keys.length > 1 ? "ز" : ""}: ${joinValues(issue2.keys, "، ")}`;
+        return `غیر تسلیم شدہ کی${issue3.keys.length > 1 ? "ز" : ""}: ${joinValues(issue3.keys, "، ")}`;
       case "invalid_key":
-        return `${issue2.origin} میں غلط کی`;
+        return `${issue3.origin} میں غلط کی`;
       case "invalid_union":
         return "غلط ان پٹ";
       case "invalid_element":
-        return `${issue2.origin} میں غلط ویلیو`;
+        return `${issue3.origin} میں غلط ویلیو`;
       default:
         return `غلط ان پٹ`;
     }
@@ -14046,38 +12446,38 @@ var error57 = () => {
     number: "raqam",
     array: "massiv"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Noto‘g‘ri kirish: kutilgan instanceof ${issue2.expected}, qabul qilingan ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Noto‘g‘ri kirish: kutilgan instanceof ${issue3.expected}, qabul qilingan ${received}`;
         }
         return `Noto‘g‘ri kirish: kutilgan ${expected}, qabul qilingan ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Noto‘g‘ri kirish: kutilgan ${stringifyPrimitive(issue2.values[0])}`;
-        return `Noto‘g‘ri variant: quyidagilardan biri kutilgan ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Noto‘g‘ri kirish: kutilgan ${stringifyPrimitive(issue3.values[0])}`;
+        return `Noto‘g‘ri variant: quyidagilardan biri kutilgan ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Juda katta: kutilgan ${issue2.origin ?? "qiymat"} ${adj}${issue2.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
-        return `Juda katta: kutilgan ${issue2.origin ?? "qiymat"} ${adj}${issue2.maximum.toString()}`;
+          return `Juda katta: kutilgan ${issue3.origin ?? "qiymat"} ${adj}${issue3.maximum.toString()} ${sizing.unit} ${sizing.verb}`;
+        return `Juda katta: kutilgan ${issue3.origin ?? "qiymat"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Juda kichik: kutilgan ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
+          return `Juda kichik: kutilgan ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit} ${sizing.verb}`;
         }
-        return `Juda kichik: kutilgan ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+        return `Juda kichik: kutilgan ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Noto‘g‘ri satr: "${_issue.prefix}" bilan boshlanishi kerak`;
         if (_issue.format === "ends_with")
@@ -14086,18 +12486,18 @@ var error57 = () => {
           return `Noto‘g‘ri satr: "${_issue.includes}" ni o‘z ichiga olishi kerak`;
         if (_issue.format === "regex")
           return `Noto‘g‘ri satr: ${_issue.pattern} shabloniga mos kelishi kerak`;
-        return `Noto‘g‘ri ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Noto‘g‘ri ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Noto‘g‘ri raqam: ${issue2.divisor} ning karralisi bo‘lishi kerak`;
+        return `Noto‘g‘ri raqam: ${issue3.divisor} ning karralisi bo‘lishi kerak`;
       case "unrecognized_keys":
-        return `Noma’lum kalit${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+        return `Noma’lum kalit${issue3.keys.length > 1 ? "lar" : ""}: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} dagi kalit noto‘g‘ri`;
+        return `${issue3.origin} dagi kalit noto‘g‘ri`;
       case "invalid_union":
         return "Noto‘g‘ri kirish";
       case "invalid_element":
-        return `${issue2.origin} da noto‘g‘ri qiymat`;
+        return `${issue3.origin} da noto‘g‘ri qiymat`;
       default:
         return `Noto‘g‘ri kirish`;
     }
@@ -14160,38 +12560,38 @@ var error58 = () => {
     number: "số",
     array: "mảng"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Đầu vào không hợp lệ: mong đợi instanceof ${issue2.expected}, nhận được ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Đầu vào không hợp lệ: mong đợi instanceof ${issue3.expected}, nhận được ${received}`;
         }
         return `Đầu vào không hợp lệ: mong đợi ${expected}, nhận được ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Đầu vào không hợp lệ: mong đợi ${stringifyPrimitive(issue2.values[0])}`;
-        return `Tùy chọn không hợp lệ: mong đợi một trong các giá trị ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Đầu vào không hợp lệ: mong đợi ${stringifyPrimitive(issue3.values[0])}`;
+        return `Tùy chọn không hợp lệ: mong đợi một trong các giá trị ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Quá lớn: mong đợi ${issue2.origin ?? "giá trị"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "phần tử"}`;
-        return `Quá lớn: mong đợi ${issue2.origin ?? "giá trị"} ${adj}${issue2.maximum.toString()}`;
+          return `Quá lớn: mong đợi ${issue3.origin ?? "giá trị"} ${sizing.verb} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "phần tử"}`;
+        return `Quá lớn: mong đợi ${issue3.origin ?? "giá trị"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `Quá nhỏ: mong đợi ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `Quá nhỏ: mong đợi ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `Quá nhỏ: mong đợi ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+        return `Quá nhỏ: mong đợi ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Chuỗi không hợp lệ: phải bắt đầu bằng "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -14200,18 +12600,18 @@ var error58 = () => {
           return `Chuỗi không hợp lệ: phải bao gồm "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Chuỗi không hợp lệ: phải khớp với mẫu ${_issue.pattern}`;
-        return `${FormatDictionary[_issue.format] ?? issue2.format} không hợp lệ`;
+        return `${FormatDictionary[_issue.format] ?? issue3.format} không hợp lệ`;
       }
       case "not_multiple_of":
-        return `Số không hợp lệ: phải là bội số của ${issue2.divisor}`;
+        return `Số không hợp lệ: phải là bội số của ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Khóa không được nhận dạng: ${joinValues(issue2.keys, ", ")}`;
+        return `Khóa không được nhận dạng: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Khóa không hợp lệ trong ${issue2.origin}`;
+        return `Khóa không hợp lệ trong ${issue3.origin}`;
       case "invalid_union":
         return "Đầu vào không hợp lệ";
       case "invalid_element":
-        return `Giá trị không hợp lệ trong ${issue2.origin}`;
+        return `Giá trị không hợp lệ trong ${issue3.origin}`;
       default:
         return `Đầu vào không hợp lệ`;
     }
@@ -14275,38 +12675,38 @@ var error59 = () => {
     array: "数组",
     null: "空值(null)"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `无效输入：期望 instanceof ${issue2.expected}，实际接收 ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `无效输入：期望 instanceof ${issue3.expected}，实际接收 ${received}`;
         }
         return `无效输入：期望 ${expected}，实际接收 ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `无效输入：期望 ${stringifyPrimitive(issue2.values[0])}`;
-        return `无效选项：期望以下之一 ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `无效输入：期望 ${stringifyPrimitive(issue3.values[0])}`;
+        return `无效选项：期望以下之一 ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `数值过大：期望 ${issue2.origin ?? "值"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "个元素"}`;
-        return `数值过大：期望 ${issue2.origin ?? "值"} ${adj}${issue2.maximum.toString()}`;
+          return `数值过大：期望 ${issue3.origin ?? "值"} ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "个元素"}`;
+        return `数值过大：期望 ${issue3.origin ?? "值"} ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `数值过小：期望 ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `数值过小：期望 ${issue3.origin} ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `数值过小：期望 ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+        return `数值过小：期望 ${issue3.origin} ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `无效字符串：必须以 "${_issue.prefix}" 开头`;
         if (_issue.format === "ends_with")
@@ -14315,18 +12715,18 @@ var error59 = () => {
           return `无效字符串：必须包含 "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `无效字符串：必须满足正则表达式 ${_issue.pattern}`;
-        return `无效${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `无效${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `无效数字：必须是 ${issue2.divisor} 的倍数`;
+        return `无效数字：必须是 ${issue3.divisor} 的倍数`;
       case "unrecognized_keys":
-        return `出现未知的键(key): ${joinValues(issue2.keys, ", ")}`;
+        return `出现未知的键(key): ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `${issue2.origin} 中的键(key)无效`;
+        return `${issue3.origin} 中的键(key)无效`;
       case "invalid_union":
         return "无效输入";
       case "invalid_element":
-        return `${issue2.origin} 中包含无效值(value)`;
+        return `${issue3.origin} 中包含无效值(value)`;
       default:
         return `无效输入`;
     }
@@ -14387,38 +12787,38 @@ var error60 = () => {
   const TypeDictionary = {
     nan: "NaN"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `無效的輸入值：預期為 instanceof ${issue2.expected}，但收到 ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `無效的輸入值：預期為 instanceof ${issue3.expected}，但收到 ${received}`;
         }
         return `無效的輸入值：預期為 ${expected}，但收到 ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `無效的輸入值：預期為 ${stringifyPrimitive(issue2.values[0])}`;
-        return `無效的選項：預期為以下其中之一 ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `無效的輸入值：預期為 ${stringifyPrimitive(issue3.values[0])}`;
+        return `無效的選項：預期為以下其中之一 ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `數值過大：預期 ${issue2.origin ?? "值"} 應為 ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "個元素"}`;
-        return `數值過大：預期 ${issue2.origin ?? "值"} 應為 ${adj}${issue2.maximum.toString()}`;
+          return `數值過大：預期 ${issue3.origin ?? "值"} 應為 ${adj}${issue3.maximum.toString()} ${sizing.unit ?? "個元素"}`;
+        return `數值過大：預期 ${issue3.origin ?? "值"} 應為 ${adj}${issue3.maximum.toString()}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing) {
-          return `數值過小：預期 ${issue2.origin} 應為 ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+          return `數值過小：預期 ${issue3.origin} 應為 ${adj}${issue3.minimum.toString()} ${sizing.unit}`;
         }
-        return `數值過小：預期 ${issue2.origin} 應為 ${adj}${issue2.minimum.toString()}`;
+        return `數值過小：預期 ${issue3.origin} 應為 ${adj}${issue3.minimum.toString()}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with") {
           return `無效的字串：必須以 "${_issue.prefix}" 開頭`;
         }
@@ -14428,18 +12828,18 @@ var error60 = () => {
           return `無效的字串：必須包含 "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `無效的字串：必須符合格式 ${_issue.pattern}`;
-        return `無效的 ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `無效的 ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `無效的數字：必須為 ${issue2.divisor} 的倍數`;
+        return `無效的數字：必須為 ${issue3.divisor} 的倍數`;
       case "unrecognized_keys":
-        return `無法識別的鍵值${issue2.keys.length > 1 ? "們" : ""}：${joinValues(issue2.keys, "、")}`;
+        return `無法識別的鍵值${issue3.keys.length > 1 ? "們" : ""}：${joinValues(issue3.keys, "、")}`;
       case "invalid_key":
-        return `${issue2.origin} 中有無效的鍵值`;
+        return `${issue3.origin} 中有無效的鍵值`;
       case "invalid_union":
         return "無效的輸入值";
       case "invalid_element":
-        return `${issue2.origin} 中有無效的值`;
+        return `${issue3.origin} 中有無效的值`;
       default:
         return `無效的輸入值`;
     }
@@ -14502,37 +12902,37 @@ var error61 = () => {
     number: "nọ́mbà",
     array: "akopọ"
   };
-  return (issue2) => {
-    switch (issue2.code) {
+  return (issue3) => {
+    switch (issue3.code) {
       case "invalid_type": {
-        const expected = TypeDictionary[issue2.expected] ?? issue2.expected;
-        const receivedType = parsedType(issue2.input);
+        const expected = TypeDictionary[issue3.expected] ?? issue3.expected;
+        const receivedType = parsedType(issue3.input);
         const received = TypeDictionary[receivedType] ?? receivedType;
-        if (/^[A-Z]/.test(issue2.expected)) {
-          return `Ìbáwọlé aṣìṣe: a ní láti fi instanceof ${issue2.expected}, àmọ̀ a rí ${received}`;
+        if (/^[A-Z]/.test(issue3.expected)) {
+          return `Ìbáwọlé aṣìṣe: a ní láti fi instanceof ${issue3.expected}, àmọ̀ a rí ${received}`;
         }
         return `Ìbáwọlé aṣìṣe: a ní láti fi ${expected}, àmọ̀ a rí ${received}`;
       }
       case "invalid_value":
-        if (issue2.values.length === 1)
-          return `Ìbáwọlé aṣìṣe: a ní láti fi ${stringifyPrimitive(issue2.values[0])}`;
-        return `Àṣàyàn aṣìṣe: yan ọ̀kan lára ${joinValues(issue2.values, "|")}`;
+        if (issue3.values.length === 1)
+          return `Ìbáwọlé aṣìṣe: a ní láti fi ${stringifyPrimitive(issue3.values[0])}`;
+        return `Àṣàyàn aṣìṣe: yan ọ̀kan lára ${joinValues(issue3.values, "|")}`;
       case "too_big": {
-        const adj = issue2.inclusive ? "<=" : "<";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Tó pọ̀ jù: a ní láti jẹ́ pé ${issue2.origin ?? "iye"} ${sizing.verb} ${adj}${issue2.maximum} ${sizing.unit}`;
-        return `Tó pọ̀ jù: a ní láti jẹ́ ${adj}${issue2.maximum}`;
+          return `Tó pọ̀ jù: a ní láti jẹ́ pé ${issue3.origin ?? "iye"} ${sizing.verb} ${adj}${issue3.maximum} ${sizing.unit}`;
+        return `Tó pọ̀ jù: a ní láti jẹ́ ${adj}${issue3.maximum}`;
       }
       case "too_small": {
-        const adj = issue2.inclusive ? ">=" : ">";
-        const sizing = getSizing(issue2.origin);
+        const adj = issue3.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue3.origin);
         if (sizing)
-          return `Kéré ju: a ní láti jẹ́ pé ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum} ${sizing.unit}`;
-        return `Kéré ju: a ní láti jẹ́ ${adj}${issue2.minimum}`;
+          return `Kéré ju: a ní láti jẹ́ pé ${issue3.origin} ${sizing.verb} ${adj}${issue3.minimum} ${sizing.unit}`;
+        return `Kéré ju: a ní láti jẹ́ ${adj}${issue3.minimum}`;
       }
       case "invalid_format": {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.format === "starts_with")
           return `Ọ̀rọ̀ aṣìṣe: gbọ́dọ̀ bẹ̀rẹ̀ pẹ̀lú "${_issue.prefix}"`;
         if (_issue.format === "ends_with")
@@ -14541,18 +12941,18 @@ var error61 = () => {
           return `Ọ̀rọ̀ aṣìṣe: gbọ́dọ̀ ní "${_issue.includes}"`;
         if (_issue.format === "regex")
           return `Ọ̀rọ̀ aṣìṣe: gbọ́dọ̀ bá àpẹẹrẹ mu ${_issue.pattern}`;
-        return `Aṣìṣe: ${FormatDictionary[_issue.format] ?? issue2.format}`;
+        return `Aṣìṣe: ${FormatDictionary[_issue.format] ?? issue3.format}`;
       }
       case "not_multiple_of":
-        return `Nọ́mbà aṣìṣe: gbọ́dọ̀ jẹ́ èyà pípín ti ${issue2.divisor}`;
+        return `Nọ́mbà aṣìṣe: gbọ́dọ̀ jẹ́ èyà pípín ti ${issue3.divisor}`;
       case "unrecognized_keys":
-        return `Bọtìnì àìmọ̀: ${joinValues(issue2.keys, ", ")}`;
+        return `Bọtìnì àìmọ̀: ${joinValues(issue3.keys, ", ")}`;
       case "invalid_key":
-        return `Bọtìnì aṣìṣe nínú ${issue2.origin}`;
+        return `Bọtìnì aṣìṣe nínú ${issue3.origin}`;
       case "invalid_union":
         return "Ìbáwọlé aṣìṣe";
       case "invalid_element":
-        return `Iye aṣìṣe nínú ${issue2.origin}`;
+        return `Iye aṣìṣe nínú ${issue3.origin}`;
       default:
         return "Ìbáwọlé aṣìṣe";
     }
@@ -15012,8 +13412,8 @@ function generateOverwriteCheck(doc, ctx, check2, currentAccessor, newAccessor) 
 function throwAsync() {
   throw new $ZodAsyncError();
 }
-function pushIssue(issue2) {
-  this.issues.push(issue2);
+function pushIssue(issue3) {
+  this.issues.push(issue3);
 }
 function generateCustomRefineCheck(doc, ctx, check2, accessor) {
   const def = check2._zod.def;
@@ -17158,11 +15558,11 @@ function _refine(Class2, fn, _params) {
 // @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = /* @__PURE__ */ _check((payload) => {
-    payload.addIssue = (issue2) => {
-      if (typeof issue2 === "string") {
-        payload.issues.push(issue(issue2, payload.value, ch._zod.def));
+    payload.addIssue = (issue3) => {
+      if (typeof issue3 === "string") {
+        payload.issues.push(issue(issue3, payload.value, ch._zod.def));
       } else {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.fatal)
           _issue.continue = false;
         _issue.code ?? (_issue.code = "custom");
@@ -17395,26 +15795,26 @@ function extractDefs(ctx, schema) {
     return;
   const idToSchema = /* @__PURE__ */ new Map();
   for (const entry of ctx.seen.entries()) {
-    const id2 = ctx.metadataRegistry.get(entry[0])?.id;
-    if (id2) {
-      const existing = idToSchema.get(id2);
+    const id4 = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id4) {
+      const existing = idToSchema.get(id4);
       if (existing && existing !== entry[0]) {
-        throw new Error(`Duplicate schema id "${id2}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
+        throw new Error(`Duplicate schema id "${id4}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
       }
-      idToSchema.set(id2, entry[0]);
+      idToSchema.set(id4, entry[0]);
     }
   }
   const makeURI = (entry) => {
     const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
     if (ctx.external) {
       const externalId = ctx.external.registry.get(entry[0])?.id;
-      const uriGenerator = ctx.external.uri ?? ((id3) => id3);
+      const uriGenerator = ctx.external.uri ?? ((id5) => id5);
       if (externalId) {
         return { ref: uriGenerator(externalId) };
       }
-      const id2 = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
-      entry[1].defId = id2;
-      return { defId: id2, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id2)}` };
+      const id4 = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
+      entry[1].defId = id4;
+      return { defId: id4, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id4)}` };
     }
     const uriPrefix = `#`;
     const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
@@ -17462,8 +15862,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
         continue;
       }
     }
-    const id2 = ctx.metadataRegistry.get(entry[0])?.id;
-    if (id2) {
+    const id4 = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id4) {
       extractToDef(entry);
       continue;
     }
@@ -17696,10 +16096,10 @@ function finalize(ctx, schema) {
   } else {
   }
   if (ctx.external?.uri) {
-    const id2 = ctx.external.registry.get(schema)?.id;
-    if (!id2)
+    const id4 = ctx.external.registry.get(schema)?.id;
+    if (!id4)
       throw new Error("Schema is missing an `id` property");
-    result.$id = ctx.external.uri(id2);
+    result.$id = ctx.external.uri(id4);
   }
   assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
@@ -18305,7 +16705,7 @@ function stringifyKeyNames(bySchema, json2, visited) {
   const values = json2.enum ?? (json2.const !== void 0 ? [json2.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json2;
-  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id: id2, ...rest } = json2;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id: id4, ...rest } = json2;
   if (rest.enum)
     rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
   else if (typeof rest.const === "number")
@@ -18535,7 +16935,7 @@ function toJSONSchema(input2, params) {
       const [_, schema] = entry;
       processSchema(schema, ctx2);
     }
-    const schemas = {};
+    const schemas2 = {};
     const external = {
       registry: registry2,
       uri: params?.uri,
@@ -18545,15 +16945,15 @@ function toJSONSchema(input2, params) {
     for (const entry of registry2._idmap.entries()) {
       const [key2, schema] = entry;
       extractDefs(ctx2, schema);
-      assignProp(schemas, key2, finalize(ctx2, schema));
+      assignProp(schemas2, key2, finalize(ctx2, schema));
     }
     if (Object.keys(defs).length > 0) {
       const defsSegment = ctx2.target === "draft-2020-12" ? "$defs" : "definitions";
-      schemas.__shared = {
+      schemas2.__shared = {
         [defsSegment]: defs
       };
     }
-    return { schemas };
+    return { schemas: schemas2 };
   }
   const ctx = initializeContext({ ...params, processors: allProcessors });
   processSchema(input2, ctx);
@@ -18883,8 +17283,8 @@ var initializer2 = (inst, issues) => {
   _installedErrorProtos.add(proto);
   _lazyMethod(proto, "format", (self) => (mapper) => formatError(self, mapper));
   _lazyMethod(proto, "flatten", (self) => (mapper) => flattenError(self, mapper));
-  _lazyMethod(proto, "addIssue", (self) => (issue2) => {
-    self.issues.push(issue2);
+  _lazyMethod(proto, "addIssue", (self) => (issue3) => {
+    self.issues.push(issue3);
     self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
   });
   _lazyMethod(proto, "addIssues", (self) => (issues2) => {
@@ -20061,11 +18461,11 @@ var ZodTransform = /* @__PURE__ */ $constructor("ZodTransform", (inst, def) => {
     if (_ctx.direction === "backward") {
       throw new $ZodEncodeError(inst.constructor.name);
     }
-    payload.addIssue = (issue2) => {
-      if (typeof issue2 === "string") {
-        payload.issues.push(util_exports.issue(issue2, payload.value, def));
+    payload.addIssue = (issue3) => {
+      if (typeof issue3 === "string") {
+        payload.issues.push(util_exports.issue(issue3, payload.value, def));
       } else {
-        const _issue = issue2;
+        const _issue = issue3;
         if (_issue.fatal)
           _issue.continue = false;
         _issue.code ?? (_issue.code = "custom");
@@ -21193,8 +19593,8 @@ function visit(schema, fnOrHandlers) {
   }
   function mapInner(s) {
     const def = s._zod.def;
-    const kind = def.type;
-    switch (kind) {
+    const kind2 = def.type;
+    switch (kind2) {
       case "object": {
         const oldShape = def.shape;
         const keys = Object.keys(oldShape);
@@ -21314,7 +19714,7 @@ function visit(schema, fnOrHandlers) {
       case "custom":
         return s;
       default: {
-        kind;
+        kind2;
         return s;
       }
     }
@@ -21387,6 +19787,726 @@ function bigint3(params) {
 }
 function date4(params) {
   return _coercedDate(ZodDate, params);
+}
+
+// src/shared/factory-ids.ts
+var WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
+var EVENT_MONTH = /^\d{4}-\d{2}$/;
+function isWorkItemId(value) {
+  return typeof value === "string" && WORK_ITEM_ID.test(value);
+}
+function isEventMonth(value) {
+  return typeof value === "string" && EVENT_MONTH.test(value);
+}
+
+// src/shared/collab.ts
+var MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"];
+var TASK_STATES = ["todo", "doing", "done", "dropped"];
+var RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"];
+var MAX_NUDGES = 3;
+var MAX_REMINDERS = 2;
+var MAX_DISPATCHES = 6;
+var MAX_TEAM_SIZE = 8;
+var TO_ALL = "all";
+var MAX_ROUNDS = 3;
+var DEFAULT_TEAM_ROUNDS = 2;
+function excerpt(text2, max) {
+  const value = (text2 ?? "").trim();
+  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+}
+function newRunId(random = Math.random) {
+  return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
+}
+function memberName(member) {
+  return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
+}
+function memberTitle(role2, taken = []) {
+  const name2 = role2.trim();
+  const used = new Set(taken.map((title2) => title2.trim().toLowerCase()));
+  if (!used.has(name2.toLowerCase())) return name2;
+  let n = 2;
+  while (used.has(`${name2} ${n}`.toLowerCase())) n += 1;
+  return `${name2} ${n}`;
+}
+function createRun(input2) {
+  const rounds = input2.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input2.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
+  return {
+    version: 1,
+    id: input2.id,
+    leadAgentId: input2.leadAgentId,
+    workspaceId: input2.workspaceId,
+    mode: input2.mode,
+    title: input2.title.trim() || input2.id,
+    reason: input2.reason?.trim() ?? "",
+    createdAt: input2.now,
+    updatedAt: input2.now,
+    status: "active",
+    endedAt: null,
+    endReason: null,
+    outcome: null,
+    outcomeBy: null,
+    derivedOutcome: null,
+    outcomeNote: "",
+    round: 1,
+    rounds,
+    brief: input2.brief ?? null,
+    ...input2.plan ? { plan: input2.plan } : {},
+    ...input2.approvalId ? { approvalId: input2.approvalId } : {},
+    ...input2.tabs && Object.keys(input2.tabs).length ? { tabs: input2.tabs } : {},
+    members: [],
+    posts: [],
+    claims: [],
+    tasks: [],
+    planApproval: input2.mode === "team" && input2.planApproval === true,
+    leadInboxSeq: 0,
+    leadMailNotified: 0,
+    leadReadSeq: 0,
+    notifiedRound: 0,
+    events: [],
+    eventSeq: 0,
+    batches: []
+  };
+}
+function normalizeRun(run) {
+  return {
+    ...run,
+    itemId: run.itemId ?? null,
+    approvalId: run.approvalId ?? null,
+    endedAt: run.endedAt ?? null,
+    endReason: run.endReason ?? null,
+    outcome: run.outcome ?? null,
+    outcomeBy: run.outcomeBy ?? null,
+    derivedOutcome: run.derivedOutcome ?? null,
+    outcomeNote: run.outcomeNote ?? "",
+    supersededBy: run.supersededBy ?? null,
+    planApproval: run.planApproval ?? false,
+    leadInboxSeq: run.leadInboxSeq ?? 0,
+    leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
+    events: Array.isArray(run.events) ? run.events : [],
+    batches: Array.isArray(run.batches) ? run.batches : [],
+    eventSeq: run.eventSeq ?? (Array.isArray(run.events) ? run.events.at(-1)?.seq ?? 0 : 0),
+    tasks: (Array.isArray(run.tasks) ? run.tasks : []).map((task) => ({ ...task, plan: task.plan ? { ...task.plan, delivered: task.plan.delivered ?? true } : null, feedback: task.feedback ?? "", returnedBy: task.returnedBy ?? null, returnedHow: task.returnedHow ?? (task.returnedBy ? "stopped" : null), returns: task.returns ?? 0 })),
+    members: run.members.map((member) => ({ ...member, dispatches: member.dispatches ?? 0, inboxSeq: member.inboxSeq ?? 0, retired: member.retired ?? false, attentionTold: member.attentionTold ?? "", reminders: member.reminders ?? 0, roundOwed: member.roundOwed ?? 0 }))
+  };
+}
+function deriveOutcome(run) {
+  let counted = 0;
+  let done = 0;
+  let failed = false;
+  for (const task of run.tasks) {
+    if (task.state === "dropped") {
+      failed ||= task.result.startsWith("failed:");
+    } else {
+      counted += 1;
+      if (task.state === "done") done += 1;
+    }
+  }
+  if (done > 0) return done === counted ? "done" : "partial";
+  if (failed || run.members.some((member) => member.state === "failed")) return "failed";
+  return "cancelled";
+}
+function endRun(run, { endReason, now: now2, lead }) {
+  if (run.status === "closed") return run;
+  const derivedOutcome = deriveOutcome(run);
+  return {
+    ...run,
+    status: "closed",
+    claims: [],
+    updatedAt: now2,
+    endedAt: now2,
+    endReason,
+    derivedOutcome,
+    outcome: lead?.outcome ?? derivedOutcome,
+    outcomeBy: lead ? "lead" : "plugin",
+    outcomeNote: lead?.note ?? ""
+  };
+}
+function memberOf(run, agentId) {
+  return run.members.find((member) => member.agentId === agentId);
+}
+function updateMember(run, agentId, patch, now2) {
+  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId ? { ...member, ...patch } : member) };
+}
+function upsertMember(run, member, now2) {
+  const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
+  const exists2 = memberOf(run, member.agentId) !== void 0;
+  return { ...run, updatedAt: now2, members: exists2 ? run.members.map((entry) => entry.agentId === member.agentId ? fresh : entry) : [...run.members, fresh] };
+}
+function addPost(run, post, now2) {
+  const full = { ...post, text: post.text.trim(), seq: (run.posts.at(-1)?.seq ?? 0) + 1, at: now2, round: run.round };
+  let next = { ...run, updatedAt: now2, posts: [...run.posts, full] };
+  if (post.kind === "done" && post.author !== "lead") {
+    next = updateMember(next, post.agentId, { doneRound: run.round }, now2);
+    next = releaseFreeClaims(next, post.agentId);
+  }
+  return { run: next, post: full };
+}
+function normalizePath(path) {
+  const value = path.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+  return value === "." ? "" : value;
+}
+function pathsOverlap(a, b) {
+  const left = normalizePath(a);
+  const right = normalizePath(b);
+  return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+function claimPaths(run, agentId, paths, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return { run, conflicts: [] };
+  const wanted = [...new Set(paths.map(normalizePath))];
+  const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
+  const conflicts = wanted.flatMap(
+    (path) => run.claims.filter((claim2) => claim2.agentId !== agentId && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path)).map((claim2) => ({ path: path || ".", heldBy: claim2.role, held: claim2.path || "." }))
+  );
+  if (conflicts.length) return { run, conflicts };
+  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId).map((claim2) => claim2.path));
+  const added = wanted.filter((path) => !own2.has(path)).map((path) => ({ role: member.role, agentId, path, at: now2 }));
+  return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
+}
+function releaseFreeClaims(run, agentId) {
+  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || held.has(claim2.path)) };
+}
+function releaseClaims(run, agentId, paths) {
+  const drop = paths ? new Set(paths.map(normalizePath)) : null;
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || drop !== null && !drop.has(claim2.path)) };
+}
+var busy = (member) => member.state === "working" || member.state === "attention";
+function roundComplete(run) {
+  return run.members.length > 0 && !run.members.some(busy);
+}
+function runFinished(run) {
+  return roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
+}
+function workingMembers(run) {
+  return run.members.filter(busy);
+}
+function openTasks(run) {
+  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+}
+var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
+function heldTasks(run, agentId) {
+  return run.tasks.filter((task) => task.owner === agentId && task.state === "doing" && !waitsForVerdict(task));
+}
+function owingMembers(run) {
+  if (run.mode !== "team" || run.status !== "active") return [];
+  return run.members.filter((member) => member.state === "done" && !member.retired && (member.roundOwed === run.round || heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS)).map((member) => member.agentId);
+}
+function stalledTasks(run) {
+  if (run.mode !== "team") return [];
+  return run.tasks.filter((task) => task.state === "doing" && !waitsForVerdict(task) && memberOf(run, task.owner ?? "")?.state === "done");
+}
+function untoldForLead(run) {
+  const seen = Math.max(run.leadMailNotified ?? 0, run.leadInboxSeq);
+  const mail = leadInbox(run).filter((post) => post.seq > seen).at(-1)?.seq ?? 0;
+  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
+  return { mail, attention };
+}
+function nextStep(run) {
+  if (run.status !== "active") return { kind: "none" };
+  const untold = untoldForLead(run);
+  const tell = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
+  if (run.mode === "team") {
+    const assignments = dispatchPlan(run);
+    if (assignments.length) return { kind: "dispatch", assignments };
+    const verdicts = undeliveredVerdicts(run);
+    const idleOwners = verdicts.filter((task) => memberOf(run, task.owner)?.state === "done").map((task) => task.id);
+    if (idleOwners.length) return { kind: "verdicts", taskIds: idleOwners };
+    const plans = pendingPlans(run);
+    const unnoticed = plans.filter((task) => !task.plan.notified).map((task) => task.id);
+    if (unnoticed.length) return { kind: "plans", taskIds: unnoticed };
+    const remind = owingMembers(run);
+    if (remind.length) return { kind: "remind", agentIds: remind };
+    if (tell) return tell;
+    if (plans.length || verdicts.length) return { kind: "none" };
+  }
+  if (tell) return tell;
+  if (!roundComplete(run)) return { kind: "none" };
+  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
+  if (run.notifiedRound >= run.round) return { kind: "none" };
+  if (!run.members.some((member) => !member.collected)) return { kind: "none" };
+  return { kind: "notify-lead" };
+}
+function startRound(run, now2) {
+  return {
+    ...run,
+    updatedAt: now2,
+    round: run.round + 1,
+    rounds: Math.max(run.rounds, run.round + 1),
+    members: run.members.map((member) => member.state === "failed" || member.retired ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now2 })
+  };
+}
+function wakeMembers(run, agentIds, now2) {
+  const ids = new Set(agentIds);
+  const complete = roundComplete(run);
+  const round = complete ? run.round + 1 : run.round;
+  return {
+    ...run,
+    updatedAt: now2,
+    round,
+    rounds: Math.max(run.rounds, round),
+    members: run.members.map((member) => ids.has(member.agentId) && member.state !== "working" ? { ...member, state: "working", collected: false, nudges: complete ? 0 : member.nudges, dispatches: complete ? 0 : member.dispatches, reminders: 0, dispatchedAt: now2 } : member)
+  };
+}
+function startBatch(run, now2) {
+  return roundComplete(run) ? { ...run, updatedAt: now2, round: run.round + 1, rounds: run.round + 1 } : run;
+}
+function addBatch(run, batch, now2) {
+  const fresh = { round: run.round, title: batch.title.trim(), reason: batch.reason.trim(), at: now2, taskIds: [], warnings: [...batch.warnings], followUp: batch.followUp, summary: "", summaryAt: null };
+  return { ...run, updatedAt: now2, batches: [...run.batches.filter((entry) => entry.round !== run.round), fresh] };
+}
+function attachPacket(run, taskId) {
+  return { ...run, batches: run.batches.map((batch) => batch.round === run.round && !batch.taskIds.includes(taskId) ? { ...batch, taskIds: [...batch.taskIds, taskId] } : batch) };
+}
+function batchToSummarize(run) {
+  const batch = run.batches.at(-1);
+  if (run.mode !== "delegation" || !batch || batch.summaryAt || !batch.taskIds.length) return void 0;
+  const owners = new Set(batch.taskIds.map((id4) => taskOf(run, id4)?.owner).filter((owner) => !!owner));
+  const members2 = run.members.filter((member) => owners.has(member.agentId));
+  return members2.length && members2.every((member) => !busy(member) && member.collected) ? batch : void 0;
+}
+function summarizeBatch(run, text2, now2) {
+  const batch = batchToSummarize(run);
+  if (!batch) return run;
+  return { ...run, updatedAt: now2, batches: run.batches.map((entry) => entry === batch ? { ...entry, summary: excerpt(text2, 8e3), summaryAt: now2 } : entry) };
+}
+function markCollected(run, now2, readSeq) {
+  return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy(member) ? member : { ...member, collected: true }) };
+}
+function finishMember(run, agentId, outcome, lastMessage2, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return run;
+  const result = excerpt(lastMessage2, 4e3) || null;
+  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
+    return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
+  }
+  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
+  if (run.mode === "team" && member.doneRound !== run.round) {
+    const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
+    const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && servesRole(run, member.role, task.role));
+    next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text2, to: [], files: [] }, now2).run;
+  }
+  if (run.mode === "delegation") {
+    const finished = outcome === "completed";
+    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
+    return releaseClaims(next, agentId);
+  }
+  const held = heldTasks(next, agentId);
+  if (held.length) {
+    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
+    const ids = held.map((task) => task.id).join(", ");
+    next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
+  }
+  const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
+  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
+}
+var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+function homeRole(run, role2) {
+  if (role2 === null || role2 === void 0) return null;
+  return run.tabs?.[role2.trim().toLowerCase()] ?? role2;
+}
+function servesRole(run, memberRole, role2) {
+  return role2 !== null && role2 !== void 0 && sameRole(homeRole(run, role2), memberRole);
+}
+function taskOf(run, id4) {
+  return run.tasks.find((task) => task.id.toLowerCase() === id4.trim().toLowerCase());
+}
+function waitingOn(run, task) {
+  return task.deps.filter((dep) => {
+    const state = taskOf(run, dep)?.state;
+    return state !== "done" && state !== "dropped";
+  });
+}
+function taskReady(run, task) {
+  return task.state === "todo" && waitingOn(run, task).length === 0;
+}
+function mayTake(member, task, run) {
+  return task.role === null || (run ? servesRole(run, member.role, task.role) : sameRole(task.role, member.role));
+}
+function addTasks(run, tasks, createdBy, now2) {
+  const errors = [];
+  const added = [];
+  let number4 = run.tasks.reduce((max, task) => Math.max(max, Number(task.id.slice(1)) || 0), 0);
+  tasks.forEach((input2, index) => {
+    const deps = [];
+    for (const ref of input2.after ?? []) {
+      const trimmed = String(ref).trim();
+      const position = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+      const byPosition = Number.isInteger(position) && position >= 1 && position <= index ? added[position - 1] : void 0;
+      const known = { ...run, tasks: [...run.tasks, ...added] };
+      const target = byPosition ?? taskOf(known, Number.isInteger(position) ? `T${position}` : trimmed);
+      if (!target) errors.push(`task ${index + 1} ("${input2.title}"): "${trimmed}" is not an earlier task (use a task id such as T2, or the position of an earlier task in this list, counted from 1)`);
+      else if (!deps.includes(target.id)) deps.push(target.id);
+    }
+    number4 += 1;
+    added.push({
+      id: `T${number4}`,
+      title: input2.title.trim(),
+      detail: (input2.detail ?? "").trim(),
+      role: input2.role?.trim() ? input2.role.trim() : null,
+      deps,
+      files: [...new Set((input2.files ?? []).map(normalizePath))],
+      state: "todo",
+      owner: null,
+      ownerTitle: null,
+      result: "",
+      plan: null,
+      feedback: "",
+      returnedBy: null,
+      returnedHow: null,
+      returns: 0,
+      createdBy,
+      updatedAt: now2
+    });
+  });
+  if (errors.length) return { run, added: [], errors };
+  return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
+}
+function claimTask(run, agentId, id4, now2) {
+  const member = memberOf(run, agentId);
+  if (!member) return { run, error: "You are not a member of this run." };
+  if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
+  const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2, run));
+  const task = id4 ? taskOf(run, id4) : ready.find((entry) => entry.role !== null) ?? ready[0];
+  if (!task) return { run, error: id4 ? `There is no task ${id4}.` : "No open task is ready for you." };
+  if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
+  if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
+  if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
+  const waiting = waitingOn(run, task);
+  if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
+  let next = run;
+  if (task.files.length) {
+    const result = claimPaths(next, agentId, task.files, now2);
+    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
+    next = result.run;
+  }
+  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
+}
+function completeTask(run, agentId, id4, result, now2) {
+  const task = taskOf(run, id4);
+  if (!task) return { run, error: `There is no task ${id4}.` };
+  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
+  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
+  const done = { ...task, state: "done", result: result.trim(), updatedAt: now2 };
+  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
+}
+function releaseTask(run, agentId, id4, now2) {
+  const task = taskOf(run, id4);
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id4} is not a task you are working on.` };
+  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  const ready = waitingOn(run, task).length === 0;
+  const marks = ready ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
+}
+function updateTasks(run, changes, now2) {
+  const errors = [];
+  let next = run;
+  for (const change of changes) {
+    const task = taskOf(next, change.id);
+    if (!task) {
+      errors.push(`There is no task ${change.id}.`);
+      continue;
+    }
+    let deps = task.deps;
+    if (change.after) {
+      const position = next.tasks.indexOf(task);
+      const earlier = new Set(next.tasks.slice(0, position).map((entry) => entry.id.toLowerCase()));
+      const refs2 = change.after.map((dep) => {
+        const value = String(dep).trim();
+        return /^\d+$/.test(value) ? `T${Number(value)}` : value;
+      });
+      const bad = refs2.filter((dep) => !earlier.has(dep.toLowerCase()));
+      if (bad.length) {
+        errors.push(`${task.id} can only wait for earlier tasks, not ${bad.join(", ")}.`);
+        continue;
+      }
+      deps = refs2.map((dep) => taskOf(next, dep).id);
+    }
+    const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
+    const reopen = change.state === "todo" || reassigned && task.state === "doing";
+    const owner = reopen || change.state === "dropped" ? null : task.owner;
+    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
+    const updated = {
+      ...task,
+      title: change.title?.trim() || task.title,
+      detail: change.detail !== void 0 ? change.detail.trim() : task.detail,
+      role: change.role !== void 0 ? change.role?.trim() ? change.role.trim() : null : task.role,
+      deps,
+      state: change.state ?? (reopen ? "todo" : task.state),
+      owner,
+      ownerTitle: owner ? task.ownerTitle : null,
+      plan: owner ? task.plan : null,
+      feedback: change.feedback !== void 0 ? change.feedback.trim() : task.feedback,
+      // Taken off a member that was doing it: not handed straight back to that member (another one of the role, or the
+      // lead's next say). Reassigned to another role: anyone of it.
+      // A todo task the lead sets to todo again, or reassigns, is handed back for good: that clears the hold.
+      returnedBy: reopen && task.state === "doing" && task.owner && !reassigned ? task.owner : reopen || reassigned ? null : task.returnedBy,
+      returnedHow: reopen && task.state === "doing" && task.owner && !reassigned ? "lead" : reopen || reassigned ? null : task.returnedHow ?? null,
+      returns: reopen || reassigned ? 0 : task.returns ?? 0,
+      updatedAt: now2
+    };
+    next = { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? updated : entry) };
+  }
+  return { run: next, errors };
+}
+function dispatchPlan(run) {
+  if (run.status !== "active" || run.mode !== "team") return [];
+  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
+  const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner));
+  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
+  const used = /* @__PURE__ */ new Set();
+  const assignments = [];
+  for (const task of run.tasks) {
+    if (!taskReady(run, task)) continue;
+    const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || servesRole(run, entry.role, task.role)));
+    const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
+    const fits = (member2) => !used.has(member2.agentId) && (member2.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member2.agentId, task.files, run.updatedAt).conflicts.length === 0);
+    const member = idle.find((entry) => fits(entry) && task.role !== null && servesRole(run, entry.role, task.role)) ?? (task.role === null ? idle.find(fits) : void 0);
+    if (!member) continue;
+    used.add(member.agentId);
+    assignments.push({ taskId: task.id, agentId: member.agentId });
+  }
+  return assignments;
+}
+function assignTasks(run, assignments, now2) {
+  const reopen = roundComplete(run) && run.notifiedRound >= run.round;
+  let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
+  for (const { taskId, agentId } of assignments) {
+    const member = memberOf(next, agentId);
+    const task = taskOf(next, taskId);
+    if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
+    const taken = claimTask(next, agentId, task.id, now2);
+    if (!taken.task) continue;
+    next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
+  }
+  return { ...next, updatedAt: now2 };
+}
+function rejectTask(run, id4, feedback, now2) {
+  const task = taskOf(run, id4);
+  if (!task) return { run, error: `There is no task ${id4}.` };
+  if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
+  if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
+  const reopened2 = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened2 : entry) }, task: reopened2 };
+}
+function submitPlan(run, agentId, id4, text2, now2) {
+  if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
+  const task = taskOf(run, id4);
+  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id4} is not a task you are working on. Claim it first.` };
+  if (!text2.trim()) return { run, error: "The plan is empty." };
+  const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
+}
+function markPlansNotified(run, taskIds, notified, now2) {
+  const ids = new Set(taskIds);
+  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, notified } } : task) };
+}
+function reviewPlan(run, id4, approve, feedback, now2) {
+  const task = taskOf(run, id4);
+  if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id4} has no plan waiting for approval.` };
+  if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
+  const reviewed = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reviewed : entry) }, task: reviewed };
+}
+function pendingPlans(run) {
+  return run.tasks.filter((task) => task.state === "doing" && task.plan?.status === "pending");
+}
+function addressedTo(post, member, run) {
+  return post.to.some((to) => sameRole(to, member.role) || run !== void 0 && servesRole(run, member.role, to) || sameRole(to, member.title) || sameRole(to, TO_ALL));
+}
+function inboxOf(run, agentId) {
+  const member = memberOf(run, agentId);
+  if (!member) return [];
+  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member, run));
+}
+function leadInbox(run) {
+  return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
+}
+function inboxText(posts) {
+  if (!posts.length) return "";
+  return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
+}
+function markInbox(run, agentId, seq, now2) {
+  if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq) };
+  return updateMember(run, agentId, { inboxSeq: Math.max(memberOf(run, agentId)?.inboxSeq ?? 0, seq) }, now2);
+}
+function unstaffedRoles(run) {
+  if (run.status !== "active" || run.mode !== "team") return [];
+  const staffed = (role2) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role2));
+  const roles = [];
+  for (const task of run.tasks) {
+    const home2 = task.role ? homeRole(run, task.role) : null;
+    if (home2 && taskReady(run, task) && !staffed(home2) && !roles.some((role2) => sameRole(role2, home2))) roles.push(home2);
+  }
+  return roles;
+}
+function retireRole(run, role2, now2) {
+  const leaving = run.members.filter((member) => sameRole(member.role, role2) && !member.retired).map((member) => member.agentId);
+  if (!leaving.length) return run;
+  return {
+    ...run,
+    updatedAt: now2,
+    members: run.members.map((member) => leaving.includes(member.agentId) ? { ...member, retired: true } : member),
+    tasks: run.tasks.map((task) => task.owner && leaving.includes(task.owner) && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, updatedAt: now2 } : task),
+    claims: run.claims.filter((claim2) => !leaving.includes(claim2.agentId))
+  };
+}
+function undeliveredVerdicts(run) {
+  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null && task.plan.status !== "pending" && !task.plan.delivered);
+}
+function markVerdictsDelivered(run, taskIds, delivered, now2) {
+  const ids = new Set(taskIds);
+  return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
+}
+function touchMember(run, agentId, now2) {
+  const member = memberOf(run, agentId);
+  if (!member || member.retired || member.state !== "done") return run;
+  return updateMember(run, agentId, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
+}
+var WORDS = {
+  en: {
+    taskState: { todo: "todo", doing: "doing", done: "done", dropped: "dropped" },
+    waitsFor: "waits for",
+    anyone: "anyone",
+    result: "result",
+    plan: "plan",
+    planStatus: { pending: "pending", approved: "approved", rejected: "rejected" },
+    lead: "lead",
+    sentBack: "sent back",
+    files: "files",
+    noTasks: "No tasks on the board.",
+    tasks: "Tasks",
+    round: "round",
+    empty: "The board is empty.",
+    noNew: (seq) => `No new posts since #${seq}.`,
+    more: (seq) => `… more posts after #${seq}; read again with since ${seq}.`,
+    inbox: (count2) => `📬 ${count2} new message${count2 === 1 ? "" : "s"} for you:`,
+    requirements: "Requirements",
+    acceptance: "Acceptance criteria",
+    constraints: "Constraints",
+    outOfScope: "Out of scope",
+    memberState: { working: "working", done: "finished", attention: "needs attention", failed: "failed" },
+    runState: { closed: "closed", finished: "finished", progress: "in progress" },
+    run: (id4, mode, pattern, title2) => `Run ${id4} (${mode} mode, ${pattern}) "${title2}"`,
+    roundOf: (round, rounds) => `round ${round} of ${rounds}`,
+    batch: (round) => `batch ${round}`,
+    task: "task",
+    claims: "Claims",
+    noMembers: "no members yet",
+    board: (count2, unread) => `Board: ${count2} posts, ${unread} unread.`,
+    mode: { team: "team", delegation: "delegation" },
+    colon: ": ",
+    comma: ", ",
+    paren: (text2) => ` (${text2})`,
+    shortened: (readOne) => `(Results and plans are shortened here. Read one task in full: ${readOne}.)`,
+    detail: { role: "Role", owner: "Owner", after: "After", addedBy: "Added by", updated: "Updated", detail: "Detail", result: "Result", plan: "Plan", leadSaid: "The lead", sentBack: "Sent back", waiting: "waiting for" }
+  }
+};
+var LINE_CUT = 200;
+var FEEDBACK_CUT = 160;
+function lineShortens(task) {
+  const long = (text2, max) => (text2 ?? "").trim().length > max;
+  return long(task.result, LINE_CUT) || long(task.plan?.text, LINE_CUT) || long(task.plan?.feedback, FEEDBACK_CUT) || long(task.feedback, LINE_CUT);
+}
+function taskLine(run, task) {
+  const w = WORDS.en;
+  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
+  const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
+  const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
+  const result = task.result && (task.state === "done" || task.state === "todo") ? `
+    ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
+  const plan = task.plan ? `
+    ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
+  const feedback = task.feedback && task.state !== "done" ? `
+    ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
+  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
+}
+function taskBoardText(run, readOne) {
+  const w = WORDS.en;
+  if (!run.tasks.length) return w.noTasks;
+  const counts = TASK_STATES.map((state) => `${run.tasks.filter((task) => task.state === state).length} ${w.taskState[state]}`).join(w.comma);
+  const note = readOne && run.tasks.some(lineShortens) ? [w.shortened(readOne)] : [];
+  return [`${w.tasks}${w.paren(counts)}${w.colon.trimEnd()}`, ...run.tasks.map((task) => taskLine(run, task)), ...note].join("\n");
+}
+function taskDetail(run, task) {
+  const w = WORDS.en;
+  const d = w.detail;
+  const waiting = task.state === "todo" ? waitingOn(run, task) : [];
+  const facts = [
+    `${d.role}${w.colon}${task.role ?? w.anyone}`,
+    task.ownerTitle ? `${d.owner}${w.colon}${task.ownerTitle}` : "",
+    task.deps.length ? `${d.after}${w.colon}${task.deps.join(", ")}${waiting.length ? w.paren(`${d.waiting} ${waiting.join(", ")}`) : ""}` : "",
+    task.files.length ? `${w.files}${w.colon}${task.files.join(", ")}` : "",
+    `${d.addedBy}${w.colon}${task.createdBy}`,
+    `${d.updated}${w.colon}${task.updatedAt}`
+  ].filter(Boolean);
+  const block2 = (label, text2) => (text2 ?? "").trim() ? [`${label}${w.colon.trimEnd()}`, ...(text2 ?? "").trim().split("\n").map((line) => `  ${line}`)] : [];
+  const plan = task.plan ? [...block2(`${d.plan}${w.paren(w.planStatus[task.plan.status])}`, task.plan.text), ...block2(`  ${d.leadSaid}`, task.plan.feedback)] : [];
+  return [`${task.id} [${w.taskState[task.state]}] ${task.title}`, facts.join(" · "), ...block2(d.detail, task.detail), ...block2(d.result, task.result), ...plan, ...block2(d.sentBack, task.feedback)].join("\n");
+}
+function postLine(post) {
+  const w = WORDS.en;
+  const to = post.to.length ? ` → ${post.to.join(", ")}` : "";
+  const files = post.files.length ? `
+  ${w.files}${w.colon}${post.files.join(", ")}` : "";
+  return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}
+${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
+}
+function boardPage(run, since, budget) {
+  const w = WORDS.en;
+  const posts = run.posts.filter((post) => post.seq > since);
+  if (!posts.length) return { text: since ? w.noNew(since) : w.empty, lastSeq: since, more: false };
+  const lines = [];
+  let used = 0;
+  let lastSeq = since;
+  for (const post of posts) {
+    const line = postLine(post);
+    if (lines.length && used + line.length + 2 > budget) break;
+    lines.push(line);
+    used += line.length + 2;
+    lastSeq = post.seq;
+  }
+  const more = lastSeq < posts.at(-1).seq;
+  return { text: lines.join("\n\n") + (more ? `
+
+${w.more(lastSeq)}` : ""), lastSeq, more };
+}
+function briefText(brief) {
+  const w = WORDS.en;
+  const list = (title2, items) => items.length ? [`${title2}:`, ...items.map((item) => `- ${item}`)] : [];
+  return [
+    `# ${brief.title}`,
+    brief.goal,
+    ...list(w.requirements, brief.requirements),
+    ...list(w.acceptance, brief.acceptance),
+    ...list(w.constraints, brief.constraints),
+    ...list(w.outOfScope, brief.outOfScope)
+  ].join("\n");
+}
+function runSummary(run, readOne) {
+  const w = WORDS.en;
+  const state = run.status === "closed" ? w.runState.closed : runFinished(run) ? w.runState.finished : w.runState.progress;
+  const head = `${w.run(run.id, w.mode[run.mode], MODE_SPECS[run.mode].pattern, run.title)} · ${state} · ${run.mode === "team" ? w.roundOf(run.round, run.rounds) : w.batch(run.round)}`;
+  const members2 = run.members.map((member) => `- ${memberName(member)}: ${w.memberState[member.state]}${member.task ? ` · ${w.task}: ${excerpt(member.task, 120)}` : ""}`);
+  const claims = run.claims.length ? [`${w.claims}:`, ...run.claims.map((claim2) => `- ${claim2.role}: ${claim2.path || "."}`)] : [];
+  return [head, ...members2.length ? members2 : [`- ${w.noMembers}`], ...claims, run.tasks.length ? taskBoardText(run, readOne) : "", run.mode === "team" ? w.board(run.posts.length, run.posts.filter((post) => post.seq > run.leadReadSeq).length) : ""].filter(Boolean).join("\n");
+}
+var squash = (text2) => text2.toLowerCase().replace(/\s+/g, " ").replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, "").trim();
+function confirmsBrief(conversation, after, quote2) {
+  const needle = squash(quote2);
+  if (!needle) return false;
+  const position = typeof after === "number" ? { seq: after } : after;
+  const later = (message) => "at" in position ? message.at !== void 0 && Date.parse(message.at) > Date.parse(position.at) : message.seq > position.seq;
+  return conversation.some((message) => {
+    if (message.role !== "user" || !later(message)) return false;
+    const raw = message.text.trimStart();
+    if (raw.startsWith(PLUGIN_MESSAGE_PREFIX) || raw.startsWith("[ensemble]") || raw.startsWith(LEGACY_MESSAGE_PREFIX)) return false;
+    const text2 = squash(message.text);
+    return text2.includes(needle) && needle.length >= Math.min(text2.length, Math.ceil(text2.length * 0.4));
+  });
 }
 
 // src/shared/item-flow.ts
@@ -21542,8 +20662,8 @@ function eventFileName(at) {
 }
 function currentVisit(item) {
   for (let index = item.visits.length - 1; index >= 0; index -= 1) {
-    const visit2 = item.visits[index];
-    if (visit2.leftAt === null) return visit2;
+    const visit4 = item.visits[index];
+    if (visit4.leftAt === null) return visit4;
   }
   return null;
 }
@@ -21757,6 +20877,1005 @@ function normalizeEventInput(input2) {
   };
 }
 
+// src/worker/adopt-state.ts
+import { cpSync, existsSync, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync2, readdirSync as readdirSync2, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join as join2 } from "node:path";
+
+// src/shared/paths.ts
+import { createHash } from "node:crypto";
+import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+function rootKey(pluginRoot2) {
+  return createHash("sha256").update(pluginRoot2).digest("hex").slice(0, 12);
+}
+function folderKey(pluginRoot2, os) {
+  return rootKey(os === "win32" ? pluginRoot2.toLowerCase() : pluginRoot2);
+}
+var SOCKET_MAX = 100;
+var STATE_FOLDER = ".orca-conductor";
+function socketPath(pluginRoot2, os = process.platform, home2 = homedir(), uid = process.getuid?.()) {
+  const key2 = folderKey(pluginRoot2, os);
+  if (os === "win32") return `\\\\.\\pipe\\orca-conductor-${key2}`;
+  const own2 = posix.join(home2, STATE_FOLDER, `${key2}.sock`);
+  return Buffer.byteLength(own2) <= SOCKET_MAX ? own2 : `/tmp/orca-conductor-${uid ?? "user"}/${key2}.sock`;
+}
+function orcaCliName(os = process.platform) {
+  return os === "win32" ? "orca.exe" : "orca";
+}
+function commandLineTooLong(error62, os = process.platform) {
+  return os === "win32" && error62?.code === "ENAMETOOLONG" ? "The prompt is too long for a Windows command line (about 32,000 characters at most); shorten it." : null;
+}
+function baseName(path, os = process.platform) {
+  if (os === "win32") return path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  return path.split("/").pop() ?? "";
+}
+function isWslPath(path) {
+  return !!path && /^\\\\(?:[.?]\\UNC\\)?wsl(?:\.localhost|\$)\\/i.test(path.replace(/\//g, "\\"));
+}
+var VERSION_FOLDER = /^[0-9a-f]{64}$/;
+var PLUGIN_FOLDER = /^[a-z0-9][a-z0-9-]*\.conductor$/;
+function versionsFolder(pluginRoot2, os = process.platform) {
+  const path = os === "win32" ? win32 : posix;
+  const parent = path.dirname(pluginRoot2);
+  const layout = [path.basename(path.dirname(parent)), path.basename(parent), path.basename(pluginRoot2)];
+  const [plugins, plugin, version2] = os === "win32" ? layout.map((part) => part.toLowerCase()) : layout;
+  return plugins === "plugins" && PLUGIN_FOLDER.test(plugin) && VERSION_FOLDER.test(version2) ? parent : null;
+}
+function otherVersions(pluginRoot2, os = process.platform) {
+  const parent = versionsFolder(pluginRoot2, os);
+  if (!parent) return [];
+  const path = os === "win32" ? win32 : posix;
+  try {
+    const own2 = path.normalize(pluginRoot2);
+    return readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && VERSION_FOLDER.test(os === "win32" ? entry.name.toLowerCase() : entry.name)).map((entry) => path.join(parent, entry.name)).filter((root) => os === "win32" ? root.toLowerCase() !== own2.toLowerCase() : root !== own2);
+  } catch {
+    return [];
+  }
+}
+function dataDir(pluginRoot2, os = process.platform, home2 = homedir()) {
+  return join(home2, STATE_FOLDER, folderKey(versionsFolder(pluginRoot2, os) ?? pluginRoot2, os));
+}
+function legacyDataDirs(pluginRoot2, os = process.platform, home2 = homedir()) {
+  if (!versionsFolder(pluginRoot2, os)) return [];
+  const mtime = (dir) => lstatSync(join(dir, "index.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return [pluginRoot2, ...otherVersions(pluginRoot2, os)].map((root) => join(home2, STATE_FOLDER, folderKey(root, os))).filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()).sort((a, b) => mtime(b) - mtime(a));
+}
+var unsafeStatePath = (path) => new Error(`Unsafe Conductor state path: ${path}; use a real directory`);
+function stateStat(path) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch {
+    throw unsafeStatePath(path);
+  }
+}
+function stateDirectory(path) {
+  const stat2 = stateStat(path);
+  if (stat2 && !stat2.isDirectory()) throw unsafeStatePath(path);
+  return stat2;
+}
+function conductorStateRoot(home2 = homedir()) {
+  const root = join(home2, STATE_FOLDER);
+  const stat2 = stateDirectory(root);
+  if (stat2) {
+    const uid = process.getuid?.();
+    if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 63) !== 0)) throw unsafeStatePath(root);
+    try {
+      accessSync(root, constants.R_OK | constants.X_OK);
+    } catch {
+      throw unsafeStatePath(root);
+    }
+  }
+  return root;
+}
+function validateStateFile(file2) {
+  const stat2 = stateStat(file2);
+  if (stat2 && (!stat2.isFile() || stat2.nlink !== 1)) throw unsafeStatePath(file2);
+  return stat2 !== void 0;
+}
+function validateStorePaths(dir) {
+  if (!stateDirectory(dir)) return [];
+  const runs = join(dir, "runs");
+  const existingRuns = stateDirectory(runs);
+  validateStateFile(join(dir, "index.json"));
+  if (!existingRuns) return [];
+  let names;
+  try {
+    names = readdirSync(runs);
+  } catch {
+    throw unsafeStatePath(runs);
+  }
+  const files = [];
+  for (const name2 of names) {
+    if (!name2.endsWith(".json")) continue;
+    const file2 = join(runs, name2);
+    if (validateStateFile(file2)) files.push(file2);
+  }
+  return files;
+}
+function validateFactoryPaths(stateRoot, dir, folder, file2) {
+  if (stateRoot !== void 0) {
+    const rel = relative(stateRoot, dir);
+    if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
+    const rootStat = stateDirectory(stateRoot);
+    if (rootStat) {
+      const uid = process.getuid?.();
+      if (uid !== void 0 && (rootStat.uid !== uid || (rootStat.mode & 63) !== 0)) throw unsafeStatePath(stateRoot);
+      try {
+        accessSync(stateRoot, constants.R_OK | constants.X_OK);
+      } catch {
+        throw unsafeStatePath(stateRoot);
+      }
+    } else {
+      return false;
+    }
+  }
+  if (!stateDirectory(dir)) return false;
+  if (!folder) return true;
+  const folderPath = join(dir, folder);
+  if (!stateDirectory(folderPath)) return false;
+  if (file2 === void 0) return true;
+  if (!file2 || file2 === "." || file2 === ".." || file2.includes("/") || file2.includes("\\")) {
+    throw unsafeStatePath(join(folderPath, file2));
+  }
+  return validateStateFile(join(folderPath, file2));
+}
+function workItemFile(dir, id4) {
+  if (!isWorkItemId(id4)) throw new Error(`Invalid work item id: ${id4}`);
+  return join(dir, "items", `${id4}.json`);
+}
+function eventMonthFile(dir, month) {
+  if (!isEventMonth(month)) throw new Error(`Invalid event month: ${month}`);
+  return join(dir, "events", `${month}.jsonl`);
+}
+function workLockDir(dir) {
+  return join(dir, "work.lock");
+}
+function workLockOwnerFile(dir) {
+  return join(dir, "work.lock", "owner.json");
+}
+function currentFile(home2 = homedir()) {
+  return join(home2, STATE_FOLDER, "current.json");
+}
+var ENV = {
+  socket: "AGENT_TEAM_SOCKET",
+  bin: "AGENT_TEAM_BIN",
+  node: "AGENT_TEAM_NODE"
+};
+
+// src/worker/adopt-state.ts
+function holdsState(dir) {
+  if (lstatSync2(join2(dir, "index.json"), { throwIfNoEntry: false })) return true;
+  try {
+    return readdirSync2(join2(dir, "runs")).some((name2) => name2.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
+function keep(source) {
+  const stat2 = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat2 || stat2.isSymbolicLink()) return false;
+  const name2 = basename(source);
+  return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
+}
+function mergedIndex(dirs) {
+  let merged = null;
+  for (const dir of dirs) {
+    let index;
+    try {
+      index = JSON.parse(readFileSync2(join2(dir, "index.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (!index || typeof index !== "object" || Array.isArray(index)) continue;
+    merged ??= {};
+    for (const [key2, map2] of Object.entries(index)) {
+      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) {
+        if (!(key2 in merged)) merged[key2] = map2;
+        continue;
+      }
+      const into = merged[key2] ??= {};
+      for (const [id4, entry] of Object.entries(map2)) if (!(id4 in into)) into[id4] = entry;
+    }
+  }
+  return merged;
+}
+var reason = (error62) => error62 instanceof Error ? error62.message : String(error62);
+function adoptLegacyState(namespace, legacy, log) {
+  try {
+    validateStorePaths(namespace);
+  } catch (error62) {
+    log(`[conductor] state: not adopting into ${namespace}: ${reason(error62)}`);
+    return [];
+  }
+  if (holdsState(namespace)) return [];
+  const sources = legacy.filter((dir) => dir !== namespace && holdsState(dir)).filter((dir) => {
+    try {
+      validateStorePaths(dir);
+      return true;
+    } catch (error62) {
+      log(`[conductor] state: could not adopt ${dir}: ${reason(error62)}`);
+      return false;
+    }
+  });
+  if (!sources.length) return [];
+  const staging = `${namespace}.adopting`;
+  try {
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { mode: 448 });
+    for (const dir of sources) cpSync(dir, staging, { recursive: true, force: false, errorOnExist: false, filter: keep });
+    const index = mergedIndex(sources);
+    if (existsSync(namespace)) {
+      cpSync(staging, namespace, { recursive: true, force: false, errorOnExist: false, filter: keep });
+      if (index) writeFileSync(join2(namespace, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384, flag: "wx" });
+      rmSync(staging, { recursive: true, force: true });
+    } else {
+      if (index) writeFileSync(join2(staging, "index.json"), `${JSON.stringify(index, null, 2)}
+`, { mode: 384 });
+      renameSync(staging, namespace);
+    }
+  } catch (error62) {
+    rmSync(staging, { recursive: true, force: true });
+    log(`[conductor] state: adopting into ${namespace} failed, will retry next start: ${reason(error62)}`);
+    return [];
+  }
+  log(`[conductor] state: adopted ${sources.join(", ")} into ${namespace}; a version still running keeps writing to its own folder`);
+  return sources;
+}
+
+// src/worker/adapter.ts
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync as existsSync2 } from "node:fs";
+import { homedir as homedir2, platform } from "node:os";
+import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
+
+// src/shared/agents.ts
+var SURFACES = ["chat", "terminal"];
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
+var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
+function surfaceOf(runtime) {
+  const agent = runtime.agent.trim();
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
+  if (runtime.surface === "chat") return "chat";
+  if (!canChat(agent)) return "terminal";
+  return runtime.surface ?? "chat";
+}
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
+var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
+function chatHandleFromPaneKey(paneKey) {
+  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
+  const at = paneKey.indexOf(":");
+  return at < 0 ? paneKey : paneKey.slice(0, at);
+}
+var CLI_MODEL_FLAGS = {
+  pi: { model: "--model", effort: "--thinking" }
+};
+function cliModelArgs(agent, model, effort) {
+  const flags = CLI_MODEL_FLAGS[agent.trim()];
+  if (!flags || !model) return null;
+  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
+}
+var FULL_ACCESS_ARGS = {
+  claude: "--dangerously-skip-permissions",
+  codebuddy: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  gemini: "--yolo",
+  cursor: "--yolo",
+  kimi: "--auto",
+  opencode: "--auto",
+  antigravity: "--dangerously-skip-permissions",
+  zcode: "--mode yolo",
+  "qwen-code": "--approval-mode yolo",
+  droid: "--auto high",
+  grok: "--permission-mode bypassPermissions",
+  kiro: "--trust-all-tools",
+  hermes: "--yolo",
+  copilot: "--yolo"
+};
+var AUTO_ARGS = {
+  claude: "--permission-mode auto",
+  codex: "--approve-for-me"
+};
+var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
+var indexOfRun = (words, run, text2) => words.findIndex((_, at) => run.every((word, k) => at + k < words.length && text2(words[at + k]) === word));
+var PLAIN = { text: (word) => word, make: (text2) => text2 };
+function withFullAccess(agent, words, before, kind2 = PLAIN) {
+  const full = FULL_ACCESS_ARGS[agent.trim()];
+  if (!full) return { words: [...words], added: 0 };
+  const yolo = wordsOf(full);
+  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
+  let next = [...words];
+  let at = before;
+  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
+  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
+  if (autoAt > 0) {
+    next.splice(autoAt, auto.length);
+    if (autoAt < at) at -= auto.length;
+  }
+  next = [...next.slice(0, at), ...yolo.map(kind2.make), ...next.slice(at)];
+  return { words: next, added: next.length - words.length };
+}
+function parsePiModels(output2) {
+  const models = [];
+  for (const line of output2.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 2 || columns[0] === "provider") continue;
+    const [provider, model] = columns;
+    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
+    models.push(`${provider}/${model}`);
+  }
+  return [...new Set(models)];
+}
+function parseOmpModels(output2) {
+  let catalog;
+  try {
+    catalog = JSON.parse(output2);
+  } catch {
+    return null;
+  }
+  const rows = catalog?.models;
+  if (!Array.isArray(rows)) return null;
+  const selectors = /* @__PURE__ */ new Set();
+  for (const row2 of rows) {
+    const selector = row2?.selector;
+    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
+  }
+  return [...selectors];
+}
+function resolvePiModel(model, known) {
+  const wanted = model.trim();
+  if (!known.length) return { ok: true, model: wanted };
+  const lower = wanted.toLowerCase();
+  const exact = known.find((entry) => entry.toLowerCase() === lower);
+  if (exact) return { ok: true, model: exact };
+  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
+  if (byId.length === 1) return { ok: true, model: byId[0] };
+  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
+  if (wanted.includes("/")) return { ok: true, model: wanted };
+  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
+  return { ok: false, error: "unknown", matches: near };
+}
+
+// src/worker/caller.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+var callers = new AsyncLocalStorage();
+function asCaller(caller, work) {
+  return caller ? callers.run(caller, work) : work();
+}
+function currentCaller() {
+  return callers.getStore() ?? null;
+}
+function callerIs(handle) {
+  const caller = currentCaller();
+  return caller && handle && caller.handle === handle ? caller : null;
+}
+
+// src/worker/adapter.ts
+var LaunchRefused = class extends Error {
+  constructor(reason2, message) {
+    super(message);
+    this.reason = reason2;
+  }
+};
+function launchRefusal(message) {
+  if (/can['’]t open as a chat|cannot open as a chat|no structured session/i.test(message)) return "chat";
+  if (/only supports --model and --effort in chat mode/i.test(message)) return "model-chat";
+  if (/does not support launch-time model selection/i.test(message)) return "model";
+  if (/does not support effort/i.test(message)) return "effort";
+  return null;
+}
+function profileFromParent() {
+  if (platform() === "win32") return null;
+  try {
+    const args = execFileSync("ps", ["-o", "args=", "-p", String(process.ppid)], { encoding: "utf8" });
+    const match = args.match(/--user-data-dir=(\S+)/);
+    return match?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+function defaultProfile() {
+  if (platform() === "darwin") return join3(homedir2(), "Library", "Application Support", "orca");
+  if (platform() === "win32") return join3(process.env.APPDATA ?? join3(homedir2(), "AppData", "Roaming"), "orca");
+  return join3(process.env.XDG_CONFIG_HOME ?? join3(homedir2(), ".config"), "orca");
+}
+function cliBeside(execPath, os = platform()) {
+  const name2 = orcaCliName(os);
+  if (os === "win32") {
+    const cli = join3(dirname(execPath), "resources", "bin", name2);
+    return existsSync2(cli) ? cli : null;
+  }
+  const marker = ".app/Contents/";
+  const at = execPath.indexOf(marker);
+  if (at >= 0) {
+    const cli = join3(execPath.slice(0, at + marker.length), "Resources", "bin", name2);
+    if (existsSync2(cli)) return cli;
+  }
+  for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
+    for (const candidate of [join3(dir, "resources", "bin", name2), join3(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
+  }
+  return null;
+}
+function cliFromEnv(env = process.env, os = platform()) {
+  const name2 = orcaCliName(os);
+  for (const candidate of [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR ? join3(env.ORCA_CLI_BIN_DIR, name2) : null]) if (candidate && existsSync2(candidate)) return candidate;
+  return null;
+}
+function cliOnPath(env = process.env, os = platform()) {
+  if (os === "win32") return null;
+  const name2 = orcaCliName(os);
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join3(dir, name2);
+    if (existsSync2(candidate)) return candidate;
+  }
+  return null;
+}
+var WINDOWS_ENV = /* @__PURE__ */ new Set(["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"]);
+function windowsVar(env, name2) {
+  const upper = name2.toUpperCase();
+  return Object.entries(env).find(([key2, value]) => key2.toUpperCase() === upper && value)?.[1];
+}
+function cliCommand(cli, args, profile, os = platform(), env = process.env) {
+  if (os !== "win32") {
+    return { file: "/bin/bash", args: [cli, ...args], options: { env: { HOME: homedir2(), PATH: `${posix2.dirname(cli)}:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: env.TMPDIR ?? "/tmp", ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
+  }
+  const kept = Object.fromEntries(Object.entries(env).filter(([key2, value]) => value && WINDOWS_ENV.has(key2.toUpperCase())));
+  const systemRoot = windowsVar(env, "SystemRoot") ?? "C:\\Windows";
+  const path = [win322.dirname(cli), win322.join(systemRoot, "System32"), systemRoot].join(";");
+  return { file: cli, args, options: { env: { ...kept, PATH: path, ORCA_USER_DATA_PATH: profile }, windowsHide: true } };
+}
+function listModelsCommand(agent, os = platform(), env = process.env, line = `${agent} --list-models`) {
+  if (os === "win32") return { file: windowsVar(env, "ComSpec") ?? "cmd.exe", args: ["/d", "/s", "/c", line] };
+  const shell = env.SHELL && existsSync2(env.SHELL) ? env.SHELL : "/bin/zsh";
+  return { file: shell, args: ["-lc", line] };
+}
+var OrcaAdapter = class _OrcaAdapter {
+  constructor(orca2, cliPath) {
+    this.orca = orca2;
+    this.cli = cliPath ?? cliBeside(process.execPath) ?? cliFromEnv() ?? cliOnPath();
+    const fromOrca = process.env.ORCA_USER_DATA_PATH || null;
+    this.pinned = !!fromOrca;
+    this.profile = fromOrca ?? profileFromParent();
+  }
+  /** Agents by terminal id, kept from agent.status.changed and agents.list. */
+  agents = /* @__PURE__ */ new Map();
+  /** Chats by their agent's session id, learned from status events: agents.list names a chat only by session. */
+  chatsBySession = /* @__PURE__ */ new Map();
+  /** The workspace path a message to a chat is sent from (the team's), set by the collaboration code. */
+  chatHome = () => null;
+  /** The lead of a chat's team (or the chat itself when it leads), set by the collaboration code. */
+  chatLead = () => null;
+  /** The `agent-team` command, for agents whose shell has no PATH from the launch hook (chats). */
+  teamBin = "agent-team";
+  cli;
+  profile;
+  /** Whether Orca named the profile itself; then nothing an agent reports changes it. */
+  pinned;
+  /** The profile an agent's shell reported; it wins over a guess, never over the one Orca named. */
+  learnProfile(userDataPath) {
+    if (!this.pinned && userDataPath && userDataPath !== this.profile) this.profile = userDataPath;
+  }
+  get cliPath() {
+    return this.cli;
+  }
+  /** The profile folder of the Orca this worker runs in: the one learned or guessed, else the platform default. */
+  get profilePath() {
+    return this.profile ?? defaultProfile();
+  }
+  /**
+   * Runs `orca <args> --json` as the agent `as` when that agent's command is being handled (from its own shell: Orca
+   * knows it as the one acting, and a launch shows in its chat as a handoff), else as the plugin.
+   */
+  cliAs(as, args, timeoutMs = 6e4) {
+    const caller = callerIs(as);
+    return caller ? caller.exec(args, timeoutMs) : this.runCli(args, timeoutMs);
+  }
+  /** Runs `orca <args> --json` against the plugin's Orca; resolves with its `result`. */
+  runCli(args, timeoutMs = 6e4) {
+    const cli = this.cli;
+    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
+    const run = cliCommand(cli, [...args, "--json"], this.profilePath);
+    return new Promise((resolve3, reject) => {
+      try {
+        execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(stdout);
+          } catch {
+          }
+          if (parsed?.ok) return resolve3(parsed.result);
+          const message = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
+          reject(Object.assign(new Error(message), { code: parsed?.error?.code }));
+        });
+      } catch (error62) {
+        const tooLong = commandLineTooLong(error62, platform());
+        reject(tooLong ? new Error(tooLong) : error62);
+      }
+    });
+  }
+  /**
+   * Runs `orca <args>` and resolves with its output when the command succeeds, without expecting JSON: for capability
+   * probes such as `orchestration worker-start --help`, which prints help text and exits 0.
+   */
+  rawCli(args, timeoutMs = 6e4) {
+    const cli = this.cli;
+    if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
+    const run = cliCommand(cli, args, this.profilePath);
+    return new Promise((resolve3, reject) => {
+      execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout) => error62 ? reject(error62) : resolve3(String(stdout)));
+    });
+  }
+  // ----- Agents and terminals
+  /** The terminal or chat a status event is about: chats come with a pane key only. */
+  static handleOf(payload) {
+    return payload.terminalId ?? chatHandleFromPaneKey(payload.paneKey);
+  }
+  noteStatus(payload) {
+    const handle = _OrcaAdapter.handleOf(payload);
+    if (!handle) return;
+    if (payload.sessionId && isChatHandle(handle)) this.chatsBySession.set(payload.sessionId, handle);
+    const was = this.agents.get(handle);
+    this.agents.set(handle, {
+      terminalId: handle,
+      title: payload.title ?? was?.title ?? null,
+      agent: was?.agent ?? null,
+      state: payload.state,
+      stateStartedAt: payload.mainAgent?.stateStartedAt ?? Date.now(),
+      sessionId: payload.sessionId ?? was?.sessionId ?? null,
+      workspaceId: payload.workspaceId,
+      workspaceListId: payload.workspaceListId ?? was?.workspaceListId,
+      at: Date.now()
+    });
+  }
+  /** Marks an agent working: it is running a command, so it is in a turn. */
+  noteWorking(terminalId) {
+    const was = this.agents.get(terminalId);
+    if (was) this.agents.set(terminalId, { ...was, state: "working", at: Date.now() });
+  }
+  stateOf(terminalId) {
+    return this.agents.get(terminalId)?.state ?? null;
+  }
+  /** Idle: waiting for input. Unknown counts as not idle, so nothing is typed into an agent mid-turn. */
+  isIdle(terminalId) {
+    const state = this.stateOf(terminalId);
+    return state === "done" || state === "waiting";
+  }
+  /** Agents of a workspace. Before host API 1.10, agents.list knows only the focused workspace. */
+  async listAgents(workspaceId) {
+    const scoped = workspaceId && (this.orca.api.major > 1 || this.orca.api.minor >= 10);
+    try {
+      const listed = await this.orca.host.call("agents.list", scoped ? { workspaceId } : {});
+      const result = { agents: listed.agents.map((row2) => row2.terminalId || !row2.sessionId || !this.chatsBySession.has(row2.sessionId) ? row2 : { ...row2, terminalId: this.chatsBySession.get(row2.sessionId) }) };
+      if (scoped || !workspaceId) return result.agents;
+      const focused = await this.focusedWorkspace().catch(() => null);
+      const same = (a, b) => !!a && !!b && (a === b || a.endsWith(`::${b.split("::").pop()}`) || b.endsWith(`::${a.split("::").pop()}`));
+      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result.agents : [];
+    } catch {
+      return [];
+    }
+  }
+  /**
+   * An agent's state when no status event told it yet (the worker just started, or its workspace isn't focused):
+   * idle when its terminal printed nothing for a while, else working. Cached for 10 s; null when the terminal is gone.
+   */
+  probes = /* @__PURE__ */ new Map();
+  async probeState(terminalId) {
+    const known = this.agents.get(terminalId);
+    if (known) return known.state;
+    if (isChatHandle(terminalId)) return null;
+    const cached2 = this.probes.get(terminalId);
+    if (cached2 && Date.now() - cached2.at < 1e4) return cached2.state;
+    let state = null;
+    try {
+      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
+      state = result.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
+    } catch {
+      state = null;
+    }
+    this.probes.set(terminalId, { at: Date.now(), state });
+    return state;
+  }
+  async listWorkspaces() {
+    const result = await this.orca.host.call("workspace.list", {});
+    return result.workspaces;
+  }
+  async focusedWorkspace() {
+    return this.orca.host.call("workspace.readContext", {});
+  }
+  async readTerminal(terminalId, maxLines = 400) {
+    if (isChatHandle(terminalId)) return [];
+    try {
+      const result = await this.orca.host.call("terminal.read", { terminalId, maxLines });
+      return result.lines;
+    } catch {
+      return [];
+    }
+  }
+  /** Chats that refused mail as gone: their tab was closed. */
+  goneChats = /* @__PURE__ */ new Set();
+  /**
+   * Whether a chat is still open: Orca lists the agents of its workspace by session, so a chat whose session no longer
+   * shows (and that said nothing for a minute) was closed. Without a way to tell, it counts as open.
+   */
+  async chatAlive(handle) {
+    if (this.goneChats.has(handle)) return false;
+    const known = this.agents.get(handle);
+    const scoped = this.orca.api.major > 1 || this.orca.api.minor >= 10;
+    if (!known?.sessionId || !known.workspaceId || !scoped || Date.now() - known.at < 6e4) return true;
+    const rows = await this.listAgents(known.workspaceId);
+    return !rows.length || rows.some((row2) => row2.sessionId === known.sessionId);
+  }
+  /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
+  async terminalAlive(terminalId) {
+    if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
+    try {
+      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const { status, connected, writable } = result.terminal;
+      if (status === "exited") return false;
+      return !(connected === false && writable === false);
+    } catch (error62) {
+      return !/not.found|unknown|no terminal|exited/i.test(String(error62.message));
+    }
+  }
+  /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
+  async sendIfIdle(terminalId, text2) {
+    if (!this.isIdle(terminalId)) return false;
+    return this.send(terminalId, text2);
+  }
+  /** Types text into an agent's terminal and submits it, wherever the terminal is; a chat gets it as Orca mail. */
+  async send(terminalId, text2) {
+    if (isChatHandle(terminalId)) return this.mail(terminalId, text2);
+    try {
+      const result = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
+      if (result.send.accepted) this.noteWorking(terminalId);
+      return result.send.accepted;
+    } catch {
+      try {
+        const result = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
+        if (result.accepted) this.noteWorking(terminalId);
+        return result.accepted;
+      } catch {
+        return false;
+      }
+    }
+  }
+  /** A launch's CLI call (as the lead when it is the one calling), with Orca's refusals as LaunchRefused. */
+  async launchCli(args, timeoutMs, as) {
+    try {
+      return await this.cliAs(as, args, timeoutMs);
+    } catch (error62) {
+      const message = error62.message;
+      const refused = launchRefusal(message);
+      throw refused ? new LaunchRefused(refused, message) : error62;
+    }
+  }
+  noteLaunched(handle, agent, surface) {
+    this.agents.set(handle, { terminalId: handle, title: null, agent, state: "working", stateStartedAt: Date.now(), workspaceId: null, at: Date.now() });
+    if (surface === "chat") this.goneChats.delete(handle);
+  }
+  /**
+   * Starts an agent in the workspace at `path`, as a chat or in a terminal, with an optional model, effort and first
+   * prompt. When Orca refuses the model, the launch is retried where the model works (an agent that takes one only as a
+   * chat) or without it, and `note` says which. Throws LaunchRefused when Orca refuses the surface before starting.
+   */
+  async launch(input2) {
+    return this.withModelFallback(input2, (reduced) => this.launchOnce({ ...input2, ...reduced }));
+  }
+  /** A launch exactly as asked; a model Orca won't pass is LaunchRefused, for `launch` to retry. */
+  async launchOnce(input2) {
+    const surface = input2.surface ?? "terminal";
+    const args = ["agent", "launch", "--agent", input2.agent, "--worktree", `path:${input2.path}`, "--surface", surface, "--prompt", input2.prompt];
+    if (input2.model) args.push("--model", input2.model);
+    if (input2.model && input2.effort) args.push("--effort", input2.effort);
+    if (input2.focus) args.push("--focus");
+    const result = await this.launchCli(args, 12e4, input2.as);
+    const terminalId = result.outcome?.handle ?? result.agentTerminalHandle;
+    if (!terminalId) throw new Error(`Orca did not start ${input2.agent}.`);
+    const ran = result.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    this.noteLaunched(terminalId, input2.agent, ran);
+    return { terminalId, surface: ran };
+  }
+  /**
+   * A launch that keeps the model where Orca can pass it: an agent that takes a model only in its chat is started as a
+   * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
+   * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
+   */
+  async withModelFallback(input2, run) {
+    const surface = input2.surface ?? "terminal";
+    try {
+      return { ...await run(input2), note: null };
+    } catch (error62) {
+      if (!(error62 instanceof LaunchRefused)) throw error62;
+      if (error62.reason === "effort") {
+        if (!input2.effort) throw error62;
+        const retried = await this.withModelFallback({ ...input2, effort: void 0 }, run);
+        return { ...retried, note: retried.note ?? "effort" };
+      }
+      if (!input2.model) throw error62;
+      if (error62.reason === "model-chat" && surface !== "chat" && input2.chatPrompt) {
+        const inChat = (effort) => run({ ...input2, effort, surface: "chat", prompt: input2.chatPrompt });
+        try {
+          try {
+            return { ...await inChat(input2.effort), note: "chat" };
+          } catch (again) {
+            if (!(again instanceof LaunchRefused) || again.reason !== "effort" || !input2.effort) throw again;
+            return { ...await inChat(void 0), note: "chat" };
+          }
+        } catch (again) {
+          if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
+        }
+        return { ...await run({ ...input2, model: void 0, effort: void 0, surface: "terminal" }), note: "model" };
+      }
+      if (error62.reason === "model" || error62.reason === "model-chat") return { ...await run({ ...input2, model: void 0, effort: void 0 }), note: "model" };
+      throw error62;
+    }
+  }
+  /** Creates a worktree workspace in a project and starts the lead in it; returns the lead's terminal or chat. */
+  async createWorkspace(input2) {
+    return this.withModelFallback(input2, (reduced) => this.createWorkspaceOnce({ ...input2, ...reduced }));
+  }
+  /** A worktree and its lead exactly as asked; a model Orca won't pass is LaunchRefused, for the retry above. */
+  async createWorkspaceOnce(input2) {
+    const args = ["worktree", "create", "--repo", `path:${input2.projectPath}`, "--name", input2.name, "--agent", input2.agent, "--surface", input2.surface ?? "terminal", "--prompt", input2.prompt, "--activate"];
+    if (input2.model) args.push("--model", input2.model);
+    if (input2.model && input2.effort) args.push("--effort", input2.effort);
+    if (input2.baseBranch) args.push("--base-branch", input2.baseBranch);
+    const result = await this.launchCli(args, 18e4, input2.as);
+    const terminalId = result.launch?.outcome?.handle ?? result.agentTerminalHandle;
+    if (!terminalId) throw new Error("Orca created the workspace but did not start the lead.");
+    const ran = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    this.noteLaunched(terminalId, input2.agent, ran);
+    return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
+  }
+  /** Names an agent's tab: a terminal's title, or a chat's name. */
+  async rename(handle, title2) {
+    const args = isChatHandle(handle) ? ["chat", "rename", "--session", chatSessionId(handle), "--name", title2] : ["terminal", "rename", "--terminal", handle, "--title", title2];
+    await this.runCli(args).catch(() => void 0);
+  }
+  // ----- Mail to chats
+  /** The quiet terminal each workspace's mail to chats is sent from, by workspace path. */
+  senders = /* @__PURE__ */ new Map();
+  /** The terminal mail to chats in the workspace at `path` comes from, made when there is none. */
+  async sender(path) {
+    const known = this.senders.get(path);
+    if (known && await this.terminalAlive(known)) return known;
+    const note = [
+      "Conductor: this terminal carries team messages to the lead and members that run as chats.",
+      "Keep it open while a team works; closing it is safe, it comes back when needed."
+    ].join("\n");
+    const created = await this.runCli(["terminal", "create", "--worktree", `path:${path}`, "--title", "Conductor", "--command", `printf '%b
+' '${note.replace(/'/g, "")}'; exec tail -f /dev/null`], 6e4);
+    this.senders.set(path, created.terminal.handle);
+    return created.terminal.handle;
+  }
+  /**
+   * Sends text to a chat as Orca mail: an idle chat gets it as its next message, a busy one when its turn ends. Mail
+   * needs a terminal as its sender: the workspace's Conductor terminal. A chat that is gone refuses it.
+   */
+  async mail(handle, text2) {
+    const botTyped = async (send) => {
+      try {
+        await send([]);
+      } catch (error62) {
+        if (!/takes --type/i.test(error62.message)) throw error62;
+        await send(["--type", "question"]);
+      }
+    };
+    const home2 = this.chatHome(handle);
+    if (!home2) return false;
+    const subject = (text2.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
+    const lead = this.chatLead(handle);
+    if (callerIs(lead)) {
+      try {
+        await botTyped((extra) => this.cliAs(lead, ["orchestration", "send", "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
+        this.noteWorking(handle);
+        return true;
+      } catch {
+      }
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const from = await this.sender(home2);
+      try {
+        await botTyped((extra) => this.runCli(["orchestration", "send", "--from", from, "--to", `orca_session_id:${chatSessionId(handle)}`, "--subject", subject, "--body", text2, ...extra], 3e4));
+        this.noteWorking(handle);
+        return true;
+      } catch (error62) {
+        const code = error62.code ?? "";
+        if (/sender|terminal_not_found|no_active/i.test(code) && attempt === 0) {
+          this.senders.delete(home2);
+          continue;
+        }
+        if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
+        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
+        return false;
+      }
+    }
+    return false;
+  }
+  // ----- Models the host's agents can run
+  modelLists = /* @__PURE__ */ new Map();
+  /**
+   * The model selectors an agent lists, run in a login shell so its own PATH applies (cmd on Windows, where npm
+   * installs them as `.cmd` shims). OMP 19 prints them as JSON (`omp models --json`); OMP before that, and pi, print the
+   * table `--list-models` gave. Cached for 5 minutes; empty when it can't be run.
+   */
+  async agentModels(agent) {
+    const known = this.modelLists.get(agent);
+    if (known && Date.now() - known.at < 5 * 6e4) return known.models;
+    let models = agent === "omp" ? await this.ompModelSelectors() : null;
+    if (models === null) {
+      const run = listModelsCommand(agent);
+      models = await new Promise((resolve3) => {
+        execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 && !stdout ? [] : parsePiModels(String(stdout))));
+      });
+    }
+    this.modelLists.set(agent, { at: Date.now(), models });
+    return models;
+  }
+  /** OMP 19's JSON catalog; null on an OMP that predates it, which uses the same table format as Pi. */
+  ompModelSelectors() {
+    const run = listModelsCommand("omp", platform(), process.env, "omp models --json");
+    return new Promise((resolve3) => {
+      execFile(run.file, run.args, { timeout: 2e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error62, stdout) => resolve3(error62 ? null : parseOmpModels(String(stdout))));
+    });
+  }
+  installed = null;
+  /**
+   * The agent CLIs this host has, as `orca agent installed --json` lists them (its `id`s); null when the CLI can't say.
+   * Cached for a minute: it is only read for suggestions, never to decide whether a launch works.
+   */
+  async installedAgents() {
+    if (this.installed && Date.now() - this.installed.at < 6e4) return this.installed.agents;
+    let agents = null;
+    try {
+      const result = await this.runCli(["agent", "installed"], 2e4);
+      agents = (result.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
+    } catch {
+      agents = null;
+    }
+    this.installed = { at: Date.now(), agents };
+    return agents;
+  }
+  /** pi's models as `provider/id`. */
+  piModels() {
+    return this.agentModels("pi");
+  }
+  async focusTerminal(terminalId) {
+    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
+  }
+  async closeTerminal(terminalId) {
+    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => void 0));
+  }
+  async notify(title2, body) {
+    await this.orca.host.call("notifications.show", { title: title2, ...body ? { body: body.slice(0, 1e3) } : {} }).catch(() => void 0);
+  }
+  async openFile(workspaceId, path) {
+    await this.orca.host.call("editor.open", { workspaceId, path });
+  }
+};
+
+// src/worker/api.ts
+import { existsSync as existsSync3 } from "node:fs";
+import { mkdir as mkdir5, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname as dirname3, join as join12 } from "node:path";
+
+// src/shared/approvals.ts
+import { createHash as createHash2 } from "node:crypto";
+var id2 = external_exports.string().min(1);
+var timestamp = external_exports.iso.datetime({ offset: true });
+var digest = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
+var visit2 = { itemId: id2, blockId: id2, visitAt: timestamp };
+var planScopeSchema = external_exports.strictObject({ repo: id2, planPath: id2, phase: external_exports.number().int().positive().nullable() });
+var gateScopeSchema = external_exports.strictObject({ repo: id2, ...visit2 });
+var briefScopeSchema = external_exports.strictObject({ repo: id2, itemId: id2.optional() });
+var principalSchema = external_exports.strictObject({ type: external_exports.literal("owner"), via: external_exports.enum(["panel", "cli"]), osUser: id2 });
+var kickoffReceiptSchema = external_exports.strictObject({ kind: external_exports.literal("kickoff"), runId: id2, at: timestamp });
+var gateReceiptSchema = external_exports.strictObject({ kind: external_exports.literal("gate"), operationId: id2, ...visit2, at: timestamp });
+var APPROVAL_EVENT_ACTIONS = {
+  you: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
+  conductor: ["approval-used", "approval-refused", "approval-expired"]
+};
+var common = {
+  version: external_exports.literal(1),
+  id: external_exports.string().regex(/^APR-[0-9a-f]{8}$/),
+  principal: principalSchema,
+  grantedAt: timestamp,
+  status: external_exports.enum(["granted", "used", "revoked"]),
+  history: external_exports.array(external_exports.strictObject({
+    at: timestamp,
+    action: external_exports.enum(["approval-granted", "approval-used", "approval-undone", "approval-revoked"]),
+    by: external_exports.enum(["owner", "conductor"]),
+    note: external_exports.string()
+  })).min(1),
+  mac: external_exports.string().regex(/^[0-9a-f]{64}$/)
+};
+var ApprovalRecordSchema = external_exports.discriminatedUnion("kind", [
+  external_exports.strictObject({
+    ...common,
+    kind: external_exports.literal("plan"),
+    authority: external_exports.strictObject({ policy: external_exports.literal("owner-v1"), allows: external_exports.tuple([external_exports.literal("start-plan")]) }),
+    scope: planScopeSchema,
+    planDigest: digest,
+    expiresAt: timestamp,
+    usedBy: kickoffReceiptSchema.nullable(),
+    factoryGrant: external_exports.strictObject(visit2).optional()
+  }),
+  external_exports.strictObject({
+    ...common,
+    kind: external_exports.literal("gate"),
+    authority: external_exports.strictObject({ policy: external_exports.literal("owner-v1"), allows: external_exports.tuple([external_exports.literal("pass-gate")]) }),
+    scope: gateScopeSchema,
+    expiresAt: external_exports.null(),
+    usedBy: gateReceiptSchema.nullable()
+  }),
+  external_exports.strictObject({
+    ...common,
+    kind: external_exports.literal("brief"),
+    authority: external_exports.strictObject({ policy: external_exports.literal("owner-v1"), allows: external_exports.tuple([external_exports.literal("confirm-brief")]) }),
+    scope: briefScopeSchema,
+    briefDigest: digest,
+    expiresAt: timestamp,
+    usedBy: kickoffReceiptSchema.nullable()
+  })
+]).refine((record2) => record2.status === "used" === (record2.usedBy !== null), { path: ["usedBy"] });
+var DIRECT_APPROVAL_TTL_MS = 24 * 60 * 60 * 1e3;
+var MAX_APPROVAL_TTL_MS = 7 * DIRECT_APPROVAL_TTL_MS;
+function approvalState(record2, now2, current) {
+  if (record2.status !== "granted") return record2.status;
+  if (record2.expiresAt !== null && now2 >= Date.parse(record2.expiresAt)) return "expired";
+  if (record2.kind === "plan" && current?.planDigest !== void 0 && current.planDigest !== record2.planDigest) return "stale";
+  if (record2.kind === "gate" && current?.openVisitAt !== void 0 && current.openVisitAt !== record2.scope.visitAt) return "stale";
+  return "granted";
+}
+function canonicalJson(value) {
+  const encode3 = (input2) => {
+    if (input2 === null || typeof input2 !== "object") return JSON.stringify(input2);
+    if (Array.isArray(input2)) return `[${Array.from(input2, (item) => encode3(item) ?? "null").join(",")}]`;
+    const fields2 = input2;
+    const entries = [];
+    for (const key2 of Object.keys(fields2).sort()) {
+      const encoded = encode3(fields2[key2]);
+      if (encoded !== void 0) entries.push(`${JSON.stringify(key2)}:${encoded}`);
+    }
+    return `{${entries.join(",")}}`;
+  };
+  const json2 = encode3(value);
+  if (json2 === void 0) throw new TypeError("Expected a JSON value.");
+  return json2;
+}
+function digestBrief(brief) {
+  return `sha256:${createHash2("sha256").update(canonicalJson(brief), "utf8").digest("hex")}`;
+}
+var approvalErrors = {
+  APPROVAL_NOT_FOUND: "The approval was not found. Open Conductor and approve again.",
+  APPROVAL_UNREADABLE: "The approval could not be verified. Check the Conductor approval store before approving again.",
+  APPROVAL_EXPIRED: "The approval expired. Approve again.",
+  APPROVAL_REVOKED: "The approval was withdrawn. Approve again.",
+  APPROVAL_USED: "The approval was already used. Request a new approval for a new start.",
+  APPROVAL_SCOPE_MISMATCH: "The approval is for a different target. Review the current target and approve again.",
+  APPROVAL_DIGEST_MISMATCH: "The plan changed after you approved it. Review it and approve again.",
+  APPROVAL_PLAN_UNREADABLE: "The plan could not be read. Restore it in the workspace and approve again.",
+  GRANT_PLAN_INVALID: "The plan cannot be approved. Fix the plan issues and try again.",
+  GRANT_DIGEST_STALE: "The plan changed. Review the current plan and approve again.",
+  GRANT_CODE_INVALID: "The code was not accepted. Check the code in the Conductor panel.",
+  GRANT_REQUEST_EXPIRED: "The approval request ended. Open a new request and check the Conductor panel.",
+  GRANT_FORBIDDEN: "This action requires owner verification. Use the Conductor panel or an interactive owner terminal."
+};
+var ApprovalError = class extends Error {
+  constructor(code, message = approvalErrors[code]) {
+    super(message);
+    this.code = code;
+    this.name = "ApprovalError";
+  }
+};
+
 // src/shared/factory-settings.ts
 var workstreamIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 var blockIdSchema = external_exports.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
@@ -21800,11 +21919,11 @@ var decisionPoints = {
 var DECISION_POINT_IDS = Object.keys(decisionPoints);
 var fallbackSchema = external_exports.enum(["send-to-owner", "team-lead", "escalate", "hold"]);
 var decisionsSchema = external_exports.partialRecord(external_exports.enum(DECISION_POINT_IDS), external_exports.strictObject({ fallback: fallbackSchema.optional() })).superRefine((overrides, ctx) => {
-  for (const id2 of DECISION_POINT_IDS) {
-    const fallback = overrides[id2]?.fallback;
+  for (const id4 of DECISION_POINT_IDS) {
+    const fallback = overrides[id4]?.fallback;
     if (fallback === void 0) continue;
-    if (decisionPoints[id2].fallback === null || id2 === "rolestart" && fallback !== "team-lead" && fallback !== "hold" || fallback === "team-lead" && id2 !== "exit" && id2 !== "rolestart") {
-      ctx.addIssue({ code: "custom", path: [id2, "fallback"], message: "Fallback is not available for this decision point." });
+    if (decisionPoints[id4].fallback === null || id4 === "rolestart" && fallback !== "team-lead" && fallback !== "hold" || fallback === "team-lead" && id4 !== "exit" && id4 !== "rolestart") {
+      ctx.addIssue({ code: "custom", path: [id4, "fallback"], message: "Fallback is not available for this decision point." });
     }
   }
 });
@@ -21818,9 +21937,9 @@ var commandSchema = external_exports.strictObject({
 });
 function uniqueIds(rows) {
   const seen = /* @__PURE__ */ new Set();
-  for (const { id: id2 } of rows) {
-    if (seen.has(id2)) return false;
-    seen.add(id2);
+  for (const { id: id4 } of rows) {
+    if (seen.has(id4)) return false;
+    seen.add(id4);
   }
   return true;
 }
@@ -21851,14 +21970,14 @@ function defaultFactorySettings() {
   return FactorySettingsSchema.parse({ version: 1 });
 }
 function resolveDecisionPoints(settings) {
-  return DECISION_POINT_IDS.map((id2) => ({
-    id: id2,
-    name: decisionPoints[id2].name,
-    fallback: settings.decisions[id2]?.fallback ?? decisionPoints[id2].fallback
+  return DECISION_POINT_IDS.map((id4) => ({
+    id: id4,
+    name: decisionPoints[id4].name,
+    fallback: settings.decisions[id4]?.fallback ?? decisionPoints[id4].fallback
   }));
 }
-function resolveCommand(commands, id2, workstream) {
-  return id2 ? commands.find((command) => command.id === id2 && (command.scope === null || command.scope === workstream)) : void 0;
+function resolveCommand(commands, id4, workstream) {
+  return id4 ? commands.find((command) => command.id === id4 && (command.scope === null || command.scope === workstream)) : void 0;
 }
 
 // src/shared/team.ts
@@ -21902,7 +22021,9 @@ var RuntimeSchema = object({
 var RoleSchema = RuntimeSchema.extend({
   name,
   folders: array(string2().trim().min(1)).default([]),
-  instructions: string2().default("")
+  instructions: string2().default(""),
+  /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
+  ownTab: boolean2().optional()
 });
 var CandidateSchema = RuntimeSchema.extend({
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
@@ -21929,6 +22050,10 @@ function fillCandidateNames(value) {
   });
 }
 var CandidatesSchema = preprocess(fillCandidateNames, array(CandidateSchema));
+var SessionsSchema = object({
+  shareTabs: boolean2().optional(),
+  lazyStart: boolean2().optional()
+});
 var TeamSchema = object({
   version: literal(1),
   /** Shown in pickers; the file name when empty. */
@@ -21941,6 +22066,8 @@ var TeamSchema = object({
   roles: array(RoleSchema).default([]),
   /** The pool of models the lead gives work to by their descriptions. */
   candidates: CandidatesSchema.default([]),
+  /** Tab use of a team run; see SessionsSchema. */
+  sessions: SessionsSchema.optional(),
   /** The preset the team was made from; a copy, so later edits of the preset don't change it. */
   preset: object({ id: string2(), name: string2() }).optional()
 }).superRefine((team, ctx) => {
@@ -21962,7 +22089,7 @@ var TeamSchema = object({
 function checkTeam(value) {
   const result = TeamSchema.safeParse(value);
   if (result.success) return { ok: true, team: result.data };
-  return { ok: false, errors: result.error.issues.map((issue2) => `${issue2.path.join(".") || "team"}: ${issue2.message}`) };
+  return { ok: false, errors: result.error.issues.map((issue3) => `${issue3.path.join(".") || "team"}: ${issue3.message}`) };
 }
 function parseTeam(text2) {
   let value;
@@ -21976,6 +22103,22 @@ function parseTeam(text2) {
 function serializeTeam(team) {
   return JSON.stringify(team, null, 2) + "\n";
 }
+function sessionsOf(team) {
+  return { shareTabs: team.sessions?.shareTabs !== false, lazyStart: team.sessions?.lazyStart !== false };
+}
+function tabAliases(team) {
+  if (!sessionsOf(team).shareTabs) return {};
+  const aliases = {};
+  const leaders = /* @__PURE__ */ new Map();
+  for (const role2 of team.roles) {
+    if (role2.ownTab) continue;
+    const runtime = JSON.stringify([role2.agent, role2.model ?? "", role2.effort ?? "", role2.surface ?? ""]);
+    const leader = leaders.get(runtime);
+    if (leader) aliases[role2.name.trim().toLowerCase()] = leader;
+    else leaders.set(runtime, role2.name);
+  }
+  return aliases;
+}
 function runtimeLabel(runtime) {
   return `${runtime.agent}${runtime.model ? `/${runtime.model}` : ""}${runtime.effort ? ` · ${runtime.effort}` : ""}`;
 }
@@ -21984,8 +22127,8 @@ function teamTitle(team, file2) {
   const base = (file2 ?? "").split("/").pop() ?? "";
   return base.endsWith(TEAM_SUFFIX) ? base.slice(0, -TEAM_SUFFIX.length) : base || "team";
 }
-function teamFileName(title) {
-  const slug2 = title.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "team";
+function teamFileName(title2) {
+  const slug2 = title2.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "team";
   return `${slug2}${TEAM_SUFFIX}`;
 }
 function blankTeam(name2 = "") {
@@ -22079,8 +22222,9 @@ function teamRules() {
     `   To draft a plan instead, write \`docs/plans/<name>.md\` from \`${T.plan} '{"action":"template"}'\`, obtain the review the plan requires, and import the saved plan. Saving the plan is not committing it. Don't retype an imported plan with \`${T.brief}\`.`,
     `   For an ordinary non-template brief, write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
     `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
+    `   If the owner gives you a Conductor approval ID for an imported plan, pass it as \`approvalId\` to \`${T.kickoff}\` instead of quoting a reply. Only the owner can grant approval; never try to grant it yourself or ask the owner for a terminal approval code.`,
     `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
-    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
+    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
     `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`
@@ -22189,7 +22333,8 @@ function boardProtocol(run) {
   ];
 }
 function teamKickoffPrompt(run, brief, roster, role2, header = "") {
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole2(task.role, role2.name)));
+  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || servesRole(run, role2.name, task.role)));
+  const covers = coveredRoles(run, role2.name);
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
     "",
@@ -22198,6 +22343,7 @@ function teamKickoffPrompt(run, brief, roster, role2, header = "") {
     "## Members in this run",
     ...rosterLines(roster),
     `You are "${role2.name}".${header ? ` ${header}` : ""}`,
+    ...covers.length ? [`You also cover ${covers.join(", ")} in this run: tasks for ${covers.length === 1 ? "that role are" : "those roles are"} yours too, and its role notes are in your standing instructions.`] : [],
     "",
     "## The task board",
     taskBoardText(run),
@@ -22207,9 +22353,13 @@ function teamKickoffPrompt(run, brief, roster, role2, header = "") {
     ...boardProtocol(run)
   ].join("\n");
 }
+function coveredRoles(run, role2) {
+  return Object.entries(run.tabs ?? {}).filter(([, home2]) => sameRole2(home2, role2)).map(([alias]) => alias);
+}
 function assignmentPrompt(run, task, header = "") {
+  const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole2(task.role, member.role));
   return [
-    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}`,
+    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
     "",
     taskBrief(task),
     "",
@@ -22261,9 +22411,9 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run) {
   if (run.mode === "team") {
-    const open7 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open8 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open7 ? ` with ${open7} task${open7 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open8 ? ` with ${open8} task${open8 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -22524,146 +22674,88 @@ var PRESET_TEAMS = [
     }
   }
 ];
-var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id2 }) => id2);
+var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id4 }) => id4);
 
-// src/shared/flow.ts
-var MAX_EVENTS = 400;
-var FOLD_MS = 9e4;
-var FOLDED = /* @__PURE__ */ new Set(["read", "deliver"]);
-var clip = (text2, max) => {
-  const value = (text2 ?? "").replace(/\s+/g, " ").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+// src/worker/approval-grants.ts
+import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { userInfo } from "node:os";
+import { isAbsolute as isAbsolute3, relative as relative4, sep as sep4 } from "node:path";
+
+// src/worker/factory-root.ts
+import { isAbsolute as isAbsolute2, relative as relative2, sep as sep2 } from "node:path";
+var selectorSchema = external_exports.object({
+  projectId: external_exports.string().min(1).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute2).optional(),
+  allProjects: external_exports.never().optional()
+});
+var messages = {
+  no_project: "No Orca project with a root checkout matches this selection.",
+  remote_project: "Factory settings and workstreams require a local Orca project.",
+  ambiguous: "More than one Orca project matches this selection. Select a project id.",
+  invalid_selector: "Select one Orca project by id or absolute workspace path.",
+  host_failed: "Could not resolve the project from the Orca host."
 };
-var range = (from, to) => to > from + 1 ? `#${from + 1}–#${to}` : `#${to}`;
-function logEvents(run, events, now2) {
-  if (!events.length) return run;
-  const log = [...run.events ?? []];
-  let seq = run.eventSeq ?? log.at(-1)?.seq ?? 0;
-  for (const event of events) {
-    if (FOLDED.has(event.action)) {
-      const index = log.findLastIndex((entry) => entry.component === event.component && entry.action === event.action && entry.to.join() === event.to.join());
-      const last = index >= 0 ? log[index] : void 0;
-      if (last && index >= log.length - 6 && Date.parse(now2) - Date.parse(last.at) < FOLD_MS) {
-        const start = last.subject.match(/^#(\d+)/)?.[1];
-        const end = event.subject.match(/(\d+)$/)?.[1];
-        log[index] = { ...last, at: now2, count: last.count + 1, subject: start && end && Number(end) > Number(start) ? `#${start}–#${end}` : event.subject };
-        continue;
+function failure2(code, path = "") {
+  return { ok: false, error: { code, path, message: messages[code] } };
+}
+async function factoryRoot(adapter, selector = {}) {
+  const parsed = selectorSchema.safeParse(selector);
+  if (!parsed.success) return failure2("invalid_selector");
+  const { projectId, workspacePath } = parsed.data;
+  try {
+    const { projects } = await adapter.orca.host.call("project.list", {});
+    let candidates;
+    if (projectId !== void 0) {
+      candidates = [projectId];
+    } else if (workspacePath !== void 0) {
+      const workspaces = await adapter.listWorkspaces();
+      const nearest = /* @__PURE__ */ new Set();
+      let distance = Number.POSITIVE_INFINITY;
+      for (const { projectId: id4, path } of [
+        ...projects.map((project4) => ({ projectId: project4.id, path: project4.path })),
+        ...workspaces
+      ]) {
+        if (!id4 || !path || !isAbsolute2(path)) continue;
+        const child = relative2(path, workspacePath);
+        if (isAbsolute2(child) || child === ".." || child.startsWith(`..${sep2}`)) continue;
+        const depth = child === "" ? 0 : child.split(sep2).length;
+        if (depth > distance) continue;
+        if (depth < distance) nearest.clear();
+        distance = depth;
+        nearest.add(id4);
+      }
+      candidates = [...nearest];
+    } else {
+      const focused = (await adapter.focusedWorkspace())?.workspaceId;
+      if (!focused) return failure2("no_project");
+      const delimiter3 = focused.indexOf("::");
+      const hintedId = delimiter3 > 0 ? focused.slice(0, delimiter3) : void 0;
+      if (hintedId && projects.some((project4) => project4.id === hintedId)) {
+        candidates = [hintedId];
+      } else {
+        const workspaces = await adapter.listWorkspaces();
+        candidates = workspaces.flatMap((row2) => row2.id === focused && row2.projectId ? [row2.projectId] : []);
       }
     }
-    seq += 1;
-    log.push({ ...event, seq, at: now2, count: 1 });
-  }
-  return { ...run, events: log.slice(-MAX_EVENTS), eventSeq: seq };
-}
-function traceRun(before, after, actor = "plugin") {
-  const events = [];
-  const add = (component, action, direction, from, to = [], subject = "", note = "") => events.push({ component, action, direction, from, to, subject, note });
-  const prior = before ?? { ...after, brief: null, members: [], posts: [], claims: [], tasks: [], batches: [], leadReadSeq: 0, leadInboxSeq: 0, notifiedRound: 0, round: after.round };
-  const delegation = after.mode === "delegation";
-  for (const batch of after.batches ?? []) {
-    const was = (prior.batches ?? []).find((entry) => entry.round === batch.round && entry.at === batch.at);
-    if (!was) {
-      if (batch.followUp) add("split", "followup", "in", "lead", [], String(batch.round), clip(batch.title, 120));
-      else add("split", "split", "in", "lead", [], String(batch.round), clip(batch.title, 120));
-      if (batch.warnings.length) add("split", "warn", "in", "plugin", [], String(batch.round), clip(batch.warnings.join("; "), 200));
-    }
-    if (batch.summaryAt && !was?.summaryAt) {
-      add("summary", "summarize", "in", "lead", [], String(batch.round), clip(batch.summary, 160));
-      add("summary", "deliver", "out", "lead", ["user"], String(batch.round), "");
-    }
-  }
-  if (!prior.brief && after.brief) {
-    if (after.brief.userConfirmation) add("brief", "confirm", "in", "user", [], "", clip(after.brief.userConfirmation, 160));
-    add("brief", "publish", "in", "lead", [], "", clip(after.brief.title, 120));
-  }
-  for (const member of after.members) {
-    const was = prior.members.find((entry) => entry.agentId === member.agentId);
-    if (!was && after.mode === "team" && after.brief) add("brief", "deliver", "out", actor, [member.agentId], "", member.role);
-    if (delegation && was?.state === "working" && member.state === "attention") add("contexts", "attention", "in", member.agentId, [], member.role);
-    if (delegation && was?.state === "attention" && member.state === "working") add("contexts", "resume", "in", member.agentId, [], member.role);
-    if (after.mode === "delegation" && was && (was.state === "working" || was.state === "attention") && (member.state === "done" || member.state === "failed")) {
-      add("reports", "report", "in", member.agentId, ["lead"], "", clip(member.result, 160));
-    }
-    if (after.mode === "delegation" && was && !was.collected && member.collected && member.state !== "working") add("reports", "collect", "out", "lead", ["lead"], "", member.title);
-    const read = was !== void 0 && member.readSeq > was.readSeq;
-    if (read) add("board", "read", "out", member.agentId, [member.agentId], range(was.readSeq, member.readSeq));
-    else if (was && member.inboxSeq > was.inboxSeq) add("board", "deliver", "out", "plugin", [member.agentId], range(was.inboxSeq, member.inboxSeq));
-  }
-  const leadRead = before !== null && after.leadReadSeq > prior.leadReadSeq;
-  if (leadRead) add("board", "read", "out", "lead", ["lead"], range(prior.leadReadSeq, after.leadReadSeq));
-  else if (before && after.leadInboxSeq > prior.leadInboxSeq) add("board", "deliver", "out", "plugin", ["lead"], range(prior.leadInboxSeq, after.leadInboxSeq));
-  const lastSeq = prior.posts.at(-1)?.seq ?? 0;
-  for (const post of after.posts.filter((entry) => entry.seq > lastSeq)) {
-    add("board", "post", "in", post.author === "lead" ? "lead" : post.agentId, post.to, `#${post.seq}`, `${post.kind}: ${clip(post.text, 140)}`);
-  }
-  for (const task of after.tasks) traceTask(prior.tasks.find((entry) => entry.id === task.id), task, actor, add, delegation);
-  const key2 = (claim2) => `${claim2.agentId}\0${claim2.path}`;
-  const had = new Set(prior.claims.map(key2));
-  const has = new Set(after.claims.map(key2));
-  const byAgent = (claims) => {
-    const grouped = /* @__PURE__ */ new Map();
-    for (const claim2 of claims) grouped.set(claim2.agentId, [...grouped.get(claim2.agentId) ?? [], claim2.path || "."]);
-    return grouped;
-  };
-  for (const [agentId, paths] of byAgent(after.claims.filter((claim2) => !had.has(key2(claim2))))) add("claims", "claim", "in", agentId, [], paths.join(", "));
-  for (const [agentId, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key2(claim2))))) add("claims", "release", "in", agentId, [], paths.join(", "));
-  if (before && after.round > prior.round && !delegation) {
-    add("board", "round", "out", actor, after.members.filter((member) => member.state === "working").map((member) => member.agentId), String(after.round));
-  }
-  if (before && prior.status === "active" && after.status === "closed") add(delegation ? "summary" : "tasks", "close", "in", actor);
-  return events;
-}
-function taskBoardReturn(was, task, actor) {
-  if (was.state === task.state) return;
-  if (task.state === "dropped") return "drop";
-  if (task.state !== "todo") return;
-  if (was.state === "done") return "reject";
-  if (was.state === "doing") return was.owner && (actor === was.owner || task.returnedBy === was.owner) ? "release" : "reassign";
-}
-function taskPlanReturned(was, task) {
-  return was.plan?.status === "pending" && task.plan?.status === "rejected";
-}
-function traceTask(was, task, actor, emit, delegation = false) {
-  const id2 = task.id;
-  const add = (component, action, ...rest) => {
-    if (!delegation || component !== "tasks") return emit(component, action, ...rest);
-    if (action !== "done") emit("split", action, ...rest);
-  };
-  if (!was) {
-    add("tasks", "add", "in", actor === "plugin" && task.createdBy === "lead" ? "lead" : actor, [], id2, clip(task.title, 100));
-    if (task.state === "doing" && task.owner) add("tasks", "assign", "out", actor, [task.owner], id2, clip(task.title, 100));
-    return;
-  }
-  if (was.state !== task.state) {
-    const returned = taskBoardReturn(was, task, actor);
-    if (was.state === "todo" && task.state === "doing" && task.owner) {
-      if (task.owner === actor && actor !== "plugin" && actor !== "lead") add("tasks", "claim", "out", task.owner, [task.owner], id2, clip(task.title, 100));
-      else if (task.owner === "lead" || actor === "lead") add("tasks", "selfClaim", "out", task.owner === "lead" ? "lead" : actor, [task.owner], id2, clip(task.title, 100));
-      else add("tasks", "assign", "out", actor, [task.owner], id2, clip(task.title, 100));
-    } else if (task.state === "done") {
-      add("tasks", "done", "in", was.owner ?? actor, [], id2, clip(task.result, 140));
-    } else if (returned === "release") {
-      add("tasks", "release", "in", was.owner, [], id2, clip(task.feedback, 120));
-    } else if (returned === "reassign") {
-      add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id2, clip(task.feedback, 120));
-    } else if (returned === "reject") {
-      add("tasks", "reject", "in", actor, [], id2, clip(task.feedback, 140));
-    } else if (returned === "drop") {
-      add("tasks", "drop", "in", actor, [], id2, clip(task.result || task.title, 100));
-    } else if (was.state === "dropped") {
-      add("tasks", "reopen", "in", actor, [], id2, clip(task.title, 100));
-    }
-  } else if (was.title !== task.title || was.detail !== task.detail || was.role !== task.role || was.deps.join() !== task.deps.join() || was.files.join() !== task.files.join()) {
-    add("tasks", "update", "in", actor, [], id2, clip(task.title, 100));
-  }
-  const plan = task.plan;
-  const old = was.plan;
-  if (plan) {
-    if (plan.status === "pending" && (!old || old.status !== "pending" || old.text !== plan.text)) add("plans", "submit", "in", task.owner ?? actor, [], id2, clip(plan.text, 140));
-    if (old?.status === "pending" && plan.status === "approved") add("plans", "approve", "in", actor === "plugin" ? "lead" : actor, [], id2, clip(plan.feedback, 120));
-    if (taskPlanReturned(was, task)) add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id2, clip(plan.feedback, 140));
+    const matches = projects.filter((project4) => candidates.includes(project4.id));
+    if (matches.length > 1) return failure2("ambiguous", workspacePath);
+    const [project3] = matches;
+    if (!project3) return failure2("no_project", workspacePath);
+    if (project3.hostId !== "local") return failure2("remote_project", project3.path ?? workspacePath);
+    if (!project3.path || !isAbsolute2(project3.path)) return failure2("no_project", project3.path ?? workspacePath);
+    return { ok: true, projectId: project3.id, root: project3.path };
+  } catch {
+    return failure2("host_failed", workspacePath);
   }
 }
+
+// src/worker/plan-import.ts
+import { execFile as execFile2 } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+import { constants as constants2 } from "node:fs";
+import { lstat, open as open2, realpath } from "node:fs/promises";
+import { join as join5, relative as relative3, sep as sep3 } from "node:path";
+import { promisify } from "node:util";
 
 // docs/designs/project/canvas.json
 var boards = {
@@ -22847,46 +22939,46 @@ function parsePlan(text2) {
   const lines = markdownLines(text2);
   const first = lines.findIndex((line) => line.text.trim());
   const heading = lines[first];
-  const title = { line: heading?.line ?? 1, text: /^#\s+(\S.*)$/.exec(heading?.text ?? "")?.[1] ?? "" };
+  const title2 = { line: heading?.line ?? 1, text: /^#\s+(\S.*)$/.exec(heading?.text ?? "")?.[1] ?? "" };
   const report = (code, line, message) => errors.push({ code, line, message });
-  if (placeholder(title.text)) report("TITLE", title.line, "Provide a title in the H1 heading.");
+  if (placeholder(title2.text)) report("TITLE", title2.line, "Provide a title in the H1 heading.");
   let section;
   let inHeader = true;
-  for (const row of lines.slice(first + 1)) {
-    const h2 = /^##\s+(\S.*)$/.exec(row.text);
+  for (const row2 of lines.slice(first + 1)) {
+    const h2 = /^##\s+(\S.*)$/.exec(row2.text);
     if (h2) {
       inHeader = false;
       section = void 0;
       const name2 = h2[1];
       if (!SECTION_NAMES.has(name2)) continue;
-      if (sections.has(name2)) report("SECTION_DUPLICATE", row.line, `Duplicate section: ${name2}.`);
+      if (sections.has(name2)) report("SECTION_DUPLICATE", row2.line, `Duplicate section: ${name2}.`);
       else {
-        section = { ...row, body: [] };
+        section = { ...row2, body: [] };
         sections.set(name2, section);
       }
-    } else if (section) section.body.push(row);
-    else if (inHeader && row.text.trim()) {
-      const field = /^([^:]+):\s*(.*)$/.exec(row.text);
+    } else if (section) section.body.push(row2);
+    else if (inHeader && row2.text.trim()) {
+      const field = /^([^:]+):\s*(.*)$/.exec(row2.text);
       const key2 = field?.[1].trim();
-      if (!key2 || !HEADERS.some((name2) => name2 === key2)) report("HEADER_KEY", row.line, `Unknown header: ${key2 ?? row.text}.`);
-      else if (headers.has(key2)) report("HEADER_DUPLICATE", row.line, `Duplicate header: ${key2}.`);
-      else headers.set(key2, { line: row.line, text: unquote(field[2]) });
+      if (!key2 || !HEADERS.some((name2) => name2 === key2)) report("HEADER_KEY", row2.line, `Unknown header: ${key2 ?? row2.text}.`);
+      else if (headers.has(key2)) report("HEADER_DUPLICATE", row2.line, `Duplicate header: ${key2}.`);
+      else headers.set(key2, { line: row2.line, text: unquote(field[2]) });
     }
   }
-  return { title, headers, sections, errors };
+  return { title: title2, headers, sections, errors };
 }
 function numbered(section, report) {
   if (!section) return [];
   const items = [];
   let item;
-  for (const row of section.body) {
-    if (!row.text.trim()) continue;
-    const match = /^ {0,3}[1-9]\d*\.\s*(.*)$/.exec(row.text);
+  for (const row2 of section.body) {
+    if (!row2.text.trim()) continue;
+    const match = /^ {0,3}[1-9]\d*\.\s*(.*)$/.exec(row2.text);
     if (match) {
-      item = { ...row, text: match[1], body: [] };
+      item = { ...row2, text: match[1], body: [] };
       items.push(item);
-    } else if (item && /^\s/.test(row.text)) item.body.push(row);
-    else report("LIST_ITEM", row.line, "Expected a numbered list item or its indented continuation.");
+    } else if (item && /^\s/.test(row2.text)) item.body.push(row2);
+    else report("LIST_ITEM", row2.line, "Expected a numbered list item or its indented continuation.");
   }
   if (!items.length) report("REQUIRED_VALUE", section.line, "Provide at least one numbered list item.");
   return items;
@@ -22901,21 +22993,21 @@ function refs(text2, prefix = "") {
 function fields(block2, required2, optional2, report) {
   const values = /* @__PURE__ */ new Map();
   let active;
-  for (const row of block2.body) {
-    if (!row.text.trim()) continue;
-    const field = /^[-*+]\s+([^:]+):\s*(.*)$/.exec(row.text);
+  for (const row2 of block2.body) {
+    if (!row2.text.trim()) continue;
+    const field = /^[-*+]\s+([^:]+):\s*(.*)$/.exec(row2.text);
     if (field) {
       const name2 = field[1];
       active = void 0;
-      if (!required2.includes(name2) && !optional2.includes(name2)) report("FIELD_KEY", row.line, `Unknown field: ${name2}.`);
-      else if (values.has(name2)) report("FIELD_DUPLICATE", row.line, `Duplicate field: ${name2}.`);
+      if (!required2.includes(name2) && !optional2.includes(name2)) report("FIELD_KEY", row2.line, `Unknown field: ${name2}.`);
+      else if (values.has(name2)) report("FIELD_DUPLICATE", row2.line, `Duplicate field: ${name2}.`);
       else {
-        active = { line: row.line, text: field[2] };
+        active = { line: row2.line, text: field[2] };
         values.set(name2, active);
       }
-    } else if (active && /^\s/.test(row.text)) active.text += `
-${row.text.trim()}`;
-    else report("FIELD_KEY", row.line, "Expected a field bullet or its indented continuation.");
+    } else if (active && /^\s/.test(row2.text)) active.text += `
+${row2.text.trim()}`;
+    else report("FIELD_KEY", row2.line, "Expected a field bullet or its indented continuation.");
   }
   for (const name2 of required2) {
     const value = values.get(name2);
@@ -22929,17 +23021,17 @@ function splitHeadings(lines, depth) {
   const blocks = [];
   const marker = `${"#".repeat(depth)} `;
   let block2;
-  for (const row of lines) {
-    if (row.text.startsWith(marker)) {
-      block2 = { ...row, text: row.text.slice(marker.length).trim(), body: [] };
+  for (const row2 of lines) {
+    if (row2.text.startsWith(marker)) {
+      block2 = { ...row2, text: row2.text.slice(marker.length).trim(), body: [] };
       blocks.push(block2);
-    } else (block2?.body ?? intro).push(row);
+    } else (block2?.body ?? intro).push(row2);
   }
   return { intro, blocks };
 }
 function readTasks(rows, depth, phaseLine, labels, phase, report) {
   const { intro, blocks } = splitHeadings(rows, depth);
-  const unexpected = intro.find((row) => row.text.trim());
+  const unexpected = intro.find((row2) => row2.text.trim());
   if (unexpected) report("TASK_NUMBER", unexpected.line, "Expected a numbered task heading.");
   if (!blocks.length) report("FIELD_REQUIRED", phaseLine, "Provide at least one task for this phase.");
   if (blocks.length > MAX_TASKS) report("TASK_LIMIT", blocks[MAX_TASKS].line, `A phase permits at most ${MAX_TASKS} tasks.`);
@@ -22951,8 +23043,8 @@ function readTasks(rows, depth, phaseLine, labels, phase, report) {
       report("TASK_NUMBER", block2.line, `Expected task ${expected} in global order.`);
       continue;
     }
-    const title = match[2];
-    if (placeholder(title)) report("REQUIRED_VALUE", block2.line, `Provide a title for task ${expected}.`);
+    const title2 = match[2];
+    if (placeholder(title2)) report("REQUIRED_VALUE", block2.line, `Provide a title for task ${expected}.`);
     labels.set(expected, phase);
     const values = fields(block2, ["Role", "After", "Files", "Done when"], ["Screens", "Detail"], report);
     const roleRow = values.get("Role");
@@ -22969,7 +23061,7 @@ function readTasks(rows, depth, phaseLine, labels, phase, report) {
     const fileText = unquote(filesRow?.text ?? "");
     const noFiles = fileText === "none";
     const files = noFiles || !fileText ? [] : fileText.split(",").map(unquote);
-    if (noFiles && !/review|verif/i.test(`${rawRole} ${title}`) || files.some((path) => placeholder(path) || path === "none" || /^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])|\0/i.test(path))) {
+    if (noFiles && !/review|verif/i.test(`${rawRole} ${title2}`) || files.some((path) => placeholder(path) || path === "none" || /^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])|\0/i.test(path))) {
       report("FILES", filesRow?.line ?? block2.line, "Files must name repository-relative paths, or none for a review task.");
     }
     const canonicalFiles = files.map((path) => path.split(/[/\\]+/).filter((part) => part && part !== ".").join("/") || ".");
@@ -22980,7 +23072,7 @@ function readTasks(rows, depth, phaseLine, labels, phase, report) {
     tasks.push({
       n: expected,
       line: block2.line,
-      title,
+      title: title2,
       role: role2,
       roleLine: roleRow?.line ?? block2.line,
       after: after ?? [],
@@ -23006,13 +23098,13 @@ function validatePlan(plan, options = {}) {
   const invalid = () => ({ errors: errors.sort((a, b) => a.line - b.line), selection: null });
   if (errors.some(({ code }) => code === "PLAN_SIZE")) return invalid();
   const report = (code, line, message) => errors.push({ code, line, message });
-  const { headers, sections, title } = plan;
+  const { headers, sections, title: title2 } = plan;
   const tasksSection = sections.get("Tasks");
   const phasesSection = sections.get("Phases");
-  if (Boolean(tasksSection) === Boolean(phasesSection)) report("PLAN_FORM", phasesSection?.line ?? title.line, "Provide exactly one Tasks or Phases section.");
+  if (Boolean(tasksSection) === Boolean(phasesSection)) report("PLAN_FORM", phasesSection?.line ?? title2.line, "Provide exactly one Tasks or Phases section.");
   const header = (name2, valid) => {
     const entry = headers.get(name2);
-    if (!entry) report("HEADER_REQUIRED", title.line, `Missing ${name2} header.`);
+    if (!entry) report("HEADER_REQUIRED", title2.line, `Missing ${name2} header.`);
     else if (placeholder(entry.text)) report("REQUIRED_VALUE", entry.line, `Provide a value for ${name2}.`);
     else if (!valid(entry.text)) report("HEADER_VALUE", entry.line, `Invalid ${name2}: ${entry.text}.`);
     return entry?.text ?? "";
@@ -23025,19 +23117,19 @@ function validatePlan(plan, options = {}) {
   const planApproval = header("Plan approval", (value) => value === "yes" || value === "no") === "yes";
   const teamHeader = phasesSection ? "" : header("Team", () => true);
   if (phasesSection && headers.has("Team")) report("HEADER_VALUE", headers.get("Team").line, "Use Team in each phase, not in the header.");
-  for (const name2 of SECTIONS) if (!sections.has(name2)) report("SECTION_REQUIRED", title.line, `Missing ${name2} section.`);
+  for (const name2 of SECTIONS) if (!sections.has(name2)) report("SECTION_REQUIRED", title2.line, `Missing ${name2} section.`);
   const labels = /* @__PURE__ */ new Map();
   const phases = [];
   if (phasesSection) {
     const { intro, blocks } = splitHeadings(phasesSection.body, 3);
-    const unexpected = intro.find((row) => row.text.trim());
+    const unexpected = intro.find((row2) => row2.text.trim());
     if (unexpected || !blocks.length) report("PHASE_NUMBER", unexpected?.line ?? phasesSection.line, "Expected Phase 1 heading.");
     for (const [index, block2] of blocks.entries()) {
       const n = index + 1;
       const match = /^Phase ([1-9]\d*):\s+(.+)$/.exec(block2.text);
       if (!match || Number(match[1]) !== n) report("PHASE_NUMBER", block2.line, `Expected Phase ${n} heading.`);
       else if (placeholder(match[2])) report("REQUIRED_VALUE", block2.line, `Provide a title for Phase ${n}.`);
-      const firstTask = block2.body.findIndex((row) => row.text.startsWith("#### "));
+      const firstTask = block2.body.findIndex((row2) => row2.text.startsWith("#### "));
       const values = fields({ ...block2, body: firstTask < 0 ? block2.body : block2.body.slice(0, firstTask) }, ["Team", "Entry", "Exit"], [], report);
       const rawEntry = unquote(values.get("Entry")?.text ?? "none");
       const entry = rawEntry === "none" ? [] : refs(rawEntry);
@@ -23053,14 +23145,14 @@ function validatePlan(plan, options = {}) {
   if (tasksSection && !phasesSection && options.phase !== void 0) report("PHASE_SELECTION", tasksSection.line, "Do not select a phase for a plan with Tasks.");
   const goals = /* @__PURE__ */ new Map();
   const goalSection = sections.get("Goal");
-  for (const row of goalSection?.body ?? []) {
-    if (!row.text.trim()) continue;
-    const match = /^G([1-9]\d*):\s*(.*)$/.exec(row.text.trim());
+  for (const row2 of goalSection?.body ?? []) {
+    if (!row2.text.trim()) continue;
+    const match = /^G([1-9]\d*):\s*(.*)$/.exec(row2.text.trim());
     const expected = goals.size + 1;
-    if (!match || Number(match[1]) !== expected) report("GOAL_ID", row.line, `Expected G${expected}: followed by a checkable goal.`);
+    if (!match || Number(match[1]) !== expected) report("GOAL_ID", row2.line, `Expected G${expected}: followed by a checkable goal.`);
     else {
-      if (placeholder(match[2])) report("REQUIRED_VALUE", row.line, `Describe the outcome for G${expected}.`);
-      goals.set(expected, { ...row, text: `G${expected}: ${match[2]}` });
+      if (placeholder(match[2])) report("REQUIRED_VALUE", row2.line, `Describe the outcome for G${expected}.`);
+      goals.set(expected, { ...row2, text: `G${expected}: ${match[2]}` });
     }
   }
   if (goalSection && !goals.size) report("REQUIRED_VALUE", goalSection.line, "Provide at least one goal.");
@@ -23074,7 +23166,7 @@ function validatePlan(plan, options = {}) {
   const acceptance = list("Acceptance");
   const outOfScope = list("Not in scope");
   const decisions = numbered(sections.get("Decisions"), report).map((item) => {
-    const line = [item, ...item.body].find((row) => /\(\s*applies to\b/i.test(row.text))?.line ?? item.line;
+    const line = [item, ...item.body].find((row2) => /\(\s*applies to\b/i.test(row2.text))?.line ?? item.line;
     const decision = tagged(joined(item), line, labels, report);
     if (placeholder(decision.text)) report("REQUIRED_VALUE", item.line, "Provide a decision.");
     return decision;
@@ -23099,51 +23191,51 @@ function validatePlan(plan, options = {}) {
     if (!ids) report("GATE_PROOF", proofLine, "End the gate with (proves: G1, …) outside backticks, without repeats.");
     else {
       if (placeholder(proof[1].trim())) report("REQUIRED_VALUE", item.line, "Provide evidence for the gate.");
-      for (const id2 of ids) {
-        if (goals.has(id2)) proven.add(id2);
-        else report("GOAL_UNKNOWN", proofLine, `This gate refers to unknown goal G${id2}.`);
+      for (const id4 of ids) {
+        if (goals.has(id4)) proven.add(id4);
+        else report("GOAL_UNKNOWN", proofLine, `This gate refers to unknown goal G${id4}.`);
       }
     }
     return text2;
   });
-  for (const [id2, row] of goals) if (!proven.has(id2)) report("GOAL_UNPROVED", row.line, `No gate proves G${id2}.`);
+  for (const [id4, row2] of goals) if (!proven.has(id4)) report("GOAL_UNPROVED", row2.line, `No gate proves G${id4}.`);
   const riskIds = /* @__PURE__ */ new Set();
   const risks = [];
   const scopedRows = (name2) => {
     const section = sections.get(name2);
-    const rows = section?.body.filter((row) => row.text.trim()) ?? [];
+    const rows = section?.body.filter((row2) => row2.text.trim()) ?? [];
     if (section && !rows.length) report("REQUIRED_VALUE", section.line, `Provide ${name2}, or none.`);
     return rows.length === 1 && rows[0].text.trim() === "none" ? [] : rows;
   };
-  for (const row of scopedRows("Risks")) {
-    const match = /^K([1-9]\d*) — (.+?) — level (\S+) — guard: (.+?) — (\S+) (\S+)$/.exec(row.text.trim());
+  for (const row2 of scopedRows("Risks")) {
+    const match = /^K([1-9]\d*) — (.+?) — level (\S+) — guard: (.+?) — (\S+) (\S+)$/.exec(row2.text.trim());
     if (!match || !positive(match[1]) || riskIds.has(match[1]) || placeholder(match[2]) || placeholder(match[4])) {
-      report("RISK_FORMAT", row.line, "Use a unique K number, risk, level, guard and task or phase target.");
+      report("RISK_FORMAT", row2.line, "Use a unique K number, risk, level, guard and task or phase target.");
       continue;
     }
-    const [, id2, risk, levelText, guard, kind, targetText] = match;
-    riskIds.add(id2);
+    const [, id4, risk, levelText, guard, kind2, targetText] = match;
+    riskIds.add(id4);
     const level = Number(levelText);
     const target = Number(targetText);
-    if (!/^[1-5]$/.test(levelText)) report("RISK_LEVEL", row.line, "Risk level must be 1–5.");
-    if (kind !== "task" && kind !== "phase" || !positive(targetText) || !(kind === "task" ? labels.has(target) : target <= phases.length)) {
-      report("RISK_TARGET", row.line, "A risk must target an existing task or phase.");
-    } else risks.push({ kind, target, level, text: `K${id2} — ${risk} — level ${level} — guard: ${guard}` });
+    if (!/^[1-5]$/.test(levelText)) report("RISK_LEVEL", row2.line, "Risk level must be 1–5.");
+    if (kind2 !== "task" && kind2 !== "phase" || !positive(targetText) || !(kind2 === "task" ? labels.has(target) : target <= phases.length)) {
+      report("RISK_TARGET", row2.line, "A risk must target an existing task or phase.");
+    } else risks.push({ kind: kind2, target, level, text: `K${id4} — ${risk} — level ${level} — guard: ${guard}` });
   }
   const questionIds = /* @__PURE__ */ new Set();
-  for (const row of scopedRows("Open Questions")) {
-    const match = /^Q([1-9]\d*) — (.+?) — blocks: (.+?) — pick: (.+)$/.exec(row.text.trim());
+  for (const row2 of scopedRows("Open Questions")) {
+    const match = /^Q([1-9]\d*) — (.+?) — blocks: (.+?) — pick: (.+)$/.exec(row2.text.trim());
     if (!match || !positive(match[1]) || questionIds.has(match[1]) || placeholder(match[2]) || placeholder(match[4])) {
-      report("QUESTION_FORMAT", row.line, "Use a unique Q number, question, blocked tasks (or none) and recommended answer.");
+      report("QUESTION_FORMAT", row2.line, "Use a unique Q number, question, blocked tasks (or none) and recommended answer.");
       continue;
     }
-    const [, id2, question, blocks] = match;
-    questionIds.add(id2);
+    const [, id4, question, blocks] = match;
+    questionIds.add(id4);
     const targets = blocks === "none" ? [] : refs(blocks);
-    if (!targets || targets.some((n) => !labels.has(n))) report("QUESTION_TARGET", row.line, "A question must name distinct existing tasks, or none.");
+    if (!targets || targets.some((n) => !labels.has(n))) report("QUESTION_TARGET", row2.line, "A question must name distinct existing tasks, or none.");
     else if (selected) {
       const blocked = targets.filter((n) => labels.get(n) === selected.n);
-      if (blocked.length) report("PHASE_BLOCKED", row.line, `Q${id2} blocks tasks ${blocked.join(", ")}: ${question}`);
+      if (blocked.length) report("PHASE_BLOCKED", row2.line, `Q${id4} blocks tasks ${blocked.join(", ")}: ${question}`);
     }
   }
   const knownRoles = options.roles && new Set(options.roles);
@@ -23194,7 +23286,7 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
     errors,
     selection: {
       brief: {
-        title: title.text,
+        title: title2.text,
         goal: Array.from(goals.values(), ({ text: text2 }) => text2).join("\n"),
         requirements,
         constraints: [...constraints, ...decisions.map(({ text: text2 }) => `Decision: ${text2}`)],
@@ -23314,9 +23406,824 @@ none
 6. A task that builds or changes a screen has a Screens line: the states to capture and the design canvas board to match. The UI build team's ui-verifier checks against it, and its lead asks the owner for one before kickoff if it is missing.
 `;
 
+// src/worker/teams.ts
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join as join4 } from "node:path";
+async function teamFiles(root) {
+  const dir = join4(root, TEAMS_DIR);
+  const names = await readdir(dir).catch(() => []);
+  const files = [];
+  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
+    const file2 = `${TEAMS_DIR}/${name2}`;
+    const parsed = parseTeam(await readFile(join4(dir, name2), "utf8").catch(() => ""));
+    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
+  }
+  return files;
+}
+async function ensureIgnored(root) {
+  const ignore = join4(root, PROJECT_DIR, ".gitignore");
+  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
+}
+async function saveTeamFile(root, team, { file: file2, slug: slug2 } = {}) {
+  const checked2 = checkTeam(team);
+  if (!checked2.ok) throw new Error(checked2.errors.join("\n"));
+  await mkdir(join4(root, TEAMS_DIR), { recursive: true });
+  await ensureIgnored(root);
+  const text2 = serializeTeam(checked2.team);
+  if (file2) {
+    await writeFile(join4(root, file2), text2);
+    return file2;
+  }
+  const stem = slug2 ?? teamFileName(teamTitle(checked2.team)).slice(0, -TEAM_SUFFIX.length);
+  for (let index = 1; ; index += 1) {
+    const relative5 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+    try {
+      await writeFile(join4(root, relative5), text2, { flag: "wx" });
+      return relative5;
+    } catch (error62) {
+      if (error62.code !== "EEXIST") throw error62;
+    }
+  }
+}
+var PRESETS_KEY = "presets";
+var StoredPresets = external_exports.strictObject({
+  version: external_exports.literal(1),
+  presets: external_exports.array(external_exports.unknown()),
+  seeded: external_exports.array(external_exports.string().min(1))
+});
+var presetWrites = /* @__PURE__ */ new WeakMap();
+function unpackPresets(value) {
+  if (value == null) return { presets: [], seeded: [] };
+  if (Array.isArray(value)) return { presets: value, seeded: [] };
+  return StoredPresets.parse(value);
+}
+async function readPresets(orca2) {
+  try {
+    const { presets } = unpackPresets(await orca2.storage.get(PRESETS_KEY));
+    return presets.flatMap((entry) => {
+      const parsed = PresetSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+function mutatePresets(orca2, transform2) {
+  const { storage } = orca2;
+  const change = async () => {
+    const stored = unpackPresets(await storage.get(PRESETS_KEY));
+    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
+    const update = transform2(presets, stored.seeded);
+    if (update.presets) {
+      const seeded = new Set(stored.seeded);
+      const originals = new Map(presets.map((preset2, index) => [preset2, stored.presets[index]]));
+      for (const { id: id4 } of presets) if (PRESET_TEAM_IDS.includes(id4)) seeded.add(id4);
+      const entries = update.presets.map((preset2) => {
+        if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
+        return originals.get(preset2) ?? PresetSchema.parse(preset2);
+      });
+      await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+    }
+    return update.result;
+  };
+  const previous = presetWrites.get(storage) ?? Promise.resolve();
+  const next = previous.then(change, change);
+  presetWrites.set(storage, next);
+  const clear = () => {
+    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
+  };
+  void next.then(clear, clear);
+  return next;
+}
+function seedPresets(orca2) {
+  return mutatePresets(orca2, (presets, seeded) => {
+    const present = new Set(presets.map(({ id: id4 }) => id4));
+    const unseeded = PRESET_TEAMS.filter(({ id: id4 }) => !seeded.includes(id4));
+    const additions = unseeded.filter(({ id: id4 }) => !present.has(id4));
+    if (additions.length) {
+      const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      return { result: void 0, presets: [...presets, ...additions.map((preset2) => ({ ...preset2, updatedAt }))] };
+    }
+    return { result: void 0, presets: unseeded.length ? presets : void 0 };
+  });
+}
+async function teamOfLead(orca2, lead) {
+  const source = lead.source;
+  if (source.kind === "file") {
+    const parsed = parseTeam(await readFile(join4(lead.path, source.file), "utf8").catch(() => ""));
+    if (parsed.ok) return { team: parsed.team, source: source.file };
+    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
+  }
+  if (source.kind === "preset") {
+    const preset2 = (await readPresets(orca2)).find((entry) => entry.id === source.presetId);
+    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: `the preset "${teamTitle(preset2.team)}"` };
+    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
+  }
+  return { team: lead.team, source: "the team chosen when the session started" };
+}
+async function resolveNamedTeam(orca2, root, name2, defaultTeam) {
+  const files = (await teamFiles(root)).filter((entry) => entry.team);
+  const presets = await readPresets(orca2);
+  const wanted = (name2 || defaultTeam).trim();
+  if (wanted) {
+    const folded = wanted.toLowerCase();
+    const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
+    const file2 = files.find((entry) => entry.file.toLowerCase() === wantedFile) ?? files.find((entry) => entry.title.toLowerCase() === folded);
+    if (file2) return { team: file2.team, source: { kind: "file", file: file2.file } };
+    const preset2 = presets.find((entry) => entry.id === wanted) ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
+    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
+    if (name2) return null;
+  }
+  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
+  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
+  return null;
+}
+
+// src/worker/plan-import.ts
+var git = promisify(execFile2);
+function formatPlanErrors(errors) {
+  return errors.map(({ path, line, code, message }) => `${path}${line === null ? "" : `:${line}`} [${code}]: ${message}`).join("\n");
+}
+async function resolvePlanTeam(root, name2, presets) {
+  const key2 = name2.toLowerCase();
+  const file2 = (await teamFiles(root)).find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key2 || candidate.file.toLowerCase().endsWith(`/${key2}${TEAM_SUFFIX}`));
+  if (file2) {
+    if (!file2.team) throw new Error(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
+    return { team: file2.team, source: { kind: "file", file: file2.file } };
+  }
+  const exact = presets.find((preset3) => preset3.id === name2) ?? presets.find((preset3) => teamTitle(preset3.team).toLowerCase() === key2);
+  const matching = exact ? [] : presets.filter((preset3) => teamTitle(preset3.team).toLowerCase().startsWith(key2));
+  const preset2 = exact ?? (matching.length === 1 ? matching[0] : void 0);
+  return preset2 ? { team: preset2.team, source: { kind: "preset", presetId: preset2.id } } : null;
+}
+async function readWorkspaceFile(root, path, maxBytes) {
+  const raw = path.replace(/\\/g, "/");
+  const parts = raw.split("/").filter((part) => part && part !== ".");
+  if (!parts.length || /^(?:\/|[a-z]:)|\0/i.test(raw) || parts.includes("..")) throw new Error("Use a file path relative to the workspace root.");
+  let target = root;
+  for (const [index, part] of parts.entries()) {
+    target = join5(target, part);
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) throw new Error("Symlinks are not allowed in the import path.");
+    if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("The import path must name a regular file.");
+  }
+  const file2 = await open2(target, constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK);
+  try {
+    const info = await file2.stat();
+    const actual = await realpath(target);
+    const inside = relative3(root, actual);
+    const current = await lstat(target);
+    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep3}`) || join5(root, inside) !== actual) {
+      throw new Error("The import path no longer names a regular file inside the workspace.");
+    }
+    if (maxBytes === void 0) return { path: parts.join("/"), bytes: await file2.readFile() };
+    if (info.size > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
+    let bytes = Buffer.allocUnsafe(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file2.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+      if (length > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
+      if (length === bytes.length) {
+        const larger = Buffer.allocUnsafe(Math.min(maxBytes + 1, bytes.length * 2));
+        bytes.copy(larger);
+        bytes = larger;
+      }
+    }
+    return { path: parts.join("/"), bytes: bytes.subarray(0, length) };
+  } finally {
+    await file2.close();
+  }
+}
+async function readPlan(root, path) {
+  if (!path.endsWith(".md")) throw new Error("A plan must be a .md file.");
+  const file2 = await readWorkspaceFile(root, path, MAX_PLAN_BYTES);
+  return { ...file2, digest: `sha256:${createHash3("sha256").update(file2.bytes).digest("hex")}` };
+}
+async function readPlanDigest(root, path) {
+  return (await readPlan(await realpath(root), path)).digest;
+}
+async function reviewIssues(root, path, digest4) {
+  const issue3 = (code, message, line = null) => ({ path, code, message, line });
+  let bytes;
+  try {
+    ({ bytes } = await readWorkspaceFile(root, path));
+  } catch (error62) {
+    return [error62.code === "ENOENT" ? issue3("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes.") : issue3("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62))];
+  }
+  const verdicts = /* @__PURE__ */ new Set();
+  const errors = [];
+  for (const [index, text2] of bytes.toString("utf8").split(/\r?\n/).entries()) {
+    if (!text2.trim()) continue;
+    const line = index + 1;
+    let record2;
+    try {
+      const value = JSON.parse(text2);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
+      record2 = value;
+    } catch (error62) {
+      errors.push(issue3("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62), line));
+      continue;
+    }
+    if (record2.type === "verdict") {
+      const { reviewer, result, digest: evidenceDigest } = record2;
+      if (Object.keys(record2).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result !== "pass" && result !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+        errors.push(issue3("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
+        continue;
+      }
+      if (evidenceDigest !== digest4) continue;
+      if (verdicts.has(reviewer)) errors.push(issue3("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
+      else {
+        verdicts.add(reviewer);
+        if (result === "fail") errors.push(issue3("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
+      }
+    } else if (typeof record2.severity === "string" && /^(blocker|major)$/i.test(record2.severity)) {
+      const closed = record2.outcome === "fixed" || (record2.outcome === "rejected" || record2.outcome === "deferred") && typeof record2.reason === "string" && record2.reason.trim();
+      if (!closed) errors.push(issue3("REVIEW_FINDING", `Resolve this ${record2.severity} finding before import.`, line));
+    }
+  }
+  if (!errors.length && verdicts.size !== 2) errors.push(issue3("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes."));
+  return errors;
+}
+async function importPlan(input2) {
+  const fail3 = (code, message) => ({ ok: false, errors: [{ code, path: input2.path, line: null, message }] });
+  let root;
+  let file2;
+  let text2;
+  try {
+    root = await realpath(input2.root);
+    file2 = await readPlan(root, input2.path);
+    text2 = new TextDecoder("utf-8", { fatal: true }).decode(file2.bytes);
+  } catch (error62) {
+    return fail3("PLAN_READ", error62 instanceof Error ? error62.message : String(error62));
+  }
+  const plan = parsePlan(text2);
+  const invalid = (errors) => ({ ok: false, errors: errors.map((error62) => ({ ...error62, path: file2.path })) });
+  const selected = validatePlan(plan, { phase: input2.phase });
+  if (!selected.selection) return invalid(selected.errors);
+  const projection = projectPlan(selected.selection);
+  let team;
+  try {
+    team = await input2.resolveTeam(projection.team);
+  } catch (error62) {
+    return fail3("TEAM_RESOLVE", error62 instanceof Error ? error62.message : String(error62));
+  }
+  if (!team) return fail3("TEAM_RESOLVE", `No team or preset matches ${JSON.stringify(projection.team)} in this workspace.`);
+  const checked2 = validatePlan(plan, { phase: input2.phase, roles: team.team.roles.map((role2) => role2.name) });
+  if (!checked2.selection) return invalid(checked2.errors);
+  const entry = input2.entry?.trim() || null;
+  if ((projection.phase ?? 1) > 1 && !entry) return fail3("ENTRY_REF", "A later phase requires an entry git ref already in this workspace's HEAD history.");
+  if (entry) {
+    try {
+      const options = { cwd: root, timeout: 5e3, windowsHide: true };
+      const { stdout } = await git("git", ["rev-parse", "--verify", "--end-of-options", `${entry}^{commit}`], options);
+      await git("git", ["merge-base", "--is-ancestor", stdout.trim(), "HEAD"], options);
+    } catch {
+      return fail3("ENTRY_REF", `Entry ${JSON.stringify(entry)} must resolve to a commit in this workspace's HEAD history.`);
+    }
+  }
+  const required2 = projection.review === "egm-required";
+  if (required2) {
+    const errors = await reviewIssues(root, file2.path.replace(/\.md$/, ".review.jsonl"), file2.digest);
+    if (errors.length) return { ok: false, errors };
+  }
+  const { brief, roles, tasks, rounds, planApproval, labels, phase, phases, status } = projection;
+  return {
+    ok: true,
+    team,
+    pending: { brief, roles, tasks, rounds, planApproval, reason: "", plan: {
+      template: "conductor-plan v1",
+      path: file2.path,
+      digest: file2.digest,
+      phase,
+      phases,
+      source: input2.source,
+      labels,
+      entry,
+      review: required2 ? "required-passed" : "not-required"
+    } },
+    warnings: [status.startsWith("approved") ? "Status: approved is informational; it is not authorization. The owner must still confirm the brief." : ""].filter(Boolean)
+  };
+}
+
+// src/worker/approval-grants.ts
+var CONDUCTOR_PANEL_CONTRIBUTION_ID = "dashboard";
+var REQUEST_MS = 12e4;
+var id3 = external_exports.string().min(1);
+var digest2 = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
+var project = { projectId: id3.optional(), workspacePath: id3.optional() };
+var visit3 = { itemId: id3, blockId: id3, visitAt: external_exports.iso.datetime({ offset: true }) };
+var recordTarget = external_exports.strictObject({ ...project, approvalId: id3 });
+var card = { ...visit3, ...project, expectedRevision: id3 };
+var schemas = {
+  grantApproval: external_exports.strictObject({
+    ...project,
+    terminalId: id3.optional(),
+    planPath: id3.optional(),
+    phase: external_exports.number().int().positive().nullable().optional(),
+    entry: id3.optional(),
+    expectedDigest: digest2.optional(),
+    ttlMs: external_exports.number().int().positive().optional(),
+    factoryGrant: external_exports.strictObject(visit3).optional()
+  }),
+  grantGateApproval: external_exports.strictObject({ ...project, ...visit3 }),
+  grantBriefApproval: external_exports.strictObject({ ...project, itemId: id3.optional(), brief: external_exports.json(), ttlMs: external_exports.number().int().positive().optional() }),
+  undoApproval: recordTarget,
+  revokeApproval: recordTarget,
+  sendBackCard: external_exports.strictObject({ ...card, note: external_exports.string().trim().min(1) }),
+  undoLast: external_exports.strictObject({ ...project, actionId: id3 }),
+  retryCard: external_exports.strictObject(card),
+  takeOverCard: external_exports.strictObject(card),
+  confirmBriefCard: external_exports.strictObject({ ...project, terminalId: id3, expectedRevision: digest2 }),
+  answerDecision: external_exports.strictObject({ ...card, answer: external_exports.string().trim().min(1) }),
+  routeCard: external_exports.strictObject({ ...project, itemId: id3, expectedRevision: id3, destination: external_exports.strictObject({ workstream: id3, block: id3 }) })
+};
+var OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas));
+var OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
+var redeemInput = external_exports.strictObject({ requestId: id3, code: external_exports.string().max(64) });
+var requestInput = external_exports.strictObject({ action: external_exports.enum(OWNER_ACTION_NAMES), input: external_exports.unknown() });
+var denyInput = external_exports.strictObject({ requestId: id3 });
+var boardInput = external_exports.strictObject({ projectId: id3 });
+function fromPanel(context) {
+  if (!context || typeof context !== "object" || !("caller" in context)) return false;
+  const { caller } = context;
+  return !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "panel" && "contributionId" in caller && caller.contributionId === CONDUCTOR_PANEL_CONTRIBUTION_ID;
+}
+function approvalView(record2, state = record2.status) {
+  const { mac: _mac2, history: _history, principal, ...safe } = record2;
+  return { ...safe, principal: { type: principal.type, via: principal.via }, state };
+}
+function pendingBriefRevision(brief) {
+  return digestBrief(brief);
+}
+async function approvalWorkspace(adapter, selector) {
+  const found = await factoryRoot(adapter, selector);
+  if (!found.ok) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", found.error.message);
+  if (selector.workspacePath === void 0) return found;
+  const within = (root2) => {
+    const child = relative4(root2, selector.workspacePath);
+    return child !== ".." && !child.startsWith(`..${sep4}`) && !isAbsolute3(child);
+  };
+  const workspaces = await adapter.listWorkspaces();
+  const matching = workspaces.filter((row2) => row2.projectId === found.projectId && (row2.hostId === "local" || row2.hostId === null) && within(row2.path));
+  matching.sort((a, b) => b.path.length - a.path.length);
+  const root = matching[0]?.path ?? (within(found.root) ? found.root : null);
+  if (!root) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  return { ...found, root };
+}
+var OwnerRegistry = class {
+  constructor(deps) {
+    this.deps = deps;
+  }
+  pending = /* @__PURE__ */ new Map();
+  subscriptions = [];
+  disposed = false;
+  registerPanels(panels) {
+    const handle = (name2, handler) => {
+      this.subscriptions.push(panels.handle(`api.${name2}`, async (input2, context) => toJson(await handler(input2 ?? {}, context))));
+    };
+    for (const action2 of OWNER_ACTION_NAMES) handle(action2, async (input2, context) => {
+      if (!fromPanel(context)) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+      try {
+        return await this.execute(await this.prepare(action2, input2, "panel"), "panel");
+      } catch (error62) {
+        return this.refusal(error62);
+      }
+    });
+    handle("pendingGrants", async (_input, context) => {
+      if (!fromPanel(context)) {
+        await this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+        throw new ApprovalError("GRANT_FORBIDDEN");
+      }
+      this.expire();
+      return [...this.pending].map(([requestId, { prepared, code, openedAt }]) => ({
+        requestId,
+        action: prepared.action,
+        target: prepared.target,
+        detail: `Project ${prepared.projectId}
+${prepared.detail}`,
+        code,
+        openedAt: new Date(openedAt).toISOString(),
+        expiresAt: new Date(openedAt + REQUEST_MS).toISOString()
+      }));
+    });
+    handle("denyGrantRequest", async (input2, context) => {
+      const checked2 = denyInput.safeParse(input2);
+      if (!fromPanel(context) || !checked2.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+      this.expire();
+      const denied = this.close(checked2.data.requestId);
+      if (!denied) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
+      return { ok: true };
+    });
+    handle("boardGrantStatus", async (input2, context) => {
+      const parsed = boardInput.safeParse(input2);
+      if (!parsed.success || !this.deps.verifyBoard?.(context, parsed.data.projectId)) return null;
+      this.expire();
+      for (const challenge of this.pending.values()) if (challenge.prepared.projectId === parsed.data.projectId) {
+        return { expiresAt: new Date(challenge.openedAt + REQUEST_MS).toISOString() };
+      }
+      return null;
+    });
+  }
+  async request(raw) {
+    const parsed = requestInput.safeParse(raw);
+    if (!parsed.success || this.disposed) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    try {
+      const prepared = await this.prepare(parsed.data.action, parsed.data.input, "cli");
+      await this.deps.approvals.recordRequest(prepared.operationId, prepared.projectId);
+      if (this.disposed) throw new ApprovalError("GRANT_REQUEST_EXPIRED");
+      this.expire();
+      const requestId = randomUUID();
+      let code;
+      do {
+        code = String(randomInt(1e6)).padStart(6, "0");
+      } while ([...this.pending.values()].some((challenge) => challenge.code === code));
+      const openedAt = Date.now();
+      const timer = setTimeout(() => this.close(requestId), REQUEST_MS);
+      timer.unref?.();
+      this.pending.set(requestId, { prepared, code, openedAt, tries: 0, timer });
+      this.deps.changed();
+      return {
+        ok: true,
+        requestId,
+        action: prepared.action,
+        target: prepared.target,
+        expiresAt: new Date(openedAt + REQUEST_MS).toISOString(),
+        ...prepared.digest && { digest: prepared.digest.slice(0, 15) }
+      };
+    } catch (error62) {
+      return this.refusal(error62);
+    }
+  }
+  async redeem(raw) {
+    const parsed = redeemInput.safeParse(raw);
+    if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    this.expire();
+    const { requestId, code } = parsed.data;
+    const challenge = this.pending.get(requestId);
+    if (!challenge) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
+    if (!/^\d{6}$/.test(code) || !timingSafeEqual(Buffer.from(code, "ascii"), Buffer.from(challenge.code, "ascii"))) {
+      if (++challenge.tries === 3) this.close(requestId);
+      return this.refusal(new ApprovalError("GRANT_CODE_INVALID"), `${requestId}:${challenge.tries}`);
+    }
+    this.close(requestId);
+    return this.execute(challenge.prepared, "cli");
+  }
+  async refuseDirect() {
+    return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+  }
+  dispose() {
+    this.disposed = true;
+    for (const challenge of this.pending.values()) clearTimeout(challenge.timer);
+    this.pending.clear();
+    for (const subscription of this.subscriptions.splice(0)) subscription.dispose();
+  }
+  close(requestId) {
+    const challenge = this.pending.get(requestId);
+    if (!challenge) return false;
+    clearTimeout(challenge.timer);
+    this.pending.delete(requestId);
+    this.deps.changed();
+    return true;
+  }
+  expire() {
+    const now2 = Date.now();
+    for (const [id4, challenge] of this.pending) if (now2 >= challenge.openedAt + REQUEST_MS) this.close(id4);
+  }
+  async refusal(error62, operationId, audit = true) {
+    const typed = error62 instanceof ApprovalError ? error62 : new ApprovalError("APPROVAL_UNREADABLE");
+    if (audit) {
+      try {
+        await this.deps.approvals.recordRefusal(typed.code, operationId);
+      } catch {
+        return { ok: false, code: "APPROVAL_UNREADABLE", error: new ApprovalError("APPROVAL_UNREADABLE").message };
+      }
+    }
+    return { ok: false, code: typed.code, error: typed.message };
+  }
+  async execute(prepared, via) {
+    let osUser;
+    try {
+      osUser = this.deps.ownerUser?.() ?? userInfo().username;
+      if (!osUser) throw new Error("owner unavailable");
+    } catch {
+      return this.refusal(new ApprovalError("GRANT_FORBIDDEN"), prepared.operationId);
+    }
+    try {
+      return { ...await prepared.perform({ type: "owner", via, osUser }), ok: true };
+    } catch (error62) {
+      return this.refusal(error62, prepared.operationId, !prepared.auditedByService);
+    }
+  }
+  async prepare(action2, raw, via) {
+    const parsed = schemas[action2].safeParse(raw);
+    if (!parsed.success) throw new ApprovalError("GRANT_FORBIDDEN", "Review the action and submit a valid owner request.");
+    const operationId = randomUUID();
+    if (action2 === "grantApproval") return this.preparePlan(parsed.data, via, operationId);
+    const input2 = parsed.data;
+    const lead = "terminalId" in input2 ? this.currentBrief(input2) : void 0;
+    const { projectId, root } = await this.deps.workspace({ projectId: input2.projectId, workspacePath: lead?.path ?? input2.workspacePath });
+    const base = { action: action2, operationId, projectId };
+    if (action2 === "grantGateApproval") {
+      const { itemId, blockId: blockId2, visitAt } = input2;
+      return {
+        ...base,
+        target: `${itemId} · ${blockId2}`,
+        detail: `Visit ${visitAt}`,
+        auditedByService: true,
+        perform: async (principal) => ({ record: approvalView(await this.deps.approvals.grantGateApproval({ principal, scope: { repo: projectId, itemId, blockId: blockId2, visitAt }, operationId })) })
+      };
+    }
+    if (action2 === "grantBriefApproval") {
+      const { itemId, brief, ttlMs } = input2;
+      return {
+        ...base,
+        target: itemId ?? projectId,
+        detail: `Brief ${digestBrief(brief)}${ttlMs ? ` · duration ${ttlMs} ms` : ""}`,
+        auditedByService: true,
+        perform: async (principal) => ({ record: approvalView(await this.deps.approvals.grantBriefApproval({ principal, scope: { repo: projectId, itemId }, brief, ttlMs, operationId })) })
+      };
+    }
+    if (action2 === "undoApproval" || action2 === "revokeApproval") {
+      const { approvalId } = input2;
+      return {
+        ...base,
+        target: approvalId,
+        detail: action2 === "undoApproval" ? "Undo the last approval" : "Revoke this approval",
+        auditedByService: true,
+        perform: async (principal) => {
+          const args = [approvalId, principal, projectId, operationId];
+          const record2 = await (action2 === "undoApproval" ? this.deps.approvals.undoApproval(...args) : this.deps.approvals.revokeApproval(...args));
+          return { record: approvalView(record2) };
+        }
+      };
+    }
+    if (action2 === "confirmBriefCard") {
+      const brief = input2;
+      return {
+        ...base,
+        target: lead.brief.brief.title,
+        detail: `Brief ${brief.expectedRevision} · ${brief.terminalId}`,
+        perform: () => this.confirmBriefCard(brief, lead.path, projectId)
+      };
+    }
+    const name2 = action2;
+    const handler = this.deps.actions?.[name2];
+    if (!handler || via === "cli" && handler.panelOnly) throw new ApprovalError("GRANT_FORBIDDEN");
+    const effect = input2;
+    const target = "itemId" in effect ? effect.itemId : effect.actionId;
+    const details2 = [];
+    if ("visitAt" in effect) details2.push(`Block ${effect.blockId} · visit ${effect.visitAt}`);
+    if ("expectedRevision" in effect) details2.push(`Revision ${effect.expectedRevision}`);
+    if ("note" in effect) details2.push(`Note: ${effect.note}`);
+    if ("answer" in effect) details2.push(`Answer: ${effect.answer}`);
+    if ("destination" in effect) details2.push(`Route: ${effect.destination.workstream} / ${effect.destination.block}`);
+    return { ...base, target, detail: details2.join("\n"), perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId, projectId }) };
+  }
+  async preparePlan(input2, via, operationId) {
+    const lead = input2.terminalId ? this.deps.store.lead(input2.terminalId) : void 0;
+    const plan = lead?.brief?.plan;
+    if (input2.terminalId && (!lead || lead.endedAt || !plan)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (via === "panel" && !input2.expectedDigest) throw new ApprovalError("GRANT_DIGEST_STALE");
+    if (via === "panel" && input2.terminalId && (input2.planPath === void 0 || input2.phase === void 0)) {
+      throw new ApprovalError("GRANT_DIGEST_STALE", "Refresh the card to review the plan path and phase before approving.");
+    }
+    if (plan && (input2.planPath !== void 0 && input2.planPath !== plan.path || input2.phase !== void 0 && input2.phase !== plan.phase || input2.entry !== void 0 && input2.entry !== plan.entry)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    const path = plan?.path ?? input2.planPath;
+    if (!path) throw new ApprovalError("GRANT_PLAN_INVALID", "Select a plan in an Orca workspace before approving.");
+    const phase = plan?.phase ?? input2.phase ?? void 0;
+    const entry = plan?.entry ?? input2.entry;
+    const { projectId, root } = await this.deps.workspace({ projectId: input2.projectId, workspacePath: lead?.path ?? input2.workspacePath });
+    if (lead?.projectId && lead.projectId !== projectId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    const validate2 = async (expected, provenance2) => {
+      let actual;
+      try {
+        actual = await readPlanDigest(root, path);
+      } catch {
+        throw new ApprovalError("APPROVAL_PLAN_UNREADABLE");
+      }
+      if (expected !== void 0 && actual !== expected || plan && plan.digest !== actual) throw new ApprovalError("GRANT_DIGEST_STALE");
+      const imported = await importPlan({
+        root,
+        path,
+        phase,
+        entry,
+        source: plan?.source ?? "start-plan",
+        resolveTeam: (name2) => this.deps.resolveTeam(root, name2)
+      });
+      if (!imported.ok) throw new ApprovalError("GRANT_PLAN_INVALID", formatPlanErrors(imported.errors));
+      const importedPlan = imported.pending.plan;
+      if (importedPlan.digest !== actual || provenance2 && (importedPlan.path !== provenance2.path || importedPlan.phase !== provenance2.phase || importedPlan.entry !== provenance2.entry)) {
+        throw new ApprovalError("GRANT_DIGEST_STALE");
+      }
+      return importedPlan;
+    };
+    const provenance = await validate2(input2.expectedDigest);
+    const title2 = `${provenance.path}${provenance.phase === null ? "" : ` · phase ${provenance.phase}`}`;
+    return {
+      action: "grantApproval",
+      operationId,
+      projectId,
+      target: title2,
+      digest: provenance.digest,
+      auditedByService: true,
+      detail: [provenance.digest, provenance.review, provenance.entry && `Entry ${provenance.entry}`, input2.factoryGrant && `Visit ${input2.factoryGrant.itemId} · ${input2.factoryGrant.blockId} · ${input2.factoryGrant.visitAt}`, input2.ttlMs && `Duration ${input2.ttlMs} ms`].filter(Boolean).join(" · "),
+      perform: async (principal) => {
+        if (via === "cli") {
+          try {
+            await validate2(provenance.digest, provenance);
+          } catch (error62) {
+            await this.deps.approvals.recordRefusal(error62 instanceof ApprovalError ? error62.code : "APPROVAL_UNREADABLE", operationId);
+            throw error62;
+          }
+        }
+        const record2 = await this.deps.approvals.grantPlanApproval({
+          principal,
+          operationId,
+          workspaceRoot: root,
+          scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase },
+          planDigest: provenance.digest,
+          ttlMs: input2.ttlMs,
+          ...input2.factoryGrant ? { factoryGrant: input2.factoryGrant } : {}
+        });
+        return { record: approvalView(record2) };
+      }
+    };
+  }
+  currentBrief(input2, lead = this.deps.store.lead(input2.terminalId)) {
+    if (!lead?.brief || lead.endedAt || "factory" in lead && lead.factory || "factory" in lead.brief && lead.brief.factory) {
+      throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This brief is no longer waiting for owner confirmation.");
+    }
+    if (pendingBriefRevision(lead.brief) !== input2.expectedRevision) {
+      throw new ApprovalError("GRANT_DIGEST_STALE", "The brief changed. Review the current brief and confirm again.");
+    }
+    return lead;
+  }
+  async confirmBriefCard(input2, path, projectId) {
+    const before = this.deps.store.leadRun(input2.terminalId, false)?.id;
+    let confirmed;
+    await this.deps.store.updateIndex((index) => {
+      const lead = this.currentBrief(input2, index.leads[input2.terminalId]);
+      if (lead.path !== path || lead.projectId && lead.projectId !== projectId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      confirmed = lead.brief;
+      index.leads[input2.terminalId] = { ...lead, brief: { ...confirmed, confirmedBy: "panel" } };
+    });
+    const notified = await this.deps.notify(input2.terminalId, `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief in Conductor. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`).catch(() => false);
+    const run = this.deps.store.leadRun(input2.terminalId, false);
+    if (run?.brief && run.id !== before) {
+      const { userConfirmation: _userConfirmation, ...brief } = run.brief;
+      if (digestBrief(brief) === digestBrief(confirmed?.brief)) return { outcome: "started", runId: run.id };
+    }
+    return { outcome: notified ? "notified" : "saved" };
+  }
+};
+function createOwnerRegistry(deps) {
+  return new OwnerRegistry(deps);
+}
+
+// src/shared/flow.ts
+var MAX_EVENTS = 400;
+var FOLD_MS = 9e4;
+var FOLDED = /* @__PURE__ */ new Set(["read", "deliver"]);
+var clip = (text2, max) => {
+  const value = (text2 ?? "").replace(/\s+/g, " ").trim();
+  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+};
+var range = (from, to) => to > from + 1 ? `#${from + 1}–#${to}` : `#${to}`;
+function logEvents(run, events, now2) {
+  if (!events.length) return run;
+  const log = [...run.events ?? []];
+  let seq = run.eventSeq ?? log.at(-1)?.seq ?? 0;
+  for (const event of events) {
+    if (FOLDED.has(event.action)) {
+      const index = log.findLastIndex((entry) => entry.component === event.component && entry.action === event.action && entry.to.join() === event.to.join());
+      const last = index >= 0 ? log[index] : void 0;
+      if (last && index >= log.length - 6 && Date.parse(now2) - Date.parse(last.at) < FOLD_MS) {
+        const start = last.subject.match(/^#(\d+)/)?.[1];
+        const end = event.subject.match(/(\d+)$/)?.[1];
+        log[index] = { ...last, at: now2, count: last.count + 1, subject: start && end && Number(end) > Number(start) ? `#${start}–#${end}` : event.subject };
+        continue;
+      }
+    }
+    seq += 1;
+    log.push({ ...event, seq, at: now2, count: 1 });
+  }
+  return { ...run, events: log.slice(-MAX_EVENTS), eventSeq: seq };
+}
+function traceRun(before, after, actor = "plugin") {
+  const events = [];
+  const add = (component, action2, direction, from, to = [], subject = "", note = "") => events.push({ component, action: action2, direction, from, to, subject, note });
+  const prior = before ?? { ...after, brief: null, members: [], posts: [], claims: [], tasks: [], batches: [], leadReadSeq: 0, leadInboxSeq: 0, notifiedRound: 0, round: after.round };
+  const delegation = after.mode === "delegation";
+  for (const batch of after.batches ?? []) {
+    const was = (prior.batches ?? []).find((entry) => entry.round === batch.round && entry.at === batch.at);
+    if (!was) {
+      if (batch.followUp) add("split", "followup", "in", "lead", [], String(batch.round), clip(batch.title, 120));
+      else add("split", "split", "in", "lead", [], String(batch.round), clip(batch.title, 120));
+      if (batch.warnings.length) add("split", "warn", "in", "plugin", [], String(batch.round), clip(batch.warnings.join("; "), 200));
+    }
+    if (batch.summaryAt && !was?.summaryAt) {
+      add("summary", "summarize", "in", "lead", [], String(batch.round), clip(batch.summary, 160));
+      add("summary", "deliver", "out", "lead", ["user"], String(batch.round), "");
+    }
+  }
+  if (!prior.brief && after.brief) {
+    if (after.brief.userConfirmation) add("brief", "confirm", "in", "user", [], "", clip(after.brief.userConfirmation, 160));
+    add("brief", "publish", "in", "lead", [], "", clip(after.brief.title, 120));
+  }
+  for (const member of after.members) {
+    const was = prior.members.find((entry) => entry.agentId === member.agentId);
+    if (!was && after.mode === "team" && after.brief) add("brief", "deliver", "out", actor, [member.agentId], "", member.role);
+    if (delegation && was?.state === "working" && member.state === "attention") add("contexts", "attention", "in", member.agentId, [], member.role);
+    if (delegation && was?.state === "attention" && member.state === "working") add("contexts", "resume", "in", member.agentId, [], member.role);
+    if (after.mode === "delegation" && was && (was.state === "working" || was.state === "attention") && (member.state === "done" || member.state === "failed")) {
+      add("reports", "report", "in", member.agentId, ["lead"], "", clip(member.result, 160));
+    }
+    if (after.mode === "delegation" && was && !was.collected && member.collected && member.state !== "working") add("reports", "collect", "out", "lead", ["lead"], "", member.title);
+    const read = was !== void 0 && member.readSeq > was.readSeq;
+    if (read) add("board", "read", "out", member.agentId, [member.agentId], range(was.readSeq, member.readSeq));
+    else if (was && member.inboxSeq > was.inboxSeq) add("board", "deliver", "out", "plugin", [member.agentId], range(was.inboxSeq, member.inboxSeq));
+  }
+  const leadRead = before !== null && after.leadReadSeq > prior.leadReadSeq;
+  if (leadRead) add("board", "read", "out", "lead", ["lead"], range(prior.leadReadSeq, after.leadReadSeq));
+  else if (before && after.leadInboxSeq > prior.leadInboxSeq) add("board", "deliver", "out", "plugin", ["lead"], range(prior.leadInboxSeq, after.leadInboxSeq));
+  const lastSeq = prior.posts.at(-1)?.seq ?? 0;
+  for (const post of after.posts.filter((entry) => entry.seq > lastSeq)) {
+    add("board", "post", "in", post.author === "lead" ? "lead" : post.agentId, post.to, `#${post.seq}`, `${post.kind}: ${clip(post.text, 140)}`);
+  }
+  for (const task of after.tasks) traceTask(prior.tasks.find((entry) => entry.id === task.id), task, actor, add, delegation);
+  const key2 = (claim2) => `${claim2.agentId}\0${claim2.path}`;
+  const had = new Set(prior.claims.map(key2));
+  const has = new Set(after.claims.map(key2));
+  const byAgent = (claims) => {
+    const grouped = /* @__PURE__ */ new Map();
+    for (const claim2 of claims) grouped.set(claim2.agentId, [...grouped.get(claim2.agentId) ?? [], claim2.path || "."]);
+    return grouped;
+  };
+  for (const [agentId, paths] of byAgent(after.claims.filter((claim2) => !had.has(key2(claim2))))) add("claims", "claim", "in", agentId, [], paths.join(", "));
+  for (const [agentId, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key2(claim2))))) add("claims", "release", "in", agentId, [], paths.join(", "));
+  if (before && after.round > prior.round && !delegation) {
+    add("board", "round", "out", actor, after.members.filter((member) => member.state === "working").map((member) => member.agentId), String(after.round));
+  }
+  if (before && prior.status === "active" && after.status === "closed") add(delegation ? "summary" : "tasks", "close", "in", actor);
+  return events;
+}
+function taskBoardReturn(was, task, actor) {
+  if (was.state === task.state) return;
+  if (task.state === "dropped") return "drop";
+  if (task.state !== "todo") return;
+  if (was.state === "done") return "reject";
+  if (was.state === "doing") return was.owner && (actor === was.owner || task.returnedBy === was.owner) ? "release" : "reassign";
+}
+function taskPlanReturned(was, task) {
+  return was.plan?.status === "pending" && task.plan?.status === "rejected";
+}
+function traceTask(was, task, actor, emit, delegation = false) {
+  const id4 = task.id;
+  const add = (component, action2, ...rest) => {
+    if (!delegation || component !== "tasks") return emit(component, action2, ...rest);
+    if (action2 !== "done") emit("split", action2, ...rest);
+  };
+  if (!was) {
+    add("tasks", "add", "in", actor === "plugin" && task.createdBy === "lead" ? "lead" : actor, [], id4, clip(task.title, 100));
+    if (task.state === "doing" && task.owner) add("tasks", "assign", "out", actor, [task.owner], id4, clip(task.title, 100));
+    return;
+  }
+  if (was.state !== task.state) {
+    const returned = taskBoardReturn(was, task, actor);
+    if (was.state === "todo" && task.state === "doing" && task.owner) {
+      if (task.owner === actor && actor !== "plugin" && actor !== "lead") add("tasks", "claim", "out", task.owner, [task.owner], id4, clip(task.title, 100));
+      else if (task.owner === "lead" || actor === "lead") add("tasks", "selfClaim", "out", task.owner === "lead" ? "lead" : actor, [task.owner], id4, clip(task.title, 100));
+      else add("tasks", "assign", "out", actor, [task.owner], id4, clip(task.title, 100));
+    } else if (task.state === "done") {
+      add("tasks", "done", "in", was.owner ?? actor, [], id4, clip(task.result, 140));
+    } else if (returned === "release") {
+      add("tasks", "release", "in", was.owner, [], id4, clip(task.feedback, 120));
+    } else if (returned === "reassign") {
+      add("tasks", "reassign", "in", actor, was.owner ? [was.owner] : [], id4, clip(task.feedback, 120));
+    } else if (returned === "reject") {
+      add("tasks", "reject", "in", actor, [], id4, clip(task.feedback, 140));
+    } else if (returned === "drop") {
+      add("tasks", "drop", "in", actor, [], id4, clip(task.result || task.title, 100));
+    } else if (was.state === "dropped") {
+      add("tasks", "reopen", "in", actor, [], id4, clip(task.title, 100));
+    }
+  } else if (was.title !== task.title || was.detail !== task.detail || was.role !== task.role || was.deps.join() !== task.deps.join() || was.files.join() !== task.files.join()) {
+    add("tasks", "update", "in", actor, [], id4, clip(task.title, 100));
+  }
+  const plan = task.plan;
+  const old = was.plan;
+  if (plan) {
+    if (plan.status === "pending" && (!old || old.status !== "pending" || old.text !== plan.text)) add("plans", "submit", "in", task.owner ?? actor, [], id4, clip(plan.text, 140));
+    if (old?.status === "pending" && plan.status === "approved") add("plans", "approve", "in", actor === "plugin" ? "lead" : actor, [], id4, clip(plan.feedback, 120));
+    if (taskPlanReturned(was, task)) add("plans", "return", "in", actor === "plugin" ? "lead" : actor, [], id4, clip(plan.feedback, 140));
+  }
+}
+
 // src/worker/collab.ts
 import { readFile as readFile4 } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, join as join8 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join8 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/worker/orchestra.ts
@@ -23515,315 +24422,6 @@ var Orchestra = class {
   }
 };
 
-// src/worker/plan-import.ts
-import { execFile as execFile2 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
-import { constants as constants2 } from "node:fs";
-import { lstat, open as open2, realpath } from "node:fs/promises";
-import { join as join5, relative as relative2, sep as sep2 } from "node:path";
-import { promisify } from "node:util";
-
-// src/worker/teams.ts
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join as join4 } from "node:path";
-async function teamFiles(root) {
-  const dir = join4(root, TEAMS_DIR);
-  const names = await readdir(dir).catch(() => []);
-  const files = [];
-  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
-    const file2 = `${TEAMS_DIR}/${name2}`;
-    const parsed = parseTeam(await readFile(join4(dir, name2), "utf8").catch(() => ""));
-    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
-  }
-  return files;
-}
-async function ensureIgnored(root) {
-  const ignore = join4(root, PROJECT_DIR, ".gitignore");
-  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
-}
-async function saveTeamFile(root, team, { file: file2, slug: slug2 } = {}) {
-  const checked = checkTeam(team);
-  if (!checked.ok) throw new Error(checked.errors.join("\n"));
-  await mkdir(join4(root, TEAMS_DIR), { recursive: true });
-  await ensureIgnored(root);
-  const text2 = serializeTeam(checked.team);
-  if (file2) {
-    await writeFile(join4(root, file2), text2);
-    return file2;
-  }
-  const stem = slug2 ?? teamFileName(teamTitle(checked.team)).slice(0, -TEAM_SUFFIX.length);
-  for (let index = 1; ; index += 1) {
-    const relative4 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
-    try {
-      await writeFile(join4(root, relative4), text2, { flag: "wx" });
-      return relative4;
-    } catch (error62) {
-      if (error62.code !== "EEXIST") throw error62;
-    }
-  }
-}
-var PRESETS_KEY = "presets";
-var StoredPresets = external_exports.strictObject({
-  version: external_exports.literal(1),
-  presets: external_exports.array(external_exports.unknown()),
-  seeded: external_exports.array(external_exports.string().min(1))
-});
-var presetWrites = /* @__PURE__ */ new WeakMap();
-function unpackPresets(value) {
-  if (value == null) return { presets: [], seeded: [] };
-  if (Array.isArray(value)) return { presets: value, seeded: [] };
-  return StoredPresets.parse(value);
-}
-async function readPresets(orca2) {
-  try {
-    const { presets } = unpackPresets(await orca2.storage.get(PRESETS_KEY));
-    return presets.flatMap((entry) => {
-      const parsed = PresetSchema.safeParse(entry);
-      return parsed.success ? [parsed.data] : [];
-    });
-  } catch {
-    return [];
-  }
-}
-function mutatePresets(orca2, transform2) {
-  const { storage } = orca2;
-  const change = async () => {
-    const stored = unpackPresets(await storage.get(PRESETS_KEY));
-    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
-    const update = transform2(presets, stored.seeded);
-    if (update.presets) {
-      const seeded = new Set(stored.seeded);
-      const originals = new Map(presets.map((preset2, index) => [preset2, stored.presets[index]]));
-      for (const { id: id2 } of presets) if (PRESET_TEAM_IDS.includes(id2)) seeded.add(id2);
-      const entries = update.presets.map((preset2) => {
-        if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
-        return originals.get(preset2) ?? PresetSchema.parse(preset2);
-      });
-      await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
-    }
-    return update.result;
-  };
-  const previous = presetWrites.get(storage) ?? Promise.resolve();
-  const next = previous.then(change, change);
-  presetWrites.set(storage, next);
-  const clear = () => {
-    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
-  };
-  void next.then(clear, clear);
-  return next;
-}
-function seedPresets(orca2) {
-  return mutatePresets(orca2, (presets, seeded) => {
-    const present = new Set(presets.map(({ id: id2 }) => id2));
-    const unseeded = PRESET_TEAMS.filter(({ id: id2 }) => !seeded.includes(id2));
-    const additions = unseeded.filter(({ id: id2 }) => !present.has(id2));
-    if (additions.length) {
-      const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-      return { result: void 0, presets: [...presets, ...additions.map((preset2) => ({ ...preset2, updatedAt }))] };
-    }
-    return { result: void 0, presets: unseeded.length ? presets : void 0 };
-  });
-}
-async function teamOfLead(orca2, lead) {
-  const source = lead.source;
-  if (source.kind === "file") {
-    const parsed = parseTeam(await readFile(join4(lead.path, source.file), "utf8").catch(() => ""));
-    if (parsed.ok) return { team: parsed.team, source: source.file };
-    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
-  }
-  if (source.kind === "preset") {
-    const preset2 = (await readPresets(orca2)).find((entry) => entry.id === source.presetId);
-    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: `the preset "${teamTitle(preset2.team)}"` };
-    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
-  }
-  return { team: lead.team, source: "the team chosen when the session started" };
-}
-async function resolveNamedTeam(orca2, root, name2, defaultTeam) {
-  const files = (await teamFiles(root)).filter((entry) => entry.team);
-  const presets = await readPresets(orca2);
-  const wanted = (name2 || defaultTeam).trim();
-  if (wanted) {
-    const folded = wanted.toLowerCase();
-    const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
-    const file2 = files.find((entry) => entry.file.toLowerCase() === wantedFile) ?? files.find((entry) => entry.title.toLowerCase() === folded);
-    if (file2) return { team: file2.team, source: { kind: "file", file: file2.file } };
-    const preset2 = presets.find((entry) => entry.id === wanted) ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
-    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
-    if (name2) return null;
-  }
-  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
-  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
-  return null;
-}
-
-// src/worker/plan-import.ts
-var git = promisify(execFile2);
-function formatPlanErrors(errors) {
-  return errors.map(({ path, line, code, message }) => `${path}${line === null ? "" : `:${line}`} [${code}]: ${message}`).join("\n");
-}
-async function resolvePlanTeam(root, name2, presets) {
-  const key2 = name2.toLowerCase();
-  const file2 = (await teamFiles(root)).find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key2 || candidate.file.toLowerCase().endsWith(`/${key2}${TEAM_SUFFIX}`));
-  if (file2) {
-    if (!file2.team) throw new Error(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
-    return { team: file2.team, source: { kind: "file", file: file2.file } };
-  }
-  const exact = presets.find((preset3) => preset3.id === name2) ?? presets.find((preset3) => teamTitle(preset3.team).toLowerCase() === key2);
-  const matching = exact ? [] : presets.filter((preset3) => teamTitle(preset3.team).toLowerCase().startsWith(key2));
-  const preset2 = exact ?? (matching.length === 1 ? matching[0] : void 0);
-  return preset2 ? { team: preset2.team, source: { kind: "preset", presetId: preset2.id } } : null;
-}
-async function readWorkspaceFile(root, path, maxBytes) {
-  const raw = path.replace(/\\/g, "/");
-  const parts = raw.split("/").filter((part) => part && part !== ".");
-  if (!parts.length || /^(?:\/|[a-z]:)|\0/i.test(raw) || parts.includes("..")) throw new Error("Use a file path relative to the workspace root.");
-  let target = root;
-  for (const [index, part] of parts.entries()) {
-    target = join5(target, part);
-    const info = await lstat(target);
-    if (info.isSymbolicLink()) throw new Error("Symlinks are not allowed in the import path.");
-    if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("The import path must name a regular file.");
-  }
-  const file2 = await open2(target, constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK);
-  try {
-    const info = await file2.stat();
-    const actual = await realpath(target);
-    const inside = relative2(root, actual);
-    const current = await lstat(target);
-    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join5(root, inside) !== actual) {
-      throw new Error("The import path no longer names a regular file inside the workspace.");
-    }
-    if (maxBytes === void 0) return { path: parts.join("/"), bytes: await file2.readFile() };
-    if (info.size > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
-    let bytes = Buffer.allocUnsafe(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await file2.read(bytes, length, bytes.length - length, length);
-      if (!bytesRead) break;
-      length += bytesRead;
-      if (length > maxBytes) throw new Error(`Plan exceeds ${maxBytes} bytes.`);
-      if (length === bytes.length) {
-        const larger = Buffer.allocUnsafe(Math.min(maxBytes + 1, bytes.length * 2));
-        bytes.copy(larger);
-        bytes = larger;
-      }
-    }
-    return { path: parts.join("/"), bytes: bytes.subarray(0, length) };
-  } finally {
-    await file2.close();
-  }
-}
-async function readPlan(root, path) {
-  if (!path.endsWith(".md")) throw new Error("A plan must be a .md file.");
-  const file2 = await readWorkspaceFile(root, path, MAX_PLAN_BYTES);
-  return { ...file2, digest: `sha256:${createHash2("sha256").update(file2.bytes).digest("hex")}` };
-}
-async function readPlanDigest(root, path) {
-  return (await readPlan(await realpath(root), path)).digest;
-}
-async function reviewIssues(root, path, digest) {
-  const issue2 = (code, message, line = null) => ({ path, code, message, line });
-  let bytes;
-  try {
-    ({ bytes } = await readWorkspaceFile(root, path));
-  } catch (error62) {
-    return [error62.code === "ENOENT" ? issue2("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes.") : issue2("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62))];
-  }
-  const verdicts = /* @__PURE__ */ new Set();
-  const errors = [];
-  for (const [index, text2] of bytes.toString("utf8").split(/\r?\n/).entries()) {
-    if (!text2.trim()) continue;
-    const line = index + 1;
-    let record2;
-    try {
-      const value = JSON.parse(text2);
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-      record2 = value;
-    } catch (error62) {
-      errors.push(issue2("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62), line));
-      continue;
-    }
-    if (record2.type === "verdict") {
-      const { reviewer, result, digest: evidenceDigest } = record2;
-      if (Object.keys(record2).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result !== "pass" && result !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
-        errors.push(issue2("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
-        continue;
-      }
-      if (evidenceDigest !== digest) continue;
-      if (verdicts.has(reviewer)) errors.push(issue2("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
-      else {
-        verdicts.add(reviewer);
-        if (result === "fail") errors.push(issue2("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
-      }
-    } else if (typeof record2.severity === "string" && /^(blocker|major)$/i.test(record2.severity)) {
-      const closed = record2.outcome === "fixed" || (record2.outcome === "rejected" || record2.outcome === "deferred") && typeof record2.reason === "string" && record2.reason.trim();
-      if (!closed) errors.push(issue2("REVIEW_FINDING", `Resolve this ${record2.severity} finding before import.`, line));
-    }
-  }
-  if (!errors.length && verdicts.size !== 2) errors.push(issue2("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes."));
-  return errors;
-}
-async function importPlan(input2) {
-  const fail3 = (code, message) => ({ ok: false, errors: [{ code, path: input2.path, line: null, message }] });
-  let root;
-  let file2;
-  let text2;
-  try {
-    root = await realpath(input2.root);
-    file2 = await readPlan(root, input2.path);
-    text2 = new TextDecoder("utf-8", { fatal: true }).decode(file2.bytes);
-  } catch (error62) {
-    return fail3("PLAN_READ", error62 instanceof Error ? error62.message : String(error62));
-  }
-  const plan = parsePlan(text2);
-  const invalid = (errors) => ({ ok: false, errors: errors.map((error62) => ({ ...error62, path: file2.path })) });
-  const selected = validatePlan(plan, { phase: input2.phase });
-  if (!selected.selection) return invalid(selected.errors);
-  const projection = projectPlan(selected.selection);
-  let team;
-  try {
-    team = await input2.resolveTeam(projection.team);
-  } catch (error62) {
-    return fail3("TEAM_RESOLVE", error62 instanceof Error ? error62.message : String(error62));
-  }
-  if (!team) return fail3("TEAM_RESOLVE", `No team or preset matches ${JSON.stringify(projection.team)} in this workspace.`);
-  const checked = validatePlan(plan, { phase: input2.phase, roles: team.team.roles.map((role2) => role2.name) });
-  if (!checked.selection) return invalid(checked.errors);
-  const entry = input2.entry?.trim() || null;
-  if ((projection.phase ?? 1) > 1 && !entry) return fail3("ENTRY_REF", "A later phase requires an entry git ref already in this workspace's HEAD history.");
-  if (entry) {
-    try {
-      const options = { cwd: root, timeout: 5e3, windowsHide: true };
-      const { stdout } = await git("git", ["rev-parse", "--verify", "--end-of-options", `${entry}^{commit}`], options);
-      await git("git", ["merge-base", "--is-ancestor", stdout.trim(), "HEAD"], options);
-    } catch {
-      return fail3("ENTRY_REF", `Entry ${JSON.stringify(entry)} must resolve to a commit in this workspace's HEAD history.`);
-    }
-  }
-  const required2 = projection.review === "egm-required";
-  if (required2) {
-    const errors = await reviewIssues(root, file2.path.replace(/\.md$/, ".review.jsonl"), file2.digest);
-    if (errors.length) return { ok: false, errors };
-  }
-  const { brief, roles, tasks, rounds, planApproval, labels, phase, phases, status } = projection;
-  return {
-    ok: true,
-    team,
-    pending: { brief, roles, tasks, rounds, planApproval, reason: "", plan: {
-      template: "conductor-plan v1",
-      path: file2.path,
-      digest: file2.digest,
-      phase,
-      phases,
-      source: input2.source,
-      labels,
-      entry,
-      review: required2 ? "required-passed" : "not-required"
-    } },
-    warnings: [status.startsWith("approved") ? "Status: approved is informational; it is not authorization. The owner must still confirm the brief." : ""].filter(Boolean)
-  };
-}
-
 // src/worker/store.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync2 } from "node:fs";
@@ -23969,9 +24567,16 @@ var archiveRowSchema = object({
   tasks: object({ done: number2(), total: number2() }),
   members: object({ total: number2(), working: number2(), attention: number2(), failed: number2() })
 });
+var archiveRetryReceiptSchema = object({
+  runId: string2().regex(ARCHIVED_RUN_ID),
+  itemId: string2(),
+  authorizationId: string2()
+});
+var archiveRetryReceiptsSchema = array(archiveRetryReceiptSchema);
 var archiveIndexSchema = object({
   version: literal(2),
-  rows: array(archiveRowSchema)
+  rows: array(archiveRowSchema),
+  retryReceipts: unknown().optional()
 });
 function archiveRow(run, lead) {
   const { tasks, members: members2 } = runCounts(run);
@@ -24008,9 +24613,12 @@ var Store = class {
   }
   runs = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
+  takingLaunches = /* @__PURE__ */ new Set();
   archiveDir;
   /** A damaged archived file still reserves its id. */
   archiveIndex = /* @__PURE__ */ new Map();
+  /** Private replay evidence derived from archived runs, never included in the public archive rows. */
+  archivedRetryReceipts = [];
   archiveIndexQueue = Promise.resolve();
   index = { leads: {}, members: {}, launches: {}, planners: {} };
   indexQueue = Promise.resolve();
@@ -24036,16 +24644,25 @@ var Store = class {
     return this.loaded;
   }
   // ----- Runs
-  get(id2) {
-    return this.runs.get(id2);
+  get(id4) {
+    return this.runs.get(id4);
+  }
+  /** Recovery checks the actual reserved file, not just the store's in-memory index. */
+  async readReservedRun(id4) {
+    if (!ARCHIVED_RUN_ID.test(id4)) throw new Error("Invalid reserved run id.");
+    const path = join6(this.dir, "runs", `${id4}.json`);
+    if (!validateStateFile(path)) return await this.readArchived(id4) ?? void 0;
+    const run = normalizeRun(JSON.parse(await readFile2(path, "utf8")));
+    if (run.id !== id4) throw new Error("The reserved run file has a different identity.");
+    return run;
   }
   allRuns() {
     return [...this.runs.values()];
   }
   newId() {
     for (; ; ) {
-      const id2 = newRunId();
-      if (!this.runs.has(id2) && !this.archiveIndex.has(id2)) return id2;
+      const id4 = newRunId();
+      if (!this.runs.has(id4) && !this.archiveIndex.has(id4)) return id4;
     }
   }
   /** The lead's newest run, or its newest active one. */
@@ -24059,114 +24676,138 @@ var Store = class {
   memberRun(terminalId) {
     return [...this.runs.values()].filter((run) => run.status === "active" && memberOf(run, terminalId) !== void 0).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
-  async create(created) {
-    if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
-    const actor = actors.getStore() ?? "plugin";
-    const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
-    this.runs.set(run.id, run);
-    await this.save(run.id);
-    return run;
+  create(created) {
+    return this.queueRun(created.id, async () => {
+      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join6(this.dir, "runs", `${created.id}.json`))) {
+        throw new Error(`Run ${created.id} already exists.`);
+      }
+      const actor = actors.getStore() ?? "plugin";
+      const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
+      await this.save(run);
+      return run;
+    });
   }
   /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
-  mutate(id2, change, options = {}) {
+  mutate(id4, change, options = {}) {
     const actor = actors.getStore() ?? "plugin";
-    return this.queueRun(id2, async () => {
-      const before = this.runs.get(id2);
+    return this.queueRun(id4, async () => {
+      const before = this.runs.get(id4);
       if (!before) {
-        if (this.archiveIndex.has(id2)) {
-          this.report(`[conductor] Ignored change to archived run ${id2}`);
-          const archived = await this.readArchived(id2);
+        if (this.archiveIndex.has(id4)) {
+          this.report(`[conductor] Ignored change to archived run ${id4}`);
+          const archived = await this.readArchived(id4);
           if (archived) return archived;
         }
-        throw new Error(`Run ${id2} was not found.`);
+        throw new Error(`Run ${id4} was not found.`);
       }
       const after = change(before);
       if (after === before) return before;
       const signals = diffSignals(before, after, actor);
       const recorded = after.signals === signals ? after : { ...after, signals };
       const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), (/* @__PURE__ */ new Date()).toISOString());
-      this.runs.set(id2, run);
-      await this.save(id2);
+      await this.save(run);
       return run;
     });
   }
-  queueRun(id2, work) {
-    const previous = this.queues.get(id2) ?? Promise.resolve();
+  queueRun(id4, work) {
+    const previous = this.queues.get(id4) ?? Promise.resolve();
     const next = previous.then(work, work);
-    this.queues.set(id2, next);
+    this.queues.set(id4, next);
     const clear = () => {
-      if (this.queues.get(id2) === next) this.queues.delete(id2);
+      if (this.queues.get(id4) === next) this.queues.delete(id4);
     };
     void next.then(clear, clear);
     return next;
   }
   /** Records events no state change shows, such as a refused file claim or a notice that went out. */
-  log(id2, events) {
-    return this.mutate(id2, (run) => logEvents({ ...run }, events, (/* @__PURE__ */ new Date()).toISOString()));
+  log(id4, events) {
+    return this.mutate(id4, (run) => logEvents({ ...run }, events, (/* @__PURE__ */ new Date()).toISOString()));
   }
-  async save(id2) {
-    const run = this.runs.get(id2);
-    if (!run) return;
-    await writeAtomic(join6(this.dir, "runs", `${id2}.json`), JSON.stringify(run, null, 2) + "\n");
-    this.onChange(id2);
+  async save(run) {
+    await writeAtomic(join6(this.dir, "runs", `${run.id}.json`), JSON.stringify(run, null, 2) + "\n");
+    this.runs.set(run.id, run);
+    this.onChange(run.id);
   }
   /** Move closed runs past the newest 80, regardless of how long ago they ended. */
   async archiveEnded(_now) {
     const closed = [...this.runs.values()].filter((run) => run.status === "closed").sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }
-  archiveRun(id2) {
-    return this.queueRun(id2, async () => {
-      const run = this.runs.get(id2);
+  archiveRun(id4) {
+    return this.queueRun(id4, async () => {
+      const run = this.runs.get(id4);
       if (run?.status !== "closed") return;
-      if (!ARCHIVED_RUN_ID.test(id2)) throw new Error(`Invalid run id: ${id2}`);
-      const path = join6(this.archiveDir, `${id2}.json`);
-      if (validateStateFile(path)) throw new Error(`Run ${id2} is already in the archive.`);
-      const row = archiveRow(run, this.lead(run.leadAgentId));
-      await rename2(join6(this.dir, "runs", `${id2}.json`), path);
-      this.archiveIndex.set(id2, row);
-      this.runs.delete(id2);
+      if (!ARCHIVED_RUN_ID.test(id4)) throw new Error(`Invalid run id: ${id4}`);
+      const path = join6(this.archiveDir, `${id4}.json`);
+      if (validateStateFile(path)) throw new Error(`Run ${id4} is already in the archive.`);
+      const row2 = archiveRow(run, this.lead(run.leadAgentId));
+      await rename2(join6(this.dir, "runs", `${id4}.json`), path);
+      this.archiveIndex.set(id4, row2);
+      this.rememberArchivedRetry(run);
+      this.runs.delete(id4);
       await this.saveArchiveIndex();
-      this.onChange(id2);
+      this.onChange(id4);
     });
+  }
+  hasFactoryRetry(itemId, authorizationId) {
+    for (const run of this.runs.values()) {
+      if (run.itemId === itemId && run.factoryRetryId === authorizationId) return true;
+    }
+    return this.archivedRetryReceipts.some((receipt2) => receipt2.itemId === itemId && receipt2.authorizationId === authorizationId);
+  }
+  rememberArchivedRetry(run) {
+    if (run.itemId && run.factoryRetryId) {
+      this.archivedRetryReceipts.push({ runId: run.id, itemId: run.itemId, authorizationId: run.factoryRetryId });
+    }
   }
   archivedRuns(projectPath) {
     const rows = [];
-    for (const row of this.archiveIndex.values()) {
-      if (row && (projectPath === void 0 || row.projectPath === projectPath)) rows.push(row);
+    for (const row2 of this.archiveIndex.values()) {
+      if (row2 && (projectPath === void 0 || row2.projectPath === projectPath)) rows.push(row2);
     }
     return rows.sort((a, b) => (b.endedAt ?? b.createdAt).localeCompare(a.endedAt ?? a.createdAt));
   }
-  async readArchived(id2) {
-    if (!ARCHIVED_RUN_ID.test(id2)) return void 0;
-    const path = join6(this.archiveDir, `${id2}.json`);
+  async readArchived(id4) {
+    if (!ARCHIVED_RUN_ID.test(id4)) return void 0;
+    const path = join6(this.archiveDir, `${id4}.json`);
     if (!validateStateFile(path)) return void 0;
     const run = normalizeRun(JSON.parse(await readFile2(path, "utf8")));
-    if (run.id !== id2 || run.status !== "closed") throw new Error(`Invalid archived run ${id2}.`);
+    if (run.id !== id4 || run.status !== "closed") throw new Error(`Invalid archived run ${id4}.`);
     return run;
   }
   async loadArchiveIndex() {
     const path = join6(this.archiveDir, "index.json");
-    const ids = new Set((await readdir2(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id2) => ARCHIVED_RUN_ID.test(id2)));
+    const ids = new Set((await readdir2(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id4) => ARCHIVED_RUN_ID.test(id4)));
+    let keepRows = false;
     if (validateStateFile(path)) {
       const parsed = await readFile2(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
-      const rows = parsed?.rows;
-      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
-        for (const row of rows) this.archiveIndex.set(row.id, row);
-        return;
+      const { rows } = parsed ?? {};
+      if (rows?.length === ids.size && new Set(rows.map((row2) => row2.id)).size === ids.size && rows.every((row2) => ids.has(row2.id))) {
+        keepRows = true;
+        for (const row2 of rows) this.archiveIndex.set(row2.id, row2);
+        const receipts = archiveRetryReceiptsSchema.safeParse(parsed?.retryReceipts);
+        if (receipts.success && receipts.data.every((receipt2) => ids.has(receipt2.runId))) {
+          for (const receipt2 of receipts.data) this.archivedRetryReceipts.push(receipt2);
+          return;
+        }
       }
     }
-    for (const id2 of ids) {
-      const run = await this.readArchived(id2).catch((error62) => {
-        this.report(`[conductor] Could not read archived run ${id2}: ${String(error62)}`);
+    for (const id4 of ids) {
+      const run = await this.readArchived(id4).catch((error62) => {
+        this.report(`[conductor] Could not read archived run ${id4}: ${String(error62)}`);
         return void 0;
       });
-      this.archiveIndex.set(id2, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (!keepRows) this.archiveIndex.set(id4, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (run) this.rememberArchivedRetry(run);
     }
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join6(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
+    const save = () => writeAtomic(join6(this.archiveDir, "index.json"), JSON.stringify({
+      version: 2,
+      rows: [...this.archiveIndex.values()].filter(Boolean),
+      retryReceipts: this.archivedRetryReceipts
+    }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
@@ -24184,14 +24825,16 @@ var Store = class {
   members() {
     return Object.values(this.index.members);
   }
-  launch(id2) {
-    return this.index.launches[id2];
+  launch(id4) {
+    return this.index.launches[id4];
   }
   /** Changes the index, one change at a time, and saves it. */
   updateIndex(change) {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
-      change(this.index);
-      await writeAtomic(join6(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
+      const draft = { leads: { ...this.index.leads }, members: { ...this.index.members }, launches: { ...this.index.launches }, planners: { ...this.index.planners } };
+      change(draft);
+      await writeAtomic(join6(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n");
+      this.index = draft;
       this.onChange(null);
     });
     this.indexQueue = next;
@@ -24226,14 +24869,16 @@ var Store = class {
   }
   addLaunch(launch) {
     return this.updateIndex((index) => {
-      index.launches[launch.id] = launch;
+      index.launches[launch.id] = launch.factory && launch.lead ? { ...launch, lead: { ...launch.lead, factory: launch.factory } } : launch;
       const old = Date.now() - 24 * 36e5;
-      for (const [id2, entry] of Object.entries(index.launches)) if (Date.parse(entry.createdAt) < old) delete index.launches[id2];
+      for (const [id4, entry] of Object.entries(index.launches)) if (Date.parse(entry.createdAt) < old) delete index.launches[id4];
     });
   }
-  takeLaunch(id2) {
-    const launch = this.index.launches[id2];
-    if (launch) void this.updateIndex((index) => void delete index.launches[id2]);
+  takeLaunch(id4) {
+    const launch = this.index.launches[id4];
+    if (!launch || this.takingLaunches.has(id4)) return void 0;
+    this.takingLaunches.add(id4);
+    void this.updateIndex((index) => void delete index.launches[id4]).catch(() => this.report("Could not save the consumed launch marker.")).finally(() => this.takingLaunches.delete(id4));
     return launch;
   }
   // ----- Session state, as the tools read it
@@ -24419,8 +25064,8 @@ async function orcaConversation(cli, orcaSessionId) {
   const entries = result?.entries;
   if (!Array.isArray(entries)) return null;
   return entries.flatMap((entry) => {
-    const { kind, role: role2, text: text2 } = entry && typeof entry === "object" ? entry : {};
-    if (kind !== "message" || role2 !== "user" && role2 !== "assistant" || typeof text2 !== "string" || !text2.trim()) return [];
+    const { kind: kind2, role: role2, text: text2 } = entry && typeof entry === "object" ? entry : {};
+    if (kind2 !== "message" || role2 !== "user" && role2 !== "assistant" || typeof text2 !== "string" || !text2.trim()) return [];
     return [{ role: role2, text: text2 }];
   });
 }
@@ -24481,10 +25126,13 @@ var orca = () => adapterRef;
 var store = null;
 var readTeamRef = async (lead) => ({ team: lead.team, source: "the session's copy" });
 var orchestra = null;
-function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team") {
+var approvalKickoff;
+var starting = /* @__PURE__ */ new Set();
+function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", approvals) {
   adapterRef = adapter;
   store = runs;
   readTeamRef = readTeam;
+  approvalKickoff = approvals;
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   resetOrchestrationSupport();
   void detectOrchestration(adapter).then((on) => adapter.orca.log(`[conductor] Orca orchestration ${on ? "on: members ride Orca's Runs" : "not available: members are dispatched by the plugin"}`)).catch(() => void 0);
@@ -24510,7 +25158,7 @@ async function chatConversation(leadId) {
 async function chatSnapshot(leadId) {
   return (await chatConversation(leadId))?.filter((message) => message.role === "user").map((message) => message.text).slice(-3);
 }
-async function userConfirmed(leadId, pending, quote) {
+async function userConfirmed(leadId, pending, quote2) {
   if (pending.confirmedBy === "panel") return true;
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
@@ -24520,23 +25168,23 @@ async function userConfirmed(leadId, pending, quote) {
     const shown2 = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
     const later = atLaunch ? shown2 < 0 ? [] : transcript.slice(shown2 + 1) : transcript;
     const messages4 = later.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user", text: ownerWords(message.text), seq: message.at }));
-    if (confirmsBrief(messages4, after, quote)) return true;
+    if (confirmsBrief(messages4, after, quote2)) return true;
   }
   if (pending.chat) {
     const conversation = await chatConversation(leadId);
-    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
+    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote2)) return true;
   }
   if (atLaunch && isChatHandle(leadId)) {
     const conversation = await chatConversation(leadId);
     const shown2 = conversation?.findIndex((message) => message.role === "assistant") ?? -1;
-    return shown2 >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown2 + 1), []), 0, quote);
+    return shown2 >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown2 + 1), []), 0, quote2);
   }
   const screen = await orca().readTerminal(leadId, 400);
   if (atLaunch) {
     const shown2 = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
-    return confirmsBrief(shown2 >= 0 ? typedAfter(screen.slice(shown2 + 1), []) : typedAfterBriefShown(screen, pending.brief.goal), 0, quote);
+    return confirmsBrief(shown2 >= 0 ? typedAfter(screen.slice(shown2 + 1), []) : typedAfterBriefShown(screen, pending.brief.goal), 0, quote2);
   }
-  return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote);
+  return confirmsBrief(typedAfter(screen, pending.transcript ?? []), 0, quote2);
 }
 var HELPER = "helper";
 var RESERVED = /* @__PURE__ */ new Set([HELPER, "lead", TO_ALL, "anyone"]);
@@ -24553,18 +25201,27 @@ function roleSpec(ctx, name2) {
   }
   return null;
 }
+function tabSpec(ctx, aliases, name2) {
+  const home2 = aliases[key(name2)] ?? name2;
+  const spec = roleSpec(ctx, home2);
+  if (!spec || spec.formed) return spec;
+  const covered = ctx.team.roles.filter((role2) => key(aliases[key(role2.name)] ?? "") === key(spec.name));
+  if (!covered.length) return spec;
+  const notes = covered.map((role2) => [`When a task names the ${role2.name} role, act as that role.`, role2.instructions.trim(), role2.folders.length ? `Its folders: ${role2.folders.join(", ")}.` : ""].filter(Boolean).join(" "));
+  return { ...spec, folders: [.../* @__PURE__ */ new Set([...spec.folders, ...covered.flatMap((role2) => role2.folders)])], instructions: [spec.instructions.trim(), ...notes].filter(Boolean).join("\n\n") };
+}
 var headerFor = (spec) => spec.formed ? roleHeader(spec) : "";
 function rosterOf(ctx, run, extra = []) {
   const names = [...new Set([...run.members.filter((member) => !member.retired).map((member) => member.role), ...extra.map((spec) => spec.name)].map(key))];
-  return names.map((name2) => roleSpec(ctx, name2) ?? { name: name2, folders: [], instructions: "" });
+  return names.map((name2) => (run.tabs ? tabSpec(ctx, run.tabs, name2) : roleSpec(ctx, name2)) ?? { name: name2, folders: [], instructions: "" });
 }
 var sameRuntime = (a, b) => a.agent === b.agent && (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "");
 async function refreshAgents(workspaceId) {
   const rows = await orca().listAgents(workspaceId ?? void 0);
-  for (const row of rows) {
-    if (!row.terminalId) continue;
-    const was = orca().agents.get(row.terminalId);
-    orca().agents.set(row.terminalId, { ...was ?? { workspaceId: workspaceId ?? null }, ...row, terminalId: row.terminalId, state: was && Date.now() - was.at < 5e3 ? was.state : row.state, at: Date.now(), workspaceId: was?.workspaceId ?? workspaceId ?? null });
+  for (const row2 of rows) {
+    if (!row2.terminalId) continue;
+    const was = orca().agents.get(row2.terminalId);
+    orca().agents.set(row2.terminalId, { ...was ?? { workspaceId: workspaceId ?? null }, ...row2, terminalId: row2.terminalId, state: was && Date.now() - was.at < 5e3 ? was.state : row2.state, at: Date.now(), workspaceId: was?.workspaceId ?? workspaceId ?? null });
   }
 }
 async function agentAlive(terminalId, workspaceId) {
@@ -24606,12 +25263,12 @@ async function dispatch(ctx, leadId, spec, prompt) {
     seenWorking.delete(existing);
     return { agentId: existing, title: store.member(existing)?.title ?? spec.name, continued: true, surface: store.member(existing)?.surface ?? "terminal", note: null };
   }
-  const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
+  const title2 = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
   const launchId = newLaunchId();
   const systemPrompt = memberSystemPrompt(ctx.team, spec);
   const wanted = surfaceOf(spec);
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
-  const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title };
+  const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title: title2 };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   const forTerminal = `[conductor:${launchId}]
 ${spec.agent === "claude" ? prompt : memberStartPrompt(ctx.team, spec, prompt)}`;
@@ -24631,9 +25288,9 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
   const { terminalId } = started;
   const ran = started.surface;
   if (!store.member(terminalId)) await store.setMember({ terminalId, ...member, surface: ran, createdAt: now() });
-  void orca().rename(terminalId, title);
+  void orca().rename(terminalId, title2);
   seenWorking.delete(terminalId);
-  return { agentId: terminalId, title, continued: false, surface: ran, note: notes.join(" ") || null };
+  return { agentId: terminalId, title: title2, continued: false, surface: ran, note: notes.join(" ") || null };
 }
 function launchNoteText(agent, note) {
   if (note === "chat") return `${agent}: this agent takes a model only as a chat; it was started as one.`;
@@ -24671,54 +25328,54 @@ async function resolveModel(model) {
 function specBrief(spec) {
   return [spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n").slice(0, 2e4);
 }
-async function sendMember(id2, text2, leadId) {
-  const member = store.member(id2);
+async function sendMember(id4, text2, leadId) {
+  const member = store.member(id4);
   const lead = member ? store.lead(member.leadTerminalId) : void 0;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
     const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text2);
     if (sent) {
-      noteAgentWorking(id2);
+      noteAgentWorking(id4);
       if (sent.dispatchId !== member.dispatchId) await store.setMember({ ...member, dispatchId: sent.dispatchId });
       return true;
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
-  if (!await isIdleAgent(id2, workspaceId)) return false;
-  const typed = await orca().send(id2, text2);
+  if (!await isIdleAgent(id4, workspaceId)) return false;
+  const typed = await orca().send(id4, text2);
   if (typed && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
   return typed;
 }
-async function sendIfIdle(id2, text2) {
-  if (store.member(id2)) return sendMember(id2, text2);
-  const workspaceId = store.lead(id2)?.workspaceId ?? null;
-  if (!await isIdleAgent(id2, workspaceId)) return false;
-  return orca().send(id2, text2);
+async function sendIfIdle(id4, text2) {
+  if (store.member(id4)) return sendMember(id4, text2);
+  const workspaceId = store.lead(id4)?.workspaceId ?? null;
+  if (!await isIdleAgent(id4, workspaceId)) return false;
+  return orca().send(id4, text2);
 }
-async function sendWhenIdle(id2, text2, attempts = 8) {
+async function sendWhenIdle(id4, text2, attempts = 8) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (await sendIfIdle(id2, text2)) return true;
-    const member = store.member(id2);
-    if (member && !await agentAlive(id2, store.lead(member.leadTerminalId)?.workspaceId ?? null)) return false;
+    if (await sendIfIdle(id4, text2)) return true;
+    const member = store.member(id4);
+    if (member && !await agentAlive(id4, store.lead(member.leadTerminalId)?.workspaceId ?? null)) return false;
     await sleep(750);
   }
   return false;
 }
 var reports = /* @__PURE__ */ new Map();
-async function lastMessage(id2) {
-  const reported = reports.get(id2);
+async function lastMessage(id4) {
+  const reported = reports.get(id4);
   if (reported) {
-    reports.delete(id2);
+    reports.delete(id4);
     return reported;
   }
-  const member = store.member(id2);
-  const lead = member ? store.lead(member.leadTerminalId) : store.lead(id2);
-  const sessionId = orca().agents.get(id2)?.sessionId ?? null;
+  const member = store.member(id4);
+  const lead = member ? store.lead(member.leadTerminalId) : store.lead(id4);
+  const sessionId = orca().agents.get(id4)?.sessionId ?? null;
   if (lead && sessionId) {
     const transcript = await claudeTranscript(lead.path, sessionId);
     const last = transcript?.filter((message) => message.role === "assistant").at(-1)?.text;
     if (last) return last;
   }
-  const screen = lastReplyFromScreen(await orca().readTerminal(id2, 300));
+  const screen = lastReplyFromScreen(await orca().readTerminal(id4, 300));
   return screen || null;
 }
 async function turnEnded(terminalId, since) {
@@ -24753,19 +25410,95 @@ async function memberTurnEnded(terminalId, member) {
   return { ended: agent !== "claude" && worked && Date.now() - since > 15e3, text: null };
 }
 var canEndRun = (run) => run.members.length === 0 || roundComplete(run);
-async function closeActive(leadId) {
-  const active = store.leadRun(leadId, true);
+async function closeActive(leadId, runs = store) {
+  const active = runs.leadRun(leadId, true);
   if (!active) return { error: null, closedId: null };
-  const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
+  const closed = await runs.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
     const working = workingMembers(closed).map((member) => member.title).join(", ");
     return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
   }
   return { error: null, closedId: closed.id };
 }
-async function markSuperseded(oldId, newId) {
+async function markSuperseded(oldId, newId, runs = store) {
   if (!oldId) return;
-  await store.mutate(oldId, (run) => run.supersededBy === newId ? run : { ...run, supersededBy: newId }).catch((error62) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error62));
+  await runs.mutate(oldId, (run) => run.supersededBy === newId ? run : { ...run, supersededBy: newId }).catch((error62) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error62));
+}
+async function activeFactoryVisit(deps, repo, mark) {
+  const item = await deps.item(mark.itemId);
+  if (!item || item.projectId !== repo || item.status === "ended" || item.status === "shipped" || item.flow?.takenOver) return void 0;
+  const visit4 = currentVisit(item);
+  if (visit4?.stage !== mark.blockId || mark.visitAt !== void 0 && visit4.at !== mark.visitAt) return void 0;
+  return { item, visit: visit4 };
+}
+async function refuseKickoff(code, factory) {
+  await approvalKickoff?.approvals.recordRefusal(code);
+  if (factory) await approvalKickoff?.refreshGate?.(factory.itemId, code);
+  throw new ApprovalError(code);
+}
+async function selectedFactoryVisit(ctx, pending, mark) {
+  const deps = approvalKickoff;
+  if (!deps || !ctx.lead.projectId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  if (digestBrief(pending.brief) !== mark.briefDigest) return refuseKickoff("APPROVAL_DIGEST_MISMATCH", mark);
+  const current = await activeFactoryVisit(deps, ctx.lead.projectId, mark);
+  if (!current) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  const { authority } = mark;
+  if (pending.plan ? !authority || mark.visitAt === void 0 : authority !== void 0) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  if (authority?.kind === "retry") {
+    const retry = current.item.flow?.retry;
+    const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
+    if (!retry?.authorized || retry.authorizationId !== authority.authorizationId || retry.continuation.kind !== "same-stage" || retry.continuation.target.block !== mark.blockId || retry.continuation.target.workstream !== current.visit.workstream || prior?.status !== "closed" || prior.outcome !== "done" || prior.itemId !== mark.itemId || prior.factoryVisit?.blockId !== mark.blockId || prior.factoryVisit.visitAt !== current.visit.at || !isDeepStrictEqual(prior.plan, pending.plan)) {
+      return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+    }
+    if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) {
+      return refuseKickoff("APPROVAL_USED", mark);
+    }
+  }
+  return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
+}
+async function materializeApprovalKickoff(runs, intent, deps) {
+  const { run, approvalId, factoryGrant, workspaceRoot, repo } = intent;
+  const refuse = async (code) => {
+    await deps.approvals.recordRefusal(code);
+    if (factoryGrant) await deps.refreshGate?.(factoryGrant.itemId, code);
+    return new ApprovalError(code);
+  };
+  if (!run.plan || !run.brief || run.approvalId !== approvalId || factoryGrant && (run.itemId !== factoryGrant.itemId || run.factoryVisit?.blockId !== factoryGrant.blockId || run.factoryVisit.visitAt !== factoryGrant.visitAt)) {
+    return refuse("APPROVAL_SCOPE_MISMATCH");
+  }
+  let persisted;
+  try {
+    persisted = await runs.readReservedRun(run.id);
+  } catch {
+    return refuse("APPROVAL_UNREADABLE");
+  }
+  if (persisted) {
+    if (persisted.approvalId !== approvalId || persisted.leadAgentId !== run.leadAgentId || persisted.workspaceId !== run.workspaceId || persisted.createdAt !== run.createdAt || (persisted.itemId ?? null) !== (run.itemId ?? null) || !isDeepStrictEqual(persisted.factoryVisit, run.factoryVisit) || !isDeepStrictEqual(persisted.plan, run.plan) || !isDeepStrictEqual(persisted.tasks, run.tasks) || !isDeepStrictEqual(persisted.brief, run.brief)) {
+      return refuse("APPROVAL_SCOPE_MISMATCH");
+    }
+  } else {
+    if (factoryGrant && !await activeFactoryVisit(deps, repo, factoryGrant)) return refuse("APPROVAL_SCOPE_MISMATCH");
+    let digest4;
+    try {
+      digest4 = await readPlanDigest(workspaceRoot, run.plan.path);
+    } catch {
+      return refuse("APPROVAL_PLAN_UNREADABLE");
+    }
+    if (digest4 !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH");
+    const closing = await closeActive(run.leadAgentId, runs);
+    if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH");
+    persisted = await runs.create(run);
+    await markSuperseded(closing.closedId, persisted.id, runs);
+  }
+  const pending = runs.pendingBrief(run.leadAgentId);
+  const { userConfirmation: _confirmation, ...brief } = run.brief;
+  if (pending && isDeepStrictEqual(pending.plan, run.plan) && isDeepStrictEqual(pending.brief, brief)) {
+    await runs.updateIndex((index) => {
+      const lead = index.leads[run.leadAgentId];
+      if (lead?.brief === pending) index.leads[run.leadAgentId] = { ...lead, brief: null };
+    });
+  }
+  return persisted;
 }
 async function endOrphanedRuns() {
   for (const run of store.activeRuns()) {
@@ -24779,7 +25512,7 @@ var isStaffing = (runId) => [...staffing].some((lock) => lock.startsWith(`${runI
 function staffableRoles(ctx, run) {
   if (run.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) return [];
   return unstaffedRoles(run).filter((role2) => {
-    const spec = roleSpec(ctx, role2);
+    const spec = tabSpec(ctx, run.tabs ?? {}, role2);
     return spec !== null && spec.name !== HELPER;
   });
 }
@@ -24792,7 +25525,7 @@ async function staff(runId) {
   for (const role2 of roles) {
     const current = store.get(runId);
     if (current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) break;
-    const spec = roleSpec(ctx, role2);
+    const spec = tabSpec(ctx, current.tabs ?? {}, role2);
     if (!spec) continue;
     const lock = `${runId}:${key(spec.name)}`;
     if (staffing.has(lock)) continue;
@@ -24800,8 +25533,8 @@ async function staff(runId) {
     try {
       const started = await dispatch(ctx, run.leadAgentId, spec, teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
       await store.mutate(runId, (latest) => {
-        const reopened = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
-        return addPost(upsertMember(reopened, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
+        const reopened2 = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
+        return addPost(upsertMember(reopened2, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error62) {
@@ -24817,28 +25550,28 @@ function advance(runId, depth = 0) {
 async function moveAlong(runId, depth) {
   if (depth > 6) return;
   await staff(runId).catch((error62) => console.error(`[conductor] staffing ${runId} failed`, error62));
-  let action = null;
+  let action2 = null;
   await store.mutate(runId, (current) => {
     const step = nextStep(current);
     if (step.kind === "dispatch") {
       const next = assignTasks(current, step.assignments, now());
-      action = { kind: "dispatch", run: next, assignments: step.assignments };
+      action2 = { kind: "dispatch", run: next, assignments: step.assignments };
       return next;
     }
     if (step.kind === "verdicts") {
       let next = markVerdictsDelivered(current, step.taskIds, true, now());
       const owners = /* @__PURE__ */ new Map();
-      for (const id2 of step.taskIds) {
-        const owner = taskOf(current, id2).owner;
-        owners.set(owner, [...owners.get(owner) ?? [], id2]);
+      for (const id4 of step.taskIds) {
+        const owner = taskOf(current, id4).owner;
+        owners.set(owner, [...owners.get(owner) ?? [], id4]);
       }
       const stamp = now();
       for (const owner of owners.keys()) next = updateMember(next, owner, { state: "working", collected: false, dispatchedAt: stamp }, stamp);
-      action = { kind: "verdicts", run: next, owners: [...owners].map(([agentId, taskIds]) => ({ agentId, taskIds, dispatchedAt: stamp })) };
+      action2 = { kind: "verdicts", run: next, owners: [...owners].map(([agentId, taskIds]) => ({ agentId, taskIds, dispatchedAt: stamp })) };
       return next;
     }
     if (step.kind === "plans") {
-      action = { kind: "plans", taskIds: step.taskIds };
+      action2 = { kind: "plans", taskIds: step.taskIds };
       return markPlansNotified(current, step.taskIds, true, now());
     }
     if (step.kind === "remind") {
@@ -24851,12 +25584,12 @@ async function moveAlong(runId, depth) {
         owed.push({ agentId, round, taskIds: heldTasks(current, agentId).map((task) => task.id), dispatchedAt: stamp });
         next = updateMember(next, agentId, { state: "working", collected: false, dispatchedAt: stamp, roundOwed: 0, reminders: round ? member.reminders : member.reminders + 1 }, stamp);
       }
-      action = { kind: "remind", run: next, owed };
+      action2 = { kind: "remind", run: next, owed };
       return next;
     }
     if (step.kind === "next-round") {
       const started = startRound(current, now());
-      action = { kind: "round", run: started };
+      action2 = { kind: "round", run: started };
       return started;
     }
     if (step.kind === "tell-lead") {
@@ -24864,18 +25597,18 @@ async function moveAlong(runId, depth) {
         const member = memberOf(current, agentId);
         return { agentId, told: member.dispatchedAt, previous: member.attentionTold };
       });
-      action = { kind: "tell", mail: step.mail, previousMail: current.leadMailNotified, attention };
+      action2 = { kind: "tell", mail: step.mail, previousMail: current.leadMailNotified, attention };
       let next = step.mail ? { ...current, leadMailNotified: Math.max(current.leadMailNotified, step.mail) } : current;
       for (const entry of attention) next = updateMember(next, entry.agentId, { attentionTold: entry.told }, now());
       return next;
     }
     if (step.kind === "notify-lead") {
-      action = { kind: "notify", round: current.round, previous: current.notifiedRound };
+      action2 = { kind: "notify", round: current.round, previous: current.notifiedRound };
       return { ...current, notifiedRound: current.round };
     }
     return current;
   }).catch(() => void 0);
-  const taken = action;
+  const taken = action2;
   if (!taken) return;
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
@@ -24894,7 +25627,7 @@ async function moveAlong(runId, depth) {
   }
   if (taken.kind === "verdicts") {
     for (const owner of taken.owners) {
-      const tasks = owner.taskIds.map((id2) => taskOf(taken.run, id2)).filter((task) => !!task);
+      const tasks = owner.taskIds.map((id4) => taskOf(taken.run, id4)).filter((task) => !!task);
       const sent2 = await sendWhenIdle(owner.agentId, planReviewedPrompt(taken.run, tasks)).catch(() => false);
       if (sent2) {
         await store.log(runId, tasks.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [owner.agentId], subject: task.id, note: task.plan?.status ?? "" })));
@@ -24908,7 +25641,7 @@ async function moveAlong(runId, depth) {
   }
   if (taken.kind === "plans") {
     const run2 = store.get(runId);
-    const plans = taken.taskIds.map((id2) => taskOf(run2, id2)).filter((task) => !!task);
+    const plans = taken.taskIds.map((id4) => taskOf(run2, id4)).filter((task) => !!task);
     const sent2 = await sendWhenIdle(run2.leadAgentId, plans.map((task) => planWaitingPrompt(run2, task)).join("\n\n---\n\n"), 4).catch(() => false);
     if (!sent2) await store.mutate(runId, (current) => markPlansNotified(current, taken.taskIds, false, now()));
     else {
@@ -24946,7 +25679,7 @@ async function moveAlong(runId, depth) {
   if (taken.kind === "remind") {
     for (const entry of taken.owed) {
       const member = memberOf(taken.run, entry.agentId);
-      const tasks = entry.taskIds.map((id2) => taskOf(taken.run, id2)).filter((task) => !!task);
+      const tasks = entry.taskIds.map((id4) => taskOf(taken.run, id4)).filter((task) => !!task);
       if (!member || !entry.round && !tasks.length) continue;
       const text2 = entry.round ? teamRoundPrompt(taken.run, member.readSeq) : taskReminderPrompt(taken.run, tasks);
       const sent2 = await sendWhenIdle(entry.agentId, text2).catch(() => false);
@@ -25127,8 +25860,8 @@ async function finishPlanner(terminalId) {
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
-      const row = workspaces.find((entry) => entry.path === job.root);
-      if (row) await orca().openFile(row.id, job.file).catch(() => void 0);
+      const row2 = workspaces.find((entry) => entry.path === job.root);
+      if (row2) await orca().openFile(row2.id, job.file).catch(() => void 0);
       await orca().notify("Conductor", `${job.file}`);
     }
     return;
@@ -25196,11 +25929,11 @@ ${extra}` };
 async function lockIfAuto(ctx, leadId, mode) {
   if (ctx.effective === "auto" && !ctx.locked) await store.lockSession(leadId, mode);
 }
-function mirrorTask(run, role2, agentId, title, task) {
+function mirrorTask(run, role2, agentId, title2, task) {
   const result = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
-  const id2 = result.added[0]?.id;
-  const mirrored = { ...result.run, tasks: result.run.tasks.map((entry) => entry.id === id2 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title } : entry) };
-  return id2 ? attachPacket(mirrored, id2) : mirrored;
+  const id4 = result.added[0]?.id;
+  const mirrored = { ...result.run, tasks: result.run.tasks.map((entry) => entry.id === id4 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title2 } : entry) };
+  return id4 ? attachPacket(mirrored, id4) : mirrored;
 }
 function contextEvent(agentId, spec, continued, note = "") {
   return { component: "contexts", action: continued ? "continue" : "start", direction: "out", from: "plugin", to: [agentId], subject: spec.name, note: note || runtimeLabel(spec) };
@@ -25297,7 +26030,7 @@ function buildTools() {
     }
     return { ctx: working, specs, formed };
   };
-  const memberLine = (title, spec) => key(title) === key(spec.name) ? `${title} (${runtimeLabel(spec)})` : `${title} (${spec.name}, ${runtimeLabel(spec)})`;
+  const memberLine = (title2, spec) => key(title2) === key(spec.name) ? `${title2} (${runtimeLabel(spec)})` : `${title2} (${spec.name}, ${runtimeLabel(spec)})`;
   const rosterText = (ctx) => {
     const { team } = ctx;
     const lines = [];
@@ -25321,8 +26054,9 @@ function buildTools() {
     const wanted = names?.length ? names : fromTasks.length ? fromTasks : ctx.team.roles.length ? ctx.team.roles.map((role2) => role2.name) : ctx.sessionRoles.map((role2) => role2.name);
     if (!wanted.length) return `No roles yet. ${hint(ctx)}`;
     const specs = [];
+    const aliases = tabAliases(ctx.team);
     for (const name2 of [...wanted, ...fromTasks]) {
-      const spec = roleSpec(ctx, name2);
+      const spec = tabSpec(ctx, aliases, name2);
       if (!spec || spec.name === HELPER) return unknownRole(ctx, name2);
       if (!specs.some((entry) => key(entry.name) === key(spec.name))) specs.push(spec);
     }
@@ -25332,9 +26066,9 @@ function buildTools() {
    ${task.detail}` : ""}`);
   const leadReadsOne = `${L.board} '{"task":"T1"}'`;
   const memberReadsOne = `${MEMBER_TOOLS.read} '{"task":"T1"}'`;
-  const oneTask = (run, id2) => {
-    const task = taskOf(run, id2);
-    return task ? ok(taskDetail(run, task)) : fail(`There is no task ${id2}. Tasks: ${run.tasks.map((entry) => entry.id).join(", ") || "none"}.`);
+  const oneTask = (run, id4) => {
+    const task = taskOf(run, id4);
+    return task ? ok(taskDetail(run, task)) : fail(`There is no task ${id4}. Tasks: ${run.tasks.map((entry) => entry.id).join(", ") || "none"}.`);
   };
   const resultsText = (run) => {
     if (run.mode === "team") {
@@ -25431,8 +26165,9 @@ function buildTools() {
       title: string2().optional().describe("A short title for the user's request"),
       reason: string2().optional().describe("In auto mode: why delegation fits this request")
     }),
-    async execute({ tasks, title, reason: reason2 }, { agent }) {
+    async execute({ tasks, title: title2, reason: reason2 }, { agent }) {
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "delegation")) return fail(refusal(ctx));
       const resolved = jobRoles(ctx, tasks);
       if (typeof resolved === "string") return fail(resolved);
@@ -25458,15 +26193,15 @@ function buildTools() {
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await lockIfAuto(ctx, agent.id, "delegation");
       if (run) {
-        run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason2?.trim() || current.reason }));
+        run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title2?.trim() || current.title, reason: reason2?.trim() || current.reason }));
       } else {
         const first = tasks[0].task;
-        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason: reason2, now: now() }));
+        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title2?.trim() || excerpt(first, 60), reason: reason2, now: now() }));
         await markSuperseded(replacedRunId, run.id);
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
       const warnings = overlaps.map(([a, b]) => `${a} and ${b} may edit the same files at the same time; make sure their tasks touch different files.`);
-      run = await store.mutate(run.id, (current) => addBatch(current, { title: title?.trim() || excerpt(tasks[0].task, 60), reason: reason2?.trim() ?? "", warnings: overlaps.map(([a, b]) => `${a} ↔ ${b}`), followUp: false }, now()));
+      run = await store.mutate(run.id, (current) => addBatch(current, { title: title2?.trim() || excerpt(tasks[0].task, 60), reason: reason2?.trim() ?? "", warnings: overlaps.map(([a, b]) => `${a} ↔ ${b}`), followUp: false }, now()));
       const lines = [];
       for (const { spec, tasks: parts } of byRole.values()) {
         const task = parts.length === 1 ? parts[0] : parts.map((part, index) => `### Part ${index + 1}
@@ -25525,6 +26260,7 @@ ${task}` : task));
     }),
     async execute({ brief, tasks, roles, rounds, planApproval, reason: reason2 }, { agent }) {
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const plan = (tasks ?? []).map((task) => ({ title: task.title, detail: task.detail, role: task.role?.trim() || null, after: (task.after ?? []).map(String), files: task.files }));
       const asks = [...(tasks ?? []).filter((task) => task.role?.trim()).map((task) => ({ role: task.role, candidate: task.candidate })), ...(roles ?? []).map((role2) => ({ role: role2 }))];
@@ -25565,10 +26301,11 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       phase: number2().int().positive().optional().describe("Selected phase number for a multi-phase plan"),
       entry: string2().trim().min(1).optional().describe("Git ref proving an earlier phase is complete")
     }),
-    async execute({ action, path, phase, entry }, { agent }) {
-      if (action === "template") return ok(TEMPLATE_V1);
+    async execute({ action: action2, path, phase, entry }, { agent }) {
+      if (action2 === "template") return ok(TEMPLATE_V1);
       if (!path) return fail(`Give ${L.plan} a workspace-relative plan path, or use action "template".`);
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const result = await importPlan({
         root: ctx.lead.path,
@@ -25605,68 +26342,150 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
   const kickoffTool = defineTool({
     name: L.kickoff,
     title: "Start a team run",
-    description: `Team mode (${MODE_SPECS.team.pattern}): start the team on the brief and task plan recorded with ${L.brief}, once the user has confirmed them. Posts the brief, fills the task board and starts the roles together. Returns at once; then end your turn: the plugin messages you when the run needs you.`,
+    description: `Team mode (${MODE_SPECS.team.pattern}): start the recorded brief and task plan with the owner's confirming words, a plan approval ID, or authority already held for a factory stage. Posts the brief, fills the task board and starts the roles that have a ready task; a role that waits for others starts when its first task is ready, and roles that share an agent and model share one member. Then end your turn: the plugin messages you when the run needs you.`,
     input: object({
-      userConfirmation: string2().min(1).describe("The user's words confirming the brief, quoted exactly from the message they sent after you showed it")
+      userConfirmation: string2().min(1).optional().describe("For an ordinary launch without approvalId: quote the user's confirmation of the brief exactly"),
+      approvalId: string2().optional().describe("The owner's approval ID for this exact imported plan; factory authority is already held by the worker")
     }),
-    async execute({ userConfirmation }, { agent }) {
+    async execute({ userConfirmation, approvalId }, { agent }) {
       const ctx = await leadContext(agent);
-      if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
-      const pending = store.pendingBrief(agent.id);
-      if (!pending) return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
-      if (!await userConfirmed(agent.id, pending, userConfirmation)) {
-        return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
-      }
-      if (pending.plan) {
-        const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
-        if (digest !== pending.plan.digest) return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
-        const unknown2 = pending.roles.find((name2) => !ctx.team.roles.some((role2) => role2.name === name2));
-        if (unknown2) return fail(`The plan's role "${unknown2}" is no longer fixed on this team. Correct the plan and import it again.`);
-      }
-      const tasks = pending.tasks ?? [];
-      const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
-      if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
-      const closing = await closeActive(agent.id);
-      if (closing.error) return fail(closing.error);
-      await lockIfAuto(ctx, agent.id, "team");
-      const full = { ...pending.brief, userConfirmation: userConfirmation.trim() };
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
-      await markSuperseded(closing.closedId, run.id);
-      await store.setPendingBrief(agent.id, null);
-      const plan = tasks.length ? tasks : specs.map((spec) => ({
-        title: `${spec.name}: its part of the brief`,
-        detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
-        role: spec.name
-      }));
-      const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
-      for (const lock of locks) staffing.add(lock);
-      const lines = [];
+      const mark = ctx.lead.factory;
+      const selectedId = mark ? mark.authority?.kind === "approved" ? mark.authority.approvalId : void 0 : approvalId;
+      const authorized = mark !== void 0 || approvalId !== void 0;
+      if (mark && approvalId !== void 0 && approvalId !== selectedId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+      if (!allowsMode(ctx.effective, "team")) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(refusal(ctx));
+      if (authorized && starting.has(agent.id)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
+      if (authorized) starting.add(agent.id);
       try {
-        run = await store.mutate(run.id, (current) => addTasks(addPost(current, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, now()).run, plan, "lead", now()).run);
-        const roster = rosterOf(ctx, run, specs);
-        for (const spec of specs) {
-          try {
-            const started = await dispatch(ctx, agent.id, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
-            run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
-            lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
-            if (started.note) lines.push(`  ${started.note}`);
-            const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
-            if (attached) lines.push(`  ${attached}`);
-          } catch (error62) {
-            lines.push(`- ${spec.name}: not started: ${error62 instanceof Error ? error62.message : String(error62)}`);
+        const pending = store.pendingBrief(agent.id);
+        const deps = approvalKickoff;
+        if (!pending) {
+          if (selectedId !== void 0 && deps) {
+            const records = await deps.approvals.readApprovalRecords().catch(() => refuseKickoff("APPROVAL_UNREADABLE", mark));
+            const record2 = records.find((record3) => record3.id === selectedId);
+            return refuseKickoff(!record2 ? "APPROVAL_NOT_FOUND" : record2.status === "used" ? "APPROVAL_USED" : record2.status === "revoked" ? "APPROVAL_REVOKED" : "APPROVAL_SCOPE_MISMATCH", mark);
           }
+          if (authorized) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+          return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
         }
+        let visit4;
+        if (mark) visit4 = await selectedFactoryVisit(ctx, pending, mark);
+        if (!authorized && (!userConfirmation || !await userConfirmed(agent.id, pending, userConfirmation))) {
+          return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
+        }
+        let repo = ctx.lead.projectId;
+        let workspaceId = ctx.lead.workspaceId;
+        if (selectedId !== void 0) {
+          if (!deps || !pending.plan) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+          if (!repo || !workspaceId) {
+            const workspace = (await orca().listWorkspaces().catch(() => [])).find((row2) => row2.path === ctx.lead.path && (!repo || repo === row2.projectId));
+            repo = repo ?? workspace?.projectId ?? null;
+            workspaceId = workspaceId ?? workspace?.id ?? null;
+          }
+          if (!repo || !workspaceId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+        }
+        if (pending.plan) {
+          if (selectedId === void 0) {
+            const digest4 = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+            if (digest4 !== pending.plan.digest) {
+              if (authorized) return refuseKickoff(digest4 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
+              return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
+            }
+          }
+          const unknown2 = pending.roles.find((name2) => !ctx.team.roles.some((role2) => role2.name === name2));
+          if (unknown2) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(`The plan's role "${unknown2}" is no longer fixed on this team. Correct the plan and import it again.`);
+        }
+        const tasks = pending.tasks ?? [];
+        const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
+        if (typeof specs === "string") return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(`${specs} Record the brief again with ${L.brief}.`);
+        const prior = selectedId !== void 0 ? store.leadRun(agent.id, true) : void 0;
+        if (prior && !canEndRun(prior)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+        const closing = selectedId === void 0 ? await closeActive(agent.id) : null;
+        if (closing?.error) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(closing.error);
+        if (closing) await lockIfAuto(ctx, agent.id, "team");
+        const full = { ...pending.brief, userConfirmation: selectedId !== void 0 ? `Conductor approval ${selectedId}` : mark ? "Worker-held factory brief" : userConfirmation.trim() };
+        const plan = tasks.length ? tasks : specs.map((spec) => ({
+          title: `${spec.name}: its part of the brief`,
+          detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
+          role: spec.name
+        }));
+        const stamp = now();
+        let run = createRun({
+          id: store.newId(),
+          leadAgentId: agent.id,
+          workspaceId: workspaceId ?? ctx.workspaceId,
+          mode: "team",
+          title: full.title,
+          reason: pending.reason,
+          rounds: pending.rounds,
+          brief: full,
+          planApproval: pending.planApproval,
+          plan: pending.plan,
+          approvalId: selectedId,
+          tabs: tabAliases(ctx.team),
+          now: stamp
+        });
+        if (visit4) {
+          run.itemId = visit4.itemId;
+          run.factoryVisit = { blockId: visit4.blockId, visitAt: visit4.visitAt };
+          if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
+        }
+        run = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp).run;
+        const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
+        for (const lock of locks) staffing.add(lock);
+        const lines = [];
+        try {
+          if (selectedId !== void 0 && deps && repo) {
+            const intent = { approvalId: selectedId, repo, workspaceRoot: ctx.lead.path, factoryGrant: visit4, run };
+            try {
+              await deps.approvals.consumePlanApproval(intent);
+            } catch (error62) {
+              if (mark && error62 instanceof ApprovalError) await deps.refreshGate?.(mark.itemId, error62.code);
+              throw error62;
+            }
+            await lockIfAuto(ctx, agent.id, "team");
+            const materialized = await materializeApprovalKickoff(store, intent, deps);
+            await deps.approvals.finishKickoff(selectedId, run.id, materialized instanceof ApprovalError ? materialized.code : void 0);
+            if (materialized instanceof ApprovalError) throw materialized;
+            run = materialized;
+          } else {
+            run = await store.create(run);
+            await store.setPendingBrief(agent.id, null);
+          }
+          if (closing) await markSuperseded(closing.closedId, run.id);
+          const roster = rosterOf(ctx, run, specs);
+          const readyNow = new Set(unstaffedRoles(run).map(key));
+          const hasTasks = (spec) => run.tasks.some((task) => task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(spec.name));
+          for (const spec of specs) {
+            if (sessionsOf(ctx.team).lazyStart && hasTasks(spec) && !readyNow.has(key(spec.name))) {
+              lines.push(`- ${spec.name}: starts when its first task is ready`);
+              continue;
+            }
+            try {
+              const started = await dispatch(ctx, agent.id, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
+              run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
+              if (started.note) lines.push(`  ${started.note}`);
+              const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
+              if (attached) lines.push(`  ${attached}`);
+            } catch (error62) {
+              lines.push(`- ${spec.name}: not started: ${error62 instanceof Error ? error62.message : String(error62)}`);
+            }
+          }
+        } finally {
+          for (const lock of locks) staffing.delete(lock);
+        }
+        return ok([
+          `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
+          ...lines,
+          "",
+          taskBoardText(run, leadReadsOne),
+          "",
+          "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
+        ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title: title2 }) => ({ role: role2, agentId, title: title2 })) });
       } finally {
-        for (const lock of locks) staffing.delete(lock);
+        if (authorized) starting.delete(agent.id);
       }
-      return ok([
-        `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
-        ...lines,
-        "",
-        taskBoardText(run, leadReadsOne),
-        "",
-        "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title }) => ({ role: role2, agentId, title })) });
     }
   });
   const tasksTool = defineTool({
@@ -25767,7 +26586,7 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run) return fail(`There is no team run. Start one with ${L.kickoff} after intake.`);
-      const wanted = roles?.length ? new Set(roles.map(key)) : null;
+      const wanted = roles?.length ? new Set(roles.map((role2) => key(homeRole(run, role2) ?? role2))) : null;
       const targets = run.members.filter((member) => member.state !== "failed" && !member.retired && (!wanted || wanted.has(key(member.role))));
       if (!targets.length) return fail(`No member of run ${run.id} matches ${roles?.join(", ")}.`);
       let posted = 0;
@@ -25806,7 +26625,7 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
       if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role2 !== void 0 && key(entry.role) === key(role2) && !entry.retired);
+      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role2 !== void 0 && servesRole(run, entry.role, role2) && !entry.retired);
       if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
       if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       const spec = roleSpec(ctx, member.role);
@@ -25859,7 +26678,7 @@ ${message}` : message)).catch(() => false);
 ${stalled}` : "") : "Every member has finished." : pendingPlans(run).length ? `Plans wait for your approval: review them with ${L.tasks}, then end your turn.` : run.members.some((member) => member.state === "attention") ? `A member needs the user (a permission prompt or an error): tell the user which one. ${endTurn}` : `Members are still working. ${endTurn}`;
       return leadMail(agent.id, ok(`${head}
 
-${text2}`, { runId: run.id, final, members: run.members.map(({ role: role2, title, state }) => ({ role: role2, title, state })) }));
+${text2}`, { runId: run.id, final, members: run.members.map(({ role: role2, title: title2, state }) => ({ role: role2, title: title2, state })) }));
     }
   });
   const boardTool = defineTool({
@@ -25924,11 +26743,11 @@ ${page.text}`));
           }, () => void 0);
         }
       }
-      const open7 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open7.map((task) => task.id).join(", ");
+      const open8 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open8.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
       const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
-      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open7.length ? ` ${open7.length} task${open7.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open8.length ? ` ${open8.length} task${open8.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -25949,7 +26768,7 @@ ${page.text}`));
 
 Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.role})`).join(", ")}` : "";
       const page = boardPage(run, since ?? 0, BOARD_LIMIT);
-      const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2)).map((task2) => task2.id);
+      const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2, run)).map((task2) => task2.id);
       await store.mutate(run.id, (current) => markInbox(updateMember(current, agent.id, { readSeq: Math.max(memberOf(current, agent.id)?.readSeq ?? 0, page.lastSeq) }, now()), agent.id, page.lastSeq, now()));
       return withMail(run.id, agent.id, ok([
         `Team run ${run.id}, round ${run.round} of ${run.rounds}. You are ${key(member.title) === key(member.role) ? `the ${member.role} member` : memberName(member)}.` + (member.retired ? " You were replaced in this run: take no more tasks." : ""),
@@ -25971,7 +26790,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       to: array(string2().min(1)).optional().describe(`Role names, a member's title, "lead", or "${TO_ALL}"`),
       files: array(string2().min(1)).optional().describe("Files the post is about")
     }),
-    async execute({ kind, text: text2, to, files }, { agent }) {
+    async execute({ kind: kind2, text: text2, to, files }, { agent }) {
       await store.load();
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
@@ -25979,7 +26798,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       const recipients = [...new Set((to ?? []).map((name2) => name2.trim()).filter(Boolean))];
       let posted = 0;
       const run = await store.mutate(found.run.id, (current) => {
-        const result = addPost(current, { author: member.role, agentId: agent.id, kind, text: text2, to: recipients, files: files ?? [] }, now());
+        const result = addPost(current, { author: member.role, agentId: agent.id, kind: kind2, text: text2, to: recipients, files: files ?? [] }, now());
         posted = result.post.seq;
         return result.run;
       });
@@ -25990,9 +26809,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
-      const targets = run.members.filter((entry) => entry.agentId !== agent.id && !entry.retired && entry.state !== "failed" && (everyone || recipients.some((name2) => key(name2) === key(entry.role) || key(name2) === key(entry.title))));
+      const targets = run.members.filter((entry) => entry.agentId !== agent.id && !entry.retired && entry.state !== "failed" && (everyone || recipients.some((name2) => servesRole(run, entry.role, name2) || key(name2) === key(entry.title))));
       for (const name2 of recipients) {
-        if (key(name2) !== "lead" && key(name2) !== TO_ALL && !run.members.some((entry) => key(entry.role) === key(name2) || key(entry.title) === key(name2))) notes.push(`No member of this run has the role or title "${name2}".`);
+        if (key(name2) !== "lead" && key(name2) !== TO_ALL && !run.members.some((entry) => servesRole(run, entry.role, name2) || key(entry.title) === key(name2))) notes.push(`No member of this run has the role or title "${name2}".`);
       }
       for (const target of targets) {
         if (target.state === "working" || target.state === "attention") {
@@ -26006,7 +26825,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
           notes.push(`${target.title} will see it on the board.`);
         }
       }
-      return withMail(run.id, agent.id, ok([`Posted #${posted}.`, ...notes, kind === "done" ? "Your claims are released. End your turn now unless a task is ready for you." : ""].filter(Boolean).join(" ")));
+      return withMail(run.id, agent.id, ok([`Posted #${posted}.`, ...notes, kind2 === "done" ? "Your claims are released. End your turn now unless a task is ready for you." : ""].filter(Boolean).join(" ")));
     }
   });
   const claimTool = defineTool({
@@ -26094,9 +26913,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         });
         if (!error62) {
           const run = store.get(runId);
-          const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task)).map((task) => task.id);
-          const id2 = input2.id.toUpperCase();
-          reply = ready.length ? `${id2} is done. Ready for you next: ${ready.join(", ")} (action "claim").` : `${id2} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`;
+          const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
+          const id4 = input2.id.toUpperCase();
+          reply = ready.length ? `${id4} is done. Ready for you next: ${ready.join(", ")} (action "claim").` : `${id4} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`;
         }
       } else if (input2.action === "release") {
         error62 = need(input2.id, "the task id") ?? void 0;
@@ -26227,7 +27046,7 @@ async function handleShim(request, caller = null) {
   if (request.command.trim().toLowerCase() === "check-team") {
     const given = String(request.input?.file ?? request.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute2(given) ? given : join8(request.cwd, given);
+    const path = isAbsolute4(given) ? given : join8(request.cwd, given);
     const parsed2 = parseTeam(await readFile4(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
@@ -26250,7 +27069,7 @@ ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
   if (!tool) return { isError: true, text: `Unknown command "${name2}". Commands: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request.input ?? {});
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue2) => `${issue2.path.join(".") || "(input)"}: ${issue2.message}`).join("; ");
+    const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "(input)"}: ${issue3.message}`).join("; ");
     return { isError: true, text: `${tool.name}: ${issues}
 Fields:
 ${fieldsOf(tool.input).join("\n")}` };
@@ -26271,6 +27090,7 @@ ${text2}`;
     }
     return { isError: result.isError === true, text: text2 };
   } catch (error62) {
+    if (error62 instanceof ApprovalError) return { isError: true, text: `${error62.code}: ${error62.message}`, data: { code: error62.code } };
     return { isError: true, text: error62 instanceof Error ? error62.message : String(error62) };
   }
 }
@@ -26312,26 +27132,26 @@ function runEntry(run, lead) {
     members: counts.members
   };
 }
-function archivedEntry(row, lead, projectId = null) {
+function archivedEntry(row2, lead, projectId = null) {
   return {
-    id: row.id,
+    id: row2.id,
     archived: true,
-    mode: row.mode,
-    title: row.title,
+    mode: row2.mode,
+    title: row2.title,
     status: "closed",
-    outcome: row.outcome,
-    outcomeBy: row.outcomeBy,
-    endReason: row.endReason,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    endedAt: row.endedAt,
-    leadAgentId: row.leadAgentId,
-    team: row.team,
+    outcome: row2.outcome,
+    outcomeBy: row2.outcomeBy,
+    endReason: row2.endReason,
+    createdAt: row2.createdAt,
+    updatedAt: row2.updatedAt,
+    endedAt: row2.endedAt,
+    leadAgentId: row2.leadAgentId,
+    team: row2.team,
     projectId: lead ? lead.projectId : projectId,
-    projectPath: row.projectPath,
-    projectName: row.projectName,
-    tasks: row.tasks,
-    members: row.members
+    projectPath: row2.projectPath,
+    projectName: row2.projectName,
+    tasks: row2.tasks,
+    members: row2.members
   };
 }
 function encodeCursor(entry) {
@@ -26345,9 +27165,9 @@ function decodeCursor(text2) {
     throw new Error("This cursor is not valid: start from the first page.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This cursor is not valid: start from the first page.");
-  const { createdAt, id: id2 } = parsed;
-  if (typeof createdAt !== "string" || !createdAt || typeof id2 !== "string" || !id2) throw new Error("This cursor is not valid: start from the first page.");
-  return { createdAt, id: id2 };
+  const { createdAt, id: id4 } = parsed;
+  if (typeof createdAt !== "string" || !createdAt || typeof id4 !== "string" || !id4) throw new Error("This cursor is not valid: start from the first page.");
+  return { createdAt, id: id4 };
 }
 function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = []) {
   const scope = readScope(query.scope);
@@ -26370,10 +27190,10 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = []) {
   if (scope === "archived" || scope === "all") {
     const liveIds = new Set(liveRuns.map((run) => run.id));
     const pathProjects = projectsByPath(workspaces);
-    for (const row of archivedRows) {
-      if (liveIds.has(row.id)) continue;
-      const lead = leadMap.get(row.leadAgentId);
-      const entry = archivedEntry(row, lead, row.projectPath ? pathProjects.get(row.projectPath) ?? null : null);
+    for (const row2 of archivedRows) {
+      if (liveIds.has(row2.id)) continue;
+      const lead = leadMap.get(row2.leadAgentId);
+      const entry = archivedEntry(row2, lead, row2.projectPath ? pathProjects.get(row2.projectPath) ?? null : null);
       if (!projectId || entry.projectId === projectId) entries.push(entry);
     }
   }
@@ -26432,9 +27252,9 @@ function resolveLead(text2, liveRuns, archivedRows, leads) {
   const ids = /* @__PURE__ */ new Set();
   for (const lead of leads) ids.add(lead.terminalId);
   for (const run of liveRuns) ids.add(run.leadAgentId);
-  for (const row of archivedRows) ids.add(row.leadAgentId);
+  for (const row2 of archivedRows) ids.add(row2.leadAgentId);
   if (ids.has(text2)) return text2;
-  const matches = [...ids].filter((id2) => id2.startsWith(text2)).sort();
+  const matches = [...ids].filter((id4) => id4.startsWith(text2)).sort();
   if (matches.length === 0) throw new Error(`No lead matches "${text2}".`);
   if (matches.length > 1) {
     const shown2 = matches.slice(0, 5).join(", ");
@@ -26453,9 +27273,9 @@ async function modelChoices(agent, wait, sources) {
   const listing = fromOrca?.listing ?? false;
   if (CLI_LISTS.has(name2)) {
     const ids = await sources.cli(name2).catch(() => []);
-    if (ids.length) return { source: "cli", models: ids.map((id2) => ({ id: id2, label: id2, isDefault: false, efforts: null })), listing };
+    if (ids.length) return { source: "cli", models: ids.map((id4) => ({ id: id4, label: id4, isDefault: false, efforts: null })), listing };
   }
-  return { source: "builtin", models: (MODEL_SUGGESTIONS[name2] ?? []).map((id2) => ({ id: id2, label: id2, isDefault: false, efforts: null })), listing };
+  return { source: "builtin", models: (MODEL_SUGGESTIONS[name2] ?? []).map((id4) => ({ id: id4, label: id4, isDefault: false, efforts: null })), listing };
 }
 
 // src/worker/orca-models.ts
@@ -26467,14 +27287,14 @@ function modelListOf(answer) {
   if (!Array.isArray(raw.models)) return { models: [], listing };
   const seen = /* @__PURE__ */ new Set();
   const models = [];
-  for (const row of raw.models) {
-    const id2 = typeof row?.id === "string" ? row.id.trim() : "";
-    if (!id2 || seen.has(id2)) continue;
-    seen.add(id2);
-    const label = typeof row.label === "string" && row.label.trim() ? row.label.trim() : id2;
-    const efforts = row.effortsKnown === false || !Array.isArray(row.efforts) ? null : row.efforts.flatMap((effort) => typeof effort?.value === "string" && effort.value ? [effort.value] : []);
-    const defaultEffort = typeof row.defaultEffort === "string" && row.defaultEffort ? row.defaultEffort : void 0;
-    models.push({ id: id2, label, isDefault: row.isDefault === true, efforts, ...defaultEffort ? { defaultEffort } : {} });
+  for (const row2 of raw.models) {
+    const id4 = typeof row2?.id === "string" ? row2.id.trim() : "";
+    if (!id4 || seen.has(id4)) continue;
+    seen.add(id4);
+    const label = typeof row2.label === "string" && row2.label.trim() ? row2.label.trim() : id4;
+    const efforts = row2.effortsKnown === false || !Array.isArray(row2.efforts) ? null : row2.efforts.flatMap((effort) => typeof effort?.value === "string" && effort.value ? [effort.value] : []);
+    const defaultEffort = typeof row2.defaultEffort === "string" && row2.defaultEffort ? row2.defaultEffort : void 0;
+    models.push({ id: id4, label, isDefault: row2.isDefault === true, efforts, ...defaultEffort ? { defaultEffort } : {} });
   }
   return { models, listing };
 }
@@ -26508,82 +27328,14 @@ var OrcaModels = class {
   }
 };
 
-// src/worker/factory-root.ts
-import { isAbsolute as isAbsolute3, relative as relative3, sep as sep3 } from "node:path";
-var selectorSchema = external_exports.object({
-  projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute3).optional(),
-  allProjects: external_exports.never().optional()
-});
-var messages = {
-  no_project: "No Orca project with a root checkout matches this selection.",
-  remote_project: "Factory settings and workstreams require a local Orca project.",
-  ambiguous: "More than one Orca project matches this selection. Select a project id.",
-  invalid_selector: "Select one Orca project by id or absolute workspace path.",
-  host_failed: "Could not resolve the project from the Orca host."
-};
-function failure2(code, path = "") {
-  return { ok: false, error: { code, path, message: messages[code] } };
-}
-async function factoryRoot(adapter, selector = {}) {
-  const parsed = selectorSchema.safeParse(selector);
-  if (!parsed.success) return failure2("invalid_selector");
-  const { projectId, workspacePath } = parsed.data;
-  try {
-    const { projects } = await adapter.orca.host.call("project.list", {});
-    let candidates;
-    if (projectId !== void 0) {
-      candidates = [projectId];
-    } else if (workspacePath !== void 0) {
-      const workspaces = await adapter.listWorkspaces();
-      const nearest = /* @__PURE__ */ new Set();
-      let distance = Number.POSITIVE_INFINITY;
-      for (const { projectId: id2, path } of [
-        ...projects.map((project2) => ({ projectId: project2.id, path: project2.path })),
-        ...workspaces
-      ]) {
-        if (!id2 || !path || !isAbsolute3(path)) continue;
-        const child = relative3(path, workspacePath);
-        if (isAbsolute3(child) || child === ".." || child.startsWith(`..${sep3}`)) continue;
-        const depth = child === "" ? 0 : child.split(sep3).length;
-        if (depth > distance) continue;
-        if (depth < distance) nearest.clear();
-        distance = depth;
-        nearest.add(id2);
-      }
-      candidates = [...nearest];
-    } else {
-      const focused = (await adapter.focusedWorkspace())?.workspaceId;
-      if (!focused) return failure2("no_project");
-      const delimiter2 = focused.indexOf("::");
-      const hintedId = delimiter2 > 0 ? focused.slice(0, delimiter2) : void 0;
-      if (hintedId && projects.some((project2) => project2.id === hintedId)) {
-        candidates = [hintedId];
-      } else {
-        const workspaces = await adapter.listWorkspaces();
-        candidates = workspaces.flatMap((row) => row.id === focused && row.projectId ? [row.projectId] : []);
-      }
-    }
-    const matches = projects.filter((project2) => candidates.includes(project2.id));
-    if (matches.length > 1) return failure2("ambiguous", workspacePath);
-    const [project] = matches;
-    if (!project) return failure2("no_project", workspacePath);
-    if (project.hostId !== "local") return failure2("remote_project", project.path ?? workspacePath);
-    if (!project.path || !isAbsolute3(project.path)) return failure2("no_project", project.path ?? workspacePath);
-    return { ok: true, projectId: project.id, root: project.path };
-  } catch {
-    return failure2("host_failed", workspacePath);
-  }
-}
-
 // src/worker/factory-settings.ts
-import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { lstat as lstat3, mkdir as mkdir3, readFile as readFile6, realpath as realpath2, stat, unlink as unlink3 } from "node:fs/promises";
 import { dirname as dirname2, join as join9 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
 // src/worker/work-lock.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { lstat as lstat2, mkdir as mkdir2, open as open4, readFile as readFile5, rmdir, unlink as unlink2 } from "node:fs/promises";
 import { hostname as hostname3 } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26693,7 +27445,7 @@ async function acquireWorkLock(dir, options = {}) {
     }
     const owner = {
       pid: process.pid,
-      token: randomUUID(),
+      token: randomUUID2(),
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
       hostname: hostname3()
     };
@@ -26881,7 +27633,7 @@ async function withAuditLock(namespace, work) {
   }
 }
 async function saveWithAudit(path, settings, options, audit) {
-  const journal = join9(audit.namespace, `settings-save-${createHash3("sha256").update(path).digest("hex")}.json`);
+  const journal = join9(audit.namespace, `settings-save-${createHash4("sha256").update(path).digest("hex")}.json`);
   for (; ; ) {
     const step = await withAuditLock(audit.namespace, async () => {
       let pending;
@@ -26902,7 +27654,7 @@ async function saveWithAudit(path, settings, options, audit) {
           if (!file2) throw new Error("Missing staged settings file.");
           const intent2 = {
             version: 1,
-            operationId: randomUUID2(),
+            operationId: randomUUID3(),
             at: (/* @__PURE__ */ new Date()).toISOString(),
             projectId: audit.projectId,
             file: file2,
@@ -26961,13 +27713,13 @@ async function saveFactorySettings(root, input2, options = {}) {
 // src/worker/factory-state.ts
 import { readFile as readFile7 } from "node:fs/promises";
 import { join as join10 } from "node:path";
-var timestamp = external_exports.string().refine(isTimestamp);
+var timestamp2 = external_exports.string().refine(isTimestamp);
 var operation = external_exports.string().min(1);
 var projectStateSchema = external_exports.strictObject({
   paused: external_exports.boolean(),
-  since: timestamp.nullable(),
-  updatedAt: timestamp,
-  resume: external_exports.strictObject({ operationId: operation, startedAt: timestamp }).nullable().default(null),
+  since: timestamp2.nullable(),
+  updatedAt: timestamp2,
+  resume: external_exports.strictObject({ operationId: operation, startedAt: timestamp2 }).nullable().default(null),
   completedResumeIds: external_exports.array(operation).optional()
 }).refine(({ paused, since, resume }) => paused ? since !== null : since === null && resume === null);
 var stateSchema = external_exports.strictObject({ version: external_exports.literal(1), projects: external_exports.record(external_exports.string().min(1), projectStateSchema) });
@@ -27000,31 +27752,31 @@ var FactoryState = class {
   async isPaused(projectId) {
     const result = await this.readFactoryState();
     if (!result.ok) return { ...result, paused: true, since: null, resume: null };
-    const project = Object.hasOwn(result.state.projects, projectId) ? result.state.projects[projectId] : void 0;
-    return { ok: true, paused: project?.paused ?? false, since: project?.since ?? null, resume: project?.resume ?? null };
+    const project3 = Object.hasOwn(result.state.projects, projectId) ? result.state.projects[projectId] : void 0;
+    return { ok: true, paused: project3?.paused ?? false, since: project3?.since ?? null, resume: project3?.resume ?? null };
   }
   setPaused(projectId, paused, now2) {
-    return this.update(projectId, now2, (project) => {
-      if ((project?.paused ?? false) === paused) return void 0;
-      if (project?.resume) return this.failure("resume_pending");
-      return { ...project, paused, since: paused ? now2 : null, updatedAt: now2, resume: null };
+    return this.update(projectId, now2, (project3) => {
+      if ((project3?.paused ?? false) === paused) return void 0;
+      if (project3?.resume) return this.failure("resume_pending");
+      return { ...project3, paused, since: paused ? now2 : null, updatedAt: now2, resume: null };
     });
   }
   beginResume(projectId, operationId, now2) {
     operation.parse(operationId);
-    return this.update(projectId, now2, (project) => {
-      if (project?.completedResumeIds?.includes(operationId) || project?.resume?.operationId === operationId) return void 0;
-      if (project?.resume) return this.failure("resume_pending");
-      if (!project?.paused) return this.failure("resume_mismatch");
-      return { ...project, resume: { operationId, startedAt: now2 }, updatedAt: now2 };
+    return this.update(projectId, now2, (project3) => {
+      if (project3?.completedResumeIds?.includes(operationId) || project3?.resume?.operationId === operationId) return void 0;
+      if (project3?.resume) return this.failure("resume_pending");
+      if (!project3?.paused) return this.failure("resume_mismatch");
+      return { ...project3, resume: { operationId, startedAt: now2 }, updatedAt: now2 };
     });
   }
   finishResume(projectId, operationId, now2) {
     operation.parse(operationId);
-    return this.update(projectId, now2, (project) => {
-      if (project?.completedResumeIds?.includes(operationId)) return void 0;
-      if (!project || project.resume?.operationId !== operationId) return this.failure("resume_mismatch");
-      return { paused: false, since: null, updatedAt: now2, resume: null, completedResumeIds: [...project.completedResumeIds ?? [], operationId] };
+    return this.update(projectId, now2, (project3) => {
+      if (project3?.completedResumeIds?.includes(operationId)) return void 0;
+      if (!project3 || project3.resume?.operationId !== operationId) return this.failure("resume_mismatch");
+      return { paused: false, since: null, updatedAt: now2, resume: null, completedResumeIds: [...project3.completedResumeIds ?? [], operationId] };
     });
   }
   async update(projectId, now2, mutate) {
@@ -27059,7 +27811,7 @@ var FactoryState = class {
 };
 
 // src/worker/workstream-flows.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
 import { lstat as lstat4, mkdir as mkdir4, open as open5, readdir as readdir3, realpath as realpath3, unlink as unlink4 } from "node:fs/promises";
 import { join as join11 } from "node:path";
@@ -27067,18 +27819,18 @@ import { join as join11 } from "node:path";
 // src/shared/flow-presets.ts
 function countFlowBlocks(blocks) {
   const counts = { stages: 0, decisions: 0, commands: 0, gates: 0 };
-  for (const { kind } of blocks) {
-    if (kind === "team") counts.stages++;
-    if (kind === "decision") counts.decisions++;
-    if (kind === "command") counts.commands++;
-    if (kind === "gate") counts.gates++;
+  for (const { kind: kind2 } of blocks) {
+    if (kind2 === "team") counts.stages++;
+    if (kind2 === "decision") counts.decisions++;
+    if (kind2 === "command") counts.commands++;
+    if (kind2 === "gate") counts.gates++;
   }
   return counts;
 }
 function formatFlowCounts({ stages, decisions, commands, gates }) {
   return `${stages} stage${stages === 1 ? "" : "s"} · ${decisions} decision${decisions === 1 ? "" : "s"} · ${commands} command${commands === 1 ? "" : "s"} · ${gates} gate${gates === 1 ? "" : "s"}`;
 }
-function preset(id2, name2, color, blocks, edges) {
+function preset(id4, name2, color, blocks, edges) {
   const teams = /* @__PURE__ */ new Set();
   const commands = /* @__PURE__ */ new Set();
   for (const block2 of blocks) {
@@ -27089,15 +27841,15 @@ function preset(id2, name2, color, blocks, edges) {
       commands.add(block2.command);
     }
   }
-  const links = edges.map(([id3, from, to, on = "next", label, max]) => ({
-    id: id3,
+  const links = edges.map(([id5, from, to, on = "next", label, max]) => ({
+    id: id5,
     from,
     to,
     on,
     ...label !== void 0 && { label },
     ...max !== void 0 && { max }
   }));
-  return { id: id2, name: name2, color, flow: { version: 1, name: name2, color, blocks, links }, needs: { teams: [...teams], commands: [...commands] }, counts: countFlowBlocks(blocks) };
+  return { id: id4, name: name2, color, flow: { version: 1, name: name2, color, blocks, links }, needs: { teams: [...teams], commands: [...commands] }, counts: countFlowBlocks(blocks) };
 }
 var FLOW_PRESETS = [
   preset("development", "Development", "#60a5fa", [
@@ -27300,8 +28052,8 @@ function parseFlow(text2) {
   }
   const parsed = FlowSchema.safeParse(input2);
   if (!parsed.success) {
-    const issue2 = parsed.error.issues[0];
-    return { ok: false, code: "invalid_flow", path: issue2.path.join("."), message: issue2.message };
+    const issue3 = parsed.error.issues[0];
+    return { ok: false, code: "invalid_flow", path: issue3.path.join("."), message: issue3.message };
   }
   const flow = parsed.data;
   const numbers = stageNumbers(flow);
@@ -27316,7 +28068,7 @@ function suffix(index) {
   return result;
 }
 function stageNumbers({ blocks, links }) {
-  const local = new Set(blocks.map(({ id: id2 }) => id2));
+  const local = new Set(blocks.map(({ id: id4 }) => id4));
   const outgoing = /* @__PURE__ */ new Map();
   for (const { from, to } of links) {
     if (!local.has(to)) continue;
@@ -27327,29 +28079,29 @@ function stageNumbers({ blocks, links }) {
   const depth = /* @__PURE__ */ new Map();
   const active = /* @__PURE__ */ new Set();
   const postorder = [];
-  function visit2(id2) {
-    if (depth.has(id2)) return;
-    depth.set(id2, 0);
-    active.add(id2);
-    const targets = outgoing.get(id2);
+  function visit4(id4) {
+    if (depth.has(id4)) return;
+    depth.set(id4, 0);
+    active.add(id4);
+    const targets = outgoing.get(id4);
     if (targets) {
       let kept = 0;
       for (const target of targets) {
         if (active.has(target)) continue;
         targets[kept++] = target;
-        visit2(target);
+        visit4(target);
       }
       targets.length = kept;
     }
-    active.delete(id2);
-    postorder.push(id2);
+    active.delete(id4);
+    postorder.push(id4);
   }
-  for (const { kind, id: id2 } of blocks) if (kind === "start") visit2(id2);
-  for (const { id: id2 } of blocks) visit2(id2);
+  for (const { kind: kind2, id: id4 } of blocks) if (kind2 === "start") visit4(id4);
+  for (const { id: id4 } of blocks) visit4(id4);
   for (let i = postorder.length - 1; i >= 0; i--) {
-    const id2 = postorder[i];
-    const next = depth.get(id2) + 1;
-    for (const target of outgoing.get(id2) ?? []) if (next > depth.get(target)) depth.set(target, next);
+    const id4 = postorder[i];
+    const next = depth.get(id4) + 1;
+    for (const target of outgoing.get(id4) ?? []) if (next > depth.get(target)) depth.set(target, next);
   }
   const groups = /* @__PURE__ */ new Map();
   for (const current of blocks) {
@@ -27363,8 +28115,8 @@ function stageNumbers({ blocks, links }) {
   [...groups.keys()].sort((a, b) => a - b).forEach((value, band) => {
     const group = groups.get(value);
     group.sort((a, b) => a.y - b.y || a.id.localeCompare(b.id));
-    group.forEach(({ id: id2 }, index) => {
-      numbers[id2] = `${band + 1}${group.length === 1 ? "" : suffix(index)}`;
+    group.forEach(({ id: id4 }, index) => {
+      numbers[id4] = `${band + 1}${group.length === 1 ? "" : suffix(index)}`;
     });
   });
   return numbers;
@@ -27404,42 +28156,42 @@ function validateFlow(flow, context) {
   }
   const problems = [];
   const points = context?.decisionPoints ?? defaultDecisionPoints;
-  function issue2(node2, code, problem) {
+  function issue3(node2, code, problem) {
     problems.push({ blockId: node2.block.id, code, text: `${node2.block.title}: ${problem}` });
   }
   for (const node2 of local) {
     const { block: block2, edges } = node2;
-    if (block2.kind !== "start" && !node2.incoming) issue2(node2, "NOTHING_LEADS_HERE", "nothing leads here");
-    if (block2.kind !== "end" && !edges.length) issue2(node2, "LEADS_NOWHERE", "it leads nowhere");
+    if (block2.kind !== "start" && !node2.incoming) issue3(node2, "NOTHING_LEADS_HERE", "nothing leads here");
+    if (block2.kind !== "end" && !edges.length) issue3(node2, "LEADS_NOWHERE", "it leads nowhere");
     switch (block2.kind) {
       case "team": {
-        if (!block2.team.trim() || context && !context.hasTeam(block2.team)) issue2(node2, "PICK_TEAM", "pick a team");
+        if (!block2.team.trim() || context && !context.hasTeam(block2.team)) issue3(node2, "PICK_TEAM", "pick a team");
         if (block2.exit.by !== "command") break;
-        const id2 = block2.exit.command;
-        if (!id2?.trim()) issue2(node2, "PICK_EXIT_COMMAND", "pick an exit command");
-        else if (context && !context.resolveCommand(id2, workstreamId)) issue2(node2, "PICK_EXIT_COMMAND", `exit command "${id2}" is not defined`);
+        const id4 = block2.exit.command;
+        if (!id4?.trim()) issue3(node2, "PICK_EXIT_COMMAND", "pick an exit command");
+        else if (context && !context.resolveCommand(id4, workstreamId)) issue3(node2, "PICK_EXIT_COMMAND", `exit command "${id4}" is not defined`);
         break;
       }
       case "decision":
-        if (block2.by !== "lead" && (!block2.point || !points.has(block2.point))) issue2(node2, "PICK_DECISION_POINT", "pick a decision point");
+        if (block2.by !== "lead" && (!block2.point || !points.has(block2.point))) issue3(node2, "PICK_DECISION_POINT", "pick a decision point");
         break;
       case "command":
         if (context ? !resolveBlockCommand(block2, workstreamId, context.resolveCommand) : !(block2.command ?? block2.oneOff)?.trim()) {
-          issue2(node2, "PICK_COMMAND", "pick a command");
+          issue3(node2, "PICK_COMMAND", "pick a command");
         }
         break;
       case "gate":
-        if (!edges.some(({ link }) => link.on === "approved")) issue2(node2, "GATE_NEEDS_APPROVED", "needs an approved link");
+        if (!edges.some(({ link }) => link.on === "approved")) issue3(node2, "GATE_NEEDS_APPROVED", "needs an approved link");
         break;
     }
     if ((block2.kind === "decision" || block2.kind === "command" && block2.mode === "check") && (!edges.some(({ link }) => link.on === "yes") || !edges.some(({ link }) => link.on === "no"))) {
-      issue2(node2, "NEEDS_YES_NO", "needs a yes and a no branch");
+      issue3(node2, "NEEDS_YES_NO", "needs a yes and a no branch");
     }
   }
   for (const link of flow.links) {
     const node2 = nodes.get(qualifiedBlockKey({ workstream: workstreamId, block: link.from }));
     if (node2?.edges.some((edge) => edge.link === link && !edge.target)) {
-      issue2(node2, "LINK_TARGET_MISSING", "a link goes to a block that does not exist");
+      issue3(node2, "LINK_TARGET_MISSING", "a link goes to a block that does not exist");
     }
   }
   function disabledPlanGate(node2) {
@@ -27496,7 +28248,7 @@ function validateFlow(flow, context) {
       }
     }
   }
-  for (const node2 of local) if (cycles.has(node2)) issue2(node2, "AUTOMATIC_CYCLE", "automatic cycle has no team entry or owner wait");
+  for (const node2 of local) if (cycles.has(node2)) issue3(node2, "AUTOMATIC_CYCLE", "automatic cycle has no team entry or owner wait");
   if (!hasEnd) problems.push({ blockId: null, code: "NO_PATH_TO_END", text: "No path from Intake to an End block" });
   return problems;
 }
@@ -27535,20 +28287,20 @@ async function flowDirectory(root, create = false) {
   }
   return { path, present: true };
 }
-function unreadable(id2, path, code = "read_failed", message = "Cannot read this workstream file.") {
-  return { id: id2, path, code, message };
+function unreadable(id4, path, code = "read_failed", message = "Cannot read this workstream file.") {
+  return { id: id4, path, code, message };
 }
-async function readFlow(path, id2) {
+async function readFlow(path, id4) {
   try {
     const stat2 = await lstatIfPresent2(path);
     if (!stat2) return null;
-    if (!stat2.isFile()) return unreadable(id2, path);
-    if (stat2.size > MAX_FLOW_BYTES) return unreadable(id2, path, "invalid_flow", "Flow exceeds 256 KB.");
+    if (!stat2.isFile()) return unreadable(id4, path);
+    if (stat2.size > MAX_FLOW_BYTES) return unreadable(id4, path, "invalid_flow", "Flow exceeds 256 KB.");
     const file2 = await open5(path, constants3.O_RDONLY | constants3.O_NOFOLLOW);
     let bytes;
     try {
-      const checked = await file2.stat();
-      if (!checked.isFile() || checked.dev !== stat2.dev || checked.ino !== stat2.ino || checked.size !== stat2.size) return unreadable(id2, path);
+      const checked2 = await file2.stat();
+      if (!checked2.isFile() || checked2.dev !== stat2.dev || checked2.ino !== stat2.ino || checked2.size !== stat2.size) return unreadable(id4, path);
       const buffer = Buffer.allocUnsafe(stat2.size + 1);
       let size = 0;
       while (size < buffer.length) {
@@ -27556,7 +28308,7 @@ async function readFlow(path, id2) {
         if (bytesRead === 0) break;
         size += bytesRead;
       }
-      if (size !== stat2.size) return unreadable(id2, path);
+      if (size !== stat2.size) return unreadable(id4, path);
       bytes = buffer.subarray(0, size);
     } finally {
       await file2.close();
@@ -27565,13 +28317,13 @@ async function readFlow(path, id2) {
     try {
       text2 = decoder2.decode(bytes);
     } catch {
-      return unreadable(id2, path, "invalid_json", "Flow is not valid UTF-8 JSON.");
+      return unreadable(id4, path, "invalid_json", "Flow is not valid UTF-8 JSON.");
     }
     const result = parseFlow(text2);
-    if (!result.ok) return { id: id2, path, code: result.code, message: result.message, ...result.path && { issuePath: result.path } };
-    return { id: id2, path, flow: result.flow, digest: createHash4("sha256").update(bytes).digest("hex"), modifiedAt: stat2.mtime.toISOString() };
+    if (!result.ok) return { id: id4, path, code: result.code, message: result.message, ...result.path && { issuePath: result.path } };
+    return { id: id4, path, flow: result.flow, digest: createHash5("sha256").update(bytes).digest("hex"), modifiedAt: stat2.mtime.toISOString() };
   } catch {
-    return unreadable(id2, path);
+    return unreadable(id4, path);
   }
 }
 async function readCatalog(root) {
@@ -27581,9 +28333,9 @@ async function readCatalog(root) {
   if (directory.present) {
     for (const name2 of (await readdir3(directory.path)).sort()) {
       if (!name2.endsWith(SUFFIX)) continue;
-      const id2 = name2.slice(0, -SUFFIX.length);
+      const id4 = name2.slice(0, -SUFFIX.length);
       const path = join11(directory.path, name2);
-      const item = workstreamIdSchema.safeParse(id2).success ? await readFlow(path, id2) : unreadable(id2, path, "invalid_flow", "Invalid workstream file name.");
+      const item = workstreamIdSchema.safeParse(id4).success ? await readFlow(path, id4) : unreadable(id4, path, "invalid_flow", "Invalid workstream file name.");
       if (!item) continue;
       if ("code" in item) bad.push(item);
       else files.push(item);
@@ -27605,26 +28357,26 @@ async function flowContext(flows, settings, resolveTeam) {
     decisionPoints: decisionPoints2,
     gates: settings.gates,
     hasTeam: (name2) => known.has(name2),
-    resolveCommand: (id2, workstream) => resolveCommand(settings.commands, id2, workstream)
+    resolveCommand: (id4, workstream) => resolveCommand(settings.commands, id4, workstream)
   };
 }
 function flowView(record2, context) {
-  const { id: id2, flow } = record2;
+  const { id: id4, flow } = record2;
   const stageNumbers2 = {};
   for (const block2 of flow.blocks) if (block2.kind === "team" && block2.stage !== void 0) stageNumbers2[block2.id] = block2.stage;
-  return { ...record2, stageNumbers: stageNumbers2, counts: countFlowBlocks(flow.blocks), problems: validateFlow(flow, { ...context, workstreamId: id2 }) };
+  return { ...record2, stageNumbers: stageNumbers2, counts: countFlowBlocks(flow.blocks), problems: validateFlow(flow, { ...context, workstreamId: id4 }) };
 }
-async function listWorkstreamFlows(project, resolveTeam) {
-  const { root } = project;
+async function listWorkstreamFlows(project3, resolveTeam) {
+  const { root } = project3;
   const settings = await readFactorySettings(root);
   if (!settings.ok) return settings;
   try {
     const { files, bad } = await readCatalog(root);
-    const flows = Object.fromEntries(files.map(({ id: id2, flow }) => [id2, flow]));
+    const flows = Object.fromEntries(files.map(({ id: id4, flow }) => [id4, flow]));
     const context = await flowContext(flows, settings.settings, resolveTeam);
-    const present = /* @__PURE__ */ new Set([...Object.keys(flows), ...bad.map(({ id: id2 }) => id2)]);
+    const present = /* @__PURE__ */ new Set([...Object.keys(flows), ...bad.map(({ id: id4 }) => id4)]);
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
-    return { ...project, flows: files.map((file2) => flowView(file2, context)), bad, presets };
+    return { ...project3, flows: files.map((file2) => flowView(file2, context)), bad, presets };
   } catch {
     return failure4("read_failed", join11(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
@@ -27635,37 +28387,37 @@ async function hasRoutingTarget(root, { workstream, block: block2 }) {
     const { path, present } = await flowDirectory(root);
     if (!present) return false;
     const loaded = await readFlow(join11(path, `${workstream}${SUFFIX}`), workstream);
-    return !!loaded && "flow" in loaded && (block2 === null || loaded.flow.blocks.some(({ id: id2 }) => id2 === block2));
+    return !!loaded && "flow" in loaded && (block2 === null || loaded.flow.blocks.some(({ id: id4 }) => id4 === block2));
   } catch {
     return false;
   }
 }
-function saveWorkstreamFlow(project, id2, input2, resolveTeam) {
-  return writeFlow(project, id2, input2, resolveTeam, false);
+function saveWorkstreamFlow(project3, id4, input2, resolveTeam) {
+  return writeFlow(project3, id4, input2, resolveTeam, false);
 }
-async function installFlowPreset(project, name2, id2, resolveTeam) {
+async function installFlowPreset(project3, name2, id4, resolveTeam) {
   const preset2 = typeof name2 === "string" && FLOW_PRESETS.find((entry) => entry.id === name2.trim().toLowerCase());
-  if (!preset2) return failure4("unknown_preset", join11(project.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
-  return writeFlow(project, id2 ?? preset2.id, preset2.flow, resolveTeam, true);
+  if (!preset2) return failure4("unknown_preset", join11(project3.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
+  return writeFlow(project3, id4 ?? preset2.id, preset2.flow, resolveTeam, true);
 }
-async function writeFlow(project, id2, input2, resolveTeam, createOnly) {
-  const { root } = project;
+async function writeFlow(project3, id4, input2, resolveTeam, createOnly) {
+  const { root } = project3;
   const folder = join11(root, PROJECT_DIR, WORKSTREAMS_DIR);
-  if (!workstreamIdSchema.safeParse(id2).success) return failure4("invalid_id", folder, "Invalid workstream id.");
+  if (!workstreamIdSchema.safeParse(id4).success) return failure4("invalid_id", folder, "Invalid workstream id.");
   let parsed;
   try {
     parsed = parseFlow(JSON.stringify(input2) ?? "");
   } catch {
     return failure4("invalid_flow", folder, "Flow must be JSON serializable.");
   }
-  if (!parsed.ok) return failure4(parsed.code, join11(folder, `${id2}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  if (!parsed.ok) return failure4(parsed.code, join11(folder, `${id4}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
   const flow = parsed.flow;
   const body = `${JSON.stringify(flow, null, 2)}
 `;
   if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure4("invalid_flow", folder, "Flow exceeds 256 KB.");
   let path;
   try {
-    path = join11((await flowDirectory(root)).path, `${id2}${SUFFIX}`);
+    path = join11((await flowDirectory(root)).path, `${id4}${SUFFIX}`);
   } catch {
     return failure4("read_failed", folder, "Could not read the workstream directory.");
   }
@@ -27675,12 +28427,12 @@ async function writeFlow(project, id2, input2, resolveTeam, createOnly) {
     try {
       if (createOnly && await lstatIfPresent2(path)) return exists2();
       const catalog = await readCatalog(root);
-      const corrupt = catalog.bad.find((row) => row.id === id2);
+      const corrupt = catalog.bad.find((row2) => row2.id === id4);
       if (corrupt) return createOnly ? exists2() : { ok: false, error: corrupt };
       const settings = await readFactorySettings(root);
       if (!settings.ok) return settings;
-      const flows = Object.fromEntries(catalog.files.map(({ id: id3, flow: flow2 }) => [id3, flow2]));
-      flows[id2] = flow;
+      const flows = Object.fromEntries(catalog.files.map(({ id: id5, flow: flow2 }) => [id5, flow2]));
+      flows[id4] = flow;
       context = await flowContext(flows, settings.settings, resolveTeam);
     } catch {
       return failure4("read_failed", path, "Could not read the project's workstreams or teams.");
@@ -27706,13 +28458,13 @@ async function writeFlow(project, id2, input2, resolveTeam, createOnly) {
           throw error62;
         }
       } else {
-        const latest = await readFlow(path, id2);
+        const latest = await readFlow(path, id4);
         if (latest && "code" in latest) return { ok: false, error: latest };
         await writeAtomic(path, body);
       }
       const modifiedAt = (await lstat4(path)).mtime.toISOString();
-      const digest = createHash4("sha256").update(body).digest("hex");
-      return { ...project, ...flowView({ id: id2, path, flow, modifiedAt, digest }, context) };
+      const digest4 = createHash5("sha256").update(body).digest("hex");
+      return { ...project3, ...flowView({ id: id4, path, flow, modifiedAt, digest: digest4 }, context) };
     } catch {
       return failure4("write_failed", path, "Could not write this workstream file.");
     }
@@ -27807,6 +28559,8 @@ function pendingView(lead) {
     planApproval: pending.planApproval,
     tasks: (pending.tasks ?? []).map((task) => ({ title: task.title, detail: task.detail ?? "", role: task.role ?? null, after: (task.after ?? []).map(String), files: task.files ?? [] })),
     at: pending.at,
+    revision: pendingBriefRevision(pending),
+    plan: pending.plan ?? null,
     confirmed: pending.confirmedBy === "panel"
   };
 }
@@ -27844,22 +28598,22 @@ async function leadView(deps, lead) {
   };
 }
 async function runReportFile(root, runId) {
-  const relative4 = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
+  const relative5 = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
   await mkdir5(join12(root, PROJECT_DIR, "runs"), { recursive: true });
   const ignore = join12(root, PROJECT_DIR, ".gitignore");
   await writeFile2(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile2(join12(root, relative4), contents, { flag: "wx" }).catch((error62) => {
+  await writeFile2(join12(root, relative5), contents, { flag: "wx" }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
   });
-  return relative4;
+  return relative5;
 }
 function validateLimit(limit) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
 }
 function itemProgress(item) {
   const runs = /* @__PURE__ */ new Set();
-  for (const visit2 of item.visits) if (visit2.runId !== null) runs.add(visit2.runId);
+  for (const visit4 of item.visits) if (visit4.runId !== null) runs.add(visit4.runId);
   return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
 }
 function createApi(deps) {
@@ -27875,12 +28629,12 @@ function createApi(deps) {
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryState = deps.factoryState ?? new FactoryState(dirname3(store2.dir), store2.dir);
-  async function settingsView(project, result) {
+  async function settingsView(project3, result) {
     if (!result.ok) return result;
-    const state2 = await factoryState.isPaused(project.projectId);
+    const state2 = await factoryState.isPaused(project3.projectId);
     return {
       ...result,
-      ...project,
+      ...project3,
       paused: state2.paused,
       pausedSince: state2.since,
       ...!state2.ok && { stateError: state2.error },
@@ -27905,10 +28659,10 @@ function createApi(deps) {
       adapter.listWorkspaces().catch(() => [])
     ]);
     const views = [];
-    for (const project of list.filter((entry) => !entry.hidden && entry.hostId === "local")) {
-      const root = workspaces.find((workspace) => workspace.projectId === project.id && workspace.path === project.path)?.path ?? project.path;
+    for (const project3 of list.filter((entry) => !entry.hidden && entry.hostId === "local")) {
+      const root = workspaces.find((workspace) => workspace.projectId === project3.id && workspace.path === project3.path)?.path ?? project3.path;
       const files = await teamFiles(root);
-      views.push({ id: project.id, name: project.name, path: project.path, kind: project.kind, hostId: project.hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
+      views.push({ id: project3.id, name: project3.name, path: project3.path, kind: project3.kind, hostId: project3.hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
     }
     return views;
   }
@@ -27916,22 +28670,22 @@ function createApi(deps) {
   async function refreshStates(workspaces) {
     const wanted = /* @__PURE__ */ new Set();
     for (const lead of store2.leads().filter((entry) => !entry.endedAt)) {
-      const row = workspaces.find((entry) => entry.path === lead.path);
-      if (row) wanted.add(row.id);
-      if (!lead.workspaceId && row) await store2.patchLead(lead.terminalId, { workspaceId: row.id });
+      const row2 = workspaces.find((entry) => entry.path === lead.path);
+      if (row2) wanted.add(row2.id);
+      if (!lead.workspaceId && row2) await store2.patchLead(lead.terminalId, { workspaceId: row2.id });
     }
-    await Promise.all([...wanted].filter((id2) => Date.now() - (refreshedAt.get(id2) ?? 0) > 1e4).map(async (id2) => {
-      refreshedAt.set(id2, Date.now());
-      for (const row of await adapter.listAgents(id2)) {
-        if (!row.terminalId) continue;
-        const was = adapter.agents.get(row.terminalId);
-        if (!was || Date.now() - was.at > 1e4) adapter.agents.set(row.terminalId, { ...was ?? {}, ...row, terminalId: row.terminalId, workspaceId: was?.workspaceId ?? id2, at: Date.now() });
+    await Promise.all([...wanted].filter((id4) => Date.now() - (refreshedAt.get(id4) ?? 0) > 1e4).map(async (id4) => {
+      refreshedAt.set(id4, Date.now());
+      for (const row2 of await adapter.listAgents(id4)) {
+        if (!row2.terminalId) continue;
+        const was = adapter.agents.get(row2.terminalId);
+        if (!was || Date.now() - was.at > 1e4) adapter.agents.set(row2.terminalId, { ...was ?? {}, ...row2, terminalId: row2.terminalId, workspaceId: was?.workspaceId ?? id4, at: Date.now() });
       }
     }));
   }
   async function probeStates() {
     const terminals = [...store2.leads().filter((lead) => !lead.endedAt).map((lead) => lead.terminalId), ...store2.members().filter((member) => !store2.lead(member.leadTerminalId)?.endedAt).map((member) => member.terminalId)];
-    const probed = await Promise.all(terminals.filter((id2) => !adapter.stateOf(id2)).slice(0, 12).map(async (id2) => [id2, await adapter.probeState(id2)]));
+    const probed = await Promise.all(terminals.filter((id4) => !adapter.stateOf(id4)).slice(0, 12).map(async (id4) => [id4, await adapter.probeState(id4)]));
     probeCache = new Map(probed);
   }
   let probeCache = /* @__PURE__ */ new Map();
@@ -27944,12 +28698,12 @@ function createApi(deps) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     await refreshStates(workspaces).catch(() => void 0);
     await probeStates().catch(() => void 0);
-    const focusedRow = focusedId ? workspaces.find((row) => row.id === focusedId || focusedId.endsWith(`::${row.path}`)) : void 0;
+    const focusedRow = focusedId ? workspaces.find((row2) => row2.id === focusedId || focusedId.endsWith(`::${row2.path}`)) : void 0;
     const focusedPath = focusedRow?.path ?? (focusedId?.includes("::") ? focusedId.slice(focusedId.indexOf("::") + 2) : null);
     const projectList = await projects();
-    const focusedProject = projectList.find((project) => project.id === focusedRow?.projectId) ?? projectList.find((project) => focusedPath === project.path);
+    const focusedProject = projectList.find((project3) => project3.id === focusedRow?.projectId) ?? projectList.find((project3) => focusedPath === project3.path);
     const agents = focusedId ? await adapter.listAgents(focusedId) : [];
-    for (const row of agents) if (row.terminalId && !adapter.agents.has(row.terminalId)) adapter.agents.set(row.terminalId, { ...row, terminalId: row.terminalId, workspaceId: focusedId, at: Date.now() });
+    for (const row2 of agents) if (row2.terminalId && !adapter.agents.has(row2.terminalId)) adapter.agents.set(row2.terminalId, { ...row2, terminalId: row2.terminalId, workspaceId: focusedId, at: Date.now() });
     const focusedProjectId = focusedRow?.projectId ?? focusedProject?.id ?? null;
     const resolved = resolveProjects(store2.leads(), workspaces).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const recent = resolved.slice(0, 40);
@@ -27968,7 +28722,7 @@ function createApi(deps) {
         projectPath: focusedProject?.path ?? null,
         projectName: focusedProject?.name ?? null,
         projectKind: focusedProject?.kind ?? null,
-        agents: agents.filter((row) => row.terminalId).map((row) => ({ terminalId: row.terminalId, title: row.title, agent: row.agent, state: row.state, role: store2.lead(row.terminalId) ? "lead" : store2.member(row.terminalId) ? "member" : null }))
+        agents: agents.filter((row2) => row2.terminalId).map((row2) => ({ terminalId: row2.terminalId, title: row2.title, agent: row2.agent, state: row2.state, role: store2.lead(row2.terminalId) ? "lead" : store2.member(row2.terminalId) ? "member" : null }))
       } : null,
       leads,
       planners: store2.planners().filter((job) => job.root === focusedPath).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5),
@@ -28016,10 +28770,10 @@ function createApi(deps) {
 ${prompt}`;
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     const projectPath = input2.newWorkspace ? input2.projectPath : input2.workspacePath ?? input2.projectPath;
-    let projectId = workspaces.find((row) => row.path === projectPath)?.projectId ?? null;
+    let projectId = workspaces.find((row2) => row2.path === projectPath)?.projectId ?? null;
     if (!projectId && input2.newWorkspace && input2.projectPath) {
       const projects2 = await orca2.host.call("project.list", {}).catch(() => ({ projects: [] }));
-      projectId = projects2.projects?.find((project) => project.hostId === "local" && project.path === input2.projectPath)?.id ?? null;
+      projectId = projects2.projects?.find((project3) => project3.hostId === "local" && project3.path === input2.projectPath)?.id ?? null;
     }
     const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input2.brief ?? null };
     const wanted = surfaceOf(team.lead);
@@ -28057,7 +28811,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const team = picked.team;
     const override = input2.mode && input2.mode !== team.mode ? input2.mode : null;
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const workspace = input2.workspaceId ? workspaces.find((row) => row.id === input2.workspaceId) : workspaces.find((row) => row.path === input2.path);
+    const workspace = input2.workspaceId ? workspaces.find((row2) => row2.id === input2.workspaceId) : workspaces.find((row2) => row2.path === input2.path);
     await store2.setLead({ terminalId: input2.terminalId, workspaceId: input2.workspaceId, path: input2.path, projectId: workspace?.projectId ?? null, projectName: baseName(input2.path), source: picked.source, team, mode: override, locked: null, roles: [], brief: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null });
     const label = picked.source.kind === "file" ? picked.source.file : `the team "${teamTitle(team)}"`;
     const sent = await adapter.sendIfIdle(input2.terminalId, leadStartPrompt(team, label, ""));
@@ -28075,9 +28829,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       if (!preset2) throw new Error("The preset was not found.");
       return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
     }
-    const checked = checkTeam(choice.team);
-    if (!checked.ok) throw new Error(checked.errors.join("\n"));
-    return { team: checked.team, source: { kind: "inline" } };
+    const checked2 = checkTeam(choice.team);
+    if (!checked2.ok) throw new Error(checked2.errors.join("\n"));
+    return { team: checked2.team, source: { kind: "inline" } };
   }
   async function setMode(input2) {
     const lead = store2.lead(input2.terminalId);
@@ -28091,8 +28845,15 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   }
   async function confirmBrief(input2) {
     const lead = store2.lead(input2.terminalId);
-    if (!lead?.brief) return { ok: false, notified: false };
-    await store2.setPendingBrief(input2.terminalId, { ...lead.brief, confirmedBy: "panel" });
+    if (!lead?.brief || lead.factory) return { ok: false, notified: false };
+    let confirmed = false;
+    await store2.updateIndex((index) => {
+      const current = index.leads[input2.terminalId];
+      if (!current?.brief || current.factory) return;
+      index.leads[input2.terminalId] = { ...current, brief: { ...current.brief, confirmedBy: "panel" } };
+      confirmed = true;
+    });
+    if (!confirmed) return { ok: false, notified: false };
     const text2 = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Conductor panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input2.terminalId, text2);
     return { ok: true, notified };
@@ -28105,7 +28866,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     let root = lead.path;
     let ids;
     if (existsSync3(lead.path)) {
-      ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id2) => !!id2))];
+      ids = [...new Set([workspaces.find((row2) => row2.path === lead.path)?.id, lead.workspaceId].filter((id4) => !!id4))];
     } else {
       const fallback = await reportFallback(lead, workspaces);
       if (!fallback) return { ok: false, error: "This run's workspace no longer exists." };
@@ -28124,24 +28885,53 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   }
   async function reportFallback(lead, workspaces) {
     const projectId = lead.projectId ?? workspaceProjectId(lead.workspaceId);
-    const sameProject = (row2) => projectId ? row2.projectId === projectId : !!lead.projectName && row2.project === lead.projectName;
-    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync3(row2.path) && sameProject(row2));
-    const main = live.find((row2) => row2.isMainWorktree === true) ?? live.find((row2) => row2.kind === "folder") ?? live.find((row2) => row2.branch === "main" || row2.branch === "master");
+    const sameProject = (row3) => projectId ? row3.projectId === projectId : !!lead.projectName && row3.project === lead.projectName;
+    const live = (workspaces ?? []).filter((row3) => row3.path !== lead.path && existsSync3(row3.path) && sameProject(row3));
+    const main = live.find((row3) => row3.isMainWorktree === true) ?? live.find((row3) => row3.kind === "folder") ?? live.find((row3) => row3.branch === "main" || row3.branch === "master");
     if (main) return { id: main.id, path: main.path };
     const focused = await adapter.focusedWorkspace().catch(() => null);
-    const row = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
-    return row ? { id: row.id, path: row.path } : null;
+    const row2 = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
+    return row2 ? { id: row2.id, path: row2.path } : null;
   }
   async function openFileAt(root, file2) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row = workspaces.find((entry) => entry.path === root);
-    if (!row) return { ok: false, error: "That checkout is not a workspace in Orca." };
+    const row2 = workspaces.find((entry) => entry.path === root);
+    if (!row2) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
-      await adapter.openFile(row.id, file2);
+      await adapter.openFile(row2.id, file2);
       return { ok: true };
     } catch (error62) {
       return { ok: false, error: error62 instanceof Error ? error62.message : String(error62) };
     }
+  }
+  async function approvalRecords(selector = {}, matches) {
+    const { allProjects, projectId, workspacePath } = selector;
+    if (allProjects !== void 0 && typeof allProjects !== "boolean") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (allProjects && (projectId !== void 0 || workspacePath !== void 0)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
+    const project3 = allProjects ? null : await approvalWorkspace(adapter, { projectId, workspacePath });
+    const records = (await deps.approvals.readApprovalRecords()).filter(
+      (record2) => (!project3 || record2.scope.repo === project3.projectId) && (!matches || matches(record2))
+    );
+    const roots = /* @__PURE__ */ new Map();
+    const now2 = Date.now();
+    return Promise.all(records.map(async (record2) => {
+      const state2 = approvalState(record2, now2);
+      if (state2 !== "granted" || record2.kind === "brief") return approvalView(record2, state2);
+      if (record2.kind === "gate") {
+        const item = await workItems.get(record2.scope.itemId);
+        const visit4 = item?.projectId === record2.scope.repo && item.status !== "shipped" && item.status !== "ended" ? currentVisit(item) : null;
+        const openVisitAt = visit4?.stage === record2.scope.blockId ? visit4.at : null;
+        return approvalView(record2, approvalState(record2, now2, { openVisitAt }));
+      }
+      let root = project3 ? Promise.resolve(project3.root) : roots.get(record2.scope.repo);
+      if (!root) {
+        root = approvalWorkspace(adapter, { projectId: record2.scope.repo }).then((resolved) => resolved.root);
+        roots.set(record2.scope.repo, root);
+      }
+      const planDigest = await root.then((path) => readPlanDigest(path, record2.scope.planPath)).catch(() => null);
+      return approvalView(record2, approvalState(record2, now2, { planDigest }));
+    }));
   }
   return {
     state,
@@ -28189,25 +28979,25 @@ ${prompt}`, focus: false });
     leadRuns: async ({ terminalId }) => store2.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store2.member(agentId))),
     archivedRuns: async ({ projectPath } = {}) => store2.archivedRuns(projectPath),
     factorySettings: async (selector = {}) => {
-      const project = await factoryRoot(adapter, selector);
-      return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
+      const project3 = await factoryRoot(adapter, selector);
+      return project3.ok ? settingsView(project3, await readFactorySettings(project3.root)) : project3;
     },
     saveFactorySettings: async (input2, ownerContext) => {
-      const project = await factoryRoot(adapter, input2);
-      if (!project.ok) return project;
-      const path = join12(project.root, PROJECT_DIR, "factory.json");
-      if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFactorySettings", payload: input2.settings }, ownerContext)) {
+      const project3 = await factoryRoot(adapter, input2);
+      if (!project3.ok) return project3;
+      const path = join12(project3.root, PROJECT_DIR, "factory.json");
+      if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project3, action: "saveFactorySettings", payload: input2.settings }, ownerContext)) {
         return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
       }
       const { factoryWriter, validateFactoryRoutingTarget } = deps;
       if (!factoryWriter) {
         return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
       }
-      const saved = await saveFactorySettings(project.root, input2.settings, {
-        validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
+      const saved = await saveFactorySettings(project3.root, input2.settings, {
+        validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project3.root, target),
         audit: {
           namespace: store2.dir,
-          projectId: project.projectId,
+          projectId: project3.projectId,
           append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
             kind: "you",
             action: "settings-changed",
@@ -28217,40 +29007,41 @@ ${prompt}`, focus: false });
           }, at)
         }
       });
-      return settingsView(project, saved);
+      return settingsView(project3, saved);
     },
     flows: async (selector = {}) => {
-      const project = await factoryRoot(adapter, selector);
-      return project.ok ? listWorkstreamFlows(project, flowTeamResolver(project.root)) : project;
+      const project3 = await factoryRoot(adapter, selector);
+      return project3.ok ? listWorkstreamFlows(project3, flowTeamResolver(project3.root)) : project3;
     },
     saveFlow: async (input2, ownerContext) => {
-      const project = await factoryRoot(adapter, input2);
-      if (!project.ok) return project;
-      const { id: id2, flow } = input2;
-      if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFlow", payload: { id: id2, flow } }, ownerContext)) {
-        return { ok: false, error: { code: "owner_unverified", path: project.root, message: "Only the verified owner can save a workstream." } };
+      const project3 = await factoryRoot(adapter, input2);
+      if (!project3.ok) return project3;
+      const { id: id4, flow } = input2;
+      if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project3, action: "saveFlow", payload: { id: id4, flow } }, ownerContext)) {
+        return { ok: false, error: { code: "owner_unverified", path: project3.root, message: "Only the verified owner can save a workstream." } };
       }
-      return changedFlow(await saveWorkstreamFlow(project, id2, flow, flowTeamResolver(project.root)));
+      return changedFlow(await saveWorkstreamFlow(project3, id4, flow, flowTeamResolver(project3.root)));
     },
     installFlowPreset: async (input2) => {
-      const project = await factoryRoot(adapter, input2);
-      if (!project.ok) return project;
-      return changedFlow(await installFlowPreset(project, input2.preset, input2.id, flowTeamResolver(project.root)));
+      const project3 = await factoryRoot(adapter, input2);
+      if (!project3.ok) return project3;
+      return changedFlow(await installFlowPreset(project3, input2.preset, input2.id, flowTeamResolver(project3.root)));
     },
-    items: async ({ status, kind, projectPath, projectId, limit = 50 } = {}) => {
+    ...deps.intake,
+    items: async ({ status, kind: kind2, projectPath, projectId, limit = 50 } = {}) => {
       validateLimit(limit);
       if (status !== void 0 && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
-      if (kind !== void 0 && !WORK_ITEM_KINDS.includes(kind)) throw new Error("Invalid kind.");
+      if (kind2 !== void 0 && !WORK_ITEM_KINDS.includes(kind2)) throw new Error("Invalid kind.");
       if (projectPath !== void 0 && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
       if (projectId !== void 0 && (typeof projectId !== "string" || projectId.length === 0)) throw new Error("projectId must be a non-empty string.");
       const matches = [];
       for (const item of await workItems.all()) {
         if (status !== void 0 && item.status !== status) continue;
-        if (kind !== void 0 && item.kind !== kind) continue;
+        if (kind2 !== void 0 && item.kind !== kind2) continue;
         if (projectPath !== void 0 && item.projectPath !== projectPath) continue;
         if (projectId !== void 0 && item.projectId !== projectId) continue;
-        const { id: id2, title, projectName, workspaceId, labels, goesTo, flow, updatedAt } = item;
-        matches.push({ id: id2, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId: item.projectId, workspaceId, labels, goesTo, flow, updatedAt });
+        const { id: id4, title: title2, projectName, workspaceId, labels, goesTo: goesTo2, flow, updatedAt } = item;
+        matches.push({ id: id4, label: itemLabel(item), title: title2, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId: item.projectId, workspaceId, labels, goesTo: goesTo2, flow, updatedAt });
         if (matches.length === limit) break;
       }
       return matches;
@@ -28260,13 +29051,19 @@ ${prompt}`, focus: false });
       const item = await workItems.get(input2.id);
       return item ? { ...item, ...itemProgress(item) } : null;
     },
-    events: async ({ limit = 50, before, itemId, runId, kind, scope, since } = {}) => {
+    approvalRecords: (selector = {}) => approvalRecords(selector),
+    approvalFor: async (input2) => {
+      if (!input2 || input2.allProjects) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const records = await approvalRecords(input2, (record2) => "planPath" in input2 ? record2.kind === "plan" && record2.scope.planPath === input2.planPath && record2.scope.phase === input2.phase : record2.kind === "gate" && record2.scope.itemId === input2.itemId && record2.scope.blockId === input2.blockId && record2.scope.visitAt === input2.visitAt);
+      return records[0] ?? null;
+    },
+    events: async ({ limit = 50, before, itemId, runId, kind: kind2, scope, since } = {}) => {
       validateLimit(limit);
       if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
       if (itemId !== void 0 && typeof itemId !== "string") throw new Error("itemId must be a string.");
       if (runId !== void 0 && typeof runId !== "string") throw new Error("runId must be a string.");
-      if (kind !== void 0 && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
-      return eventLog.list({ limit, before, itemId, runId, kind, scope, since });
+      if (kind2 !== void 0 && (!Array.isArray(kind2) || kind2.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
+      return eventLog.list({ limit, before, itemId, runId, kind: kind2, scope, since });
     },
     runs: async (query = {}) => {
       await store2.load();
@@ -28297,58 +29094,835 @@ ${prompt}`, focus: false });
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
     validateTeam: async ({ team }) => {
-      const checked = checkTeam(team);
-      return checked.ok ? { ok: true, team: checked.team } : { ok: false, errors: checked.errors };
+      const checked2 = checkTeam(team);
+      return checked2.ok ? { ok: true, team: checked2.team } : { ok: false, errors: checked2.errors };
     },
     saveTeam: async ({ root, team, file: file2 }) => ({ file: await saveTeamFile(root, team, { file: file2 }) }),
     teamFiles: async ({ root }) => teamFiles(root),
     presets: async () => readPresets(orca2),
     savePreset: async ({ preset: preset2 }) => {
-      const checked = checkTeam(preset2.team);
-      if (!checked.ok) return { ok: false, errors: checked.errors };
+      const checked2 = checkTeam(preset2.team);
+      if (!checked2.ok) return { ok: false, errors: checked2.errors };
       return mutatePresets(orca2, (list) => {
-        const id2 = preset2.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
-        const entry = { id: id2, team: checked.team, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        const presets = list.some((item) => item.id === id2) ? list.map((item) => item.id === id2 ? entry : item) : [...list, entry];
-        return { result: { ok: true, id: id2 }, presets };
+        const id4 = preset2.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked2.team).toLowerCase())?.id ?? newPresetId();
+        const entry = { id: id4, team: checked2.team, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        const presets = list.some((item) => item.id === id4) ? list.map((item) => item.id === id4 ? entry : item) : [...list, entry];
+        return { result: { ok: true, id: id4 }, presets };
       });
     },
     /** Saves a preset edited in the team editor: same id, new team; its name must stay unique. */
-    updatePreset: async ({ id: id2, team }) => {
-      const checked = checkTeam(team);
-      if (!checked.ok) return { ok: false, errors: checked.errors };
+    updatePreset: async ({ id: id4, team }) => {
+      const checked2 = checkTeam(team);
+      if (!checked2.ok) return { ok: false, errors: checked2.errors };
       return mutatePresets(orca2, (list) => {
-        const preset2 = list.find((item) => item.id === id2);
+        const preset2 = list.find((item) => item.id === id4);
         if (!preset2) return { result: { ok: false, errors: ["preset: no preset has this id"] } };
-        const title = teamTitle(checked.team);
-        if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
-          return { result: { ok: false, errors: [`name: another preset is also called "${title}"`] } };
+        const title2 = teamTitle(checked2.team);
+        if (list.some((item) => item.id !== id4 && teamTitle(item.team).toLowerCase() === title2.toLowerCase())) {
+          return { result: { ok: false, errors: [`name: another preset is also called "${title2}"`] } };
         }
-        const entry = { ...preset2, team: { ...checked.team, preset: void 0 }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-        return { result: { ok: true, preset: entry }, presets: list.map((item) => item.id === id2 ? entry : item) };
+        const entry = { ...preset2, team: { ...checked2.team, preset: void 0 }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        return { result: { ok: true, preset: entry }, presets: list.map((item) => item.id === id4 ? entry : item) };
       });
     },
-    renamePreset: async ({ id: id2, name: name2 }) => {
-      const title = name2.trim();
-      if (!title) return { ok: false, error: "empty" };
+    renamePreset: async ({ id: id4, name: name2 }) => {
+      const title2 = name2.trim();
+      if (!title2) return { ok: false, error: "empty" };
       return mutatePresets(orca2, (list) => {
-        if (!list.some((item) => item.id === id2)) return { result: { ok: false, error: "missing" } };
-        if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { result: { ok: false, error: "taken" } };
+        if (!list.some((item) => item.id === id4)) return { result: { ok: false, error: "missing" } };
+        if (list.some((item) => item.id !== id4 && teamTitle(item.team).toLowerCase() === title2.toLowerCase())) return { result: { ok: false, error: "taken" } };
         const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-        const presets = list.map((item) => item.id === id2 ? { ...item, team: { ...item.team, name: title }, updatedAt } : item);
+        const presets = list.map((item) => item.id === id4 ? { ...item, team: { ...item.team, name: title2 }, updatedAt } : item);
         return { result: { ok: true }, presets };
       });
     },
-    deletePreset: async ({ id: id2 }) => mutatePresets(orca2, (list) => {
-      const presets = list.filter((item) => item.id !== id2);
+    deletePreset: async ({ id: id4 }) => mutatePresets(orca2, (list) => {
+      const presets = list.filter((item) => item.id !== id4);
       return { result: { ok: true }, presets: presets.length === list.length ? void 0 : presets };
     })
   };
 }
 
+// src/worker/approvals.ts
+import { randomBytes as randomBytes2, randomUUID as randomUUID4 } from "node:crypto";
+import { lstat as lstat6, mkdir as mkdir7, readdir as readdir5, readFile as readFile8 } from "node:fs/promises";
+import { join as join14 } from "node:path";
+
+// src/worker/approval-store.ts
+import { createHmac, randomBytes, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { constants as constants4 } from "node:fs";
+import { lstat as lstat5, mkdir as mkdir6, open as open6, readdir as readdir4, rename as rename3 } from "node:fs/promises";
+import { join as join13 } from "node:path";
+var recordName = /^APR-[0-9a-f]{8}\.json$/;
+var hexKey = /^[0-9a-f]{64}$/;
+async function checked(operation2) {
+  try {
+    return await operation2();
+  } catch {
+    throw new ApprovalError("APPROVAL_UNREADABLE");
+  }
+}
+function checkPrivate(stat2, mode) {
+  const uid = process.getuid?.();
+  if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
+}
+async function readPrivateFile(path) {
+  const handle = await open6(path, constants4.O_RDONLY | constants4.O_NOFOLLOW | constants4.O_NONBLOCK);
+  try {
+    const stat2 = await handle.stat();
+    if (!stat2.isFile() || stat2.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat2, 384);
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+function macFor(key2, record2) {
+  return createHmac("sha256", key2).update(canonicalJson(record2)).digest();
+}
+var ApprovalStore = class {
+  constructor(dir, lockOptions = {}) {
+    this.dir = dir;
+    this.lockOptions = lockOptions;
+    this.folder = join13(dir, "approvals");
+    this.keyPath = join13(dir, "approvals.key");
+  }
+  folder;
+  keyPath;
+  /** The service holds this same work lock across record, transition and outbox changes. */
+  async withLock(operation2) {
+    const lock = await checked(() => acquireWorkLock(this.dir, this.lockOptions));
+    try {
+      return await operation2({
+        get: (recordId) => checked(() => this.get(recordId)),
+        list: () => checked(() => this.list()),
+        write: (record2, intent) => checked(() => this.write(record2, intent))
+      });
+    } finally {
+      await checked(() => lock.release());
+    }
+  }
+  async names() {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
+    const stat2 = await lstat5(this.folder);
+    if (!stat2.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat2, 448);
+    const names = await readdir4(this.folder);
+    if (names.some((name2) => !recordName.test(name2))) throw new ApprovalError("APPROVAL_UNREADABLE");
+    return names;
+  }
+  async key(hasRecords, create) {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir)) throw new ApprovalError("APPROVAL_UNREADABLE");
+    if (validateStateFile(this.keyPath)) {
+      const hex3 = await readPrivateFile(this.keyPath);
+      if (!hexKey.test(hex3) || hex3.length !== 64) throw new ApprovalError("APPROVAL_UNREADABLE");
+      return Buffer.from(hex3, "hex");
+    }
+    if (hasRecords) throw new ApprovalError("APPROVAL_UNREADABLE");
+    if (!create) return void 0;
+    const key2 = randomBytes(32);
+    await writeAtomic(this.keyPath, key2.toString("hex"));
+    return key2;
+  }
+  async read(name2, key2) {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
+    const record2 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join13(this.folder, name2))));
+    const { mac: mac3, ...fields2 } = record2;
+    if (`${record2.id}.json` !== name2 || !timingSafeEqual2(Buffer.from(mac3, "hex"), macFor(key2, fields2))) {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+    return record2;
+  }
+  async get(id4) {
+    const name2 = `${id4}.json`;
+    if (!recordName.test(name2)) return void 0;
+    const names = await this.names();
+    const key2 = await this.key(names.length > 0, false);
+    return key2 && names.includes(name2) ? this.read(name2, key2) : void 0;
+  }
+  async list() {
+    const names = await this.names();
+    const key2 = await this.key(names.length > 0, false);
+    const records = [];
+    if (key2) for (const name2 of names) records.push(await this.read(name2, key2));
+    return records;
+  }
+  async write(fields2, intent) {
+    const name2 = `${fields2.id}.json`;
+    if (!recordName.test(name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
+    const names = await this.names();
+    const key2 = await this.key(names.length > 0, intent?.expectedMac === void 0);
+    if (!key2) throw new ApprovalError("APPROVAL_UNREADABLE");
+    if (names.includes(name2)) await this.read(name2, key2);
+    const record2 = ApprovalRecordSchema.parse({ ...fields2, mac: macFor(key2, fields2).toString("hex") });
+    if (intent?.expectedMac !== void 0 && intent.expectedMac !== record2.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
+    await intent?.prepare?.(record2);
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) {
+      await mkdir6(this.folder, { mode: 448 });
+    }
+    const staged = join13(this.dir, "approval-record.pending");
+    validateStateFile(staged);
+    await writeAtomic(staged, canonicalJson(record2));
+    validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2);
+    await rename3(staged, join13(this.folder, name2));
+    return record2;
+  }
+};
+
+// src/worker/approvals.ts
+var timestamp3 = external_exports.iso.datetime({ offset: true });
+var opId = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+var approvalName = /^APR-[0-9a-f]{8}\.json$/;
+var auditName = /^audit-[0-9a-f-]{36}\.json$/;
+var action = external_exports.enum([...APPROVAL_EVENT_ACTIONS.you, ...APPROVAL_EVENT_ACTIONS.conductor, "gate-approved"]);
+var ordinal = {
+  "approval-requested": 0,
+  "approval-granted": 1,
+  "approval-used": 2,
+  "gate-approved": 3,
+  "approval-expired": 4,
+  "approval-refused": 5,
+  "approval-undone": 6,
+  "approval-revoked": 7
+};
+var scopeProjection = external_exports.strictObject({
+  approvalId: external_exports.string().optional(),
+  kind: external_exports.enum(["plan", "gate", "brief"]).optional(),
+  repo: external_exports.string().optional(),
+  planPath: external_exports.string().optional(),
+  phase: external_exports.number().nullable().optional(),
+  itemId: external_exports.string().optional(),
+  blockId: external_exports.string().optional(),
+  visitAt: timestamp3.optional(),
+  runId: external_exports.string().optional(),
+  code: external_exports.string().optional()
+});
+var auditRow = external_exports.strictObject({
+  action,
+  ordinal: external_exports.number().int().nonnegative(),
+  operationId: opId,
+  at: timestamp3,
+  scope: scopeProjection,
+  delivered: external_exports.boolean()
+});
+var kickoffPayload = external_exports.strictObject({
+  workspaceRoot: external_exports.string().min(1),
+  run: external_exports.custom((raw) => typeof raw === "object" && raw !== null && "id" in raw && typeof raw.id === "string" && "createdAt" in raw && typeof raw.createdAt === "string" && "tasks" in raw && Array.isArray(raw.tasks))
+});
+var entryBase = { version: external_exports.literal(1), rows: external_exports.array(auditRow) };
+var approvalEntry = external_exports.strictObject({
+  ...entryBase,
+  type: external_exports.literal("approval"),
+  order: external_exports.number().int().positive(),
+  publicationPending: external_exports.boolean(),
+  boundOperation: opId.optional(),
+  grant: ApprovalRecordSchema,
+  terminal: ApprovalRecordSchema.optional(),
+  kickoff: kickoffPayload.optional(),
+  kickoffRefusal: external_exports.string().optional()
+}).refine(({ grant, terminal, kickoff }) => grant.status === "granted" && (!terminal || terminal.id === grant.id && terminal.kind === grant.kind && terminal.status !== "granted") && (!kickoff || terminal?.usedBy?.kind === "kickoff" && terminal.usedBy.runId === kickoff.run.id));
+var journalSchema = external_exports.discriminatedUnion("type", [approvalEntry, external_exports.strictObject({ ...entryBase, type: external_exports.literal("audit") })]);
+var reopened = "The gate was reopened after you approved it. Approve again.";
+var knownOwner = (principal) => principal?.type === "owner" && (principal.via === "panel" || principal.via === "cli") && typeof principal.osUser === "string" && principal.osUser !== "";
+var rowKey = ({ operationId, ordinal: ordinal2 }) => `approval:${operationId}:${ordinal2}`;
+function row(at, operationId, action2, scope) {
+  return { at, action: action2, operationId, ordinal: ordinal[action2], scope, delivered: false };
+}
+function project2(record2) {
+  const { scope } = record2;
+  const common2 = { approvalId: record2.id, kind: record2.kind, repo: scope.repo };
+  if (record2.kind === "plan") return { ...common2, planPath: record2.scope.planPath, phase: record2.scope.phase, ...record2.factoryGrant };
+  if (record2.kind === "gate") return { ...common2, itemId: record2.scope.itemId, blockId: record2.scope.blockId, visitAt: record2.scope.visitAt };
+  return { ...common2, itemId: record2.scope.itemId };
+}
+function eventFor(audit) {
+  const { action: action2, operationId, scope: { repo, itemId, runId, ...detail } } = audit;
+  const data = { operationId };
+  for (const [key2, value] of Object.entries({ ...detail, itemId })) if (value !== void 0) data[key2] = value;
+  const fields2 = {
+    projectId: repo ?? null,
+    itemId: itemId ?? null,
+    runId: runId ?? null,
+    text: `${action2}${detail.approvalId ? ` ${detail.approvalId}` : ""}`,
+    data
+  };
+  switch (action2) {
+    case "approval-requested":
+    case "approval-granted":
+    case "approval-undone":
+    case "approval-revoked":
+    case "gate-approved":
+      return { ...fields2, action: action2, kind: "you", actor: "user" };
+    default:
+      return { ...fields2, action: action2, kind: "conductor", actor: "conductor" };
+  }
+}
+function sameVisit(a, b) {
+  return a === void 0 || b === void 0 ? a === b : a.itemId === b.itemId && a.blockId === b.blockId && a.visitAt === b.visitAt;
+}
+var ApprovalService = class {
+  constructor(dir, deps) {
+    this.dir = dir;
+    this.deps = deps;
+    this.folder = join14(dir, "approval-transitions");
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot });
+  }
+  folder;
+  store;
+  grantPlanApproval(input2) {
+    return this.change(async (tx) => {
+      if (!knownOwner(input2.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const at = Date.parse(tx.at);
+      const ttl = input2.factoryGrant ? MAX_APPROVAL_TTL_MS : input2.ttlMs ?? DIRECT_APPROVAL_TTL_MS;
+      if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > MAX_APPROVAL_TTL_MS) {
+        throw new ApprovalError("GRANT_PLAN_INVALID", "Choose an approval duration greater than zero and at most seven days.");
+      }
+      if (await this.freshPlan(input2.workspaceRoot, input2.scope.planPath) !== input2.planDigest) throw new ApprovalError("GRANT_DIGEST_STALE");
+      if (input2.factoryGrant) await this.requireVisit(input2.scope.repo, input2.factoryGrant);
+      return this.grant(tx, {
+        kind: "plan",
+        authority: { policy: "owner-v1", allows: ["start-plan"] },
+        scope: input2.scope,
+        planDigest: input2.planDigest,
+        factoryGrant: input2.factoryGrant,
+        expiresAt: new Date(at + ttl).toISOString()
+      }, input2.principal, input2.operationId, input2.factoryGrant !== void 0);
+    });
+  }
+  grantGateApproval(input2) {
+    return this.change(async (tx) => {
+      if (!knownOwner(input2.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      await this.requireVisit(input2.scope.repo, input2.scope);
+      return this.grant(tx, {
+        kind: "gate",
+        authority: { policy: "owner-v1", allows: ["pass-gate"] },
+        scope: input2.scope,
+        expiresAt: null
+      }, input2.principal, input2.operationId, true);
+    });
+  }
+  grantBriefApproval(input2) {
+    return this.change((tx) => {
+      if (!knownOwner(input2.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const ttl = input2.ttlMs ?? DIRECT_APPROVAL_TTL_MS;
+      if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > MAX_APPROVAL_TTL_MS) throw new ApprovalError("GRANT_PLAN_INVALID", "Choose an approval duration greater than zero and at most seven days.");
+      return this.grant(tx, {
+        kind: "brief",
+        authority: { policy: "owner-v1", allows: ["confirm-brief"] },
+        scope: input2.scope,
+        briefDigest: digestBrief(input2.brief),
+        expiresAt: new Date(Date.parse(tx.at) + ttl).toISOString()
+      }, input2.principal, input2.operationId, false);
+    });
+  }
+  consumePlanApproval(input2) {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input2.approvalId);
+      const record2 = this.available(entry, tx.at);
+      const plan = input2.run.plan;
+      if (record2.kind !== "plan" || !plan || record2.scope.repo !== input2.repo || record2.scope.planPath !== plan.path || record2.scope.phase !== plan.phase || !sameVisit(record2.factoryGrant, input2.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (record2.factoryGrant) await this.requireVisit(input2.repo, record2.factoryGrant);
+      if (record2.planDigest !== plan.digest || record2.planDigest !== await this.freshPlan(input2.workspaceRoot, plan.path)) {
+        throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
+      }
+      return this.terminal(
+        tx,
+        entry,
+        { ...record2, status: "used", usedBy: { kind: "kickoff", runId: input2.run.id, at: tx.at } },
+        "approval-used",
+        randomUUID4(),
+        { workspaceRoot: input2.workspaceRoot, run: input2.run }
+      );
+    });
+  }
+  consumeGateApproval(input2) {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input2.approvalId);
+      const existing = entry.terminal;
+      const replay = existing?.kind === "gate" && existing.usedBy?.operationId === input2.operationId;
+      const record2 = replay ? existing : this.available(entry, tx.at);
+      if (record2.kind !== "gate" || entry.boundOperation !== input2.operationId || record2.scope.repo !== input2.repo || !sameVisit(record2.scope, input2)) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      if (replay) {
+        await this.reconcilePublication(tx.locked, entry);
+        tx.changed.add(`${record2.id}.json`);
+        return record2;
+      }
+      await this.requireVisit(input2.repo, input2);
+      return this.terminal(tx, entry, {
+        ...record2,
+        status: "used",
+        usedBy: { kind: "gate", operationId: input2.operationId, itemId: input2.itemId, blockId: input2.blockId, visitAt: input2.visitAt, at: tx.at }
+      }, "approval-used", input2.operationId);
+    });
+  }
+  consumeBriefApproval(input2) {
+    return this.change(async (tx) => {
+      const entry = await this.exact(tx, input2.approvalId);
+      const record2 = this.available(entry, tx.at);
+      if (record2.kind !== "brief" || record2.scope.repo !== input2.repo || record2.scope.itemId !== input2.itemId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (digestBrief(input2.brief) !== record2.briefDigest) {
+        throw new ApprovalError("APPROVAL_DIGEST_MISMATCH", "The brief changed after you approved it. Review it and approve again.");
+      }
+      return this.terminal(tx, entry, { ...record2, status: "used", usedBy: { kind: "kickoff", runId: newRunId(), at: tx.at } }, "approval-used", randomUUID4());
+    });
+  }
+  undoApproval(approvalId, principal, repo, operationId = randomUUID4()) {
+    return this.withdraw(approvalId, principal, repo, "approval-undone", operationId);
+  }
+  revokeApproval(approvalId, principal, repo, operationId = randomUUID4()) {
+    return this.withdraw(approvalId, principal, repo, "approval-revoked", operationId);
+  }
+  readApprovalRecords() {
+    return this.store.withLock(async (locked) => {
+      const records = await locked.list();
+      const current = [];
+      for (const record2 of records) current.push(await this.entry(record2));
+      current.sort((a, b) => b.order - a.order);
+      return current.map(({ terminal, grant }) => terminal ?? grant);
+    });
+  }
+  recordRequest(operationId, repo) {
+    return this.change((tx) => this.recordAudit(tx, "approval-requested", { repo }, opId.parse(operationId)));
+  }
+  recordRefusal(code, operationId) {
+    return this.change((tx) => this.recordAudit(tx, "approval-refused", { code }, opId.safeParse(operationId).data));
+  }
+  /** A definitive refusal is terminal, but only a created or adopted run counts as complete. */
+  async finishKickoff(approvalId, runId, refusal) {
+    await this.store.withLock(async () => {
+      const name2 = `${approvalId}.json`;
+      const entry = approvalName.test(name2) ? await this.readJournal(name2) : void 0;
+      if (entry?.type !== "approval" || entry.terminal?.usedBy?.kind !== "kickoff" || entry.terminal.usedBy.runId !== runId) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      if (entry.kickoff) {
+        delete entry.kickoff;
+        if (refusal) entry.kickoffRefusal = refusal;
+        await this.writeJournal(name2, entry);
+      }
+    });
+  }
+  /** Reconcile approved records before exposing handlers; append is always outside the work lock. */
+  async recover(materialize) {
+    const { names, intents } = await this.store.withLock(async (locked) => {
+      const names2 = await this.names();
+      const intents2 = [];
+      for (const name2 of names2) {
+        const entry = await this.readJournal(name2);
+        if (entry?.type !== "approval") continue;
+        if (!entry.publicationPending && !entry.kickoff) continue;
+        const record2 = await this.reconcilePublication(locked, entry);
+        if (entry.kickoff && record2?.kind === "plan") {
+          intents2.push({ ...entry.kickoff, approvalId: record2.id, repo: record2.scope.repo, factoryGrant: record2.factoryGrant });
+        }
+      }
+      return { names: names2, intents: intents2 };
+    });
+    if (materialize) for (const intent of intents) {
+      const refusal = await materialize(intent);
+      await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
+    }
+    await this.flush(names);
+  }
+  async freshPlan(workspaceRoot, planPath) {
+    try {
+      return await (this.deps.readPlanDigest ?? readPlanDigest)(workspaceRoot, planPath);
+    } catch {
+      throw new ApprovalError("APPROVAL_PLAN_UNREADABLE");
+    }
+  }
+  async requireVisit(repo, visit4) {
+    if (await this.deps.openVisit(repo, visit4.itemId, visit4.blockId) !== visit4.visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", reopened);
+  }
+  async change(effect) {
+    const result = await this.store.withLock(async (locked) => {
+      const tx = { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() };
+      try {
+        return { changed: tx.changed, value: await effect(tx) };
+      } catch (failure5) {
+        const error62 = failure5 instanceof ApprovalError ? failure5 : new ApprovalError("APPROVAL_UNREADABLE");
+        const safeScope = tx.verified ? project2(tx.verified) : {};
+        if (error62.code === "APPROVAL_EXPIRED") await this.recordAudit(tx, "approval-expired", safeScope);
+        await this.recordAudit(tx, "approval-refused", { ...safeScope, code: error62.code });
+        return { changed: tx.changed, error: error62 };
+      }
+    });
+    try {
+      await this.flush(result.changed);
+    } catch (failure5) {
+      if (!result.error) {
+        await this.store.withLock((locked) => this.recordAudit(
+          { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() },
+          "approval-refused",
+          { code: "APPROVAL_UNREADABLE" }
+        ));
+        throw failure5;
+      }
+    }
+    if (result.error) throw result.error;
+    return result.value;
+  }
+  async recordAudit(tx, action2, scope, operationId = randomUUID4()) {
+    const name2 = `audit-${randomUUID4()}.json`;
+    await this.writeJournal(name2, { type: "audit", version: 1, rows: [row(tx.at, operationId, action2, scope)] });
+    tx.changed.add(name2);
+  }
+  async grant(tx, fields2, principal, operationId = randomUUID4(), bound) {
+    if (!opId.safeParse(operationId).success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    let order = 0;
+    for (const name3 of await this.names()) {
+      if (!approvalName.test(name3)) continue;
+      const entry = await this.readJournal(name3);
+      if (entry?.type !== "approval") throw new ApprovalError("APPROVAL_UNREADABLE");
+      order = Math.max(order, entry.order);
+      if (entry.boundOperation !== operationId) continue;
+      const { grant } = entry;
+      if (!bound || grant.kind !== fields2.kind || canonicalJson(grant.scope) !== canonicalJson(fields2.scope) || grant.kind === "plan" && (grant.planDigest !== fields2.planDigest || !sameVisit(grant.factoryGrant, fields2.factoryGrant))) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      const current = await this.reconcilePublication(tx.locked, entry);
+      if (!current) throw new ApprovalError("APPROVAL_NOT_FOUND");
+      tx.changed.add(name3);
+      return current;
+    }
+    let id4;
+    do {
+      id4 = `APR-${randomBytes2(4).toString("hex")}`;
+    } while (await tx.locked.get(id4) || await this.readJournal(`${id4}.json`));
+    const name2 = `${id4}.json`;
+    const saved = await tx.locked.write({
+      ...fields2,
+      version: 1,
+      id: id4,
+      principal,
+      grantedAt: tx.at,
+      status: "granted",
+      usedBy: null,
+      history: [{ at: tx.at, action: "approval-granted", by: "owner", note: "" }]
+    }, {
+      prepare: async (grant) => {
+        await this.writeJournal(name2, {
+          type: "approval",
+          version: 1,
+          order: order + 1,
+          publicationPending: true,
+          boundOperation: bound ? operationId : void 0,
+          grant,
+          rows: [row(tx.at, operationId, "approval-granted", project2(grant))]
+        });
+        tx.changed.add(name2);
+      }
+    });
+    await this.markPublished(name2, saved);
+    return saved;
+  }
+  async exact(tx, id4) {
+    const verified = await tx.locked.get(id4);
+    if (!verified) throw new ApprovalError("APPROVAL_NOT_FOUND");
+    tx.verified = verified;
+    return this.entry(verified);
+  }
+  async entry(verified) {
+    const entry = await this.readJournal(`${verified.id}.json`);
+    if (entry?.type !== "approval" || entry.grant.mac !== verified.mac && entry.terminal?.mac !== verified.mac) {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+    return entry;
+  }
+  available(entry, at) {
+    if (entry.terminal?.status === "used") throw new ApprovalError("APPROVAL_USED");
+    if (entry.terminal?.status === "revoked") throw new ApprovalError("APPROVAL_REVOKED");
+    if (at !== void 0 && approvalState(entry.grant, Date.parse(at)) === "expired") throw new ApprovalError("APPROVAL_EXPIRED");
+    return entry.grant;
+  }
+  withdraw(id4, principal, repo, action2, operationId) {
+    return this.change(async (tx) => {
+      if (!knownOwner(principal)) throw new ApprovalError("GRANT_FORBIDDEN");
+      const entry = await this.exact(tx, id4);
+      if (repo !== void 0 && entry.grant.scope.repo !== repo) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const record2 = this.available(entry, action2 === "approval-undone" ? tx.at : void 0);
+      if (action2 === "approval-undone") {
+        if (record2.principal.osUser !== principal.osUser) throw new ApprovalError("GRANT_FORBIDDEN");
+        for (const name2 of await this.names()) {
+          if (!approvalName.test(name2)) continue;
+          const later = await this.readJournal(name2);
+          if (later?.type === "approval" && later.order > entry.order && later.grant.principal.osUser === principal.osUser && !later.terminal && approvalState(later.grant, Date.parse(tx.at)) === "granted") {
+            throw new ApprovalError("GRANT_FORBIDDEN", "Undo is for your last active grant. Use Revoke for an earlier grant.");
+          }
+        }
+      }
+      return this.terminal(tx, entry, { ...record2, status: "revoked", usedBy: null }, action2, operationId);
+    });
+  }
+  async terminal(tx, entry, record2, action2, operationId, kickoff) {
+    const name2 = `${record2.id}.json`;
+    const { mac: _mac2, ...fields2 } = record2;
+    const saved = await tx.locked.write({
+      ...fields2,
+      history: [...fields2.history, { at: tx.at, action: action2, by: action2 === "approval-used" ? "conductor" : "owner", note: "" }]
+    }, {
+      prepare: async (terminal) => {
+        const scope = project2(terminal);
+        if (terminal.usedBy?.kind === "kickoff") scope.runId = terminal.usedBy.runId;
+        const rows = [...entry.rows, row(tx.at, operationId, action2, scope)];
+        if (terminal.usedBy?.kind === "gate") rows.push(row(tx.at, operationId, "gate-approved", scope));
+        await this.writeJournal(name2, { ...entry, terminal, kickoff, rows, publicationPending: true });
+        tx.changed.add(name2);
+      }
+    });
+    await this.markPublished(name2, saved);
+    return saved;
+  }
+  async markPublished(name2, record2) {
+    const entry = await this.readJournal(name2);
+    if (entry?.type !== "approval" || (entry.terminal ?? entry.grant).mac !== record2.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
+    await this.writeJournal(name2, { ...entry, publicationPending: false });
+  }
+  async reconcilePublication(locked, entry) {
+    const record2 = entry.terminal ?? entry.grant;
+    const actual = await locked.get(record2.id);
+    if (actual && actual.mac !== entry.grant.mac && actual.mac !== entry.terminal?.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
+    if (!entry.publicationPending) return actual && record2;
+    if (actual?.mac !== record2.mac) {
+      const { mac: mac3, ...fields2 } = record2;
+      await locked.write(fields2, { expectedMac: mac3 });
+    }
+    await this.writeJournal(`${record2.id}.json`, { ...entry, publicationPending: false });
+    return record2;
+  }
+  async folderExists() {
+    if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
+    const stat2 = await lstat6(this.folder).catch((error62) => {
+      if (error62.code === "ENOENT") return void 0;
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    });
+    if (!stat2) return false;
+    const uid = process.getuid?.();
+    if (!stat2.isDirectory() || uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 511) !== 448)) {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+    return true;
+  }
+  async names() {
+    if (!await this.folderExists()) return [];
+    const names = (await readdir5(this.folder)).filter((name2) => name2.endsWith(".json"));
+    if (names.some((name2) => !approvalName.test(name2) && !auditName.test(name2))) throw new ApprovalError("APPROVAL_UNREADABLE");
+    return names;
+  }
+  async readJournal(name2) {
+    const path = join14(this.folder, name2);
+    try {
+      if (!await this.folderExists() || !validateStateFile(path)) return void 0;
+      const entry = journalSchema.parse(JSON.parse(await readFile8(path, "utf8")));
+      if (entry.type === "approval" ? name2 !== `${entry.grant.id}.json` : !auditName.test(name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
+      return entry;
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+  }
+  async writeJournal(name2, entry) {
+    try {
+      if (!await this.folderExists()) await mkdir7(this.folder, { mode: 448 });
+      const path = join14(this.folder, name2);
+      validateStateFile(path);
+      await writeAtomic(path, canonicalJson(journalSchema.parse(entry)));
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE");
+    }
+  }
+  async flush(names) {
+    try {
+      for (const name2 of names) {
+        const entry = await this.readJournal(name2);
+        for (const audit of entry?.rows ?? []) {
+          if (audit.delivered) continue;
+          const key2 = rowKey(audit);
+          await this.deps.writer.recordOnce(key2, eventFor(audit), audit.at);
+          await this.store.withLock(async () => {
+            const fresh = await this.readJournal(name2);
+            const persisted = fresh?.rows.find((candidate) => rowKey(candidate) === key2);
+            if (!fresh || !persisted || persisted.delivered) return;
+            persisted.delivered = true;
+            await this.writeJournal(name2, fresh);
+          });
+        }
+      }
+    } catch {
+      throw new ApprovalError("APPROVAL_UNREADABLE", "The approval audit could not be delivered. Check Conductor before retrying.");
+    }
+  }
+};
+
+// src/worker/automations.ts
+import { isAbsolute as isAbsolute5 } from "node:path";
+var unverifiedAutomationPort = {
+  async list() {
+    return { kind: "unsupported" };
+  },
+  async create() {
+    return { kind: "unsupported" };
+  }
+};
+function quote(value) {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+function automationSpecs(settings) {
+  if (!isAbsolute5(settings.executable)) throw new Error("Automation executable must be an absolute path");
+  const cli = quote(settings.executable);
+  const project3 = quote(settings.project);
+  return [
+    {
+      name: "Intake sweep",
+      trigger: `Every ${settings.sweepMinutes} min`,
+      precheck: `${cli} factory pending --project ${project3}`,
+      command: `${cli} intake sweep --project ${project3}`,
+      runs: settings.runner
+    },
+    {
+      name: "GitHub label trigger",
+      trigger: `github.labeled repository=${settings.repository} label=${settings.label}`,
+      precheck: null,
+      command: `${cli} intake sweep --project ${project3}`,
+      runs: settings.runner
+    }
+  ];
+}
+function ownerInstructions(settings, setup) {
+  if (!setup || !setup.steps.trim() || !setup.listener.trim() || !setup.observedFiring.trim() || !setup.ownerContext.trim() || !setup.profile.trim() || !setup.label.trim() || !setup.runner.trim() || !setup.project.trim() || !setup.repository.trim() || setup.executable !== settings.executable || setup.project !== settings.project || setup.repository !== settings.repository || setup.label !== settings.label || setup.sweepMinutes !== settings.sweepMinutes || setup.runner !== settings.runner) return void 0;
+  return setup.steps;
+}
+async function ensureAutomations(settings, options = {}) {
+  const specs = automationSpecs(settings);
+  const port = options.port ?? unverifiedAutomationPort;
+  let probe;
+  try {
+    probe = await port.list(specs);
+  } catch (error62) {
+    probe = { kind: "error", message: error62 instanceof Error ? error62.message : String(error62) };
+  }
+  const rows = specs.map((spec) => ({
+    ...spec,
+    status: probe.kind === "supported" ? probe.value.includes(spec.name) ? "exists" : "missing" : "unknown"
+  }));
+  if (probe.kind === "error") return { automations: rows, reason: probe.message };
+  if (rows.every((row2) => row2.status === "exists")) return { automations: rows };
+  if (!options.create) {
+    return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
+  }
+  let creation;
+  try {
+    creation = await port.create(specs.filter((_, i) => rows[i].status !== "exists"));
+  } catch (error62) {
+    creation = { kind: "error", message: error62 instanceof Error ? error62.message : String(error62) };
+  }
+  if (creation.kind === "error") return { automations: rows, reason: creation.message };
+  if (creation.kind === "unsupported") {
+    return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
+  }
+  for (const row2 of rows) {
+    if (row2.status !== "exists" && creation.value.includes(row2.name)) row2.status = "created";
+  }
+  if (rows.some((row2) => row2.status !== "exists" && row2.status !== "created")) {
+    return { automations: rows, reason: "Automation creation did not confirm every automation." };
+  }
+  return { automations: rows };
+}
+
 // src/worker/client.ts
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+
+// src/shared/intake.ts
+var INTAKE_TITLE_MAX = 200;
+var INTAKE_DETAILS_MAX = 1e4;
+var INTAKE_ISSUES_MAX = 200;
+var INTAKE_ISSUES_DEFAULT = 50;
+var INTAKE_SEND_MAX = 50;
+var INTAKE_EXIT = { ok: 0, error: 1, noWork: 4 };
+var intakeRequestIdSchema = external_exports.string().regex(/^I[0-9A-Fa-f]{8}$/);
+var intakeAttemptIdSchema = external_exports.string().trim().min(1).max(200);
+var intakeIssueNumberSchema = external_exports.number().int().positive();
+var timestamp4 = external_exports.iso.datetime();
+var title = external_exports.string().trim().min(1).max(INTAKE_TITLE_MAX);
+var details = external_exports.string().max(INTAKE_DETAILS_MAX);
+var kind = external_exports.enum(WORK_ITEM_KINDS);
+var goesTo = external_exports.strictObject({ workstream: workstreamIdSchema, block: blockIdSchema }).nullable();
+var intakeAddFieldsSchema = external_exports.strictObject({
+  title,
+  details: details.default(""),
+  kind,
+  goesTo: goesTo.default(null),
+  openIssue: external_exports.boolean().default(false)
+});
+var intakeIssueFiltersSchema = external_exports.strictObject({
+  filter: external_exports.enum(["not-in", "in", "all"]).default("not-in"),
+  search: external_exports.string().trim().default(""),
+  limit: external_exports.number().int().min(1).max(INTAKE_ISSUES_MAX).default(INTAKE_ISSUES_DEFAULT)
+});
+var intakeSendNumbersSchema = external_exports.array(intakeIssueNumberSchema).min(1).max(INTAKE_SEND_MAX);
+var intakeIssueLinkSchema = external_exports.strictObject({
+  number: intakeIssueNumberSchema,
+  url: external_exports.url({ protocol: /^https?$/ })
+});
+var intakeRequestSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  id: intakeRequestIdSchema,
+  title,
+  details,
+  kind,
+  goesTo,
+  projectPath: external_exports.string().min(1),
+  projectId: external_exports.string().min(1),
+  projectName: external_exports.string().min(1),
+  issue: intakeIssueLinkSchema.nullable(),
+  openIssue: external_exports.strictObject({
+    repository: external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i),
+    marker: external_exports.string().min(1),
+    state: external_exports.enum(["unattempted", "in-flight", "committed"])
+  }).nullable(),
+  createdAt: timestamp4,
+  actor: external_exports.literal("user"),
+  outbox: external_exports.strictObject({
+    operationId: external_exports.string().min(1),
+    at: timestamp4,
+    event: external_exports.strictObject({
+      kind: external_exports.literal("you"),
+      action: external_exports.literal("request-added"),
+      text: external_exports.string().min(1),
+      projectId: external_exports.string().min(1),
+      actor: external_exports.literal("user")
+    }),
+    acknowledged: external_exports.boolean()
+  })
+}).refine((request) => request.openIssue?.state === "committed" === (request.issue !== null), {
+  path: ["issue"],
+  message: "A committed issue create must have an issue link, and no other request may have one."
+});
+var sweepResult = external_exports.enum(["ran", "skipped", "error"]);
+var intakeSweepStateSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  projects: external_exports.record(external_exports.string().min(1), external_exports.strictObject({ at: timestamp4, result: sweepResult, reason: external_exports.string().nullable() }))
+});
+function sourceKeyOf(projectId, source) {
+  return source.kind === "manual" ? JSON.stringify([projectId, source.kind, source.requestId]) : JSON.stringify([projectId, source.kind, source.repository.toLowerCase(), source.number]);
+}
+function kindFromLabels(labels) {
+  let result = "feature";
+  for (const label of labels) {
+    switch (label.toLowerCase()) {
+      case "bug":
+        return "bug";
+      case "chore":
+      case "documentation":
+        result = "chore";
+        break;
+    }
+  }
+  return result;
+}
 
 // src/worker/hooks.ts
 import { posix as posix3, win32 as win323 } from "node:path";
@@ -28356,7 +29930,7 @@ function shellTokens(command) {
   const words = [];
   let current = "";
   let start = -1;
-  let quote = null;
+  let quote2 = null;
   const end = (at) => {
     if (start >= 0) words.push({ value: current, source: command.slice(start, at) });
     current = "";
@@ -28364,18 +29938,18 @@ function shellTokens(command) {
   };
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index];
-    if (quote === "'") {
-      if (char === "'") quote = null;
+    if (quote2 === "'") {
+      if (char === "'") quote2 = null;
       else current += char;
-    } else if (quote === '"') {
-      if (char === '"') quote = null;
+    } else if (quote2 === '"') {
+      if (char === '"') quote2 = null;
       else if (char === "\\" && index + 1 < command.length && '"\\$`\n'.includes(command[index + 1])) current += command[++index];
       else current += char;
     } else if (/\s/.test(char)) {
       end(index);
     } else {
       if (start < 0) start = index;
-      if (char === "'" || char === '"') quote = char;
+      if (char === "'" || char === '"') quote2 = char;
       else if (char === "\\" && index + 1 < command.length) current += command[++index];
       else current += char;
     }
@@ -28524,11 +30098,1177 @@ async function onAgentPrompt(deps, event, lookup) {
 ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "") };
 }
 
+// src/worker/github.ts
+import { execFile as execFile3 } from "node:child_process";
+import { accessSync as accessSync2, constants as constants5 } from "node:fs";
+import { delimiter as delimiter2, join as join15 } from "node:path";
+import { promisify as promisify2 } from "node:util";
+var GithubError = class extends Error {
+  constructor(code, message, uncertain = false) {
+    super(message);
+    this.code = code;
+    this.uncertain = uncertain;
+    this.name = "GithubError";
+  }
+};
+var execRunner = async (binary, args, options) => {
+  const { stdout } = await promisify2(execFile3)(binary, args, { ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
+};
+function findBinary(env) {
+  if (env.ORCA_CONDUCTOR_GH) return env.ORCA_CONDUCTOR_GH;
+  const paths = [...(env.PATH ?? "").split(delimiter2).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
+  for (const path of paths) {
+    const candidate = join15(path, process.platform === "win32" ? "gh.exe" : "gh");
+    try {
+      accessSync2(candidate, constants5.X_OK);
+      return candidate;
+    } catch {
+    }
+  }
+  return "gh";
+}
+function classify(error62, uncertain) {
+  if (error62 instanceof GithubError) return error62;
+  const e = error62;
+  const processFailure = e != null && typeof e === "object" && ("stderr" in e || "cmd" in e || "killed" in e || "signal" in e);
+  const interrupted = e?.killed === true || !!e?.signal || e?.code === "ETIMEDOUT" || e?.code === "ABORT_ERR" || e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+  if (interrupted) return new GithubError(e?.code === "ETIMEDOUT" ? "network" : "unknown", "GitHub command interrupted", uncertain);
+  const message = (processFailure ? e?.stderr?.trim() : e?.message) || "GitHub command failed";
+  const text2 = message.toLowerCase();
+  let code = "unknown";
+  if (e?.code === "ENOENT") code = "gh-missing";
+  else if (/rate limit|http 429/.test(text2)) code = "rate-limit";
+  else if (/not logged|not authenticated|authentication|http 401|gh auth login/.test(text2)) code = "gh-unauthenticated";
+  else if (/http 404|not found/.test(text2)) code = "not-found";
+  else if (/no repository|not a git repository|could not resolve to a repository/.test(text2)) code = "no-repository";
+  else if (/http 4\d\d|validation failed|forbidden/.test(text2)) code = "rejected";
+  else if (/network|connection|timed? out|econn|enotfound|could not resolve host|tls/.test(text2)) code = "network";
+  const definitive = code === "gh-missing" || code === "gh-unauthenticated" || code === "no-repository" || /http 4\d\d/.test(text2);
+  return new GithubError(code, code === "gh-missing" ? `gh-missing: ${message}` : message, uncertain && !definitive);
+}
+function issue2(raw) {
+  if (!raw || !Number.isInteger(raw.number) || raw.number <= 0 || typeof raw.title !== "string" || !["open", "closed"].includes(raw.state) || typeof raw.html_url !== "string" || typeof raw.created_at !== "string" || raw.body !== null && typeof raw.body !== "string" || !Array.isArray(raw.labels) || !raw.labels.every((label) => typeof label === "string" || label !== null && typeof label === "object" && typeof label.name === "string")) {
+    throw new GithubError("invalid-response", "Invalid GitHub issue response");
+  }
+  return { number: raw.number, title: raw.title, body: raw.body ?? "", state: raw.state, url: raw.html_url, labels: raw.labels.map((label) => typeof label === "string" ? label : label.name), author: raw.user?.login ?? null, createdAt: raw.created_at };
+}
+function createGithubClient(options) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(options.repository)) throw new GithubError("no-repository", "Expected an owner/repository identifier");
+  const env = options.env ?? process.env;
+  const binary = options.binary ?? findBinary(env);
+  const runner = options.runner ?? execRunner;
+  const base = `repos/${options.repository}`;
+  async function request(path, method, fields2 = []) {
+    let output2;
+    try {
+      output2 = await runner(binary, ["api", path, "--method", method, ...fields2.flatMap((field) => ["-f", field])], { cwd: options.cwd, env });
+    } catch (error62) {
+      throw classify(error62, method !== "GET");
+    }
+    try {
+      return JSON.parse(output2);
+    } catch {
+      throw new GithubError("invalid-response", "Invalid JSON from GitHub", method !== "GET");
+    }
+  }
+  async function pages(path, fields2 = []) {
+    const result = [];
+    for (let page = 1; ; page++) {
+      const batch = await request(path, "GET", [...fields2, "per_page=100", `page=${page}`]);
+      if (!Array.isArray(batch)) throw new GithubError("invalid-response", "Expected a GitHub response array");
+      result.push(...batch);
+      if (batch.length < 100) return result;
+    }
+  }
+  async function listIssues(query = {}) {
+    const fields2 = [`state=${query.state ?? "open"}`];
+    if (query.label !== void 0) fields2.push(`labels=${query.label}`);
+    const rows = await pages(`${base}/issues`, fields2);
+    return rows.filter((row2) => !row2.pull_request).map(issue2);
+  }
+  return {
+    listIssues,
+    async browseIssues(query) {
+      const all = await listIssues({ state: "open" });
+      const inFactory = all.filter((row2) => row2.labels.includes(query.label)).length;
+      const search = query.search?.toLowerCase() ?? "";
+      const matches = all.filter((row2) => row2.title.toLowerCase().includes(search));
+      return { counts: { all: all.length, in: inFactory, notIn: all.length - inFactory }, issues: query.limit === void 0 ? matches : matches.slice(0, Math.max(0, query.limit)) };
+    },
+    async getIssue(number4) {
+      try {
+        const row2 = await request(`${base}/issues/${number4}`, "GET");
+        return row2.pull_request ? null : issue2(row2);
+      } catch (error62) {
+        if (error62 instanceof GithubError && error62.code === "not-found") return null;
+        throw error62;
+      }
+    },
+    async findIssuesByMarker(marker) {
+      const rows = await listIssues({ state: "all" });
+      return rows.filter((row2) => row2.body.split(/\r?\n/).some((line) => line === marker));
+    },
+    async listComments(number4) {
+      const rows = await pages(`${base}/issues/${number4}/comments`);
+      return rows.map((row2) => ({ id: row2.id, body: row2.body ?? "", author: row2.user?.login ?? null, createdAt: row2.created_at }));
+    },
+    async addLabel(number4, label) {
+      await request(`${base}/issues/${number4}/labels`, "POST", [`labels[]=${label}`]);
+    },
+    async createLabel(name2) {
+      await request(`${base}/labels`, "POST", [`name=${name2}`, "color=ededed"]);
+    },
+    async ensureLabel(name2) {
+      const path = `${base}/labels/${encodeURIComponent(name2)}`;
+      try {
+        await request(path, "GET");
+        return;
+      } catch (error62) {
+        if (!(error62 instanceof GithubError) || error62.code !== "not-found") throw error62;
+      }
+      try {
+        await request(`${base}/labels`, "POST", [`name=${name2}`, "color=ededed"]);
+      } catch (error62) {
+        if (!(error62 instanceof GithubError) || error62.code !== "rejected" || !/http 422/i.test(error62.message)) throw error62;
+        try {
+          await request(path, "GET");
+        } catch (lookupError) {
+          if (lookupError instanceof GithubError && lookupError.code === "not-found") throw error62;
+          throw lookupError;
+        }
+      }
+    },
+    async createIssue(title2, body, label) {
+      const row2 = await request(`${base}/issues`, "POST", [`title=${title2}`, `body=${body}`, `labels[]=${label}`]);
+      try {
+        return issue2(row2);
+      } catch {
+        throw new GithubError("invalid-response", "Invalid GitHub issue response", true);
+      }
+    }
+  };
+}
+
+// src/worker/intake-store.ts
+import { createHash as createHash6, randomBytes as randomBytes3, randomUUID as randomUUID5 } from "node:crypto";
+import { mkdir as mkdir8, readFile as readFile9, readdir as readdir6, rename as rename4, unlink as unlink5 } from "node:fs/promises";
+import { join as join16 } from "node:path";
+var nonempty = external_exports.string().min(1);
+var timestamp5 = external_exports.iso.datetime();
+var repositoryName = external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i);
+var requestEntrySchema = intakeRequestSchema.safeExtend({
+  attemptId: intakeAttemptIdSchema,
+  createFailure: external_exports.strictObject({ code: nonempty, message: nonempty }).nullable()
+}).refine((entry) => entry.outbox.event.projectId === entry.projectId && entry.outbox.at === entry.createdAt);
+var sendIntentSchema = external_exports.strictObject({
+  operationId: nonempty,
+  at: timestamp5,
+  priorLabel: external_exports.literal(false),
+  actor: external_exports.literal("user"),
+  acknowledged: external_exports.boolean()
+});
+var sendResultSchema = external_exports.union([
+  external_exports.strictObject({ number: intakeIssueNumberSchema, result: external_exports.enum(["labelled", "already", "not-open", "not-found", "uncertain", "unattempted"]) }),
+  external_exports.strictObject({ number: intakeIssueNumberSchema, result: external_exports.literal("error"), error: nonempty })
+]);
+var sendChunkSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  projectId: nonempty,
+  sendId: intakeAttemptIdSchema,
+  repository: repositoryName,
+  label: nonempty,
+  rows: external_exports.array(external_exports.strictObject({ outcome: sendResultSchema, intent: sendIntentSchema.nullable() })).min(1)
+}).refine(({ rows }) => {
+  const numbers = /* @__PURE__ */ new Set();
+  for (const { outcome, intent } of rows) {
+    if (numbers.has(outcome.number)) return false;
+    numbers.add(outcome.number);
+    if ((outcome.result === "labelled" || outcome.result === "uncertain") && !intent) return false;
+    if (intent?.acknowledged && outcome.result !== "labelled") return false;
+  }
+  return true;
+});
+var claimSchema = external_exports.strictObject({
+  key: nonempty,
+  projectId: nonempty,
+  source: external_exports.enum(["manual", "github"]),
+  requestId: intakeRequestIdSchema.nullable(),
+  repository: repositoryName.nullable(),
+  issue: intakeIssueLinkSchema.nullable(),
+  title: nonempty,
+  details: external_exports.string(),
+  kind: intakeAddFieldsSchema.shape.kind,
+  goesTo: intakeRequestSchema.shape.goesTo,
+  labels: external_exports.array(external_exports.string()),
+  at: timestamp5,
+  itemId: external_exports.string().refine(isWorkItemId).nullable(),
+  auditAcknowledged: external_exports.boolean(),
+  routeAcknowledged: external_exports.boolean()
+}).refine((claim2) => {
+  const { issue: issue3, repository, requestId, source } = claim2;
+  if (source === "manual" !== (requestId !== null) || issue3 !== null !== (repository !== null)) return false;
+  if (claim2.itemId === null && (claim2.auditAcknowledged || claim2.routeAcknowledged)) return false;
+  if (issue3 && repository) return claim2.key === sourceKeyOf(claim2.projectId, { kind: "github", repository, number: issue3.number });
+  return requestId !== null && claim2.key === sourceKeyOf(claim2.projectId, { kind: "manual", requestId });
+});
+var IntakeStoreError = class extends Error {
+  constructor(code, message, options) {
+    super(message, options);
+    this.code = code;
+    this.name = "IntakeStoreError";
+  }
+};
+var digest3 = (key2) => createHash6("sha256").update(key2).digest("hex");
+var sendFile = (projectId, sendId) => `send-${digest3(JSON.stringify([projectId, sendId]))}.json`;
+var claimFile = (key2) => `claim-${digest3(key2)}.json`;
+var requestFile = (id4) => `${intakeRequestIdSchema.parse(id4)}.json`;
+var receiptFile = (id4) => `receipt-${requestFile(id4)}`;
+var sweepFile = "sweep.json";
+var queueName = /^I[\dA-Fa-f]{8}\.json$/;
+var historicalName = /^receipt-I[\dA-Fa-f]{8}\.json$/;
+var sendName = /^send-[\da-f]{64}\.json$/;
+var claimName = /^claim-[\da-f]{64}\.json$/;
+function requestResult({ id: id4, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt }) {
+  return { id: id4, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt };
+}
+var IntakeStore = class {
+  constructor(dir, options = {}) {
+    this.dir = dir;
+    this.folder = join16(dir, "intake");
+    this.lockOptions = { ...options, loggedBusy: options.loggedBusy ?? /* @__PURE__ */ new Set() };
+  }
+  folder;
+  lockOptions;
+  onChange;
+  exists(name2) {
+    return validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake", name2);
+  }
+  async files() {
+    if (!this.exists()) return [];
+    const names = await readdir6(this.folder);
+    for (const name2 of names) {
+      if (name2.endsWith(".json") && name2 !== sweepFile && !queueName.test(name2) && !historicalName.test(name2) && !sendName.test(name2) && !claimName.test(name2)) throw this.damaged(name2);
+    }
+    return names;
+  }
+  damaged(name2, cause) {
+    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join16(this.folder, name2)}.`, { cause });
+  }
+  async read(name2, schema) {
+    if (!this.exists(name2)) return null;
+    try {
+      return schema.parse(JSON.parse(await readFile9(join16(this.folder, name2), "utf8")));
+    } catch (error62) {
+      if (error62.code === "ENOENT") return null;
+      throw this.damaged(name2, error62);
+    }
+  }
+  async transaction(callback) {
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let changed = false;
+    try {
+      return await callback({
+        put: async (name2, data) => {
+          if (!this.exists()) await mkdir8(this.folder, { mode: 448 });
+          this.exists(name2);
+          await writeAtomic(join16(this.folder, name2), `${JSON.stringify(data)}
+`, async () => {
+            this.exists(name2);
+          });
+          changed = true;
+        },
+        move: async (from, to) => {
+          if (!this.exists(from) || this.exists(to)) throw this.damaged(from);
+          await rename4(join16(this.folder, from), join16(this.folder, to));
+          changed = true;
+        },
+        remove: async (name2) => {
+          if (!this.exists(name2)) return;
+          await unlink5(join16(this.folder, name2));
+          changed = true;
+        }
+      });
+    } finally {
+      await lock.release();
+      if (changed) this.onChange?.();
+    }
+  }
+  async readRequest(name2) {
+    const entry = await this.read(name2, requestEntrySchema);
+    if (entry && name2 !== requestFile(entry.id) && name2 !== receiptFile(entry.id)) throw this.damaged(name2);
+    return entry;
+  }
+  async *requests(history) {
+    for (const name2 of await this.files()) {
+      if (!queueName.test(name2) && !(history && historicalName.test(name2))) continue;
+      const entry = await this.readRequest(name2);
+      if (entry) yield entry;
+    }
+  }
+  async listRequests(projectId) {
+    const requests = [];
+    for await (const entry of this.requests(false)) if (entry.projectId === projectId) requests.push(entry);
+    return requests;
+  }
+  async getRequest(projectId, id4) {
+    return this.requestById(projectId, id4);
+  }
+  async requestById(projectId, id4) {
+    const entry = await this.readRequest(requestFile(id4)) ?? await this.readRequest(receiptFile(id4));
+    return entry?.projectId === projectId ? entry : null;
+  }
+  async findRequestByMarker(projectId, repository, marker) {
+    let found = null;
+    for await (const entry of this.requests(true)) {
+      if (entry.projectId !== projectId || entry.openIssue?.repository !== repository.toLowerCase() || entry.openIssue.marker !== marker) continue;
+      if (found) throw new IntakeStoreError("intake-state-damaged", "More than one request has the same GitHub issue marker.");
+      found = entry;
+    }
+    return found;
+  }
+  async requestByAttempt(projectId, attemptId) {
+    for await (const entry of this.requests(true)) if (entry.projectId === projectId && entry.attemptId === attemptId) return entry;
+    return null;
+  }
+  addOutcome(projectId, attemptId) {
+    return this.transaction(async () => {
+      const entry = await this.requestByAttempt(projectId, intakeAttemptIdSchema.parse(attemptId));
+      if (!entry) return { state: "not-seen" };
+      if (entry.openIssue && entry.openIssue.state !== "committed") {
+        return {
+          state: "incomplete",
+          requestId: entry.id,
+          ...entry.createFailure ?? { code: "uncertain-create", message: "The GitHub issue create is not confirmed." }
+        };
+      }
+      return { state: "committed", request: requestResult(entry) };
+    });
+  }
+  bindRequest(project3, attemptId, fields2, repository, at) {
+    const input2 = intakeAddFieldsSchema.parse(fields2);
+    const attempt = intakeAttemptIdSchema.parse(attemptId);
+    return this.transaction(async (tx) => {
+      const existing = await this.requestByAttempt(project3.projectId, attempt);
+      if (existing) {
+        const { title: title3, details: details3, kind: kind3, goesTo: goesTo3, openIssue } = existing;
+        const bound = { title: title3, details: details3, kind: kind3, goesTo: goesTo3, openIssue: openIssue !== null };
+        if (JSON.stringify(bound) !== JSON.stringify(input2)) throw new IntakeStoreError("attempt-conflict", "This Add attempt already has different fields.");
+        return existing;
+      }
+      if (input2.openIssue && repository === null) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
+      let id4;
+      do {
+        id4 = `I${randomBytes3(4).toString("hex").toUpperCase()}`;
+      } while (this.exists(requestFile(id4)) || this.exists(receiptFile(id4)));
+      const { title: title2, details: details2, kind: kind2, goesTo: goesTo2 } = input2;
+      const entry = requestEntrySchema.parse({
+        ...project3,
+        version: 1,
+        id: id4,
+        attemptId: attempt,
+        title: title2,
+        details: details2,
+        kind: kind2,
+        goesTo: goesTo2,
+        issue: null,
+        createFailure: null,
+        openIssue: input2.openIssue ? {
+          repository: repository.toLowerCase(),
+          marker: `<!-- conductor-intake:${id4}:${randomUUID5()} -->`,
+          state: "unattempted"
+        } : null,
+        createdAt: at,
+        actor: "user",
+        outbox: {
+          at,
+          operationId: `request-added:${id4}`,
+          acknowledged: false,
+          event: { kind: "you", action: "request-added", text: `Request added: ${title2}`, projectId: project3.projectId, actor: "user" }
+        }
+      });
+      await tx.put(requestFile(id4), entry);
+      return entry;
+    });
+  }
+  updateRequest(projectId, id4, update) {
+    return this.transaction(async (tx) => {
+      const entry = await this.requestById(projectId, id4);
+      if (!entry) throw new IntakeStoreError("request-not-found", `Request ${id4} was not found in this project.`);
+      const { value, next } = update(entry);
+      if (next) {
+        if (!this.exists(requestFile(id4))) throw new IntakeStoreError("request-completed", `Request ${id4} was already completed.`);
+        await tx.put(requestFile(id4), requestEntrySchema.parse(next));
+      }
+      return value;
+    });
+  }
+  reserveCreate(projectId, id4) {
+    return this.updateRequest(projectId, id4, (entry) => {
+      if (entry.openIssue?.state !== "unattempted") return { value: { granted: false, request: entry } };
+      const next = { ...entry, openIssue: { ...entry.openIssue, state: "in-flight" }, createFailure: null };
+      return { value: { granted: true, request: next }, next };
+    });
+  }
+  recordCreateFailure(projectId, id4, code, message, definitive) {
+    return this.updateRequest(projectId, id4, (entry) => {
+      if (entry.openIssue?.state !== "in-flight") return { value: entry };
+      const next = {
+        ...entry,
+        createFailure: { code, message },
+        openIssue: { ...entry.openIssue, state: definitive ? "unattempted" : "in-flight" }
+      };
+      return { value: next, next };
+    });
+  }
+  confirmCreate(projectId, id4, issue3) {
+    return this.updateRequest(projectId, id4, (entry) => {
+      if (entry.openIssue?.state === "committed" && entry.issue?.number === issue3.number) return { value: entry };
+      if (entry.openIssue?.state !== "in-flight") throw new IntakeStoreError("unverified-claim", `No in-flight create for ${id4}.`);
+      const next = { ...entry, issue: issue3, createFailure: null, openIssue: { ...entry.openIssue, state: "committed" } };
+      return { value: next, next };
+    });
+  }
+  acknowledgeRequest(projectId, id4, operationId) {
+    return this.updateRequest(projectId, id4, (entry) => {
+      if (entry.outbox.operationId !== operationId) throw this.damaged(requestFile(id4));
+      return entry.outbox.acknowledged ? { value: void 0 } : {
+        value: void 0,
+        next: { ...entry, outbox: { ...entry.outbox, acknowledged: true } }
+      };
+    });
+  }
+  async readSend(name2) {
+    const chunk = await this.read(name2, sendChunkSchema);
+    if (chunk && name2 !== sendFile(chunk.projectId, chunk.sendId)) throw this.damaged(name2);
+    return chunk;
+  }
+  async listSends(projectId) {
+    const chunks = [];
+    for (const name2 of await this.files()) {
+      if (!sendName.test(name2)) continue;
+      const chunk = await this.readSend(name2);
+      if (chunk?.projectId === projectId) chunks.push(chunk);
+    }
+    return chunks;
+  }
+  bindSend(projectId, sendId, repository, label, numbers) {
+    const id4 = intakeAttemptIdSchema.parse(sendId);
+    const ordered = intakeSendNumbersSchema.parse(numbers);
+    if (new Set(ordered).size !== ordered.length) throw new IntakeStoreError("invalid-input", "Send issue numbers must be unique.");
+    return this.transaction(async (tx) => {
+      const name2 = sendFile(projectId, id4);
+      const entry = await this.readSend(name2);
+      if (entry) {
+        if (entry.rows.length !== ordered.length || entry.rows.some(({ outcome }, i) => outcome.number !== ordered[i])) {
+          throw new IntakeStoreError("send-conflict", "This Send ID already has a different issue list.");
+        }
+        return entry;
+      }
+      const chunk = sendChunkSchema.parse({
+        version: 1,
+        projectId,
+        sendId: id4,
+        repository: repository.toLowerCase(),
+        label,
+        rows: ordered.map((number4) => ({ outcome: { number: number4, result: "unattempted" }, intent: null }))
+      });
+      await tx.put(name2, chunk);
+      return chunk;
+    });
+  }
+  sendOutcome(projectId, sendId) {
+    return this.transaction(async () => {
+      const chunk = await this.readSend(sendFile(projectId, intakeAttemptIdSchema.parse(sendId)));
+      if (!chunk) return { state: "not-seen" };
+      const results = chunk.rows.map(({ outcome }) => outcome);
+      return results.every(isSendFinal) ? { state: "committed", results } : { state: "incomplete", results };
+    });
+  }
+  updateSend(chunk, number4, patch) {
+    return this.transaction(async (tx) => {
+      const name2 = sendFile(chunk.projectId, chunk.sendId);
+      const entry = await this.readSend(name2);
+      const index = entry?.rows.findIndex(({ outcome: outcome2 }) => outcome2.number === number4) ?? -1;
+      if (!entry || index === -1) throw new IntakeStoreError("send-not-found", `Issue #${number4} was not bound to this Send.`);
+      const row2 = entry.rows[index];
+      const outcome = row2.outcome;
+      const intent = row2.intent;
+      const result = await patch(entry, row2);
+      if (outcome !== row2.outcome || intent !== row2.intent) await tx.put(name2, sendChunkSchema.parse(entry));
+      return result;
+    });
+  }
+  async sendSourceState(chunk, number4) {
+    let generation2 = 0;
+    let uncertain = false;
+    const label = chunk.label.toLowerCase();
+    for (const other of await this.listSends(chunk.projectId)) {
+      if (other.repository !== chunk.repository || other.label.toLowerCase() !== label) continue;
+      const row2 = other.rows.find(({ outcome }) => outcome.number === number4);
+      if (row2?.outcome.result === "labelled") generation2++;
+      if (row2?.outcome.result === "uncertain") uncertain = true;
+    }
+    return { generation: generation2, uncertain };
+  }
+  /** Snapshot before GitHub I/O: each newly confirmed durable write invalidates an older observation. */
+  sendGeneration(chunk, number4) {
+    return this.transaction(async () => (await this.sendSourceState(chunk, number4)).generation);
+  }
+  reserveSend(chunk, number4, priorLabel, at, observedGeneration) {
+    return this.updateSend(chunk, number4, async (entry, row2) => {
+      if (row2.outcome.result !== "unattempted") return null;
+      const { generation: generation2, uncertain } = await this.sendSourceState(entry, number4);
+      if (uncertain) return null;
+      if (generation2 !== observedGeneration) {
+        throw new IntakeStoreError("send-observation-stale", `The factory label changed while checking issue #${number4}.`);
+      }
+      if (priorLabel) {
+        row2.outcome = { number: number4, result: "already" };
+        return null;
+      }
+      row2.intent = { operationId: `send:${digest3(JSON.stringify([entry.projectId, entry.sendId, number4]))}`, at, priorLabel: false, actor: "user", acknowledged: false };
+      row2.outcome = { number: number4, result: "uncertain" };
+      return row2.intent;
+    });
+  }
+  recordSendResult(chunk, result, operationId) {
+    return this.updateSend(chunk, result.number, (_, row2) => {
+      if (isSendFinal(row2.outcome)) return;
+      if (row2.intent && row2.intent.operationId !== operationId) return;
+      if (result.result === "labelled" && !row2.intent) throw new IntakeStoreError("unverified-send", "No durable Send intent to confirm.");
+      row2.outcome = result;
+    });
+  }
+  acknowledgeSend(chunk, number4, operationId) {
+    return this.updateSend(chunk, number4, (_, row2) => {
+      if (row2.outcome.result !== "labelled" || row2.intent?.operationId !== operationId) {
+        throw new IntakeStoreError("unverified-send", "No matching confirmed Send intent to acknowledge.");
+      }
+      if (!row2.intent.acknowledged) row2.intent = { ...row2.intent, acknowledged: true };
+    });
+  }
+  async readClaim(name2) {
+    const claim2 = await this.read(name2, claimSchema);
+    if (claim2 && name2 !== claimFile(claim2.key)) throw this.damaged(name2);
+    return claim2;
+  }
+  async listClaims(projectId) {
+    const claims = [];
+    for (const name2 of await this.files()) {
+      if (!claimName.test(name2)) continue;
+      const claim2 = await this.readClaim(name2);
+      if (claim2?.projectId === projectId) claims.push(claim2);
+    }
+    return claims;
+  }
+  bindClaim(claim2) {
+    return this.transaction(async (tx) => {
+      const name2 = claimFile(claim2.key);
+      const existing = await this.readClaim(name2);
+      if (existing) return existing;
+      await tx.put(name2, claimSchema.parse(claim2));
+      return claim2;
+    });
+  }
+  updateClaim(key2, patch) {
+    return this.transaction(async (tx) => {
+      const name2 = claimFile(key2);
+      const claim2 = await this.readClaim(name2);
+      if (!claim2) return;
+      const next = patch(claim2);
+      if (next !== claim2) await tx.put(name2, claimSchema.parse(next));
+    });
+  }
+  recordClaimItem(key2, itemId) {
+    return this.updateClaim(key2, (claim2) => {
+      if (claim2.itemId && claim2.itemId !== itemId) throw new IntakeStoreError("claim-conflict", `Claim already belongs to ${claim2.itemId}.`);
+      return claim2.itemId === itemId ? claim2 : { ...claim2, itemId };
+    });
+  }
+  acknowledgeClaim(key2, phase) {
+    return this.updateClaim(key2, (claim2) => claim2[phase] ? claim2 : { ...claim2, [phase]: true });
+  }
+  completeClaim(key2) {
+    return this.transaction(async (tx) => {
+      const name2 = claimFile(key2);
+      const claim2 = await this.readClaim(name2);
+      if (!claim2) return;
+      if (!claim2.itemId || !claim2.auditAcknowledged || !claim2.routeAcknowledged) {
+        throw new IntakeStoreError("claim-incomplete", "Cannot remove an incomplete intake claim.");
+      }
+      if (claim2.requestId) {
+        const receipt2 = receiptFile(claim2.requestId);
+        const queued = await this.readRequest(requestFile(claim2.requestId));
+        const entry = queued ?? await this.readRequest(receipt2);
+        if (entry?.projectId !== claim2.projectId || !entry.outbox.acknowledged || entry.openIssue && !entry.issue) {
+          throw new IntakeStoreError("claim-incomplete", "Cannot remove a claim before its request and audit are committed.");
+        }
+        if (queued) await tx.move(requestFile(claim2.requestId), receipt2);
+      }
+      await tx.remove(name2);
+    });
+  }
+  async sweepState(projectId) {
+    const state = await this.read(sweepFile, intakeSweepStateSchema);
+    return state && Object.hasOwn(state.projects, projectId) ? state.projects[projectId] : null;
+  }
+  recordSweep(projectId, sweep) {
+    return this.transaction(async (tx) => {
+      const state = await this.read(sweepFile, intakeSweepStateSchema);
+      const next = intakeSweepStateSchema.parse({ version: 1, projects: { ...state?.projects, [projectId]: sweep } });
+      await tx.put(sweepFile, next);
+    });
+  }
+};
+function isSendFinal(outcome) {
+  return outcome.result !== "uncertain" && outcome.result !== "unattempted";
+}
+
+// src/worker/intake.ts
+var selectorSchema2 = external_exports.strictObject({ projectId: external_exports.string().min(1).optional(), workspacePath: external_exports.string().min(1).optional() }).refine(({ projectId, workspacePath }) => !projectId || !workspacePath, "Select a project ID or workspace path, not both.");
+var readSelectorSchema = external_exports.union([selectorSchema2.safeExtend({ allProjects: external_exports.literal(false).optional() }), external_exports.strictObject({ allProjects: external_exports.literal(true) })]);
+var markerPrefix = "<!-- conductor-intake:";
+var labelMatches = (labels, label) => labels.some((value) => value.toLowerCase() === label.toLowerCase());
+var sweepIntervalMinutes = (settings) => settings.intake.sweepMinutes;
+var nextSweepAt = (at, settings) => new Date(Date.parse(at) + sweepIntervalMinutes(settings) * 6e4).toISOString();
+var linkOf = ({ number: number4, url: url2 }) => ({ number: number4, url: url2 });
+function intakeError(error62) {
+  if (error62 instanceof GithubError || error62 instanceof IntakeStoreError) return { code: error62.code, message: error62.message };
+  if (error62 instanceof WorkLockBusyError) return { code: "state-lock-busy", message: error62.message };
+  if (error62 instanceof external_exports.ZodError) return { code: "invalid-input", message: error62.issues.map((issue3) => `${issue3.path.join(".") || "input"}: ${issue3.message}`).join("; ") };
+  return { code: "intake-failed", message: error62 instanceof Error ? error62.message : String(error62) };
+}
+function intakeEligibility(context, source, phase) {
+  return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled);
+}
+function issueKeyForItem(item) {
+  const { projectId, sourceRef } = item;
+  if (!projectId || sourceRef?.kind !== "github" || !sourceRef.url) return null;
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/(\d+)\/?$/i.exec(sourceRef.url);
+  return match && match[2] === sourceRef.id ? sourceKeyOf(projectId, { kind: "github", repository: match[1], number: Number(match[2]) }) : null;
+}
+var IntakeService = class {
+  constructor(deps) {
+    this.deps = deps;
+    this.store = deps.store;
+    this.now = deps.clock ?? (() => (/* @__PURE__ */ new Date()).toISOString());
+  }
+  store;
+  now;
+  onChange;
+  readiness = /* @__PURE__ */ new Map();
+  async contextFor(project3) {
+    const [settings, state] = await Promise.all([
+      (this.deps.readSettings ?? readFactorySettings)(project3.projectPath),
+      this.deps.isPaused(project3.projectId)
+    ]);
+    if (!state.ok) throw new IntakeStoreError(state.error.code, state.error.message);
+    if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
+    return { project: project3, settings: settings.settings, paused: state.paused };
+  }
+  resolveProject(selector = {}) {
+    return this.deps.resolveProject(selectorSchema2.parse(selector));
+  }
+  async context(selector = {}) {
+    return this.contextFor(await this.resolveProject(selector));
+  }
+  async contexts(scope) {
+    const input2 = readSelectorSchema.parse(scope);
+    if (input2.allProjects) {
+      if (!this.deps.listProjects) throw new IntakeStoreError("invalid-selector", "All-project reads are unavailable.");
+      return Promise.all((await this.deps.listProjects()).map((project3) => this.contextFor(project3)));
+    }
+    const { allProjects: _, ...selector } = input2;
+    return [await this.context(selector)];
+  }
+  github(context, repository = context.settings.intake.github.repository) {
+    if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
+    const root = context.project.projectPath;
+    return this.deps.github ? this.deps.github(repository, root) : createGithubClient({ repository, cwd: root });
+  }
+  setReadiness(context, error62) {
+    const key2 = JSON.stringify([context.project.projectId, context.settings.intake.github.repository]);
+    const old = this.readiness.get(key2);
+    if (old === error62 || old && error62 && old.code === error62.code && old.message === error62.message) return;
+    this.readiness.set(key2, error62);
+    this.onChange?.();
+  }
+  async statusFor(context) {
+    const { project: project3, settings, paused } = context;
+    const sweep = await this.store.sweepState(project3.projectId);
+    const { manual, github } = settings.intake;
+    const readiness = github.enabled ? this.readiness.get(JSON.stringify([project3.projectId, github.repository])) : void 0;
+    return {
+      projectId: project3.projectId,
+      projectName: project3.projectName,
+      manual: { enabled: manual.enabled },
+      github: {
+        enabled: github.enabled,
+        readiness: readiness === void 0 ? "unknown" : readiness === null ? "ready" : "failed",
+        error: readiness ?? null
+      },
+      paused,
+      pausedReason: paused ? "paused" : !manual.enabled && !github.enabled ? "intake-off" : null,
+      sweepMinutes: sweepIntervalMinutes(settings),
+      lastSweepAt: sweep?.at ?? null,
+      nextSweepAt: sweep ? nextSweepAt(sweep.at, settings) : null,
+      sweepResult: sweep?.result ?? null,
+      sweepReason: sweep?.reason ?? null
+    };
+  }
+  async status(scope = {}) {
+    const rows = await Promise.all((await this.contexts(scope)).map((context) => this.statusFor(context)));
+    if (scope.allProjects) return rows;
+    const { projectId: _id, projectName: _name, ...status } = rows[0];
+    return status;
+  }
+  async add({ projectId, workspacePath, attemptId, ...fields2 }) {
+    const input2 = intakeAddFieldsSchema.parse(fields2);
+    const context = await this.context({ projectId, workspacePath });
+    const { project: project3, settings } = context;
+    const prior = await this.store.addOutcome(project3.projectId, attemptId);
+    if (prior.state === "not-seen" && input2.goesTo && this.deps.validateTarget && !await this.deps.validateTarget(project3.projectPath, input2.goesTo)) {
+      throw new IntakeStoreError("invalid-routing-target", "The selected workstream or block was not found.");
+    }
+    const request = await this.store.bindRequest(project3, attemptId, input2, settings.intake.github.repository, this.now());
+    return this.finishAdd(context, request);
+  }
+  async resume({ requestId, ...scope }) {
+    const id4 = intakeRequestIdSchema.parse(requestId);
+    const context = await this.context(scope);
+    const request = await this.store.getRequest(context.project.projectId, id4);
+    if (!request?.openIssue) throw new IntakeStoreError("request-not-found", `Open-issue request ${id4} was not found in this project.`);
+    return this.finishAdd(context, request);
+  }
+  async addOutcome({ attemptId, ...scope }) {
+    const project3 = await this.deps.resolveProject(selectorSchema2.parse(scope));
+    return this.store.addOutcome(project3.projectId, attemptId);
+  }
+  async finishAdd(context, request) {
+    const { project: project3, settings } = context;
+    const { projectId } = project3;
+    try {
+      await this.auditRequest(request);
+      if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
+      const grant = await this.store.reserveCreate(projectId, request.id);
+      const original = grant.request;
+      if (original.issue) return { ok: true, request: requestResult(original) };
+      const { repository, marker } = original.openIssue;
+      const gh = this.github(context, repository);
+      if (!grant.granted) {
+        const matches = await gh.findIssuesByMarker(marker);
+        if (matches.length !== 1) return {
+          ok: false,
+          code: "uncertain-create",
+          message: "The original GitHub issue is not verified; no second create was sent.",
+          requestId: request.id
+        };
+        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(matches[0]))) };
+      }
+      let issue3;
+      let createStarted = false;
+      try {
+        await gh.ensureLabel(settings.intake.github.label);
+        createStarted = true;
+        issue3 = await gh.createIssue(original.title, `${original.details}
+
+${marker}`, settings.intake.github.label);
+      } catch (error62) {
+        const { code, message } = intakeError(error62);
+        const saved = await this.store.recordCreateFailure(
+          projectId,
+          original.id,
+          code,
+          message,
+          !createStarted || error62 instanceof GithubError && !error62.uncertain
+        );
+        if (saved.issue) return { ok: true, request: requestResult(saved) };
+        this.setReadiness(context, { code, message });
+        return { ok: false, code, message, requestId: request.id };
+      }
+      this.setReadiness(context, null);
+      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue3))) };
+    } catch (error62) {
+      return { ok: false, ...intakeError(error62), requestId: request.id };
+    }
+  }
+  async auditRequest(request) {
+    const { operationId, event, acknowledged, at } = request.outbox;
+    if (acknowledged) return;
+    await this.deps.writer.recordOnce(operationId, event, at);
+    await this.store.acknowledgeRequest(request.projectId, request.id, operationId);
+  }
+  async sendOutcome({ sendId, ...scope }) {
+    const project3 = await this.deps.resolveProject(selectorSchema2.parse(scope));
+    return this.store.sendOutcome(project3.projectId, sendId);
+  }
+  async send({ sendId, numbers, ...scope }) {
+    const context = await this.context(scope);
+    const { projectId } = context.project;
+    const { repository, label } = context.settings.intake.github;
+    if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
+    const chunk = await this.store.bindSend(projectId, sendId, repository, label, numbers);
+    const gh = this.github(context, chunk.repository);
+    const transient = /* @__PURE__ */ new Map();
+    for (const { outcome: outcome2, intent } of chunk.rows) {
+      const { number: number4 } = outcome2;
+      if (outcome2.result === "uncertain" && intent) {
+        if (await this.hasSendEvidence(chunk, number4, intent.operationId)) {
+          await this.auditSend({ chunk, number: number4, operationId: intent.operationId, at: intent.at, confirmed: false });
+        }
+        continue;
+      }
+      if (outcome2.result === "labelled" && intent && !intent.acknowledged) {
+        await this.auditSend({ chunk, number: number4, operationId: intent.operationId, at: intent.at, confirmed: true });
+        continue;
+      }
+      if (outcome2.result !== "unattempted") continue;
+      let reservation = null;
+      let labelStarted = false;
+      try {
+        for (let observation = 0; ; observation++) {
+          const generation2 = await this.store.sendGeneration(chunk, number4);
+          const issue3 = await gh.getIssue(number4);
+          this.setReadiness(context, null);
+          if (!issue3 || issue3.state !== "open") {
+            await this.store.recordSendResult(chunk, { number: number4, result: issue3 ? "not-open" : "not-found" });
+            break;
+          }
+          try {
+            reservation = await this.store.reserveSend(chunk, number4, labelMatches(issue3.labels, chunk.label), this.now(), generation2);
+            break;
+          } catch (error62) {
+            if (observation !== 0 || !(error62 instanceof IntakeStoreError) || error62.code !== "send-observation-stale") throw error62;
+          }
+        }
+        if (!reservation) continue;
+        await gh.ensureLabel(chunk.label);
+        labelStarted = true;
+        await gh.addLabel(number4, chunk.label);
+      } catch (error62) {
+        const { code, message } = intakeError(error62);
+        if (error62 instanceof GithubError) this.setReadiness(context, { code, message });
+        transient.set(number4, message);
+        if (code !== "send-observation-stale" && (!labelStarted || error62 instanceof GithubError && !error62.uncertain)) {
+          await this.store.recordSendResult(chunk, { number: number4, result: "error", error: message }, reservation?.operationId);
+        }
+        continue;
+      }
+      await this.store.recordSendResult(chunk, { number: number4, result: "labelled" }, reservation.operationId);
+      await this.auditSend({ chunk, number: number4, operationId: reservation.operationId, at: reservation.at, confirmed: true });
+    }
+    const outcome = await this.store.sendOutcome(projectId, sendId);
+    if (outcome.state === "not-seen") throw new IntakeStoreError("send-not-found", "The durable Send disappeared.");
+    const results = outcome.results.map((row2) => {
+      const { number: number4, result } = row2;
+      if (result === "error") return row2;
+      if (result !== "uncertain" && result !== "unattempted") return { number: number4, result };
+      return { number: number4, result: "error", error: transient.get(number4) ?? (result === "uncertain" ? "Label attribution is uncertain; this Send was not retried." : "This issue was not attempted; another Send may be unresolved.") };
+    });
+    return { results, labelled: results.filter(({ result }) => result === "labelled").length };
+  }
+  async hasSendEvidence(chunk, number4, operationId) {
+    if (!this.deps.sendEvidence) return false;
+    const expected = { operationId, actor: "user", repository: chunk.repository, number: number4, label: chunk.label };
+    const evidence = await this.deps.sendEvidence(expected);
+    return evidence !== null && evidence.operationId === operationId && evidence.actor === "user" && evidence.repository === chunk.repository && evidence.number === number4 && evidence.label === chunk.label;
+  }
+  async auditSend({ chunk, number: number4, operationId, at, confirmed }) {
+    if (!confirmed) await this.store.recordSendResult(chunk, { number: number4, result: "labelled" }, operationId);
+    await this.deps.writer.recordOnce(operationId, {
+      kind: "github",
+      action: "labeled",
+      text: `#${number4} labeled ${chunk.label}`,
+      projectId: chunk.projectId,
+      actor: "user",
+      meta: "by you, from the Inbox · the next sweep routes it"
+    }, at);
+    await this.store.acknowledgeSend(chunk, number4, operationId);
+  }
+  async issuesFor(context, query) {
+    const { project: project3, settings } = context;
+    const { repository, label } = settings.intake.github;
+    let issues;
+    try {
+      issues = await this.github(context).listIssues({ state: "open" });
+      this.setReadiness(context, null);
+    } catch (error62) {
+      this.setReadiness(context, intakeError(error62));
+      throw error62;
+    }
+    const [items, sends] = await Promise.all([this.deps.items.all(), this.store.listSends(project3.projectId)]);
+    const itemByKey = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      if (item.projectId !== project3.projectId) continue;
+      const key2 = issueKeyForItem(item);
+      if (key2 && !itemByKey.has(key2)) itemByKey.set(key2, item);
+    }
+    const labeledAt = /* @__PURE__ */ new Map();
+    for (const send of sends) if (send.repository === repository.toLowerCase() && labelMatches([send.label], label)) {
+      for (const { outcome, intent } of send.rows) if (outcome.result === "labelled" && intent) {
+        const previous = labeledAt.get(outcome.number);
+        if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
+      }
+    }
+    const result = { repository, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
+    const search = query.search.toLowerCase();
+    for (const issue3 of issues) {
+      const item = itemByKey.get(sourceKeyOf(project3.projectId, { kind: "github", repository, number: issue3.number }));
+      const state = item ? "in-factory" : labelMatches(issue3.labels, label) ? "next-sweep" : "not-in-factory";
+      const inFactory = state !== "not-in-factory";
+      result.counts[inFactory ? "in" : "notIn"]++;
+      if (result.issues.length >= query.limit || query.filter === "in" && !inFactory || query.filter === "not-in" && inFactory || search && !issue3.title.toLowerCase().includes(search)) continue;
+      const visit4 = item && currentVisit(item);
+      result.issues.push({
+        number: issue3.number,
+        title: issue3.title,
+        labels: issue3.labels,
+        author: issue3.author,
+        createdAt: issue3.createdAt,
+        url: issue3.url,
+        labeledAt: labelMatches(issue3.labels, label) ? labeledAt.get(issue3.number) ?? null : null,
+        state,
+        item: item ? { id: item.id, status: item.status, stage: visit4 ? await this.deps.stageName?.(project3, visit4.workstream, visit4.stage) ?? null : null } : null
+      });
+    }
+    return result;
+  }
+  async issues({ filter, search, limit, ...scope }) {
+    const query = intakeIssueFiltersSchema.parse({ filter, search, limit });
+    const contexts = await this.contexts(scope);
+    if (!scope.allProjects) return this.issuesFor(contexts[0], query);
+    return Promise.all(contexts.map(async ({ project: project3, ...rest }) => ({
+      ...await this.issuesFor({ project: project3, ...rest }, query),
+      projectId: project3.projectId,
+      projectName: project3.projectName
+    })));
+  }
+  async confirmMarkedIssue(context, candidate) {
+    if (!candidate.marker || !candidate.requestId || !candidate.issue || !candidate.repository) return;
+    const gh = this.github(context, candidate.repository);
+    const matches = await gh.findIssuesByMarker(candidate.marker);
+    if (matches.length !== 1 || matches[0].number !== candidate.issue.number) {
+      throw new IntakeStoreError("unverified-claim", "The discovered issue marker is not uniquely bound to this request.");
+    }
+    await this.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue);
+  }
+  async inspect(context, { discover = true } = {}) {
+    const { project: project3, settings, paused } = context;
+    const { projectId } = project3;
+    const { manual, github } = settings.intake;
+    const [requests, sends, claims, items] = await Promise.all([
+      this.store.listRequests(projectId),
+      this.store.listSends(projectId),
+      this.store.listClaims(projectId),
+      this.deps.items.all()
+    ]);
+    const view = { work: false, count: 0, paused, pausedReason: paused ? "paused" : null, manual: [], github: [], blocked: [], githubError: null };
+    const state = { view, candidates: [], requestAudits: [], sendAudits: [], claimAudits: [], discoveryError: null };
+    const stage = /* @__PURE__ */ new Set();
+    const blocked = /* @__PURE__ */ new Map();
+    const manualRows = /* @__PURE__ */ new Set();
+    const itemKeys = /* @__PURE__ */ new Set();
+    for (const item of items) if (item.projectId === projectId) {
+      const key2 = issueKeyForItem(item) ?? (item.sourceRef?.kind === "manual" ? sourceKeyOf(projectId, { kind: "manual", requestId: item.sourceRef.id }) : null);
+      if (key2) itemKeys.add(key2);
+    }
+    const addManual = (request, key2, issue3 = request.issue) => {
+      if (manualRows.has(key2)) return;
+      manualRows.add(key2);
+      view.manual.push({ source: "manual", requestId: request.id, title: request.title, kind: request.kind, goesTo: request.goesTo, issue: issue3, createdAt: request.createdAt });
+    };
+    const knownLabels = /* @__PURE__ */ new Map();
+    for (const chunk of sends) for (const { outcome, intent } of chunk.rows) {
+      if (!intent || outcome.result !== "labelled" && outcome.result !== "uncertain") continue;
+      const number4 = outcome.number;
+      const key2 = sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: number4 });
+      const confirmed = outcome.result === "labelled";
+      if (confirmed && labelMatches([chunk.label], github.label) && (!knownLabels.has(key2) || knownLabels.get(key2) < intent.at)) knownLabels.set(key2, intent.at);
+      if (intent.acknowledged) continue;
+      if (intakeEligibility(context, "github", "committed-audit") && (confirmed || await this.hasSendEvidence(chunk, number4, intent.operationId))) {
+        stage.add(key2);
+        state.sendAudits.push({ chunk, number: number4, operationId: intent.operationId, at: intent.at, confirmed });
+      } else {
+        blocked.set(key2, { source: "github", key: key2, title: `#${number4}`, reason: confirmed ? "paused" : "uncertain-send", since: intent.at });
+      }
+    }
+    for (const claim2 of claims) {
+      if (intakeEligibility(context, claim2.source, "committed-audit") && !claim2.auditAcknowledged && itemKeys.has(claim2.key)) {
+        stage.add(claim2.key);
+        state.claimAudits.push(claim2);
+      }
+      if (intakeEligibility(context, claim2.source, "admission")) {
+        stage.add(claim2.key);
+        state.candidates.push(claim2);
+      } else if (!blocked.has(claim2.key)) {
+        blocked.set(claim2.key, { source: claim2.source, key: claim2.key, title: claim2.title, reason: paused ? "paused" : "source-off", since: claim2.at });
+      }
+    }
+    const claimKeys = new Set(claims.map(({ key: key2 }) => key2));
+    const manualCandidate = (request, key2, issue3 = request.issue, labels = []) => ({
+      key: key2,
+      projectId,
+      source: "manual",
+      requestId: request.id,
+      repository: request.openIssue?.repository ?? null,
+      issue: issue3,
+      title: request.title,
+      details: request.details,
+      kind: request.kind,
+      goesTo: request.goesTo,
+      labels,
+      at: request.createdAt,
+      itemId: null,
+      auditAcknowledged: false,
+      routeAcknowledged: false
+    });
+    for (const request of requests) {
+      const key2 = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: request.openIssue.repository, number: request.issue.number }) : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+      if (!request.outbox.acknowledged && intakeEligibility(context, "manual", "committed-audit")) {
+        stage.add(key2);
+        state.requestAudits.push(request);
+      }
+      if (request.openIssue && !request.issue) {
+        blocked.set(key2, { source: "manual", key: key2, title: request.title, reason: "uncertain-create", since: request.createdAt, resumeRequestId: request.id });
+      } else if (intakeEligibility(context, "manual", "admission")) {
+        stage.add(key2);
+        addManual(request, key2);
+        if (!claimKeys.has(key2)) state.candidates.push(manualCandidate(request, key2));
+      } else if (!blocked.has(key2)) {
+        blocked.set(key2, { source: "manual", key: key2, title: request.title, reason: paused ? "paused" : "source-off", since: request.createdAt });
+      }
+    }
+    if (discover && intakeEligibility(context, "github", "admission")) {
+      try {
+        const gh = this.github(context);
+        const repository = github.repository.toLowerCase();
+        const labelIssues = await gh.listIssues({ state: "open", label: github.label });
+        this.setReadiness(context, null);
+        const discovered = /* @__PURE__ */ new Set();
+        for (const issue3 of labelIssues) {
+          if (issue3.state !== "open" || !labelMatches(issue3.labels, github.label)) continue;
+          const key2 = sourceKeyOf(projectId, { kind: "github", repository, number: issue3.number });
+          if (itemKeys.has(key2) || claimKeys.has(key2) || manualRows.has(key2) || discovered.has(key2)) continue;
+          discovered.add(key2);
+          const markers = issue3.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
+          if (markers.length) {
+            const marker = markers[0];
+            const request = markers.length === 1 ? await this.store.findRequestByMarker(projectId, repository, marker) : null;
+            if (!request || request.openIssue?.state === "unattempted" || request.issue && request.issue.number !== issue3.number) {
+              if (!blocked.has(key2)) blocked.set(key2, { source: "manual", key: key2, title: issue3.title, reason: "unverified-claim", since: issue3.createdAt });
+              continue;
+            }
+            const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+            blocked.delete(requestKey);
+            if (!intakeEligibility(context, "manual", "admission")) {
+              const auditPending = stage.delete(requestKey);
+              if (auditPending) stage.add(key2);
+              blocked.set(key2, { source: "manual", key: key2, title: request.title, reason: "source-off", since: request.createdAt, resumeRequestId: request.id });
+              continue;
+            }
+            const matches = await gh.findIssuesByMarker(marker);
+            if (matches.length !== 1 || matches[0].number !== issue3.number) {
+              blocked.set(key2, { source: "manual", key: key2, title: request.title, reason: "unverified-claim", since: request.createdAt, resumeRequestId: request.id });
+              continue;
+            }
+            stage.delete(requestKey);
+            stage.add(key2);
+            addManual(request, key2, linkOf(issue3));
+            state.candidates.push({ ...manualCandidate(request, key2, linkOf(issue3), issue3.labels), marker });
+          } else {
+            stage.add(key2);
+            view.github.push({ ...linkOf(issue3), source: "github", title: issue3.title, labels: issue3.labels, labeledAt: knownLabels.get(key2) ?? null });
+            state.candidates.push({
+              key: key2,
+              projectId,
+              source: "github",
+              requestId: null,
+              repository,
+              issue: linkOf(issue3),
+              title: issue3.title,
+              details: issue3.body,
+              kind: kindFromLabels(issue3.labels),
+              goesTo: null,
+              labels: issue3.labels,
+              at: issue3.createdAt,
+              itemId: null,
+              auditAcknowledged: false,
+              routeAcknowledged: false
+            });
+          }
+        }
+      } catch (error62) {
+        if (!(error62 instanceof GithubError)) throw error62;
+        state.discoveryError = intakeError(error62);
+        view.githubError = state.discoveryError.message;
+        this.setReadiness(context, state.discoveryError);
+      }
+    }
+    view.count = stage.size;
+    view.work = view.count > 0;
+    view.blocked = [...blocked.values()];
+    if (!paused && !manual.enabled && !github.enabled && !view.work) view.pausedReason = "intake-off";
+    return state;
+  }
+  async recordPrecheckError(projectId, error62) {
+    const at = this.now();
+    const hour = at.slice(0, 13);
+    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error62.code, error62.message, hour]), {
+      kind: "automation",
+      action: "sweep-ran",
+      text: "Intake sweep ran",
+      meta: error62.message,
+      projectId,
+      actor: "automation",
+      data: { result: "error", reason: error62.code, claimed: 0, automation: "Intake sweep" }
+    }, at);
+  }
+  async pendingFor(project3) {
+    let inspection;
+    try {
+      inspection = await this.inspect(await this.contextFor(project3));
+    } catch (error62) {
+      await this.recordPrecheckError(project3.projectId, intakeError(error62));
+      throw error62;
+    }
+    if (inspection.discoveryError) await this.recordPrecheckError(project3.projectId, inspection.discoveryError);
+    return inspection.view;
+  }
+  async pending(scope = {}) {
+    const input2 = readSelectorSchema.parse(scope);
+    if (!input2.allProjects) {
+      const { allProjects: _, ...selector } = input2;
+      return this.pendingFor(await this.deps.resolveProject(selector));
+    }
+    if (!this.deps.listProjects) throw new IntakeStoreError("invalid-selector", "All-project reads are unavailable.");
+    const projects = await this.deps.listProjects();
+    const aggregate = { work: false, count: 0, paused: projects.length > 0, pausedReason: null, manual: [], github: [], blocked: [], githubError: null };
+    for (const { projectId, projectName, projectPath } of projects) {
+      const view = await this.pendingFor({ projectId, projectName, projectPath });
+      aggregate.count += view.count;
+      aggregate.paused &&= view.paused;
+      aggregate.githubError ??= view.githubError;
+      for (const row2 of view.manual) aggregate.manual.push({ ...row2, projectId, projectName });
+      for (const row2 of view.github) aggregate.github.push({ ...row2, projectId, projectName });
+      for (const row2 of view.blocked) aggregate.blocked.push({ ...row2, projectId, projectName });
+    }
+    aggregate.work = aggregate.count > 0;
+    aggregate.pausedReason = aggregate.paused ? "paused" : null;
+    return aggregate;
+  }
+  async factoryPending(scope = {}) {
+    const { manual: _manual, github: _github, ...view } = await this.pending(selectorSchema2.parse(scope));
+    return view;
+  }
+};
+
 // src/worker/client.ts
 var CLIENT_BIN = "orca-conductor";
 var VALUED = /* @__PURE__ */ new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 var FACTORY_FLAGS = /* @__PURE__ */ new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 var WORKSTREAM_FLAGS = /* @__PURE__ */ new Set(["as"]);
+var INTAKE_VALUED = /* @__PURE__ */ new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 function parseArgs(input2, extra) {
   const raw = input2;
   const list = Array.isArray(raw?.args) ? raw.args.filter((item) => typeof item === "string") : typeof raw?.text === "string" ? [raw.text] : [];
@@ -28539,6 +31279,10 @@ function parseArgs(input2, extra) {
     if (item === "--") {
       words.push(...list.slice(index + 1));
       break;
+    }
+    if (extra === INTAKE_VALUED && item.startsWith("--details=")) {
+      flags.details = item.slice("--details=".length);
+      continue;
     }
     const match = item.match(/^--([a-z][a-z-]*)(?:=(.*))?$/);
     if (!match) {
@@ -28581,12 +31325,25 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  a brief waits for confirmation, or it needs a permission
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
+  ${CLIENT_BIN} approve <plan> [--phase <k>] [--entry <ref>] [--ttl 4h] [--project <id|path>]
+  ${CLIENT_BIN} approve --list [--project <id|path>]  List approval records in the selected project
+  ${CLIENT_BIN} revoke <id> | undo <id> [--project <id|path>]
+                                                 In an owner terminal, enter the code shown in the Conductor panel
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
   ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
+  ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
+  ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
+  ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
+  ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
+  ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
+  ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
+  ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
+  ${CLIENT_BIN} intake automations [--create] [--project <id|path>]
+                                                 Intake exits 4 for no work, paused, off or busy
   ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]
                                                  List, check or install project flows without overwriting existing files
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
@@ -28640,6 +31397,50 @@ function factorySelector(cwd, given) {
   }
   return { projectId: given };
 }
+var ownerFlags = /* @__PURE__ */ new Set(["project", "phase", "entry", "ttl"]);
+var ownerNames = new Set(OWNER_PANEL_NAMES.map((name2) => name2.toLowerCase()));
+var directOwnerVerb = /^(approve|approval|grant|revoke|undo|sendback|retry|takeover|owneraction)/;
+function ownerResponse(result, message) {
+  return result.ok ? ok2([message], result) : { isError: true, text: `${result.code}: ${result.error}`, data: result };
+}
+function handleOwnerAction(request, owner) {
+  if (typeof request.command !== "string") return void 0;
+  const command = request.command.trim().toLowerCase();
+  if (command === "approval-records" || command === "approval-for") return void 0;
+  const normalized2 = command.replace(/^api\./, "").replace(/[-_\s]+/g, "");
+  const challenge = command === "owner-action-request" || command === "owner-action-redeem";
+  if (!challenge && !ownerNames.has(normalized2) && !directOwnerVerb.test(normalized2)) return void 0;
+  if (!challenge || request.client !== true || request.terminalId != null || request.workspaceId != null) {
+    return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+  }
+  if (command === "owner-action-redeem") return owner.redeem(request.input).then((result) => {
+    const record2 = result.ok ? result.record : void 0;
+    const message = record2?.status === "revoked" ? `Approval ${record2.id} withdrawn.` : record2 ? `Approved ${record2.id}${record2.expiresAt ? `; expires ${record2.expiresAt}` : ""}.` : "Owner action completed.";
+    return ownerResponse(result, message);
+  });
+  let action2 = request.input;
+  if (action2 && typeof action2 === "object" && "verb" in action2) {
+    const raw = action2;
+    if (Object.keys(raw).some((key2) => key2 !== "verb" && key2 !== "args") || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")) {
+      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    const { words, flags } = parseArgs(raw, ownerFlags);
+    const isPlan = raw.verb === "approve";
+    const allowed = isPlan ? ownerFlags : /* @__PURE__ */ new Set(["project"]);
+    const requestedProject = text(flags.project);
+    const phaseText = text(flags.phase);
+    const phase = phaseText === void 0 ? void 0 : Number(phaseText);
+    const entry = text(flags.entry);
+    const ttl = text(flags.ttl)?.match(/^([1-9]\d*)([mhd])$/i);
+    const ttlMs = ttl ? Number(ttl[1]) * { m: 6e4, h: 36e5, d: 864e5 }[ttl[2].toLowerCase()] : void 0;
+    if (!isPlan && raw.verb !== "undo" && raw.verb !== "revoke" || words.length !== 1 || Object.keys(flags).some((flag) => !allowed.has(flag)) || flags.project !== void 0 && !requestedProject || flags.entry !== void 0 && !entry || flags.phase !== void 0 && (!phaseText || !/^[1-9]\d*$/.test(phaseText) || !Number.isSafeInteger(phase)) || flags.ttl !== void 0 && (!ttl || !Number.isSafeInteger(ttlMs))) {
+      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    const selector = factorySelector(request.cwd, requestedProject);
+    action2 = isPlan ? { action: "grantApproval", input: { ...selector, planPath: words[0], phase, entry, ttlMs } } : { action: raw.verb === "undo" ? "undoApproval" : "revokeApproval", input: { ...selector, approvalId: words[0] } };
+  }
+  return owner.request(action2).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+}
 function factoryFailure(result) {
   return { isError: true, text: result.error.message, data: result };
 }
@@ -28653,11 +31454,11 @@ function age(at, now2) {
 function placeOf(projects, workspaces, given, workspaceOnly = false) {
   const path = normalized(realOr(expand(given)));
   const inside = (root) => path === normalized(root) || path.startsWith(`${normalized(root)}/`);
-  const workspace = workspaces.filter((row) => inside(row.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  const workspace = workspaces.filter((row2) => inside(row2.path)).sort((a, b) => b.path.length - a.path.length)[0];
   if (workspaceOnly && !workspace) return null;
-  const project = (workspace?.projectId ? projects.find((entry) => entry.id === workspace.projectId) : void 0) ?? projects.filter((entry) => inside(entry.path)).sort((a, b) => b.path.length - a.path.length)[0] ?? projects.find((entry) => entry.name === given);
-  if (!project) return null;
-  return { project, path: workspace ? normalized(workspace.path) : project.path };
+  const project3 = (workspace?.projectId ? projects.find((entry) => entry.id === workspace.projectId) : void 0) ?? projects.filter((entry) => inside(entry.path)).sort((a, b) => b.path.length - a.path.length)[0] ?? projects.find((entry) => entry.name === given);
+  if (!project3) return null;
+  return { project: project3, path: workspace ? normalized(workspace.path) : project3.path };
 }
 function sessionLines(lead) {
   const run = lead.run;
@@ -28671,7 +31472,7 @@ function briefLines(lead) {
   const pending = lead.pendingBrief;
   if (!pending) return [];
   const { brief } = pending;
-  const list = (title, items) => items.length ? [title, ...items.map((item) => `  - ${item}`)] : [];
+  const list = (title2, items) => items.length ? [title2, ...items.map((item) => `  - ${item}`)] : [];
   return [
     `Brief${pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
     `Goal: ${brief.goal}`,
@@ -28707,12 +31508,170 @@ function reportLines(run) {
     ${member.result.replace(/\n/g, "\n    ")}` : ""}`);
   return lines;
 }
+var intakeReply = (lines, data, exitCode = INTAKE_EXIT.ok) => ({ ...ok2(lines, data), isError: exitCode === INTAKE_EXIT.error, exitCode });
+var pendingReason = {
+  paused: "The factory is paused, so the sweep waits.",
+  "intake-off": "Intake is off for this project.",
+  busy: "An intake sweep is already running.",
+  "quiet-hours": "The factory is in quiet hours."
+};
+async function intakeTarget(api, scope, value) {
+  if (value === void 0 || value.toLowerCase() === "conductor") return null;
+  const [workstream, block2, extra] = value.split("/");
+  if (!workstream?.trim() || !block2?.trim() || extra !== void 0) throw new Error("--goes-to needs conductor or <workstream>/<block>.");
+  const catalog = await api.flows(scope);
+  if (!catalog.ok) throw new Error(catalog.error.message);
+  const flow = catalog.flows.find(({ id: id4 }) => id4 === workstream);
+  const names = flow ? [flow] : catalog.flows.filter(({ flow: { name: name2 } }) => name2.toLowerCase() === workstream.toLowerCase());
+  if (names.length !== 1) throw new Error(`Unknown or ambiguous workstream: ${workstream}.`);
+  const chosen = names[0];
+  const exact = chosen.flow.blocks.find(({ id: id4 }) => id4 === block2);
+  const titles = exact ? [exact] : chosen.flow.blocks.filter(({ title: title2 }) => title2.toLowerCase() === block2.toLowerCase());
+  if (titles.length !== 1) throw new Error(`Unknown or ambiguous block: ${block2}.`);
+  return { workstream: chosen.id, block: titles[0].id };
+}
+var intakeRequestLine = (request) => `${request.id}  ${request.title}${request.issue ? ` · #${request.issue.number} ${request.issue.url}` : ""}`;
+function intakeAddReply(result, selector) {
+  if (!result.ok) {
+    const project3 = selector.projectId ?? selector.workspacePath;
+    const resume = `${CLIENT_BIN} intake resume ${result.requestId}${project3 ? ` --project ${shellQuote(project3)}` : ""}`;
+    return intakeReply(
+      [result.message, `Request ${result.requestId}. Resume: ${resume}`],
+      { code: result.code, error: result.message, requestId: result.requestId },
+      INTAKE_EXIT.error
+    );
+  }
+  const { request } = result;
+  return intakeReply([intakeRequestLine(request)], { request });
+}
+async function handleIntake(request, api, { words, flags }, factory) {
+  const [action2, ...args] = words;
+  const allowed = {
+    add: ["kind", "details", "goes-to", "open-issue", "outcome"],
+    resume: [],
+    issues: ["filter", "search", "limit"],
+    send: ["outcome"],
+    pending: [],
+    sweep: [],
+    automations: ["create"]
+  };
+  try {
+    if (!action2 || !Object.hasOwn(allowed, action2)) throw new Error("Usage: orca-conductor intake add|resume|issues|send|pending|sweep|automations.");
+    for (const [name2, value] of Object.entries(flags)) {
+      if (name2 !== "project" && !allowed[action2].includes(name2)) throw new Error(`Unknown flag --${name2} for intake ${action2}.`);
+      if (name2 === "open-issue" || name2 === "create") {
+        if (value !== true) throw new Error(`--${name2} does not take a value.`);
+      } else if (value === true || name2 !== "details" && name2 !== "search" && isBlankFlag(value)) {
+        throw new Error(`--${name2} needs a value.`);
+      }
+    }
+    const project3 = factorySelector(request.cwd, text(flags.project));
+    const outcomeId = text(flags.outcome);
+    if (outcomeId !== void 0) {
+      if (args.length || Object.keys(flags).some((flag) => flag !== "outcome" && flag !== "project")) {
+        throw new Error("--outcome only accepts an operation ID and an optional --project.");
+      }
+      if (action2 === "add") {
+        const outcome2 = await api.intakeAddOutcome({ ...project3, attemptId: outcomeId });
+        if (outcome2.state === "committed") return intakeReply(["Add committed.", intakeRequestLine(outcome2.request)], outcome2);
+        if (outcome2.state === "incomplete") {
+          return intakeReply([
+            `Add incomplete: request ${outcome2.requestId}.`,
+            outcome2.message,
+            "Use intake resume with this request ID in the same project and socket. Do not submit a new Add."
+          ], outcome2);
+        }
+        return intakeReply(["No durable Add attempt was found in the selected project."], outcome2);
+      }
+      const outcome = await api.intakeSendOutcome({ ...project3, sendId: outcomeId });
+      if (outcome.state === "not-seen") return intakeReply(["No durable Send was found in the selected project."], outcome);
+      return intakeReply([
+        `Send ${outcome.state}.`,
+        ...outcome.results.map((row2) => `#${row2.number}  ${row2.result}${row2.result === "error" ? ` · ${row2.error}` : ""}`)
+      ], outcome);
+    }
+    const input2 = request.input;
+    const operationId = () => typeof input2?.operationId === "string" ? input2.operationId : randomUUID6();
+    switch (action2) {
+      case "add": {
+        if (args.length !== 1) throw new Error('Usage: orca-conductor intake add "<title>".');
+        const details2 = flags.details === "-" ? input2?.stdin : flags.details;
+        if (flags.details === "-" && typeof details2 !== "string") throw new Error("--details - requires stdin from the public CLI.");
+        const fields2 = intakeAddFieldsSchema.parse({ title: args[0], details: details2, kind: text(flags.kind) ?? "feature", openIssue: flags["open-issue"] === true });
+        fields2.goesTo = await intakeTarget(api, project3, text(flags["goes-to"]));
+        return intakeAddReply(await api.intakeAdd({ ...project3, ...fields2, attemptId: operationId() }), project3);
+      }
+      case "resume":
+        if (args.length !== 1) throw new Error("Usage: orca-conductor intake resume <request-id>.");
+        return intakeAddReply(await api.intakeResume({ ...project3, requestId: intakeRequestIdSchema.parse(args[0]) }), project3);
+      case "issues": {
+        if (args.length) throw new Error("intake issues does not take positional arguments.");
+        const limit = text(flags.limit);
+        const query = intakeIssueFiltersSchema.parse({ filter: text(flags.filter), search: text(flags.search), limit: limit === void 0 ? void 0 : /^\d+$/.test(limit) ? Number(limit) : NaN });
+        const result = await api.intakeIssues({ ...project3, ...query });
+        if (Array.isArray(result)) throw new Error("Expected one project's GitHub issues.");
+        return intakeReply([
+          ...result.issues.map(({ number: number4, title: title2, state, item }) => `#${number4}  ${title2} · ${state}${item?.stage ? ` · ${item.stage}` : ""}`),
+          `${result.repository} · ${result.counts.notIn} not in factory · ${result.counts.in} in factory · ${result.counts.all} open`
+        ], result);
+      }
+      case "send": {
+        const numbers = intakeSendNumbersSchema.parse(args.map((word) => /^\d+$/.test(word) ? Number(word) : NaN));
+        const result = await api.intakeSend({ ...project3, sendId: operationId(), numbers });
+        return intakeReply([
+          ...result.results.map((row2) => `#${row2.number}  ${row2.result}${row2.result === "error" ? ` · ${row2.error}` : ""}`),
+          `${result.labelled} labelled.`
+        ], result, result.results.some(({ result: result2 }) => result2 === "error") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+      }
+      case "pending": {
+        if (args.length) throw new Error("pending does not take positional arguments.");
+        const rows = factory ? null : await api.intakePending(project3);
+        const result = rows ?? await api.factoryPending(project3);
+        const error62 = !result.work && !result.paused ? result.githubError : null;
+        return intakeReply([
+          ...rows?.manual.map(({ requestId, title: title2, kind: kind2 }) => `${requestId}  ${title2} · Manual · ${kind2}`) ?? [],
+          ...rows?.github.map(({ number: number4, title: title2 }) => `#${number4}  ${title2} · GitHub`) ?? [],
+          ...result.blocked.map(({ title: title2, reason: reason2, resumeRequestId }) => `Blocked: ${title2} · ${reason2}${resumeRequestId ? ` · resume ${resumeRequestId}` : ""}`),
+          result.githubError,
+          error62 ? null : result.pausedReason ? pendingReason[result.pausedReason] : result.work ? `${result.count} waiting.` : "Nothing waiting."
+        ], result, error62 ? INTAKE_EXIT.error : result.work ? INTAKE_EXIT.ok : INTAKE_EXIT.noWork);
+      }
+      case "sweep": {
+        if (args.length) throw new Error("intake sweep does not take positional arguments.");
+        const result = await api.intakeSweep(project3);
+        return intakeReply([
+          ...result.claimed.map(({ itemId, title: title2, issue: issue3 }) => `${itemId}  ${title2}${issue3 ? ` · #${issue3.number}` : ""}`),
+          ...result.errors.map(({ source, message }) => `${source}: ${message}`),
+          result.skipped ? pendingReason[result.skipped] : `${result.claimed.length} claimed · ${result.routed} routed`
+        ], result, result.errors.length ? INTAKE_EXIT.error : result.skipped ? INTAKE_EXIT.noWork : INTAKE_EXIT.ok);
+      }
+      case "automations": {
+        if (args.length) throw new Error("intake automations does not take positional arguments.");
+        const create = flags.create === true;
+        const result = await api.intakeAutomations({ ...project3, create });
+        return intakeReply([
+          ...result.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
+          result.reason
+        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+      }
+      default:
+        throw new Error(`Unknown intake action: ${action2}.`);
+    }
+  } catch (error62) {
+    const { code, message } = intakeError(error62);
+    return intakeReply([message], { code, error: message }, INTAKE_EXIT.error);
+  }
+}
 async function handleClient(request, deps) {
   const { api } = deps;
   const sleep2 = deps.sleep ?? ((ms) => new Promise((resolve3) => setTimeout(resolve3, ms)));
   const now2 = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
-  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : command === "workstreams" ? WORKSTREAM_FLAGS : void 0);
+  const parsed = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : void 0);
+  const { words, flags } = parsed;
+  if (command === "intake" || command === "factory" && words[0] === "pending") {
+    return handleIntake(request, api, parsed, command === "factory");
+  }
   const leads = async () => (await api.state()).leads;
   const lead = async (given) => pickLead(await leads(), given);
   const waitFor = async (terminalId, seconds) => {
@@ -28755,6 +31714,30 @@ async function handleClient(request, deps) {
     }
   };
   switch (command) {
+    case "approval-records": {
+      const project3 = text(flags.project);
+      if (words.length || Object.keys(flags).some((flag) => flag !== "project") || flags.project !== void 0 && !project3) {
+        return fail2(`Use ${CLIENT_BIN} approve --list [--project <id|path>].`);
+      }
+      try {
+        const records = await api.approvalRecords(factorySelector(request.cwd, project3));
+        return ok2(records.length ? records.map((record2) => `${record2.id} · ${record2.kind} · ${record2.state}${record2.expiresAt ? ` · expires ${record2.expiresAt}` : ""}`) : ["No approval records."], { records });
+      } catch (error62) {
+        if (!(error62 instanceof ApprovalError)) throw error62;
+        return ownerResponse({ ok: false, code: error62.code, error: error62.message }, "");
+      }
+    }
+    case "approval-for": {
+      if (!request.input || typeof request.input !== "object") return fail2("Select an exact plan or gate visit.");
+      const lookup = request.input;
+      try {
+        const record2 = await api.approvalFor(lookup);
+        return ok2([record2 ? `${record2.id} · ${record2.kind} · ${record2.state}` : "No approval for that target."], { record: record2 });
+      } catch (error62) {
+        if (!(error62 instanceof ApprovalError)) throw error62;
+        return ownerResponse({ ok: false, code: error62.code, error: error62.message }, "");
+      }
+    }
     case "":
     case "help":
     case "--help":
@@ -28763,10 +31746,10 @@ async function handleClient(request, deps) {
     case "projects": {
       const state = await api.state();
       const lines = [];
-      for (const project of state.projects) {
-        lines.push(`${project.name}  ${project.path}`);
-        for (const team of project.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
-        if (!project.teams.length) lines.push("  no team file yet");
+      for (const project3 of state.projects) {
+        lines.push(`${project3.name}  ${project3.path}`);
+        for (const team of project3.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
+        if (!project3.teams.length) lines.push("  no team file yet");
       }
       if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset2) => `  ${teamTitle(preset2.team)} (${preset2.id}) · ${preset2.team.mode}`));
       return ok2(lines.length ? lines : ["Orca has no projects yet."], { projects: state.projects, presets: state.presets.map((preset2) => ({ id: preset2.id, name: teamTitle(preset2.team), mode: preset2.team.mode })) });
@@ -28822,19 +31805,19 @@ async function handleClient(request, deps) {
         const page = await api.runs(query);
         if (!page.entries.length) return ok2(["No runs match."], page);
         const now3 = (deps.now ?? Date.now)();
-        const quote = (value) => value.includes(" ") ? JSON.stringify(value) : value;
+        const quote2 = (value) => value.includes(" ") ? JSON.stringify(value) : value;
         const lines = page.entries.map((entry) => {
           const label = entry.status === "active" ? "active" : entry.outcome ?? "unknown";
           return `${entry.id}  ${label}  ${entry.title} · ${entry.team ?? "-"} · ${entry.projectName ?? "-"} · ${age(entry.endedAt ?? entry.createdAt, now3)}`;
         });
         if (page.nextCursor) {
           const parts = [`${CLIENT_BIN} runs`];
-          if (scope !== void 0) parts.push("--scope", quote(scope));
-          if (status !== void 0) parts.push("--status", quote(status));
-          if (outcomes !== void 0) parts.push("--outcome", quote(outcomes.join(",")));
-          if (leadFlag !== void 0) parts.push("--lead", quote(leadFlag));
-          if (projectPath !== void 0) parts.push("--project", quote(projectPath));
-          if (limitRaw !== void 0) parts.push("--limit", quote(limitRaw));
+          if (scope !== void 0) parts.push("--scope", quote2(scope));
+          if (status !== void 0) parts.push("--status", quote2(status));
+          if (outcomes !== void 0) parts.push("--outcome", quote2(outcomes.join(",")));
+          if (leadFlag !== void 0) parts.push("--lead", quote2(leadFlag));
+          if (projectPath !== void 0) parts.push("--project", quote2(projectPath));
+          if (limitRaw !== void 0) parts.push("--limit", quote2(limitRaw));
           parts.push("--cursor", page.nextCursor);
           lines.push(`More: ${parts.join(" ")}`);
         }
@@ -28859,7 +31842,7 @@ async function handleClient(request, deps) {
       const state = await api.state();
       const place = placeOf(state.projects, await deps.workspaces().catch(() => []), where, usingPlan);
       if (!place) return usingPlan ? fail2(`--plan requires an existing Orca workspace at ${where}.`) : fail2(`Orca has no project at ${where}. Add the folder to Orca first; \`${CLIENT_BIN} projects\` lists them.`);
-      const { project, path } = place;
+      const { project: project3, path } = place;
       const mode = text(flags.mode);
       if (mode && !isTeamMode(mode)) return fail2(`--mode takes ${TEAM_MODES.join(", ")}.`);
       let input2;
@@ -28902,21 +31885,21 @@ async function handleClient(request, deps) {
           if (typeof picked === "string") return fail2(picked);
           preset2 = picked;
         } else {
-          const wanted = text(flags.team) ?? (project.teams.length === 1 ? project.teams[0].file : state.settings.defaultTeam || void 0);
-          if (!wanted) return fail2(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
+          const wanted = text(flags.team) ?? (project3.teams.length === 1 ? project3.teams[0].file : state.settings.defaultTeam || void 0);
+          if (!wanted) return fail2(`${project3.name} has ${project3.teams.length ? `${project3.teams.length} teams` : "no team file"}: name one with --team (${project3.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
           const key2 = wanted.toLowerCase();
-          file2 = project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key2 || team.file.toLowerCase().endsWith(`/${key2}.team.json`));
+          file2 = project3.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key2 || team.file.toLowerCase().endsWith(`/${key2}.team.json`));
           if (!file2) {
             const picked = pickPreset(state.presets, wanted);
             preset2 = typeof picked === "string" ? void 0 : picked;
           }
-          if (!file2 && !preset2) return fail2(`No team or preset "${wanted}" for ${project.name}. Teams: ${project.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
+          if (!file2 && !preset2) return fail2(`No team or preset "${wanted}" for ${project3.name}. Teams: ${project3.teams.map((team) => team.title).join(", ") || "none"}; presets: ${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}.`);
         }
         if (file2?.errors.length) return fail2(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
         const worktree = text(flags.worktree);
         input2 = {
-          ...worktree ? { projectPath: project.path, newWorkspace: { name: worktree } } : { workspacePath: path },
-          team: file2 ? { kind: "file", file: file2.file, root: project.path } : { kind: "preset", presetId: preset2.id },
+          ...worktree ? { projectPath: project3.path, newWorkspace: { name: worktree } } : { workspacePath: path },
+          team: file2 ? { kind: "file", file: file2.file, root: project3.path } : { kind: "preset", presetId: preset2.id },
           request: requestText,
           ...mode ? { mode } : {}
         };
@@ -28998,32 +31981,32 @@ async function handleClient(request, deps) {
       ], result);
     }
     case "workstreams": {
-      const [action, target] = words;
-      if (action === "show") return fail2("workstreams show is reserved for the live workstream view.");
-      if (!["list", "check", "presets", "install"].includes(action) || words.length > 2 || (action === "list" || action === "presets") && target !== void 0 || action === "install" && !target) {
+      const [action2, target] = words;
+      if (action2 === "show") return fail2("workstreams show is reserved for the live workstream view.");
+      if (!["list", "check", "presets", "install"].includes(action2) || words.length > 2 || (action2 === "list" || action2 === "presets") && target !== void 0 || action2 === "install" && !target) {
         return fail2(`Usage: ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]`);
       }
       if (isBlankFlag(flags.project)) return fail2("--project needs a value.");
-      if (action === "install" && isBlankFlag(flags.as)) return fail2("--as needs a value.");
-      const unknown2 = Object.keys(flags).find((key2) => key2 !== "project" && key2 !== "json" && !(key2 === "as" && action === "install"));
-      if (unknown2) return fail2(`--${unknown2} is not valid for workstreams ${action}.`);
+      if (action2 === "install" && isBlankFlag(flags.as)) return fail2("--as needs a value.");
+      const unknown2 = Object.keys(flags).find((key2) => key2 !== "project" && key2 !== "json" && !(key2 === "as" && action2 === "install"));
+      if (unknown2) return fail2(`--${unknown2} is not valid for workstreams ${action2}.`);
       const selector = factorySelector(request.cwd, text(flags.project));
-      if (action === "install") {
-        const id2 = text(flags.as);
-        const result2 = await api.installFlowPreset({ ...selector, preset: target, ...id2 !== void 0 && { id: id2 } });
+      if (action2 === "install") {
+        const id4 = text(flags.as);
+        const result2 = await api.installFlowPreset({ ...selector, preset: target, ...id4 !== void 0 && { id: id4 } });
         return result2.ok ? ok2([`Installed ${result2.id} · ${result2.path}`], result2) : factoryFailure(result2);
       }
       const result = await api.flows(selector);
       if (!result.ok) return factoryFailure(result);
-      if (action === "presets") {
+      if (action2 === "presets") {
         return ok2(result.presets.map((preset2) => `${preset2.id} · ${preset2.name} · ${preset2.installed ? "installed" : "not installed"} · teams: ${preset2.needs.teams.join(", ") || "none"} · commands: ${preset2.needs.commands.join(", ") || "none"}`), result);
       }
-      const flows = target === void 0 ? result.flows : result.flows.filter(({ id: id2 }) => id2 === target);
-      const bad = target === void 0 ? result.bad : result.bad.filter(({ id: id2 }) => id2 === target);
+      const flows = target === void 0 ? result.flows : result.flows.filter(({ id: id4 }) => id4 === target);
+      const bad = target === void 0 ? result.bad : result.bad.filter(({ id: id4 }) => id4 === target);
       if (target !== void 0 && !flows.length && !bad.length) return fail2(`No workstream "${target}".`);
-      const badLines = bad.map(({ id: id2, code, message }) => `${id2}: ${message} (${code})`);
-      if (action === "check") {
-        const lines2 = [...flows.flatMap(({ id: id2, problems }) => problems.length ? problems.map(({ text: text2 }) => `${id2} · ${text2}`) : [`${id2} · no problems`]), ...badLines];
+      const badLines = bad.map(({ id: id4, code, message }) => `${id4}: ${message} (${code})`);
+      if (action2 === "check") {
+        const lines2 = [...flows.flatMap(({ id: id4, problems }) => problems.length ? problems.map(({ text: text2 }) => `${id4} · ${text2}`) : [`${id4} · no problems`]), ...badLines];
         const answer = ok2(lines2.length ? lines2 : ["No workstreams found."], { ...result, flows, bad });
         return { ...answer, isError: bad.length > 0 || flows.some(({ problems }) => problems.length > 0) };
       }
@@ -29081,9 +32064,9 @@ ${CLIENT_HELP}`);
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname4, join as join13, resolve as resolve2 } from "node:path";
+import { dirname as dirname4, join as join17, resolve as resolve2 } from "node:path";
 function clientPathsFile(home2) {
-  return join13(dirname4(currentFile(home2)), "client-paths");
+  return join17(dirname4(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text2, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -29231,16 +32214,16 @@ function clientScript(file2) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join13(home2, ".local", "bin");
+  const dir = join17(home2, ".local", "bin");
   mkdirSync3(dir, { recursive: true });
-  const path = join13(dir, CLIENT_BIN);
+  const path = join17(dir, CLIENT_BIN);
   replaceFile(path, clientScript(resolve2(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
 // src/worker/event-log.ts
-import { mkdir as mkdir6, open as open6, readdir as readdir4, readFile as readFile8 } from "node:fs/promises";
-import { join as join14 } from "node:path";
+import { mkdir as mkdir9, open as open7, readdir as readdir7, readFile as readFile10 } from "node:fs/promises";
+import { join as join18 } from "node:path";
 var slotId = (month, slot) => `${month}-${String(slot).padStart(6, "0")}`;
 var eventScopeSchema = external_exports.union([
   external_exports.strictObject({ projectId: external_exports.string().min(1) }),
@@ -29256,7 +32239,7 @@ var EventLog = class {
   onChange;
   async lines(month) {
     const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
-    const text2 = found ? await readFile8(eventMonthFile(this.dir, month), "utf8") : "";
+    const text2 = found ? await readFile10(eventMonthFile(this.dir, month), "utf8") : "";
     if (!text2) return { lines: [], separator: "" };
     const lines = text2.split("\n");
     const terminated = lines.at(-1) === "";
@@ -29264,11 +32247,11 @@ var EventLog = class {
     return { lines, separator: terminated ? "" : "\n" };
   }
   record(month, index, line) {
-    const id2 = slotId(month, index + 1);
+    const id4 = slotId(month, index + 1);
     const event = parseEventLine(line);
-    if (event?.id === id2 && eventFileName(event.at) === month) return event;
-    if (!this.diagnosed.has(id2)) {
-      this.diagnosed.add(id2);
+    if (event?.id === id4 && eventFileName(event.at) === month) return event;
+    if (!this.diagnosed.has(id4)) {
+      this.diagnosed.add(id4);
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
     }
     return null;
@@ -29282,7 +32265,7 @@ var EventLog = class {
   }
   async months() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
-    return (await readdir4(join14(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).map((name2) => name2.slice(0, -6)).sort().reverse();
+    return (await readdir7(join18(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).map((name2) => name2.slice(0, -6)).sort().reverse();
   }
   // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
   async findOperation(operationId) {
@@ -29291,10 +32274,10 @@ var EventLog = class {
       const { lines } = await this.lines(month);
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         if (!lines[index].includes(key2)) continue;
-        const row = this.record(month, index, lines[index]);
-        if (row?.dedupKey !== operationId) continue;
-        delete row.dedupKey;
-        return row;
+        const row2 = this.record(month, index, lines[index]);
+        if (row2?.dedupKey !== operationId) continue;
+        delete row2.dedupKey;
+        return row2;
       }
     }
     return null;
@@ -29313,16 +32296,16 @@ var EventLog = class {
       }
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir6(join14(this.dir, "events"), { recursive: true, mode: 448 });
+        await mkdir9(join18(this.dir, "events"), { recursive: true, mode: 448 });
       }
       const { lines, separator } = await this.lines(month);
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
       event = { id: slotId(month, lines.length + 1), at: now2, ...fields2.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
-      const file2 = await open6(eventMonthFile(this.dir, month), "a", 384);
+      const file2 = await open7(eventMonthFile(this.dir, month), "a", 384);
       try {
-        const row = operationId === void 0 ? event : { ...event, dedupKey: operationId };
-        await file2.writeFile(`${separator}${JSON.stringify(row)}
+        const row2 = operationId === void 0 ? event : { ...event, dedupKey: operationId };
+        await file2.writeFile(`${separator}${JSON.stringify(row2)}
 `, "utf8");
         if (operationId !== void 0) await file2.sync();
       } finally {
@@ -29334,7 +32317,7 @@ var EventLog = class {
     this.onChange?.();
     return event;
   }
-  async list({ limit = 50, before, itemId, runId, kind, scope, since } = {}) {
+  async list({ limit = 50, before, itemId, runId, kind: kind2, scope, since } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");
     if (scope !== void 0 && !eventScopeSchema.safeParse(scope).success) throw new Error("Invalid event scope.");
@@ -29356,7 +32339,7 @@ var EventLog = class {
         }
         if (itemId !== void 0 && itemId !== event.itemId) continue;
         if (runId !== void 0 && runId !== event.runId) continue;
-        if (kind !== void 0 && !kind.includes(event.kind)) continue;
+        if (kind2 !== void 0 && !kind2.includes(event.kind)) continue;
         if (projectId !== void 0 && projectId !== event.projectId) continue;
         if (since !== void 0 && compareTimestamps(event.at, since) < 0) continue;
         if (events.length === limit) return { events, nextBefore: events[events.length - 1].id };
@@ -29380,24 +32363,28 @@ var FactoryWriter = class {
   createItem(input2) {
     return this.items.create(input2, this.clock());
   }
-  async moveItem(id2, stage, audit) {
+  /** The synchronous predicate must only check the item's identity. */
+  createItemOnce(input2, matches, at) {
+    return this.items.createOnce(input2, at ?? this.clock(), matches);
+  }
+  async moveItem(id4, stage, audit) {
     const now2 = this.clock();
-    const item = await this.items.setStage(id2, stage, now2);
+    const item = await this.items.setStage(id4, stage, now2);
     if (!audit) return { item, event: null, eventError: null };
     try {
       const event = await this.events.append({ ...audit, itemId: item.id, projectId: item.projectId, runId: audit.runId ?? stage.runId }, now2);
       return { item, event, eventError: null };
     } catch (error62) {
       const eventError = error62 instanceof Error ? error62 : new Error(String(error62));
-      this.log?.(`Work item ${id2} moved, but its event could not be recorded: ${eventError.message}`);
+      this.log?.(`Work item ${id4} moved, but its event could not be recorded: ${eventError.message}`);
       return { item, event: null, eventError };
     }
   }
-  setFlowState(id2, flow, status, now2 = this.clock()) {
-    return this.items.setFlowState(id2, flow, status, now2);
+  setFlowState(id4, flow, status, now2 = this.clock()) {
+    return this.items.setFlowState(id4, flow, status, now2);
   }
-  setStatus(id2, status, note) {
-    return this.items.setStatus(id2, status, this.clock(), note);
+  setStatus(id4, status, note) {
+    return this.items.setStatus(id4, status, this.clock(), note);
   }
   queuedItems(projectId) {
     return this.items.queuedItems(projectId);
@@ -29410,17 +32397,217 @@ var FactoryWriter = class {
   }
 };
 
+// src/worker/intake-sweep.ts
+import { randomUUID as randomUUID7 } from "node:crypto";
+function itemMatchesClaim(item, claim2) {
+  if (item.projectId !== claim2.projectId) return false;
+  if (claim2.issue) return issueKeyForItem(item) === claim2.key;
+  return item.sourceRef?.kind === "manual" && item.sourceRef.id === claim2.requestId;
+}
+var IntakeSweep = class {
+  constructor(deps) {
+    this.deps = deps;
+  }
+  active = /* @__PURE__ */ new Set();
+  async run(selector = {}) {
+    const { intake } = this.deps;
+    const project3 = await intake.resolveProject(selector);
+    const { projectId } = project3;
+    const result = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
+    if (this.active.has(projectId)) {
+      result.skipped = "busy";
+      await this.recordResult(projectId, result, false);
+      return result;
+    }
+    this.active.add(projectId);
+    try {
+      const context = await intake.contextFor(project3);
+      result.nextAt = nextSweepAt(result.at, context.settings);
+      await intake.store.sweepState(projectId);
+      if (context.paused) result.skipped = "paused";
+      else await this.process(context, result);
+    } catch (error62) {
+      result.errors.push({ source: "sweep", ...intakeError(error62) });
+    } finally {
+      try {
+        await this.recordResult(projectId, result, true);
+      } finally {
+        this.active.delete(projectId);
+      }
+    }
+    return result;
+  }
+  async process(context, result) {
+    const { intake, items, receipt: receipt2 } = this.deps;
+    const { projectId } = context.project;
+    const local = await intake.inspect(context, { discover: false });
+    const failedKeys = /* @__PURE__ */ new Set();
+    const failedRequests = /* @__PURE__ */ new Set();
+    for (const request of local.requestAudits) {
+      try {
+        if (intakeEligibility(await intake.contextFor(context.project), "manual", "committed-audit")) await intake.auditRequest(request);
+      } catch (error62) {
+        failedRequests.add(request.id);
+        result.errors.push({ source: "manual", ...intakeError(error62) });
+      }
+    }
+    for (const audit of local.sendAudits) {
+      try {
+        if (intakeEligibility(await intake.contextFor(context.project), "github", "committed-audit")) await intake.auditSend(audit);
+      } catch (error62) {
+        failedKeys.add(sourceKeyOf(projectId, { kind: "github", repository: audit.chunk.repository, number: audit.number }));
+        result.errors.push({ source: "github", ...intakeError(error62) });
+      }
+    }
+    let persistedItems;
+    const userLabelHistory = /* @__PURE__ */ new Set();
+    for (const chunk of await intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
+      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain")) {
+        userLabelHistory.add(sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }));
+      }
+    }
+    for (const claim2 of local.claimAudits) {
+      if (failedKeys.has(claim2.key) || claim2.requestId && failedRequests.has(claim2.requestId)) continue;
+      try {
+        if (!intakeEligibility(await intake.contextFor(context.project), claim2.source, "committed-audit")) continue;
+        const item = claim2.itemId ? await items.get(claim2.itemId) : (persistedItems ??= await items.all()).find((value) => itemMatchesClaim(value, claim2));
+        if (!item || !itemMatchesClaim(item, claim2)) throw new IntakeStoreError("unverified-claim", "The committed intake item could not be verified.");
+        await intake.store.recordClaimItem(claim2.key, item.id);
+        await this.auditClaim(context, claim2, item, userLabelHistory);
+      } catch (error62) {
+        failedKeys.add(claim2.key);
+        result.errors.push({ source: claim2.source, ...intakeError(error62) });
+      }
+    }
+    if (!receipt2 || !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled) {
+      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = "intake-off";
+      else result.ran = true;
+      return;
+    }
+    const fresh = await intake.contextFor(context.project);
+    if (fresh.paused) {
+      result.skipped = "paused";
+      return;
+    }
+    const inspection = await intake.inspect(fresh);
+    result.ran = true;
+    if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
+    for (const candidate of inspection.candidates) {
+      if (failedKeys.has(candidate.key) || candidate.requestId && failedRequests.has(candidate.requestId)) continue;
+      try {
+        const current = await intake.contextFor(context.project);
+        if (!intakeEligibility(current, candidate.source, "admission")) continue;
+        await this.advance(current, candidate, result, receipt2, userLabelHistory);
+      } catch (error62) {
+        result.errors.push({ source: candidate.source, ...intakeError(error62) });
+      }
+    }
+  }
+  async advance(context, { marker, ...candidate }, result, receipt2, userLabelHistory) {
+    const { intake, items, writer, beforeRoute } = this.deps;
+    if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
+    if (candidate.requestId) {
+      const request = await intake.store.getRequest(context.project.projectId, candidate.requestId);
+      if (!request) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
+      await intake.auditRequest(request);
+    }
+    const claim2 = await intake.store.bindClaim({ ...candidate, at: result.at });
+    let item;
+    if (claim2.itemId) {
+      const existing = await items.get(claim2.itemId);
+      if (!existing || !itemMatchesClaim(existing, claim2)) throw new IntakeStoreError("unverified-claim", "The saved intake item could not be verified.");
+      item = existing;
+    } else {
+      const label = context.settings.intake.github.label;
+      const sourceRef = claim2.issue ? { kind: "github", id: String(claim2.issue.number), url: claim2.issue.url, label } : { kind: "manual", id: claim2.requestId, url: null, label: null };
+      const saved = await writer.createItemOnce({
+        ...context.project,
+        title: claim2.title,
+        details: claim2.details,
+        kind: claim2.kind,
+        source: claim2.source,
+        goesTo: claim2.goesTo,
+        labels: claim2.labels,
+        sourceRef
+      }, (value) => itemMatchesClaim(value, claim2), claim2.at);
+      item = saved.item;
+      if (saved.created) result.claimed.push({ itemId: item.id, source: claim2.source, issue: claim2.issue, title: claim2.title });
+      await intake.store.recordClaimItem(claim2.key, item.id);
+    }
+    const latest = await intake.contextFor(context.project);
+    if (!intakeEligibility(latest, claim2.source, "committed-audit")) return;
+    await this.auditClaim(latest, claim2, item, userLabelHistory);
+    if (!intakeEligibility(latest, claim2.source, "admission")) return;
+    if (!claim2.routeAcknowledged) {
+      const decision = await beforeRoute?.(item);
+      if (decision !== "hold") {
+        const outcome = await receipt2.route(item, { id: `intake-route:${claim2.key}`, useStoredTarget: true });
+        if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
+          throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
+        }
+        if (outcome === "routed") result.routed++;
+      }
+      await intake.store.acknowledgeClaim(claim2.key, "routeAcknowledged");
+    }
+    await intake.store.completeClaim(claim2.key);
+  }
+  async auditClaim(context, claim2, item, userLabelHistory) {
+    if (claim2.auditAcknowledged) return;
+    if (claim2.source === "github" && claim2.issue && !userLabelHistory.has(claim2.key)) {
+      const label = item.sourceRef?.label ?? context.settings.intake.github.label;
+      await this.deps.writer.recordOnce(`intake-claim:${claim2.key}`, {
+        kind: "github",
+        action: "labeled",
+        text: `#${claim2.issue.number} labeled ${label}`,
+        meta: "by GitHub",
+        itemId: item.id,
+        projectId: claim2.projectId,
+        actor: "github"
+      }, claim2.at);
+    }
+    await this.deps.intake.store.acknowledgeClaim(claim2.key, "auditAcknowledged");
+  }
+  async recordResult(projectId, result, save) {
+    if (save && result.nextAt !== null) {
+      const outcome2 = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
+      try {
+        await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome2, reason: result.errors[0]?.code ?? result.skipped });
+      } catch (error62) {
+        const failure5 = intakeError(error62);
+        if (!result.errors.some(({ code, message }) => code === failure5.code && message === failure5.message)) {
+          result.errors.push({ source: "sweep", ...failure5 });
+        }
+      }
+    }
+    const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
+    const reason2 = result.errors[0]?.code ?? result.skipped;
+    try {
+      await this.deps.writer.recordOnce(`intake-sweep:${randomUUID7()}`, {
+        kind: "automation",
+        action: "sweep-ran",
+        text: "Intake sweep ran",
+        projectId,
+        actor: "automation",
+        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : "Nothing new to route"),
+        data: { result: outcome, reason: reason2, claimed: result.claimed.length, automation: "Intake sweep" }
+      }, result.at);
+    } catch (error62) {
+      result.errors.push({ source: "sweep", ...intakeError(error62) });
+    }
+  }
+};
+
 // src/worker/listen.ts
 import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync4, statSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname5, sep as sep4 } from "node:path";
+import { dirname as dirname5, sep as sep5 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
   const dir = dirname5(path);
   try {
     mkdirSync4(dir, { recursive: true, mode: 448 });
-    const stat2 = dir.startsWith(home2 + sep4) ? statSync(dir) : lstatSync4(dir);
+    const stat2 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
     if (!stat2.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat2.uid !== uid) return `${dir} belongs to another user`;
     if ((stat2.mode & 63) !== 0) chmodSync(dir, 448);
@@ -29502,8 +32689,8 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
 }
 
 // src/worker/work-items.ts
-import { mkdir as mkdir7, readdir as readdir5, readFile as readFile9 } from "node:fs/promises";
-import { join as join15 } from "node:path";
+import { mkdir as mkdir10, readdir as readdir8, readFile as readFile11 } from "node:fs/promises";
+import { join as join19 } from "node:path";
 var itemRecordSchema = external_exports.looseObject({
   recordVersion: external_exports.literal(1),
   item: external_exports.unknown(),
@@ -29529,31 +32716,31 @@ var WorkItems = class {
   }
   async *records() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items")) return;
-    for (const name2 of await readdir5(join15(this.dir, "items"))) {
+    for (const name2 of await readdir8(join19(this.dir, "items"))) {
       if (!name2.endsWith(".json")) continue;
-      const path = join15(this.dir, "items", name2);
-      const id2 = name2.slice(0, -5);
-      const record2 = isWorkItemId(id2) ? await this.read(id2) : void 0;
+      const path = join19(this.dir, "items", name2);
+      const id4 = name2.slice(0, -5);
+      const record2 = isWorkItemId(id4) ? await this.read(id4) : void 0;
       if (record2) {
         yield record2;
-      } else if (!isWorkItemId(id2) && !this.diagnosed.has(path)) {
+      } else if (!isWorkItemId(id4) && !this.diagnosed.has(path)) {
         this.diagnosed.add(path);
         this.lockOptions.log?.(`Invalid work item record: ${path}`);
       }
     }
   }
-  async get(id2) {
-    if (!isWorkItemId(id2)) return void 0;
-    return (await this.read(id2))?.item;
+  async get(id4) {
+    if (!isWorkItemId(id4)) return void 0;
+    return (await this.read(id4))?.item;
   }
   async queuedItems(projectId) {
     const queued = [];
     for await (const { item, privateRecord } of this.records()) {
       if (!privateRecord || item.projectId !== projectId || item.flow !== null || item.status === "shipped" || item.status === "ended") continue;
-      const ordinal = item.visits.length - 1;
-      const visit2 = item.visits[ordinal];
-      if (!visit2 || visit2.leftAt !== null) continue;
-      if (Object.values(privateRecord.receipts).some(({ visitOrdinal, acknowledged }) => visitOrdinal === ordinal && acknowledged)) {
+      const ordinal2 = item.visits.length - 1;
+      const visit4 = item.visits[ordinal2];
+      if (!visit4 || visit4.leftAt !== null) continue;
+      if (Object.values(privateRecord.receipts).some(({ visitOrdinal, acknowledged }) => visitOrdinal === ordinal2 && acknowledged)) {
         queued.push(item);
       }
     }
@@ -29568,7 +32755,7 @@ var WorkItems = class {
     const claimed = /* @__PURE__ */ new Set();
     let names;
     try {
-      names = await readdir5(join15(this.dir, "items"));
+      names = await readdir8(join19(this.dir, "items"));
     } catch (error62) {
       if (error62.code === "ENOENT") return claimed;
       throw error62;
@@ -29578,7 +32765,7 @@ var WorkItems = class {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
       const basename2 = name2.slice(0, -5);
       if (isWorkItemId(basename2)) claimed.add(basename2);
-      const raw = await readFile9(join15(this.dir, "items", name2), "utf8");
+      const raw = await readFile11(join19(this.dir, "items", name2), "utf8");
       try {
         const parsed = JSON.parse(raw);
         const saved = typeof parsed === "object" && parsed !== null && "recordVersion" in parsed && "item" in parsed ? parsed.item : parsed;
@@ -29591,10 +32778,10 @@ var WorkItems = class {
     return claimed;
   }
   // undefined means missing; null means the existing record is damaged.
-  async read(id2) {
-    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id2}.json`)) return void 0;
-    const path = workItemFile(this.dir, id2);
-    const raw = await readFile9(path, "utf8");
+  async read(id4) {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id4}.json`)) return void 0;
+    const path = workItemFile(this.dir, id4);
+    const raw = await readFile11(path, "utf8");
     let record2 = null;
     try {
       const parsed = JSON.parse(raw);
@@ -29611,7 +32798,7 @@ var WorkItems = class {
     } catch (error62) {
       if (!(error62 instanceof SyntaxError)) throw error62;
     }
-    if (record2?.item.id === id2) return record2;
+    if (record2?.item.id === id4) return record2;
     if (!this.diagnosed.has(path)) {
       this.diagnosed.add(path);
       this.lockOptions.log?.(`Invalid work item record: ${path}`);
@@ -29619,6 +32806,13 @@ var WorkItems = class {
     return null;
   }
   async create(input2, now2) {
+    return (await this.createInternal(input2, now2)).item;
+  }
+  /** The synchronous predicate must only check the item's identity. */
+  async createOnce(input2, now2, matches) {
+    return this.createInternal(input2, now2, matches);
+  }
+  async createInternal(input2, now2, matches) {
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
     const fields2 = normalizeCreateInput(input2);
     if (!fields2.ok) throw new Error(fields2.error);
@@ -29627,71 +32821,76 @@ var WorkItems = class {
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
-        await mkdir7(join15(this.dir, "items"), { recursive: true, mode: 448 });
+        await mkdir10(join19(this.dir, "items"), { recursive: true, mode: 448 });
+      }
+      if (matches) {
+        for await (const record2 of this.records()) {
+          if (matches(record2.item)) return { item: record2.item, created: false };
+        }
       }
       const claimed = await this.claimed();
-      let id2;
+      let id4;
       do {
-        id2 = newWorkItemId();
-      } while (claimed.has(id2) || validateFactoryPaths(stateRoot, this.dir, "items", `${id2}.json`));
-      item = { version: 1, id: id2, ...fields2.value, status: "open", visits: [], createdAt: now2, updatedAt: now2 };
-      await writeAtomic(workItemFile(this.dir, id2), `${JSON.stringify(item, null, 2)}
+        id4 = newWorkItemId();
+      } while (claimed.has(id4) || validateFactoryPaths(stateRoot, this.dir, "items", `${id4}.json`));
+      item = { version: 1, id: id4, ...fields2.value, status: "open", visits: [], createdAt: now2, updatedAt: now2 };
+      await writeAtomic(workItemFile(this.dir, id4), `${JSON.stringify(item, null, 2)}
 `);
     } finally {
       await lock.release();
     }
     this.onChange?.();
-    return item;
+    return { item, created: true };
   }
-  async setStage(id2, input2, now2) {
+  async setStage(id4, input2, now2) {
     const fields2 = normalizeStageInput(input2);
     if (!fields2.ok) throw new Error(fields2.error);
-    return this.update(id2, now2, (item) => {
-      const visit2 = currentVisit(item);
-      if (visit2) visit2.leftAt = now2;
+    return this.update(id4, now2, (item) => {
+      const visit4 = currentVisit(item);
+      if (visit4) visit4.leftAt = now2;
       const { status, ...stage } = fields2.value;
       item.visits.push({ ...stage, at: now2, leftAt: null });
       item.status = status;
       return true;
     });
   }
-  async setFlowState(id2, flow, status, now2) {
+  async setFlowState(id4, flow, status, now2) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
     const normalized2 = normalizeItemFlow(flow);
-    return this.update(id2, now2, (item) => {
+    return this.update(id4, now2, (item) => {
       item.flow = normalized2;
       item.status = status;
       return true;
     });
   }
-  async setStatus(id2, status, now2, note) {
+  async setStatus(id4, status, now2, note) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
     if (note !== void 0 && typeof note !== "string") throw new Error("note must be a string.");
-    return this.update(id2, now2, (item) => {
-      const visit2 = note === void 0 ? null : currentVisit(item);
-      const noteChanged = visit2 !== null && note !== void 0 && visit2.note !== note;
+    return this.update(id4, now2, (item) => {
+      const visit4 = note === void 0 ? null : currentVisit(item);
+      const noteChanged = visit4 !== null && note !== void 0 && visit4.note !== note;
       if (item.status === status && !noteChanged) return false;
-      if (noteChanged) visit2.note = note;
+      if (noteChanged) visit4.note = note;
       item.status = status;
       return true;
     });
   }
-  async update(id2, now2, patch) {
-    if (!isWorkItemId(id2)) throw new Error(`Work item ${id2} was not found.`);
+  async update(id4, now2, patch) {
+    if (!isWorkItemId(id4)) throw new Error(`Work item ${id4} was not found.`);
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let item;
     try {
-      const existing = await this.read(id2);
-      if (existing === void 0) throw new Error(`Work item ${id2} was not found.`);
-      if (existing === null) throw new Error(`Work item ${id2} is damaged.`);
+      const existing = await this.read(id4);
+      if (existing === void 0) throw new Error(`Work item ${id4} was not found.`);
+      if (existing === null) throw new Error(`Work item ${id4} is damaged.`);
       const { privateRecord } = existing;
       item = existing.item;
       if (!patch(item)) return item;
       item.updatedAt = now2;
       const saved = privateRecord ? { ...privateRecord, item, revision: privateRecord.revision + 1 } : item;
-      validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id2}.json`);
-      await writeAtomic(workItemFile(this.dir, id2), `${JSON.stringify(saved, null, 2)}
+      validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id4}.json`);
+      await writeAtomic(workItemFile(this.dir, id4), `${JSON.stringify(saved, null, 2)}
 `);
     } finally {
       await lock.release();
@@ -29705,13 +32904,13 @@ var WorkItems = class {
 var pluginRoot = (() => {
   const here = dirname6(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join16(here, ".."));
+    return realpathSync2(join20(here, ".."));
   } catch {
-    return join16(here, "..");
+    return join20(here, "..");
   }
 })();
 var debugStatus = false;
-async function activate(orca2, { cliPath } = {}) {
+async function activate(orca2, { cliPath, intakePorts } = {}) {
   const home2 = homedir5();
   const root = conductorStateRoot(home2);
   mkdirSync5(root, { recursive: true, mode: 448 });
@@ -29757,11 +32956,37 @@ async function activate(orca2, { cliPath } = {}) {
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString(), log);
+    const approvals = new ApprovalService(namespace, {
+      stateRoot: root,
+      writer: factoryWriter,
+      clock: () => (/* @__PURE__ */ new Date()).toISOString(),
+      openVisit: async (repo, itemId, blockId2) => {
+        const item = await workItems.get(itemId);
+        if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended") return null;
+        const open8 = currentVisit(item);
+        return open8?.stage === blockId2 ? open8.at : null;
+      }
+    });
+    const changed = () => {
+      try {
+        orca2.panels.post("changed", { runs: [] });
+      } catch {
+      }
+    };
+    const kickoff = { approvals, item: (id4) => workItems.get(id4), refreshGate: changed };
+    await approvals.recover(async (intent) => {
+      const restored = await materializeApprovalKickoff(store2, intent, kickoff);
+      if ("code" in restored) return restored.code;
+    });
+    if (cancelled) throw cancelledError;
+    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
+    const factoryState = new FactoryState(root, namespace);
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca2, cliPath);
-    const attached = attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, ownSocket);
-    serve = attached.serve;
+    const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, intakePorts);
     closers.push(attached.stop);
+    if (cancelled) throw cancelledError;
+    serve = attached.serve;
     const bridges = new Set(otherVersions(pluginRoot).map((version2) => socketPath(version2, process.platform, home2)));
     bridges.delete(ownSocket);
     for (const path of bridges) {
@@ -29779,20 +33004,107 @@ async function activate(orca2, { cliPath } = {}) {
     throw error62;
   }
 }
-function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, ownSocket) {
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join16(pluginRoot, "bin", "agent-team"));
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, intakePorts) {
+  const { approvals } = kickoff;
+  const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
+  const listProjects = async () => (await projectRows()).flatMap(({ id: id4, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute6(path) ? [{ projectId: id4, projectPath: path, projectName: name2 || baseName(path) }] : []);
+  const intake = new IntakeService({
+    ...intakePorts,
+    store: intakeStore,
+    writer: factoryWriter,
+    items: workItems,
+    isPaused: (projectId) => factoryState.isPaused(projectId),
+    listProjects,
+    resolveProject: async (selector) => {
+      const project3 = await factoryRoot(adapter, selector);
+      if (!project3.ok) throw new IntakeStoreError(project3.error.code, project3.error.message);
+      const row2 = (await projectRows()).find(({ id: id4 }) => id4 === project3.projectId);
+      return { projectId: project3.projectId, projectPath: project3.root, projectName: row2?.name || baseName(project3.root) };
+    },
+    validateTarget: hasRoutingTarget,
+    stageName: async ({ projectId, projectPath }, workstream, stage) => {
+      const flows = await listWorkstreamFlows(
+        { ok: true, projectId, root: projectPath },
+        async (name2) => !!await resolveNamedTeam(orca2, projectPath, name2, "")
+      );
+      return flows.ok ? flows.flows.find(({ id: id4 }) => id4 === workstream)?.flow.blocks.find(({ id: id4 }) => id4 === stage)?.title ?? null : null;
+    }
+  });
+  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter });
+  const intakeApi = {
+    intakeStatus: (input2) => intake.status(input2),
+    intakeAdd: (input2) => intake.add(input2),
+    intakeResume: (input2) => intake.resume(input2),
+    intakeAddOutcome: (input2) => intake.addOutcome(input2),
+    intakeIssues: (input2 = {}) => intake.issues(input2),
+    intakeSend: (input2) => intake.send(input2),
+    intakeSendOutcome: (input2) => intake.sendOutcome(input2),
+    intakePending: (input2) => intake.pending(input2),
+    intakeSweep: (input2) => intakeSweep.run(input2),
+    factoryPending: (input2) => intake.factoryPending(input2),
+    intakeAutomations: async ({ create, ...input2 } = {}) => {
+      if (create !== void 0 && typeof create !== "boolean") throw new IntakeStoreError("invalid-input", "create must be a boolean.");
+      const { project: project3, settings: settings2 } = await intake.context(input2);
+      const { repository, label } = settings2.intake.github;
+      if (!repository) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
+      return ensureAutomations({
+        executable: join20(pluginRoot, "bin", "orca-conductor"),
+        project: project3.projectId,
+        repository,
+        label,
+        sweepMinutes: sweepIntervalMinutes(settings2),
+        runner: "Conductor command"
+      }, {
+        create,
+        port: {
+          ...unverifiedAutomationPort,
+          list: async (specs) => {
+            const result = await adapter.runCli(["automations", "list"], 15e3);
+            if (!Array.isArray(result?.automations) || !result.automations.every((row2) => row2 && typeof row2.name === "string" && typeof row2.projectId === "string")) {
+              return { kind: "error", message: "The Orca automation list did not report project-scoped rows." };
+            }
+            return { kind: "supported", value: specs.flatMap(({ name: name2 }) => result.automations.some((row2) => row2.name === name2 && row2.projectId === project3.projectId) ? [name2] : []) };
+          }
+        }
+      });
+    }
+  };
+  for (const project3 of await listProjects().catch((error62) => {
+    orca2.log(`intake recovery: ${String(error62)}`);
+    return [];
+  })) {
+    try {
+      const context = await intake.contextFor(project3);
+      if (context.paused) continue;
+      const local = await intake.inspect(context, { discover: false });
+      for (const request of local.requestAudits) await intake.auditRequest(request);
+      for (const audit of local.sendAudits) await intake.auditSend(audit);
+    } catch (error62) {
+      orca2.log(`intake recovery for ${project3.projectId}: ${String(error62)}`);
+    }
+  }
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join20(pluginRoot, "bin", "agent-team"), kickoff);
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
     const read = (await orca2.host.call("settings.get", {}).catch(() => ({ settings: {} }))).settings;
     return { directive: read.nativeDirective !== false, defaultTeam: typeof read.defaultTeam === "string" ? read.defaultTeam : "" };
   };
-  const api = createApi({ adapter, store: store2, workItems, eventLog, factoryWriter, settings, problems: () => problems });
+  const api = createApi({ adapter, store: store2, workItems, eventLog, factoryWriter, factoryState, approvals, intake: intakeApi, settings, problems: () => problems });
   for (const [name2, handler] of Object.entries(api)) {
     orca2.panels.handle(`api.${name2}`, async (input2) => {
       return toJson(await handler(input2 ?? {}));
     });
   }
+  const owner = createOwnerRegistry({
+    approvals,
+    store: store2,
+    workspace: (selector) => approvalWorkspace(adapter, selector),
+    resolveTeam: async (root, name2) => resolvePlanTeam(root, name2, await readPresets(orca2)),
+    notify: (id4, text2) => adapter.send(id4, text2),
+    changed: postChanged
+  });
+  owner.registerPanels(orca2.panels);
   let pending = null;
   const changed = /* @__PURE__ */ new Set();
   const scheduleChange = (runId) => {
@@ -29812,6 +33124,8 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWrite
   store2.onChange = scheduleChange;
   workItems.onChange = scheduleChange;
   eventLog.onChange = scheduleChange;
+  intakeStore.onChange = scheduleChange;
+  intake.onChange = scheduleChange;
   async function updateStatusBar() {
     const active = store2.activeRuns();
     const working = active.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
@@ -29852,9 +33166,9 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWrite
   })));
   orca2.hooks.on("agent.prompt.before", async (event, next) => {
     const changedPrompt = await onAgentPrompt(hookDeps, event, async (terminalId) => {
-      const row = adapter.agents.get(terminalId);
+      const row2 = adapter.agents.get(terminalId);
       const context = await adapter.focusedWorkspace().catch(() => null);
-      const workspaceId = row?.workspaceId ?? context?.workspaceId ?? null;
+      const workspaceId = row2?.workspaceId ?? context?.workspaceId ?? null;
       const path = workspaceId?.includes("::") ? workspaceId.slice(workspaceId.indexOf("::") + 2) : null;
       return path ? { workspaceId, path } : null;
     }).catch(() => null);
@@ -29879,7 +33193,9 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWrite
     return "Pick a team in the Conductor panel on the right and start. You can also begin a new agent's first prompt with @team.";
   });
   const serve = (request, caller) => {
-    if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id2, text2) => adapter.send(id2, text2), state: (id2) => adapter.stateOf(id2), workspaces: () => adapter.listWorkspaces() });
+    const ownerAnswer = handleOwnerAction(request, owner);
+    if (ownerAnswer) return ownerAnswer;
+    if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id4, text2) => adapter.send(id4, text2), state: (id4) => adapter.stateOf(id4), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
@@ -29912,6 +33228,7 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWrite
   return {
     serve,
     stop: () => {
+      owner.dispose();
       stopSweep();
       clearInterval(liveness);
       clearTimeout(pending ?? void 0);
@@ -29977,13 +33294,13 @@ function createShim(path, handler) {
           handle: live.terminalId,
           exec: (args, timeoutMs = 12e4) => new Promise((resolve3, reject) => {
             if (closed) return reject(new Error("The agent-team command went away."));
-            const id2 = next++;
+            const id4 = next++;
             const timer = setTimeout(() => {
-              pending.delete(id2);
+              pending.delete(id4);
               reject(new Error(`orca ${args.slice(0, 2).join(" ")} timed out in the agent's shell`));
             }, timeoutMs + 5e3);
-            pending.set(id2, { resolve: resolve3, reject, timer });
-            const message = { kind: "exec", id: id2, args, timeoutMs };
+            pending.set(id4, { resolve: resolve3, reject, timer });
+            const message = { kind: "exec", id: id4, args, timeoutMs };
             socket.write(JSON.stringify(message) + "\n");
           })
         } : null;

@@ -1,6 +1,6 @@
 // What the plugin tells agents (always in English). The lead and members reach the team through
 // the `agent-team` command the plugin puts on their PATH: `agent-team <command> '<json>'`, or the JSON on stdin.
-import { briefText, inboxText, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type PendingBrief, type Run, type RunMember } from "./collab";
+import { briefText, inboxText, servesRole, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type PendingBrief, type Run, type RunMember } from "./collab";
 import { LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type TeamMode } from "./modes";
 import { runtimeLabel, type Role, type Team } from "./team";
 
@@ -97,7 +97,7 @@ function teamRules(): string[] {
     `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
     `   If the owner gives you a Conductor approval ID for an imported plan, pass it as \`approvalId\` to \`${T.kickoff}\` instead of quoting a reply. Only the owner can grant approval; never try to grant it yourself or ask the owner for a terminal approval code.`,
     `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
-    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role. Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
+    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
     `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`,
@@ -231,7 +231,8 @@ function boardProtocol(run: Run): string[] {
 
 /** The first message to a member of a team run: the agreed brief, its tasks and how the team works. */
 export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleNote[], role: RoleNote, header = ""): string {
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole(task.role, role.name)));
+  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || servesRole(run, role.name, task.role)));
+  const covers = coveredRoles(run, role.name);
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
     "",
@@ -240,6 +241,7 @@ export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleN
     "## Members in this run",
     ...rosterLines(roster),
     `You are "${role.name}".${header ? ` ${header}` : ""}`,
+    ...(covers.length ? [`You also cover ${covers.join(", ")} in this run: tasks for ${covers.length === 1 ? "that role are" : "those roles are"} yours too, and its role notes are in your standing instructions.`] : []),
     "",
     "## The task board",
     taskBoardText(run),
@@ -250,10 +252,16 @@ export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleN
   ].join("\n");
 }
 
+/** The roles that share this role's tab in the run, as the run recorded them at kickoff. */
+function coveredRoles(run: Run, role: string): string[] {
+  return Object.entries(run.tabs ?? {}).filter(([, home]) => sameRole(home, role)).map(([alias]) => alias);
+}
+
 /** A task the plugin handed to an idle member. */
 export function assignmentPrompt(run: Run, task: BoardTask, header = ""): string {
+  const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole(task.role, member.role));
   return [
-    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}`,
+    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
     "",
     taskBrief(task),
     "",

@@ -260,6 +260,17 @@ orca plugin dev load .        # asks you to approve its access once
 
 Roles own stable areas; candidates are a pool the lead assigns work to by their notes (and treats "do not give it" as a hard rule). Either may be empty, not both. `model` and `effort` are optional (the CLI's defaults).
 
+**Tabs of a team run.** A team run opens one agent tab per *role that has work*, with two defaults you can switch off in an optional `sessions` block (an older build ignores the block and opens a tab per role):
+
+```json
+"sessions": { "shareTabs": true, "lazyStart": true }
+```
+
+- `shareTabs`: fixed roles with the same `agent`, `model`, `effort` and `surface` share one tab, led by the first of them in the file. That member does the tasks of each role and gets each role's notes and folders as standing instructions; a task still shows its own role on the board, and posts to a covered role reach the shared member. Roles that differ in any of the four (for example the same model at `high` and at `medium` effort) keep separate tabs. Give a role `"ownTab": true` to keep it out of any shared tab; do this for a reviewer on the same model as the builders, or it reviews from the builders' own context. Applies to team runs; delegation keeps one member per role. The run records the sharing when it starts, so editing the team file mid-run changes the next run.
+- `lazyStart`: kickoff opens only the roles that have a ready task. A role whose tasks all wait for others opens when its first task is ready, so a reviewer or docs role isn't started, and doesn't read the repository, hours before its work exists. A role no task names still opens at kickoff.
+
+Set either to `false` to get the earlier behaviour (a tab per role, every role at kickoff).
+
 ### Preset teams
 
 Eight preset teams ship with the plugin, so every project has them without a file of its own:
