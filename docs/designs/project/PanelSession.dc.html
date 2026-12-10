@@ -183,9 +183,35 @@ button{font:inherit;color:inherit}
 </div>
 </div>
 
+<section id="plan-approval" style="padding:12px;display:grid;gap:8px;color:#e6e6e6">
+<h2 style="margin:0;font-size:13px">Plan approval · on the pending brief</h2>
+<div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px;display:grid;gap:8px">
+<strong>Ship the settings page</strong>
+<button style="border:1px solid #2a2f37;border-radius:6px;padding:6px;background:#e6e6e6;color:#161a20">Confirm and start</button>
+<button style="border:1px solid #2a2f37;border-radius:6px;padding:6px;background:#232831">Approve plan</button>
+<span style="font-size:11px;color:#9aa3ad">Approves exactly <span class="mono">sha256:ab12cd34…</span> · expires in 24 h</span>
+</div>
+<div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px;display:grid;gap:8px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="border-radius:999px;padding:2px 7px;background:color-mix(in srgb,#30a46c 16%,transparent);color:#30a46c;font-size:11px;font-weight:600">Approved for sha256:ab12cd34 · expires 14:02</span>
+<button style="background:transparent;border:0">Undo</button><button style="background:transparent;border:0">Revoke</button>
+</div>
+<span style="font-size:11px;color:#9aa3ad">You approved the plan for this exact revision.</span>
+</div>
+<div style="font-size:12px;color:#9aa3ad;overflow-wrap:anywhere">Approval withdrawn · Approval expired, approve again · Started run R8B9E410</div>
+<div style="font-size:12px;color:#9aa3ad">The plan changed after approval. Approve the new version.</div>
+<div style="font-size:12px;color:#ef6c75">The plan changed. Review the current plan and approve again.</div>
+<div style="width:256px;background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px;display:grid;gap:8px;overflow-wrap:anywhere">
+<strong>A terminal asks to approve docs/plans/X.md · phase 1</strong>
+<span style="font-size:12px;color:#9aa3ad">sha256:ab12cd3400000000000000000000000000000000000000000000000000000000 · not-required</span>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+<span>Code <code>482 913</code></span><button style="border:1px solid #2a2f37;border-radius:6px;padding:3px 8px;background:#232831">Deny</button>
+</div>
+</div>
+</section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":2102}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":2620}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

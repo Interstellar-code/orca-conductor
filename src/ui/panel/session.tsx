@@ -8,6 +8,7 @@ import { AgentAvatar, Badge, Button, Dot, Empty, Icon, Segmented, stateTone, use
 import { call } from "../orca";
 import { ComponentDetail, RunOverview, type ComponentPage } from "../run";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "../run/run-end";
+import { PlanApproval, TerminalRequestCard, usePendingGrantRequests } from "./grant-card";
 
 const tone = (value: string) => ({ "--tone": value }) as CSSProperties;
 
@@ -109,6 +110,7 @@ function BriefCallout({ lead, refresh }: { lead: LeadView; refresh(): void }) {
           <span className="tiny muted">{t("app.confirmHint")}</span>
         </>
       )}
+      {pending.plan ? <PlanApproval key={JSON.stringify([lead.terminalId, lead.path, lead.projectId, pending.plan.path, pending.plan.phase, pending.plan.digest])} lead={lead} plan={pending.plan} canApprove={!confirmed && !lead.ended} /> : null}
     </div>
   );
 }
@@ -184,6 +186,8 @@ function RunSection({ lead }: { lead: LeadView }) {
 
 export function SessionTab({ leads, projectNames, focusedPath, noFocusedProject, selected, onSelect, onStart, refresh }: { leads: LeadView[]; /** Project names by id, given when the list spans projects; each option then starts with its project. */ projectNames: ReadonlyMap<string, string> | null; focusedPath: string | null; noFocusedProject: boolean; selected: string | null; onSelect(terminalId: string): void; onStart(): void; refresh(): void }) {
   const now = useNow(10_000);
+  const requests = usePendingGrantRequests();
+  const terminalCards = requests.map((request) => <TerminalRequestCard key={request.requestId} request={request} />);
   const [showEnded, setShowEnded] = useState(false);
   const here = leads.filter((lead) => lead.path === focusedPath && (showEnded || !lead.ended));
   const others = leads.filter((lead) => lead.path !== focusedPath && (showEnded || !lead.ended));
@@ -199,6 +203,7 @@ export function SessionTab({ leads, projectNames, focusedPath, noFocusedProject,
     const endedCount = leads.filter((lead) => lead.ended).length;
     return (
       <div className="stack">
+        {terminalCards}
         <Empty icon="users">{noFocusedProject ? t("app.noFocusedProject") : endedCount ? t("app.noOpenSession", { count: endedCount }) : t("app.noSession")}</Empty>
         {endedCount ? showEndedToggle : null}
         <Button variant="primary" icon="play" block onClick={onStart}>{t("app.start.title")}</Button>
@@ -207,6 +212,7 @@ export function SessionTab({ leads, projectNames, focusedPath, noFocusedProject,
   }
   return (
     <div className="stack" style={{ "--gap": "12px" } as CSSProperties}>
+      {terminalCards}
       {pickable.length > 1 ? (
         <select className="select" value={current.terminalId} onChange={(event) => onSelect(event.target.value)}>
           {pickable.map((lead) => (
