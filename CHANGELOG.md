@@ -4,6 +4,14 @@ All notable changes to this fork of [DueGin/orca-ensemble](https://github.com/Du
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.1] - 2026-12-10
+### Added
+- Factory item and event contracts, serialized writer facade, project-scoped settings (`.conductor/factory.json`) and per-project pause state (`~/.orca-conductor/factory-state.json`), workstream flow schemas and graph validation, built-in flow presets (`Development`, `Support`, `Docs`), worker API handlers, and read-only/create-only `factory settings` and `workstreams` CLI commands (M2 F5.6, [#62](https://github.com/Interstellar-code/orca-conductor/pull/62)).
+- Owner-operated Orca Automations spike probe kit (`scripts/spike-automations.mjs`) and findings template (`docs/plans/M2S0-AutomationsSpike.findings.md`) (M2 S0, [#63](https://github.com/Interstellar-code/orca-conductor/pull/63)).
+### Changed
+- Milestone 2–7 plans, reviews, and roadmap updates ([#41](https://github.com/Interstellar-code/orca-conductor/pull/41)–[#61](https://github.com/Interstellar-code/orca-conductor/pull/61)), M2 bootstrap team definition (`.conductor/teams/m2-bootstrap.team.json`), and removal of the retired `.agents/.gitignore`.
+See the [0.9.1 release notes](docs/releases/0.9.1.md).
+
 ## [0.9.0] - 2026-12-09
 ### Changed
 - Project team definitions, factory settings, and run-report links now use `.conductor/`. Existing checkouts need a one-time manual move; the plugin no longer reads project files from `.agents/`.
