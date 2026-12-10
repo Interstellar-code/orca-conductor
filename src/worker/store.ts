@@ -326,9 +326,9 @@ export class Store {
     this.onChange(run.id);
   }
 
-  /** Move closed runs past the newest 80, regardless of how long ago they ended. */
-  async archiveEnded(_now: string): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed")
+  /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
+  async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }

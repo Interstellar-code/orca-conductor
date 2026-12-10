@@ -228,6 +228,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
 
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
+export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
+  const openItems = new Set<string>();
+  for (const { id, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id);
+  await store.archiveEnded(now, (run) => !!run.itemId && openItems.has(run.itemId));
+}
+
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
@@ -482,7 +488,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       }
     }
     await endOrphanedRuns();
-    await store.archiveEnded(new Date().toISOString());
+    await archiveFactoryRuns(store, workItems, new Date().toISOString());
   });
 
   return {
