@@ -351,12 +351,13 @@ export class OrcaAdapter {
     return this.orca.host.call("workspace.readContext", {});
   }
 
-  async readTerminal(terminalId: string, maxLines = 400): Promise<string[]> {
+  async readTerminal(terminalId: string, maxLines = 400, strict = false): Promise<string[]> {
     if (isChatHandle(terminalId)) return [];
     try {
       const result = await this.orca.host.call<{ lines: string[] }>("terminal.read", { terminalId, maxLines });
       return result.lines;
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       return [];
     }
   }
@@ -515,6 +516,16 @@ export class OrcaAdapter {
     const ran: Surface = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
     this.noteLaunched(terminalId, input.agent, ran);
     return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
+  }
+
+  /** Leave the finished command's screen open until the polling worker has read its exit marker. */
+  async runInTerminal(path: string, line: string, title: string): Promise<string> {
+    const result = await this.runCli<{ terminal: { handle: string } }>(
+      ["terminal", "create", "--worktree", `path:${path}`, "--title", title, "--command", `${line}\nexec tail -f /dev/null`],
+      60_000,
+    );
+    if (!result.terminal?.handle) throw new Error("Orca did not return a handle for the command terminal.");
+    return result.terminal.handle;
   }
 
   /** Names an agent's tab: a terminal's title, or a chat's name. */
