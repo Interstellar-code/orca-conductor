@@ -142,10 +142,11 @@ const archiveRetryReceiptSchema = z.object({
   itemId: z.string(),
   authorizationId: z.string(),
 });
+const archiveRetryReceiptsSchema = z.array(archiveRetryReceiptSchema);
 const archiveIndexSchema = z.object({
   version: z.literal(2),
   rows: z.array(archiveRowSchema),
-  retryReceipts: z.array(archiveRetryReceiptSchema),
+  retryReceipts: z.unknown().optional(),
 });
 type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
 
@@ -376,23 +377,28 @@ export class Store {
     const path = join(this.archiveDir, "index.json");
     const ids = new Set((await readdir(this.archiveDir)).filter((name) => name.endsWith(".json"))
       .map((name) => name.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
+    let keepRows = false;
     if (validateStateFile(path)) {
       const parsed = await readFile(path, "utf8")
         .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
-      const { rows, retryReceipts } = parsed ?? {};
-      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))
-        && retryReceipts?.every((receipt) => ids.has(receipt.runId))) {
+      const { rows } = parsed ?? {};
+      if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
+        keepRows = true;
         for (const row of rows) this.archiveIndex.set(row.id, row);
-        for (const receipt of retryReceipts) this.archivedRetryReceipts.push(receipt);
-        return;
+        const receipts = archiveRetryReceiptsSchema.safeParse(parsed?.retryReceipts);
+        if (receipts.success && receipts.data.every((receipt) => ids.has(receipt.runId))) {
+          for (const receipt of receipts.data) this.archivedRetryReceipts.push(receipt);
+          return;
+        }
       }
     }
+    // Older v2 indexes have valid display rows but no private retry receipts.
     for (const id of ids) {
       const run = await this.readArchived(id).catch((error) => {
         this.report(`[conductor] Could not read archived run ${id}: ${String(error)}`);
         return undefined;
       });
-      this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (!keepRows) this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
       if (run) this.rememberArchivedRetry(run);
     }
     await this.saveArchiveIndex();

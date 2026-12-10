@@ -187,14 +187,22 @@ describe("approval-bound kickoff", () => {
     await store.mutate(retry.id, (run) => ({ ...run, status: "closed", outcome: "done" }));
     await store.archiveRun(retry.id);
     await lead(mark); // The worker still holds the original, otherwise valid authorization.
-    for (const rebuild of [false, true]) {
-      if (rebuild) await rm(join(namespace, "archive", "index.json"));
+    const indexPath = join(namespace, "archive", "index.json");
+    const cachedRow = { ...store.archivedRuns()[0]!, title: "From the legacy index" };
+    for (const cache of ["current", "legacy", "invalid-receipts", "missing"]) {
+      if (cache === "missing") await rm(indexPath);
+      if (cache === "legacy" || cache === "invalid-receipts") {
+        await writeFile(indexPath, JSON.stringify({
+          version: 2, rows: [cachedRow], ...(cache === "invalid-receipts" ? { retryReceipts: null } : {}),
+        }));
+      }
       store = new Store(namespace, () => undefined);
       await store.load();
       initCollaboration(adapter, store, async (session) => ({ team: session.team, source: "test" }), "agent-team", options);
       await expect(kickoff()).resolves.toMatchObject(failure("APPROVAL_USED"));
       expect(store.allRuns().map(({ id }) => id)).toEqual([prior!.id]);
       expect(store.archivedRuns().map(({ id }) => id)).toEqual([retry.id]);
+      if (cache === "legacy" || cache === "invalid-receipts") expect(store.archivedRuns()[0]?.title).toBe(cachedRow.title);
     }
   });
 
