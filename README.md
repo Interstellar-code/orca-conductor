@@ -44,7 +44,7 @@ More designs (every factory tab, the sidebar tabs, the design system and the roa
 - **Conductor panel** (right sidebar, robot icon): **Session** and **History** show the focused repository, including all its worktrees. Turn on **All projects** to see sessions and closed runs from every repository. The panel remembers this choice when you reopen it.
   - **Session**: pick a session and see its mode (switch it, or see it locked), the brief waiting for your **Confirm**, the live members (click to show a member's terminal), and the run's data-flow diagram. Members are named after their role, with the agent CLI's mark and the model's mark in the corner.
   - **Start**: pick a team file of the project or a preset, write the request, choose this workspace or a **new worktree**, and the mode; or make an agent already running here the lead.
-  - **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away.
+- **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away. The eight built-in presets (see **Preset teams** below) are in the list from the start.
   - **History**: browse closed runs in 50-row pages, retry failed loads, and open run reports. When more than 80 closed runs exist, older runs move to the archive and show a muted **Archived** tag next to their outcome. Their reports are read-only.
 - **Team editor**: `.conductor/teams/*.team.json` files open in a visual editor (Orca's Source view still shows the JSON): mode cards, the lead's agent/model/effort, fixed roles (folders, instructions) and the candidate pool (described by what each is good at and must not do), inline validation, undo/redo, **Save** (⌘S), **Save as preset**, **Start a session**. Edits reach Orca as you type; the file changes when you save it in Orca.
   - **Chat or terminal**: for an agent Orca can open as a chat, each runtime (lead, role, candidate) has an **Opens as** choice: **Chat (GUI)**, Orca's own chat client, or **Terminal (CLI)**. claude, codex, grok, cursor, kimi and copilot default to a chat; pi and opencode default to a terminal, because a pi chat starts and stays idle on Orca 1.4.261; dsh (DeepSeek Harness) also starts in a terminal, and a dsh member with a model is started as its chat, the only place Orca passes dsh a model. Where Orca refuses a chat, the agent starts in a terminal instead and the run says so. A chat has no PATH from the launch hook, so its first message carries the `agent-team` command's full path, and the plugin's messages reach it as Orca mail.
@@ -182,6 +182,25 @@ orca plugin dev load .        # asks you to approve its access once
 ```
 
 Roles own stable areas; candidates are a pool the lead assigns work to by their notes (and treats "do not give it" as a hard rule). Either may be empty, not both. `model` and `effort` are optional (the CLI's defaults).
+
+### Preset teams
+
+Eight preset teams ship with the plugin, so every project has them without a file of its own:
+
+| Slug | Team | What it is for |
+| --- | --- | --- |
+| `plan-review` | Plan review team | Draft a plan, review it as a skeptic, and check that every finding is settled. |
+| `plan-build` | Plan build team | Build an accepted plan from `docs/plans/`, with a review and a test pass. |
+| `qa-live` | Live QA team | Check the change live in Orca and in the dev harnesses, and record the evidence. |
+| `release` | Release team | Run the release steps in order and stop on any failure. |
+| `bug-triage` | Bug triage team | Find the cause and the size of a bug. It does not fix it. |
+| `bug-fix` | Bug fix team | Fix the bug the triage found, with a test that fails before the fix. |
+| `ui-polish` | UI polish team | Fix UI bugs and polish against the design canvas. |
+| `docs-write` | Docs team | Write or update the docs the request names, matched to the code as it is now. |
+
+They are **seeded once into the plugin's own storage**, not into a checkout, so they are the same in every project. Seeding never overwrites what you did to one: edit a preset, rename it or delete it, and a restart leaves it as you left it. `orca-conductor presets` and the panel's **Teams** and **Start** tabs list them.
+
+**Copy to project** writes `.conductor/teams/<slug>.team.json` (a second copy takes the first free numbered name, such as `bug-fix-2.team.json`). The copy is an ordinary team file: edit it, commit it, and it wins over the preset for that project.
 
 ### Project files: `.conductor/`
 
