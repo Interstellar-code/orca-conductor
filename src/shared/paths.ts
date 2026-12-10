@@ -202,11 +202,11 @@ export function validateStorePaths(dir: string): string[] {
   return files;
 }
 
-export type FactoryManagedDir = "items" | "events" | "work.lock";
+export type FactoryManagedDir = "items" | "events" | "intake" | "work.lock";
 
 /**
  * Validates the F5 managed path chain: the state root (when given), the namespace folder, an optional managed
- * subfolder (`items`, `events`, `work.lock`) and an optional regular single-link file inside it. A missing
+ * subfolder (`items`, `events`, `intake`, `work.lock`) and an optional regular single-link file inside it. A missing
  * directory or file is not an error and returns false; an unsafe path throws.
  */
 export function validateFactoryPaths(

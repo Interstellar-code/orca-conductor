@@ -9,7 +9,7 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
@@ -39,6 +39,7 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
+  intake: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
@@ -600,6 +601,7 @@ export function createApi(deps: ApiDeps) {
       if (!project.ok) return project;
       return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
     },
+    ...deps.intake,
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);
       if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");

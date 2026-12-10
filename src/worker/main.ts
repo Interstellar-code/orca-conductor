@@ -2,27 +2,34 @@
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
 import { adoptLegacyState } from "./adopt-state";
-import { conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
-import type { ShimExec, ShimExecResult, ShimRequest } from "../shared/ipc";
+import { baseName, conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
+import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../shared/ipc";
 import type { Caller } from "./caller";
-import type { AppState } from "../shared/views";
+import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
+import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, noteAgentWorking, onAgentStatus, startSweep } from "./collab";
 import { EventLog } from "./event-log";
+import { factoryRoot } from "./factory-root";
+import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
+import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
+import { IntakeStore, IntakeStoreError } from "./intake-store";
+import { IntakeSweep } from "./intake-sweep";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { Store } from "./store";
-import { teamOfLead } from "./teams";
+import { resolveNamedTeam, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
+import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
 const pluginRoot = (() => {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -36,7 +43,9 @@ const pluginRoot = (() => {
 /** Logs every agent status change to `orca plugin logs`; on while the plugin is young. */
 const debugStatus = false;
 
-export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?: string } = {}): Promise<void> {
+type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence"> };
+
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -83,11 +92,14 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
 
+    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
+    const factoryState = new FactoryState(root, namespace);
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, ownSocket);
-    serve = attached.serve;
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, ownSocket, intakeStore, factoryState, intakePorts);
     closers.push(attached.stop);
+    if (cancelled) throw cancelledError;
+    serve = attached.serve;
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
     const bridges = new Set(otherVersions(pluginRoot).map((version) => socketPath(version, process.platform, home)));
@@ -108,7 +120,80 @@ export default async function activate(orca: OrcaWorker, { cliPath }: { cliPath?
   }
 }
 
-function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog, factoryWriter: FactoryWriter, ownSocket: string) {
+type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
+
+async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
+  factoryWriter: FactoryWriter, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState, intakePorts?: ActivateOptions["intakePorts"]) {
+  const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
+  const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
+    hostId === "local" && !hidden && path && isAbsolute(path)
+      ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+  const intake = new IntakeService({
+    ...intakePorts, store: intakeStore, writer: factoryWriter, items: workItems,
+    isPaused: (projectId) => factoryState.isPaused(projectId), listProjects,
+    resolveProject: async (selector) => {
+      const project = await factoryRoot(adapter, selector);
+      if (!project.ok) throw new IntakeStoreError(project.error.code, project.error.message);
+      const row = (await projectRows()).find(({ id }) => id === project.projectId);
+      return { projectId: project.projectId, projectPath: project.root, projectName: row?.name || baseName(project.root) };
+    },
+    validateTarget: hasRoutingTarget,
+    stageName: async ({ projectId, projectPath }, workstream, stage) => {
+      const flows = await listWorkstreamFlows({ ok: true, projectId, root: projectPath },
+        async (name) => !!await resolveNamedTeam(orca, projectPath, name, ""));
+      return flows.ok ? flows.flows.find(({ id }) => id === workstream)?.flow.blocks.find(({ id }) => id === stage)?.title ?? null : null;
+    },
+  });
+  // F7 must wire the receipt and pass its replay gate before enabling recurring admission.
+  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter });
+  const intakeApi: IntakeApi = {
+    intakeStatus: (input) => intake.status(input),
+    intakeAdd: (input) => intake.add(input),
+    intakeResume: (input) => intake.resume(input),
+    intakeAddOutcome: (input) => intake.addOutcome(input),
+    intakeIssues: (input = {}) => intake.issues(input),
+    intakeSend: (input) => intake.send(input),
+    intakeSendOutcome: (input) => intake.sendOutcome(input),
+    intakePending: (input) => intake.pending(input),
+    intakeSweep: (input) => intakeSweep.run(input),
+    factoryPending: (input) => intake.factoryPending(input),
+    intakeAutomations: async ({ create, ...input } = {}) => {
+      if (create !== undefined && typeof create !== "boolean") throw new IntakeStoreError("invalid-input", "create must be a boolean.");
+      const { project, settings } = await intake.context(input);
+      const { repository, label } = settings.intake.github;
+      if (!repository) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
+      return ensureAutomations({
+        executable: join(pluginRoot, "bin", "orca-conductor"), project: project.projectId, repository, label,
+        sweepMinutes: sweepIntervalMinutes(settings), runner: "Conductor command",
+      }, {
+        create,
+        port: {
+          ...unverifiedAutomationPort,
+          list: async (specs) => {
+            const result = await adapter.runCli<{ automations?: { name?: unknown; projectId?: unknown }[] }>(["automations", "list"], 15_000);
+            if (!Array.isArray(result?.automations) || !result.automations.every((row) =>
+              row && typeof row.name === "string" && typeof row.projectId === "string")) {
+              return { kind: "error", message: "The Orca automation list did not report project-scoped rows." };
+            }
+            return { kind: "supported", value: specs.flatMap(({ name }) => result.automations!.some((row) =>
+              row.name === name && row.projectId === project.projectId) ? [name] : []) };
+          },
+        },
+      });
+    },
+  };
+  // Replay durable request and Send evidence before registering intake entry points.
+  for (const project of await listProjects().catch((error) => { orca.log(`intake recovery: ${String(error)}`); return []; })) {
+    try {
+      const context = await intake.contextFor(project);
+      if (context.paused) continue;
+      const local = await intake.inspect(context, { discover: false });
+      for (const request of local.requestAudits) await intake.auditRequest(request);
+      for (const audit of local.sendAudits) await intake.auditSend(audit);
+    } catch (error) {
+      orca.log(`intake recovery for ${project.projectId}: ${String(error)}`);
+    }
+  }
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"));
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -119,7 +204,7 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, settings, problems: () => problems });
+  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, factoryState, intake: intakeApi, settings, problems: () => problems });
   for (const [name, handler] of Object.entries(api)) {
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
       // The answer must be plain JSON too (see shared/json.ts).
@@ -146,6 +231,8 @@ function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, work
   store.onChange = scheduleChange;
   workItems.onChange = scheduleChange;
   eventLog.onChange = scheduleChange;
+  intakeStore.onChange = scheduleChange;
+  intake.onChange = scheduleChange;
 
   // ----- Status bar: what the teams are doing.
   async function updateStatusBar(): Promise<void> {
@@ -278,7 +365,7 @@ export function deactivate(): void {
   deactivateHandlers.clear();
 }
 
-type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<{ text: string; isError: boolean; data?: unknown }>;
+type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<ShimResponse>;
 
 /**
  * Serves `agent-team` on a Unix socket (a named pipe on Windows). Protocol 1: one JSON request line in, one JSON

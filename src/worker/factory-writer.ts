@@ -19,6 +19,11 @@ export class FactoryWriter {
     return this.items.create(input, this.clock());
   }
 
+  /** The synchronous predicate must only check the item's identity. */
+  createItemOnce(input: CreateWorkItemInput, matches: (item: WorkItem) => boolean, at?: string) {
+    return this.items.createOnce(input, at ?? this.clock(), matches);
+  }
+
   async moveItem(id: string, stage: SetWorkItemStageInput, audit?: FactoryWriteEvent): Promise<{
     item: WorkItem; event: FactoryEvent | null; eventError: Error | null;
   }> {

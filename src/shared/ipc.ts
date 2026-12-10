@@ -1,4 +1,5 @@
 // What passes between the `agent-team` command, the panels and the worker.
+import type { IntakeExitCode } from "./intake";
 
 /** A command from an agent's shell. Its identity is the Orca terminal it runs in. */
 export interface ShimRequest {
@@ -22,6 +23,8 @@ export interface ShimRequest {
 export interface ShimResponse {
   text: string;
   isError: boolean;
+  /** Public commands may distinguish a valid skip from success. */
+  exitCode?: IntakeExitCode;
   /** The same answer as JSON, for `orca-conductor --json`. */
   data?: unknown;
 }

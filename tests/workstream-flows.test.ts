@@ -14,6 +14,14 @@ import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
+const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
+const intake = {
+  intakeStatus: unexpectedIntakeCall, intakeAdd: unexpectedIntakeCall, intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall, intakeIssues: unexpectedIntakeCall, intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall, intakePending: unexpectedIntakeCall, intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall, factoryPending: unexpectedIntakeCall,
+};
+
 const projectId = "project-a";
 const selector = { projectId };
 const owner = Symbol("verified owner action");
@@ -58,7 +66,7 @@ beforeEach(async () => {
     },
     listWorkspaces: async () => [{ path: workspace, projectId }],
   } as unknown as OrcaAdapter;
-  api = createApi({ adapter, store, workItems, eventLog, factoryState: state, factoryWriter: new FactoryWriter(workItems, eventLog, () => at),
+  api = createApi({ adapter, store, workItems, eventLog, intake, factoryState: state, factoryWriter: new FactoryWriter(workItems, eventLog, () => at),
     authorizeFactoryWrite: async (request, context) => request.projectId === projectId && context === owner,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
   });
