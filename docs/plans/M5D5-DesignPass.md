@@ -141,7 +141,7 @@ Sections D4 deleted come back whole; kept sections get the rows ported in (Decis
 K1 — D4 has not merged, or `boardHidden` does not name a commit, so D5 has no source — level 3 — guard: task 1 stops and reports; the plan names the commit by D4's task 10 — task 1
 K2 — a restored block pulls in Jev, Ubuntu or "conductor chat" text with it — level 3 — guard: rg scans after every task, Requirement 5 — task 2
 K3 — a restored or ported block binds to a script value D4 removed, or leaves one unbound — level 3 — guard: restore the block and its script values in one commit, `node --check` on the extracted `data-dc-script` after each task — task 3
-K4 — the feature plans' own states boards collide with the restored positions — level 2 — guard: D5 changes no slot positions reserved by D4 Decision 14 and reserves the M5 row (y 4000, x = 1480 × n); task 6 writes it, task 7 checks `canvas.json` — task 6
+K4 — feature states boards collide with D4 — level 2 — guard: preserve D4 slots, use y 6200 below its maximum occupied bottom y 6100, and check the full merged manifest and rendered layout — task 6
 K5 — D5 starts while F15.1 or F12.x have changed the board shell — level 2 — guard: task 1 records the state of the board and D5 branches from main after those merge; conflicts are resolved by keeping the newer shell and re-applying the restore — task 1
 K6 — `WorkstreamFlow.js` rebuild produces unrelated diff (tool versions) — level 2 — guard: baseline rebuild diff empty before any edit — task 1
 
@@ -196,9 +196,9 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Role: builder-docs
 - After: 3, 5
 - Files: docs/designs/project/canvas.json
-- Done when: the M5 states row is reserved in the notes or a comment for the feature plans: y 4000, x = 1480 × n (F16.3 at n 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4), below F12.3's board; `node -e "JSON.parse(require('fs').readFileSync('docs/designs/project/canvas.json','utf8'))"` exits 0; `jq -r '.notes.boardHidden.text' docs/designs/project/canvas.json | rg -i "chip|slots|stall|quiet|capacity|agents|fallback|notifications|skills|credit"` finds nothing; it still lists F20 to F22, Telegram and the other D4 rows; `factoryNote` lists the nine Settings sections; the note positions and `boardHidden`'s x -560 are unchanged.
+- Done when: reserve y 6200, x = 1480 × n (F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4), below D4's maximum bottom y 6100; preserve D4 entries, validate JSON and confirm `boardHidden` no longer names M5 items while retaining F20 to F22 and Telegram, `factoryNote` lists nine Settings sections, and note positions are unchanged.
 - Screens: states the Factory page of the canvas with the notes visible and not overlapping, `boardHidden` readable; board Factory.dc.html
-- Detail: Edit the two note texts and record the M5 row (V10); the slot x values are 0, 1480, 2960, 4440, 5920 in the canvas's own x origin for that row. Do not reformat other notes.
+- Detail: Edit the two note texts and record the row; slot x values are 0, 1480, 2960, 4440, 5920. Do not reformat other notes.
 
 ### 7. Verification against the pre-D4 board and D4's board
 - Role: ui-verifier
@@ -233,12 +233,13 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 4. After tasks 6 and 7: `canvas.json` parses, `DesignSystem.dc.html` is unchanged, and the verifier lists only intended differences. (proves: G4, G5)
 5. Before the PR: the lead runs the scans, `node build.mjs` once more and `npm run typecheck` to show `src/` is untouched. No push, PR or canvas publish by the team. (proves: G4)
 6. Owner check on the canvas, not run by the team: Rohit publishes (`publish_files`, mode "patch", `project/Factory.dc.html`, `project/WorkstreamFlow.js`, `project/canvas.json`) and walks header, Approvals, Runs, Activity and every Settings section: the M5 elements are drawn, nothing from M6 or v2 is. (proves: G1, G2, G3, G5)
+7. M5 exit, owner only: after all five feature boards merge, patch-publish every changed canvas file with the final manifest, open each of the five feature references on the live canvas, and verify the full merged layout has no overlap. The earlier restore check remains separate. (proves: G5)
 
 ## Not in scope
 
 1. Jev rows, the Jev line under "When a member runs out", decision modes and thresholds, and the "switched ui instead of waiting" decision row: F22 (M6).
 2. Run command and Settings › Commands: F20 (M6). UI testing, the UI check evidence and screenshots: F21 (M6). Telegram: v2.
-3. The states boards of F16.3, F17.1, F17.2, F18 and F19 (their new states, such as an empty Skills scan or a digest view): each feature plan draws them on its own board in the M5 row D5 reserves (y 4000, x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4; D5 itself adds no board there).
+3. The five feature plans draw and register their own states boards in D5's reserved row at y 6200, x = 1480 × n (F16.3 0, F17.1 1, F17.2 2, F18 3, F19 4); D5 adds no board there.
 4. Any `src/`, `dev/` or `tests/` change, and `tests/ui` snapshots: the feature plans own them.
 5. Redrawing the Language switch: no owner (umbrella 5.3 item 9, a later candidate).
 6. Publishing to the canvas and pushing: the owner's.

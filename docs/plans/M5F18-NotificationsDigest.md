@@ -44,7 +44,7 @@ Departures (umbrella section 3): the first row says "Orca notification." (decisi
 4. A project's switches decide: `notifications.gateWaits`, `.escalations`, `.limits`, `.escalationIssueComment` (default off) and `.duringQuietHours` (`"hold" | "send"`, default `"hold"`; Requirement 16), per F16.2's schema table, read fresh from that project's `factory.json` for each event; a missing file or key means on, except `escalationIssueComment`, which means off. An off switch writes no outbox entry and no error. A swap (or restart) that ends in an `out-of-credits` escalation sends one notification, the escalation's (it names the reset time), not two.
 5. Quiet hours: for each pending entry the worker asks `quietNow(projectId, now)` (F17.2 Requirement 6; assumed to return `{ active, until }`, and it ignores pause). Only `quietNow(...).active` defers a notification, even when the factory is also paused (`startHold` would report `paused` and hide the hours); a paused factory in daytime still tells Rohit that a gate waits. A deferred entry keeps `due = until`. When the hours end the worker delivers entries due, oldest first; more than three due for one project become one summary ("5 things wait for you: 2 gates, 2 escalations, 1 limit. Open Approvals.") and the entries are marked delivered together. With `notifications.duringQuietHours` set to `"send"` (switch "Hold until the hours end" off) nothing is deferred. Pause alone never defers.
 6. Delivery is explicit: `OrcaAdapter.notify` resolves `{ ok: true }` or `{ ok: false, error }` instead of swallowing (the callers at `collab.ts:933` and `api.ts:313` ignore it). An entry is `delivered` only after `ok`; a failed one stays `pending`, retries every 5 minutes and after 24 h is dropped with one `notify-failed` event carrying the reason.
-7. The outbox is `~/.orca-conductor/notify-outbox.json` (machine state, written atomically, entries `{ id, projectId, itemId?, kind, title, body, due, state, tries }`, delivered entries pruned after 7 days). It is never written into a repo. A worker start with entries `pending` and past `due` delivers them (catch-up), once.
+7. The authoritative machine-state file `~/.orca-conductor/notify-state.json` contains both `lastEventId` and outbox entries `{ id, projectId, itemId?, kind, title, body, due, state, tries }`, plus comment state; one atomic replacement commits cursor and entries together. Delivered entries are pruned after 7 days. Pending past-due entries are delivered on startup, once.
 8. S2 findings T1 and T2 set two lines of `notify.ts` (Design "S2 fallbacks"): when a click opens nothing, the body names the tab; when notifications are dropped while the app is closed, the next start sends one summary of items still waiting in Approvals. Approvals and the digest stay the record.
 9. GitHub comment: when an `escalated` event is handled, `notifications.escalationIssueComment` is on (default off: the comment is public), and the item has a GitHub issue reference (F5.6 item source, from M2F6), the worker posts one comment: "Conductor escalated this item to its owner: <why text>. It waits for a decision in the Conductor board." followed by the hidden marker `<!-- conductor:escalated:<eventId> -->`. It lists the issue's comments first and skips when the marker exists. It is not deferred by quiet hours (a record, not an alert). A failure writes a `github-comment-failed` event with the reason (Activity, GitHub) and the notification goes out anyway. Manual items get no comment.
 10. The call goes through F6's GitHub client method `commentOnIssue({ repo, number, body })` (F6 client gap 10: assumed added). If F6 did not add it, `src/worker/github.ts` gets that one method over the same injectable argument-array `gh` runner (`gh api repos/<owner>/<name>/issues/<n>/comments -f body=...`, no shell); no other call site shells out.
@@ -85,7 +85,7 @@ S2 fallbacks (applies to: 2): S2 findings T1 and T2 answer (a) whether a click o
 
 ### Digest (applies to: 4, 5)
 
-`DigestView` (additive in `src/shared/views.ts`): `{ id, slot, at, late, since, until, projects: { projectId, name, counts, shipped[], waiting[], escalated[], moved, nudged }[] }`. The worker feeds `buildDigest` the events since the previous digest `until` (24 h on the first), the items and project names from `adapter.listWorkspaces`. `digest.ts` also holds the pure `dueSlots(settingsByProject, lastBySlot, now)` and `createDigester(deps)` with `{ tick(now), sendNow() }`, sharing the notifier's outbox. The section file `notifications.tsx` and the digest view follow F15.1 Decision 3 and F12.5's row rules; F12.5's `board-activity-api.ts` maps `automation/digest-built` to the Automations pill and the Requirement 19 target.
+`DigestView` (additive in `src/shared/views.ts`) carries id, slot, at, late, per-project windows and project results. Persist the last scheduled cutoff per project, independent of slot; first use looks back 24 h. Compute each project's events from its own cutoff before grouping projects by due slot; changing `digest.at` preserves that cutoff. A manual `--send` is an ad-hoc snapshot and does not advance scheduled cutoffs. `dueSlots` and `createDigester` share the notifier's outbox.
 
 ### Harness scenarios (applies to: 6)
 
@@ -93,7 +93,7 @@ Fixed clock `2026-12-08T17:00:00Z`; `dev/board-notify-fixtures.ts` and `dev/fake
 
 ### Design canvas (applies to: 12)
 
-`FactoryNotifyStates.dc.html` (page `factory`, 1400 px) sits in D5's reserved M5 row of `canvas.json`, slot 3 (x 4440, y 4000), and draws what the board lacks: the digest view, the Activity digest row, live-hours quiet-hours row with switch, the escalation row with its GitHub switch, the time field with an error, saving and failure states and the gate sentence. `Factory.dc.html` is not edited; D5's corrections go in a `canvas.json` note `notifyDelta`.
+`FactoryNotifyStates.dc.html` (page `factory`, 1400 px) sits in D5's reserved row, slot 3 (x 4440, y 6200), and draws the digest, Activity, quiet-hours, escalation, time-field and gate states. `Factory.dc.html` is not edited; `canvas.json` gets a `notifyDelta` note.
 
 ## Constraints
 
@@ -135,6 +135,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - Files: `src/worker/notify.ts`, `src/worker/adapter.ts`, `src/worker/main.ts`, `tests/notify.test.ts`
 - Done when: `npm test -- tests/notify.test.ts` and `npm run typecheck` pass with fake adapter, event log, `quietNow` and clock: one event gives one notification; a restart mid-way gives none extra; switches off give none; pause alone never defers; a quiet-hours hold defers to `until` (also when paused) and releases oldest first; 5 due entries become one summary; a failed `notify` stays pending, retries after 5 min and after 24 h writes one `notify-failed` event; a limit swap followed by an `out-of-credits` escalation sends one and `limit-hit` alone sends none; startup catch-up delivers once.
 - Detail: `OrcaAdapter.notify` returns `{ ok }` (Requirement 6); keep both old callers working. Chain `eventLog.onChange`, do not replace it. Register `drain` on `engine.onTick` (from M2F8) and a one-minute timer.
+- Restart proof interrupts immediately before and immediately after the single `notify-state.json` atomic replacement, then verifies neither a cursor-only advance nor duplicate notification is possible.
 
 ### 3. GitHub comment on an escalated item
 - Role: builder-core
@@ -156,6 +157,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - Files: `src/worker/digest.ts`, `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/client.ts`, `tests/digest-timer.test.ts`
 - Done when: `npm test -- tests/digest-timer.test.ts tests/socket.test.ts tests/client.test.ts` and `npm run typecheck` pass: `dueSlots` is correct for a normal day, a slot already done, a 13 h late slot (skipped), a 2 h late slot (sent late), spring and autumn DST changes, two slots, `digest.enabled` false; a due slot saves the file, writes one `digest-built` event per project with content and queues one notification; an empty day writes nothing; `api.digest` returns the saved view or `gone`; `orca-conductor digest --send` builds and delivers once.
 - Detail: Requirements 13 to 15. The CLI verb is one `case` line in `src/worker/client.ts`; `ipc.ts` and `src/cli/` stay unchanged. Keep socket ownership checks. Prune digests to 14.
+- Test two projects shipping before the earlier of two slots: both shipments appear in their own scheduled digest. Also test a changed slot retaining the project's cutoff and `--send` leaving it unchanged.
 
 ### 6. Strings, patchable paths and fixtures
 - Role: builder-ui
@@ -208,7 +210,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - After: 11
 - Screens: states of the new notify states board, drawn here and compared to board Factory.dc.html
 - Files: `docs/designs/project/FactoryNotifyStates.dc.html`, `docs/designs/project/canvas.json`
-- Done when: the board draws every state in Design "Design canvas" and matches the build; `canvas.json` has its entry at x 4440, y 4000 (slot 3 of D5's M5 row) and the `notifyDelta` note and parses (`python3 -c "import json; json.load(open('docs/designs/project/canvas.json'))"`); `Factory.dc.html` is not in `git diff`.
+- Done when: the board draws every state in Design and matches the build; after D5 task 6 `canvas.json` has its slot 3 entry at x 4440, y 6200 and the `notifyDelta` note and parses; `Factory.dc.html` stays untouched.
 - Detail: static board, no script; hidden items left out.
 
 ### 13. Board comparison

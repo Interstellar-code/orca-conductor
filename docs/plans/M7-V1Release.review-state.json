@@ -1,0 +1,41 @@
+{
+  "crosscheck": {
+    "date": "2026-12-10",
+    "main": "f39b116",
+    "plans": [
+      "M7-V1Release",
+      "M7F23.1-Readiness",
+      "M7F23.2-RealBacklogRun",
+      "M7F23.3-FixTriage",
+      "M7F23.4-DocsAndCanvas",
+      "M7F23.5-PackagingRelease"
+    ],
+    "neighbours": [
+      "M6"
+    ],
+    "design_mapping": "umbrella",
+    "subagents": {
+      "MapLateM7": "completed",
+      "Cross7Run": "completed",
+      "Cross7Ship": "completed",
+      "Cross567Handoffs": "completed",
+      "Cross7Design": "completed",
+      "Cross7Shared": "completed"
+    },
+    "counts": {
+      "critical": 6,
+      "high": 11,
+      "medium": 0,
+      "low": 0
+    },
+    "drops": 0,
+    "deduplicated": 8,
+    "contract_sheet": {
+      "F23.1": "M7-acceptance.md, M7-backlog.md, exit status, design audit and real factory setup.",
+      "F23.2": "M7-run-log.md, real-issue replay, interventions/two nights and A2–A5 checker.",
+      "F23.3": "Defect metadata/A6, blocker check and freeze, owns Defects section.",
+      "F23.4": "Live README/screenshots/AGENTS/release notes and roadmap/canvas/A7.",
+      "F23.5": "Version/check/install/rollback/A8; owner-only merge and published tag or RC."
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "crosscheck": {
+    "date": "2026-12-10",
+    "main": "f39b116",
+    "plans": [
+      "M5-RunsUnattended",
+      "M5D5-DesignPass",
+      "M5F16.1-LimitDetection",
+      "M5F16.2-FallbackChainsSwap",
+      "M5F16.3-LimitsOnScreen",
+      "M5F17.1-Capacity",
+      "M5F17.2-QuietHoursStallWatch",
+      "M5F18-NotificationsDigest",
+      "M5F19-SkillsScan",
+      "M5S2-LimitsSpike"
+    ],
+    "neighbours": [
+      "M4",
+      "M6"
+    ],
+    "design_mapping": "umbrella",
+    "subagents": {
+      "MapLateM5": "completed",
+      "Cross5Limits": "completed",
+      "Cross5Capacity": "completed",
+      "Cross5Notify": "completed",
+      "Cross567Handoffs": "completed",
+      "Cross5Design": "completed",
+      "Cross5Shared": "completed"
+    },
+    "counts": {
+      "critical": 0,
+      "high": 17,
+      "medium": 2,
+      "low": 0
+    },
+    "drops": 0,
+    "deduplicated": 3,
+    "contract_sheet": {
+      "S2": "Probes CLI limit signatures, member swaps, host notification/capability interfaces; consumers F16.1/2, F18, F19.",
+      "F16.1": "LimitHit, machine-wide limits.json, matcher/status hook and reset state.",
+      "F16.2": "Single M5 schema commit, fallback policy, Swap/lead restart, first M5 collab.ts owner.",
+      "F16.3": "Header/report/chips, retry model, stuck/Role.fallback.",
+      "F17.1": "canAdmit, per-project/workstream and machine agent caps, slot projection.",
+      "F17.2": "startHold, quiet hours/stall clocks and events, Overview projection and shell tile.",
+      "F18": "Notifications, outbox, digest, Activity route and mount.",
+      "F19": "Skills/MCP inventory, stage warning, member skill record; second collab.ts owner.",
+      "D5": "Shared canvas; recover from D4 boardHidden, reserve state rectangles."
+    }
+  }
+}

@@ -198,3 +198,9 @@ none
 7. Any change to `docs/designs/`: D6 ([M6D6-DesignPass.md](./M6D6-DesignPass.md)).
 8. Remote hosts, Windows, WSL and Telegram (v2); a per-worktree port (umbrella decision 4); the `inject` point and a local model (umbrella decision 9).
 9. Editing the M6 umbrella, an M2 to M5 plan or another M6 feature plan.
+
+## Crosscheck findings gate
+
+Design, Task 4 and Gate 2 all require exactly the same 21 IDs: R1, X1–X5, U1–U2, I1–I3, A1–A4 and J1–J6. Compare the extracted heading ID set to that exact set and reject duplicates and extra IDs; a count of 21 alone is insufficient.
+
+The shared S3-derived capability is `RECORDING_AVAILABLE`, consumed by F21.1, F21.2 and F21.3. When false, stored evidence has no recording, the nullable card view carries `recording: null`, recording adds are refused and recording UI is absent.

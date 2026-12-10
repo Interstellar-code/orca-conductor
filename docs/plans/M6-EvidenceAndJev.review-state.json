@@ -1,0 +1,55 @@
+{
+  "crosscheck": {
+    "date": "2026-12-10",
+    "main": "f39b116",
+    "plans": [
+      "M6-EvidenceAndJev",
+      "M6D6-DesignPass",
+      "M6F20.1-CommandsSettings",
+      "M6F20.2-RunCommand",
+      "M6F21.1-UiTestingSettings",
+      "M6F21.2-EvidenceCapture",
+      "M6F21.3-EvidenceOnScreen",
+      "M6F22.1-JevClient",
+      "M6F22.2-JevDecisionPoints",
+      "M6F22.3-DecisionLogUndo",
+      "M6F22.4-JevOnScreen",
+      "M6S3-EvidenceJevSpike"
+    ],
+    "neighbours": [
+      "M5",
+      "M7"
+    ],
+    "design_mapping": "umbrella",
+    "subagents": {
+      "MapLateM6": "completed",
+      "Cross6Commands": "completed",
+      "Cross6Evidence": "completed",
+      "Cross6Decisions": "completed",
+      "Cross6DesignUi": "completed",
+      "Cross567Handoffs": "completed",
+      "Cross6Design": "completed",
+      "Cross6Shared": "completed"
+    },
+    "counts": {
+      "critical": 2,
+      "high": 15,
+      "medium": 3,
+      "low": 0
+    },
+    "drops": 0,
+    "deduplicated": 5,
+    "contract_sheet": {
+      "S3 / D6": "Host evidence and provider probes; D6 owns shared canvas and restores from D4/D5 by id.",
+      "F20.1": "One M6 settings schema commit; Commands registry/list, judge, used-by/last result.",
+      "F20.2": "Live-run worktree commands and Activity link.",
+      "F21.1": "Role.ui and wizard; UI-testing project settings.",
+      "F21.2": "App lock/start, capture/store/index, task verdict, authorization and retention.",
+      "F21.3": "Evidence cards/report/archive/Activity and retention UI.",
+      "F22.1": "DecisionModel, Keychain, provider/test connection and project settings.",
+      "F22.2": "Decision seam, cmdcheck, point inputs and Jev actor/events.",
+      "F22.3": "Decision log/counts/Undo, digest extension.",
+      "F22.4": "Settings and Jev UI; M3/M4 clients consume typed outputs."
+    }
+  }
+}

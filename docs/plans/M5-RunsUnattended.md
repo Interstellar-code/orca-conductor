@@ -268,12 +268,14 @@ Without 1 to 4 and 8 to 9, the M5 feature plans have to reopen merged M2 code, w
 ### 5.4 Collision points and file ownership
 
 1.  **New files, owned by M5:** `src/shared/limits.ts`, `src/worker/limits.ts`, `src/worker/fallback.ts`, `src/worker/capacity.ts`, `src/worker/stall-watch.ts`, `src/worker/notify.ts`, `src/worker/digest.ts`, `src/worker/skills-scan.ts`, and settings section files under `src/ui/board/settings/sections/` (one each: `agents`, `capacity`, `notifications`, `skills`).
-2.  **`src/worker/collab.ts`:** two M5 edits, in this order after M4's F13.5, F12.3 and F12.4 edits merge: F16.2's member swap, then F19 task 6 (`dispatch` records each member's skills), limited to `dispatch` and the note lines (V12).
+2.  **`src/worker/collab.ts`:** after M4's F13.5, F12.3, F12.4 and F14.2 launch-result edits merge, F16.2 task 5 lands the member swap; F19 task 6 follows that merge and records skills on fixed-role dispatch and initial stage-lead creation.
 3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M5 key (decision 3), first in F16.2.
 4.  **`src/shared/team.ts`:** F16.3 adds `Role.fallback` after F14.2.
 5.  **M4 UI and integration files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states and their necessary post-merge integration edits after the owning M4 feature merges. F18 task 9 owns digest route, decoding, key and Activity mounting; F17.2 task 7 owns the Overview worker projection and shell tile integration; F19 task 10 joins warning data to the read-only inspector and, if editing ships, the edit inspector after F13.2 task 7. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
 6.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
-7.  **M5 canvas row (V10):** D5 reserves a row at y 4000 in `canvas.json`, below F12.3's board (y 1000, h 2600), with x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4 (F17.2 adds `FactoryQuietStallStates.dc.html`, F19 `FactorySkillsStates.dc.html`).
+7.  **M5 canvas row (V10):** D5 reserves y 6200, below D4's maximum occupied bottom y 6100 (Settings safety); x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4. Each feature registers its own entry after D5 task 6; the merged layout must not overlap.
+8. **M5 canvas exit:** after all five feature boards merge, the owner patch-publishes every changed canvas file including the final `canvas.json` manifest, then opens all five new references on the live canvas and checks the full merged layout. This is separate from D5's early restore check.
+9. **Later M6 seam:** F22.2 edits F16.2's `onMemberLimit` before policy only after F16.2 and F19 merge; it is separate from F21.2's task-done hook. M5 adds no Jev behavior.
 
 ### 5.5 Order
 

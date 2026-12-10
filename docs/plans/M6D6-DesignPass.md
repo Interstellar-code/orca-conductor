@@ -268,3 +268,9 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 4. The four Sidebar boards (their Jev and UI-check elements are already drawn there) and `DesignSystem.dc.html`.
 5. Any `src/`, `dev/` or `tests/` change, and `tests/ui` snapshots: the feature plans own them.
 6. Publishing to the canvas and pushing: the owner's.
+
+## Crosscheck layout and restore gates
+
+After D4 and D5 merge, calculate the M6 row below the maximum bottom of all five final M5 rectangles plus clearance; never hard-code an M6 y-coordinate. D5 starts at y=6200 below D4's maximum bottom y=6100, but its final rectangle bounds determine this calculation. Verify the entire merged D4/M5/M6 canvas for overlaps and preserve the D4/D5 boards; do not check only the new row.
+
+Restore Commands as a terminal chip without a Kind selector and with a 2,000-character counter. In Archive use “Delete screenshots after” without recording support and the combined screenshots-and-recordings label when supported; cover both variants with F21.3. These supersede the earlier restore checklist and row coordinates.
