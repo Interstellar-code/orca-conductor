@@ -21772,7 +21772,7 @@ var id2 = external_exports.string().min(1);
 var timestamp = external_exports.iso.datetime({ offset: true });
 var digest = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
 var visit2 = { itemId: id2, blockId: id2, visitAt: timestamp };
-var planScopeSchema = external_exports.strictObject({ repo: id2, planPath: id2, phase: external_exports.number().int().positive().nullable() });
+var planScopeSchema = external_exports.strictObject({ repo: id2, planPath: id2, phase: external_exports.number().int().positive().nullable(), entry: id2.nullable().optional() });
 var gateScopeSchema = external_exports.strictObject({ repo: id2, ...visit2 });
 var briefScopeSchema = external_exports.strictObject({ repo: id2, itemId: id2.optional() });
 var principalSchema = external_exports.strictObject({ type: external_exports.literal("owner"), via: external_exports.enum(["panel", "cli"]), osUser: id2 });
@@ -21866,6 +21866,7 @@ var approvalErrors = {
   GRANT_DIGEST_STALE: "The plan changed. Review the current plan and approve again.",
   GRANT_CODE_INVALID: "The code was not accepted. Check the code in the Conductor panel.",
   GRANT_REQUEST_EXPIRED: "The approval request ended. Open a new request and check the Conductor panel.",
+  GRANT_RATE_LIMITED: "Too many owner requests or wrong codes. Wait a few minutes, then open a new request.",
   GRANT_FORBIDDEN: "This action requires owner verification. Use the Conductor panel or an interactive owner terminal."
 };
 var ApprovalError = class extends Error {
@@ -23710,6 +23711,12 @@ async function importPlan(input2) {
 // src/worker/approval-grants.ts
 var CONDUCTOR_PANEL_CONTRIBUTION_ID = "dashboard";
 var REQUEST_MS = 12e4;
+var MAX_PENDING = 4;
+var REQUEST_WINDOW_MS = 5 * 6e4;
+var MAX_REQUESTS_PER_WINDOW = 10;
+var FAILURE_LIMIT = 5;
+var LOCK_BASE_MS = 3e4;
+var LOCK_MAX_MS = 15 * 6e4;
 var id3 = external_exports.string().min(1);
 var digest2 = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
 var project = { projectId: id3.optional(), workspacePath: id3.optional() };
@@ -23779,6 +23786,12 @@ var OwnerRegistry = class {
   pending = /* @__PURE__ */ new Map();
   subscriptions = [];
   disposed = false;
+  requestTimes = [];
+  failures = 0;
+  lockLevel = 0;
+  lockedUntil = 0;
+  lastLockAt = 0;
+  lastFailureAt = 0;
   registerPanels(panels) {
     const handle = (name2, handler) => {
       this.subscriptions.push(panels.handle(`api.${name2}`, async (input2, context) => toJson(await handler(input2 ?? {}, context))));
@@ -23829,11 +23842,14 @@ ${prepared.detail}`,
   async request(raw) {
     const parsed = requestInput.safeParse(raw);
     if (!parsed.success || this.disposed) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    this.expire();
+    if (!this.admit()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), void 0, false);
     try {
       const prepared = await this.prepare(parsed.data.action, parsed.data.input, "cli");
       await this.deps.approvals.recordRequest(prepared.operationId, prepared.projectId);
       if (this.disposed) throw new ApprovalError("GRANT_REQUEST_EXPIRED");
       this.expire();
+      if (this.pending.size >= MAX_PENDING || this.locked()) throw new ApprovalError("GRANT_RATE_LIMITED");
       const requestId = randomUUID();
       let code;
       do {
@@ -23860,11 +23876,13 @@ ${prepared.detail}`,
     const parsed = redeemInput.safeParse(raw);
     if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
     this.expire();
+    if (this.locked()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), void 0, false);
     const { requestId, code } = parsed.data;
     const challenge = this.pending.get(requestId);
-    if (!challenge) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
+    if (!challenge) return this.refusal(this.noteFailure() ? new ApprovalError("GRANT_RATE_LIMITED") : new ApprovalError("GRANT_REQUEST_EXPIRED"));
     if (!/^\d{6}$/.test(code) || !timingSafeEqual(Buffer.from(code, "ascii"), Buffer.from(challenge.code, "ascii"))) {
       if (++challenge.tries === 3) this.close(requestId);
+      if (this.noteFailure()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), `${requestId}:${challenge.tries}`);
       return this.refusal(new ApprovalError("GRANT_CODE_INVALID"), `${requestId}:${challenge.tries}`);
     }
     this.close(requestId);
@@ -23878,6 +23896,35 @@ ${prepared.detail}`,
     for (const challenge of this.pending.values()) clearTimeout(challenge.timer);
     this.pending.clear();
     for (const subscription of this.subscriptions.splice(0)) subscription.dispose();
+  }
+  locked() {
+    return Date.now() < this.lockedUntil;
+  }
+  /** Counts a request against the rolling window and the pending cap; false once either is spent. */
+  admit() {
+    const now2 = Date.now();
+    if (this.locked() || this.pending.size >= MAX_PENDING) return false;
+    this.requestTimes = this.requestTimes.filter((at) => now2 - at < REQUEST_WINDOW_MS);
+    if (this.requestTimes.length >= MAX_REQUESTS_PER_WINDOW) return false;
+    this.requestTimes.push(now2);
+    return true;
+  }
+  /**
+   * Records one wrong code. After FAILURE_LIMIT of them, owner requests stop for a delay that doubles with each lockout
+   * (30 seconds up to 15 minutes), and every open request is dropped, so earlier guesses cannot carry over to a new code.
+   */
+  noteFailure() {
+    const now2 = Date.now();
+    if (this.lockLevel > 0 && now2 - this.lastLockAt > LOCK_MAX_MS * 2) this.lockLevel = 0;
+    if (now2 - this.lastFailureAt > LOCK_MAX_MS) this.failures = 0;
+    this.lastFailureAt = now2;
+    if (++this.failures < FAILURE_LIMIT) return false;
+    this.failures = 0;
+    this.lockLevel += 1;
+    this.lastLockAt = now2;
+    this.lockedUntil = now2 + Math.min(LOCK_BASE_MS * 2 ** (this.lockLevel - 1), LOCK_MAX_MS);
+    for (const requestId of [...this.pending.keys()]) this.close(requestId);
+    return true;
   }
   close(requestId) {
     const challenge = this.pending.get(requestId);
@@ -24042,7 +24089,7 @@ ${prepared.detail}`,
           principal,
           operationId,
           workspaceRoot: root,
-          scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase },
+          scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry },
           planDigest: provenance.digest,
           ttlMs: input2.ttlMs,
           ...input2.factoryGrant ? { factoryGrant: input2.factoryGrant } : {}
@@ -29436,7 +29483,7 @@ var ApprovalService = class {
       const entry = await this.exact(tx, input2.approvalId);
       const record2 = this.available(entry, tx.at);
       const plan = input2.run.plan;
-      if (record2.kind !== "plan" || !plan || record2.scope.repo !== input2.repo || record2.scope.planPath !== plan.path || record2.scope.phase !== plan.phase || !sameVisit(record2.factoryGrant, input2.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (record2.kind !== "plan" || !plan || record2.scope.repo !== input2.repo || record2.scope.planPath !== plan.path || record2.scope.phase !== plan.phase || (record2.scope.entry ?? null) !== (plan.entry ?? null) || !sameVisit(record2.factoryGrant, input2.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       if (record2.factoryGrant) await this.requireVisit(input2.repo, record2.factoryGrant);
       if (record2.planDigest !== plan.digest || record2.planDigest !== await this.freshPlan(input2.workspaceRoot, plan.path)) {
         throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");

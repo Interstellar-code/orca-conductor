@@ -218,6 +218,78 @@ describe("owner panel boundary", () => {
     expect(sendBackCard).toHaveBeenCalledWith(expect.objectContaining({ note: "Move this check\nnow.", visitAt: startedAt }), expect.objectContaining({ operationId: expect.any(String) }));
   });
 
+  describe("owner request limits", () => {
+    const auditRows = async () => (await readdir(join(namespace, "approvals")).catch(() => [] as string[])).filter((name) => name.startsWith("audit-")).length;
+    const wrongFor = (code: string) => (code === "000000" ? "000001" : "000000");
+
+    it("locks every owner request after five wrong codes across requests, drops open requests, and backs off longer each time", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const lockOut = async () => {
+        let outcome: unknown;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const asked = await askPlan();
+          expect(asked.ok).toBe(true);
+          const [request] = await pending();
+          outcome = await registry.redeem({ requestId: request!.requestId, code: wrongFor(request!.code) });
+        }
+        return outcome;
+      };
+      expect(await lockOut()).toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      expect(await pending()).toEqual([]);
+      const rows = await auditRows();
+      // While locked, nothing writes a durable row and nothing is accepted.
+      await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await expect(registry.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      expect(await auditRows()).toBe(rows);
+      await vi.advanceTimersByTimeAsync(29_000);
+      await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      expect(await lockOut()).toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await vi.advanceTimersByTimeAsync(59_000);
+      await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await askPlan()).ok).toBe(true);
+      const [request] = await pending();
+      await expect(registry.redeem({ requestId: request!.requestId, code: request!.code })).resolves.toMatchObject({ ok: true });
+    });
+
+    it("forgets wrong codes that are far apart", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await expect(registry.redeem({ requestId: `unknown-${attempt}`, code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+        await vi.advanceTimersByTimeAsync(16 * 60_000);
+      }
+      expect((await askPlan()).ok).toBe(true);
+    });
+
+    it("counts a redeem for an unknown request as a failed guess", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(registry.redeem({ requestId: `unknown-${attempt}`, code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+      }
+      await expect(registry.redeem({ requestId: "unknown-4", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+    });
+
+    it("caps open requests and the request rate without writing an audit row per refusal", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      for (let count = 0; count < 4; count++) expect((await askPlan()).ok).toBe(true);
+      const rows = await auditRows();
+      for (let count = 0; count < 3; count++) await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      expect(await auditRows()).toBe(rows);
+      expect(await pending()).toHaveLength(4);
+      // Closing requests frees the cap, but the window still counts them: ten requests per five minutes.
+      for (const request of await pending()) await panel("denyGrantRequest", { requestId: request.requestId });
+      for (let count = 0; count < 6; count++) {
+        expect((await askPlan()).ok).toBe(true);
+        for (const request of await pending()) await panel("denyGrantRequest", { requestId: request.requestId });
+      }
+      await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
+      expect((await askPlan()).ok).toBe(true);
+    });
+  });
+
   it("closes after three invalid codes, denial and clock expiry; board reads receive time only", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     await askPlan();

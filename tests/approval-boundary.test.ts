@@ -215,6 +215,7 @@ beforeEach(async () => {
 afterEach(async () => {
   registry.dispose();
   handlers.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await rm(root, { force: true, recursive: true });
 });
@@ -400,7 +401,10 @@ describe("layer 3: the code comes from the verified panel only", () => {
 
   it("submits every CLI owner mutation without, with wrong, with mismatched code and with altered payload", async () => {
     const inputs = await sampleInputs();
+    vi.useFakeTimers({ toFake: ["Date"] });
     for (const action of OWNER_ACTION_NAMES) {
+      // Each action is a separate owner session: stay below the global wrong-code and request limits.
+      vi.setSystemTime(Date.now() + 20 * 60_000);
       const opened = await registry.request({ action, input: inputs[action] });
       expect(opened, `${action} should open a challenge`).toMatchObject({ ok: true });
       const sibling = await registry.request({ action: "grantGateApproval", input: { itemId: "WI-SIB", blockId: "release", visitAt: startedAt } });

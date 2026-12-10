@@ -15,6 +15,13 @@ import type { LeadSession, Store } from "./store";
 
 export const CONDUCTOR_PANEL_CONTRIBUTION_ID = "dashboard";
 const REQUEST_MS = 120_000;
+/** The code is the owner proof, so every wrong guess counts globally, whichever request it targets. */
+const MAX_PENDING = 4;
+const REQUEST_WINDOW_MS = 5 * 60_000;
+const MAX_REQUESTS_PER_WINDOW = 10;
+const FAILURE_LIMIT = 5;
+const LOCK_BASE_MS = 30_000;
+const LOCK_MAX_MS = 15 * 60_000;
 const id = z.string().min(1);
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const project = { projectId: id.optional(), workspacePath: id.optional() };
@@ -140,6 +147,12 @@ export class OwnerRegistry {
   private readonly pending = new Map<string, Challenge>();
   private readonly subscriptions: Array<{ dispose(): void }> = [];
   private disposed = false;
+  private requestTimes: number[] = [];
+  private failures = 0;
+  private lockLevel = 0;
+  private lockedUntil = 0;
+  private lastLockAt = 0;
+  private lastFailureAt = 0;
 
   constructor(private readonly deps: RegistryDeps) {}
 
@@ -188,11 +201,15 @@ export class OwnerRegistry {
   async request(raw: unknown): Promise<OwnerRequestResult> {
     const parsed = requestInput.safeParse(raw);
     if (!parsed.success || this.disposed) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    this.expire();
+    // Refused without an audit row: otherwise a flood of requests would write one durable file each.
+    if (!this.admit()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), undefined, false);
     try {
       const prepared = await this.prepare(parsed.data.action, parsed.data.input, "cli");
       await this.deps.approvals.recordRequest(prepared.operationId, prepared.projectId);
       if (this.disposed) throw new ApprovalError("GRANT_REQUEST_EXPIRED");
       this.expire();
+      if (this.pending.size >= MAX_PENDING || this.locked()) throw new ApprovalError("GRANT_RATE_LIMITED");
       const requestId = randomUUID();
       let code: string;
       do { code = String(randomInt(1_000_000)).padStart(6, "0"); }
@@ -214,11 +231,13 @@ export class OwnerRegistry {
     const parsed = redeemInput.safeParse(raw);
     if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
     this.expire();
+    if (this.locked()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), undefined, false);
     const { requestId, code } = parsed.data;
     const challenge = this.pending.get(requestId);
-    if (!challenge) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
+    if (!challenge) return this.refusal(this.noteFailure() ? new ApprovalError("GRANT_RATE_LIMITED") : new ApprovalError("GRANT_REQUEST_EXPIRED"));
     if (!/^\d{6}$/.test(code) || !timingSafeEqual(Buffer.from(code, "ascii"), Buffer.from(challenge.code, "ascii"))) {
       if (++challenge.tries === 3) this.close(requestId);
+      if (this.noteFailure()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), `${requestId}:${challenge.tries}`);
       return this.refusal(new ApprovalError("GRANT_CODE_INVALID"), `${requestId}:${challenge.tries}`);
     }
     // Drop the challenge before awaiting anything: two redemptions cannot both execute.
@@ -235,6 +254,39 @@ export class OwnerRegistry {
     for (const challenge of this.pending.values()) clearTimeout(challenge.timer);
     this.pending.clear();
     for (const subscription of this.subscriptions.splice(0)) subscription.dispose();
+  }
+
+  private locked(): boolean {
+    return Date.now() < this.lockedUntil;
+  }
+
+  /** Counts a request against the rolling window and the pending cap; false once either is spent. */
+  private admit(): boolean {
+    const now = Date.now();
+    if (this.locked() || this.pending.size >= MAX_PENDING) return false;
+    this.requestTimes = this.requestTimes.filter((at) => now - at < REQUEST_WINDOW_MS);
+    if (this.requestTimes.length >= MAX_REQUESTS_PER_WINDOW) return false;
+    this.requestTimes.push(now);
+    return true;
+  }
+
+  /**
+   * Records one wrong code. After FAILURE_LIMIT of them, owner requests stop for a delay that doubles with each lockout
+   * (30 seconds up to 15 minutes), and every open request is dropped, so earlier guesses cannot carry over to a new code.
+   */
+  private noteFailure(): boolean {
+    const now = Date.now();
+    if (this.lockLevel > 0 && now - this.lastLockAt > LOCK_MAX_MS * 2) this.lockLevel = 0;
+    // A slow trickle of typos over time is not an attack; failures count only while they stay close together.
+    if (now - this.lastFailureAt > LOCK_MAX_MS) this.failures = 0;
+    this.lastFailureAt = now;
+    if (++this.failures < FAILURE_LIMIT) return false;
+    this.failures = 0;
+    this.lockLevel += 1;
+    this.lastLockAt = now;
+    this.lockedUntil = now + Math.min(LOCK_BASE_MS * 2 ** (this.lockLevel - 1), LOCK_MAX_MS);
+    for (const requestId of [...this.pending.keys()]) this.close(requestId);
+    return true;
   }
 
   private close(requestId: string): boolean {
@@ -373,7 +425,7 @@ export class OwnerRegistry {
           }
         }
         const record = await this.deps.approvals.grantPlanApproval({
-          principal, operationId, workspaceRoot: root, scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase },
+          principal, operationId, workspaceRoot: root, scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry },
           planDigest: provenance.digest, ttlMs: input.ttlMs, ...(input.factoryGrant ? { factoryGrant: input.factoryGrant } : {}),
         });
         return { record: approvalView(record) };

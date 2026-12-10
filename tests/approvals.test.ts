@@ -55,19 +55,31 @@ afterEach(async () => {
 const plan = () => approvals.grantPlanApproval({ principal, scope, planDigest: digest, workspaceRoot: root });
 const rows = async () => (await events.list({ scope: { allProjects: true } })).events;
 const recordFile = (id: string) => join(dir, "approvals", `${id}.json`);
-const kickoff = (approvalId: string, patch: { repo?: string; phase?: number; path?: string } = {}) => ({
+const kickoff = (approvalId: string, patch: { repo?: string; phase?: number; path?: string; entry?: string } = {}) => ({
   approvalId,
   repo: patch.repo ?? scope.repo,
   workspaceRoot: root,
   run: createRun({ id: "R00000001", leadAgentId: "lead", workspaceId: "worktree", mode: "team", title: "Build", now, plan: {
     template: "conductor-plan v1", path: patch.path ?? scope.planPath, digest, phase: patch.phase ?? scope.phase,
-    phases: 2, source: "start-plan", labels: [1], entry: null, review: "not-required",
+    phases: 2, source: "start-plan", labels: [1], entry: patch.entry ?? null, review: "not-required",
   } }),
 });
 
 const refused = (code: string) => ({ code });
 
 describe("approval transitions", () => {
+  it("binds the entry reference, and a record without one matches only a plan without one", async () => {
+    const phased = { ...scope, phase: 2 };
+    const granted = await approvals.grantPlanApproval({ principal, scope: { ...phased, entry: "abc1234" }, planDigest: digest, workspaceRoot: root });
+    expect(granted.scope.entry).toBe("abc1234");
+    await expect(approvals.consumePlanApproval(kickoff(granted.id, { phase: 2 }))).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
+    await expect(approvals.consumePlanApproval(kickoff(granted.id, { phase: 2, entry: "other" }))).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
+    await expect(approvals.consumePlanApproval(kickoff(granted.id, { phase: 2, entry: "abc1234" }))).resolves.toMatchObject({ status: "used" });
+    const legacy = await approvals.grantPlanApproval({ principal, scope: phased, planDigest: digest, workspaceRoot: root });
+    await expect(approvals.consumePlanApproval(kickoff(legacy.id, { phase: 2, entry: "abc1234" }))).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
+    await expect(approvals.consumePlanApproval(kickoff(legacy.id, { phase: 2 }))).resolves.toMatchObject({ status: "used" });
+  });
+
   it("refuses scope and current-byte mismatches, then consumes exactly once", async () => {
     const granted = await plan();
     const start = kickoff(granted.id);

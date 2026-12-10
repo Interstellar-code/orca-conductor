@@ -4,6 +4,10 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+### Security
+- Terminal owner requests now lock out after five wrong codes across all requests (30 seconds, doubling to 15 minutes, dropping every open request), cap open requests at four and requests at ten per five minutes, and write no audit row for refused requests while limited. Plan approvals now record the `--entry` reference and refuse a start with a different one (follow-up to #91).
+
 ## [0.9.3] - 2026-12-10
 ### Added
 - Manual and GitHub label intake (`intake add|resume|issues|send|pending|sweep|automations` and `factory pending`), durable source-keyed claims with interrupted-write recovery, argument-array `gh` client, intake sweep (fail-closed autonomous claims until routing receipt integration lands), and automation specifications (M2 F6, [#88](https://github.com/Interstellar-code/orca-conductor/pull/88)).

@@ -6,7 +6,8 @@ const id = z.string().min(1);
 const timestamp = z.iso.datetime({ offset: true });
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const visit = { itemId: id, blockId: id, visitAt: timestamp };
-const planScopeSchema = z.strictObject({ repo: id, planPath: id, phase: z.number().int().positive().nullable() });
+/** `entry` picks the base commit of a later phase. Records written before 0.9.4 have none and match only a plan without one. */
+const planScopeSchema = z.strictObject({ repo: id, planPath: id, phase: z.number().int().positive().nullable(), entry: id.nullable().optional() });
 const gateScopeSchema = z.strictObject({ repo: id, ...visit });
 const briefScopeSchema = z.strictObject({ repo: id, itemId: id.optional() });
 const principalSchema = z.strictObject({ type: z.literal("owner"), via: z.enum(["panel", "cli"]), osUser: id });
@@ -118,6 +119,7 @@ const approvalErrors = {
   GRANT_DIGEST_STALE: "The plan changed. Review the current plan and approve again.",
   GRANT_CODE_INVALID: "The code was not accepted. Check the code in the Conductor panel.",
   GRANT_REQUEST_EXPIRED: "The approval request ended. Open a new request and check the Conductor panel.",
+  GRANT_RATE_LIMITED: "Too many owner requests or wrong codes. Wait a few minutes, then open a new request.",
   GRANT_FORBIDDEN: "This action requires owner verification. Use the Conductor panel or an interactive owner terminal.",
 } as const;
 
