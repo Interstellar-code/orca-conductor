@@ -7,6 +7,7 @@ import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-setti
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
+import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
@@ -537,7 +538,8 @@ export function createApi(deps: ApiDeps) {
     createTeam: async ({ root, name, presetId }: { root: string; name: string; presetId?: string }) => {
       const preset = presetId ? (await readPresets(orca)).find((entry) => entry.id === presetId) : undefined;
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
-      const file = await saveTeamFile(root, team);
+      const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
+      const file = await saveTeamFile(root, team, { slug });
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };
     },
@@ -665,7 +667,7 @@ export function createApi(deps: ApiDeps) {
       const checked = checkTeam(team);
       return checked.ok ? { ok: true as const, team: checked.team } : { ok: false as const, errors: checked.errors };
     },
-    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => ({ file: await saveTeamFile(root, team, file) }),
+    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => ({ file: await saveTeamFile(root, team, { file }) }),
     teamFiles: async ({ root }: { root: string }) => teamFiles(root),
     presets: async () => readPresets(orca),
     savePreset: async ({ preset }: { preset: { id?: string; team: Team } }) => {

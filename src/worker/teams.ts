@@ -1,5 +1,4 @@
 // Teams: files in the project (`.conductor/teams/*.team.json`) and presets in the plugin's storage.
-import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -35,20 +34,27 @@ async function ensureIgnored(root: string): Promise<void> {
   await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => undefined);
 }
 
-/** Writes a team into a checkout; a new file gets a name from the team's title. Returns the relative path. */
-export async function saveTeamFile(root: string, team: Team, file?: string): Promise<string> {
+/** Edits an explicit file or creates a new file without overwriting an existing team. */
+export async function saveTeamFile(root: string, team: Team, { file, slug }: { file?: string; slug?: string } = {}): Promise<string> {
   const checked = checkTeam(team);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
   await mkdir(join(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
-  let relative = file;
-  if (!relative) {
-    const base = teamFileName(teamTitle(checked.team));
-    relative = `${TEAMS_DIR}/${base}`;
-    for (let index = 2; existsSync(join(root, relative)); index += 1) relative = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
+  const text = serializeTeam(checked.team);
+  if (file) {
+    await writeFile(join(root, file), text);
+    return file;
   }
-  await writeFile(join(root, relative), serializeTeam(checked.team));
-  return relative;
+  const stem = slug ?? teamFileName(teamTitle(checked.team)).slice(0, -TEAM_SUFFIX.length);
+  for (let index = 1; ; index += 1) {
+    const relative = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+    try {
+      await writeFile(join(root, relative), text, { flag: "wx" });
+      return relative;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
 
 // ----- Presets
@@ -142,16 +148,19 @@ export async function teamOfLead(orca: OrcaWorker, lead: LeadSession): Promise<{
   return { team: lead.team, source: "the team chosen when the session started" };
 }
 
-/** The team a native `@team` start names: a team file of the checkout or a preset by title, else the only or default one. */
+/** The team a native `@team` start names: a project file, a preset ID or title, else the only or default one. */
 export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: string, defaultTeam: string): Promise<{ team: Team; source: TeamSource } | null> {
   const files = (await teamFiles(root)).filter((entry) => entry.team);
   const presets = await readPresets(orca);
-  const wanted = (name || defaultTeam).trim().toLowerCase();
-  const match = (title: string, file?: string) => title.toLowerCase() === wanted || (file ?? "").toLowerCase().endsWith(`/${wanted}${TEAM_SUFFIX}`);
+  const wanted = (name || defaultTeam).trim();
   if (wanted) {
-    const file = files.find((entry) => match(entry.title, entry.file));
+    const folded = wanted.toLowerCase();
+    const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
+    const file = files.find((entry) => entry.file.toLowerCase() === wantedFile)
+      ?? files.find((entry) => entry.title.toLowerCase() === folded);
     if (file) return { team: file.team!, source: { kind: "file", file: file.file } };
-    const preset = presets.find((entry) => match(teamTitle(entry.team)) || entry.id === wanted);
+    const preset = presets.find((entry) => entry.id === wanted)
+      ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
     if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: { kind: "preset", presetId: preset.id } };
     if (name) return null;
   }
