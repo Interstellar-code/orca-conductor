@@ -3,6 +3,10 @@ import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
+import type {
+  IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
+  IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
+} from "./intake";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
@@ -13,6 +17,110 @@ import type { FlowProblem } from "./workstream-validate";
 export interface ProjectSelector {
   projectId?: string;
   workspacePath?: string;
+}
+
+export type {
+  IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult,
+  IntakeSweepResult,
+} from "./intake";
+
+/** Project aggregation is explicit, never a fallback for an unresolved selector. */
+export type IntakeReadSelector = (ProjectSelector & { allProjects?: false }) | {
+  allProjects: true; projectId?: never; workspacePath?: never;
+};
+export type IntakeAddInput = ProjectSelector & { attemptId: string; title: string; kind: WorkItemKind }
+  & Partial<Pick<IntakeAddFields, "details" | "goesTo" | "openIssue">>;
+export type IntakeAddOutcomeInput = ProjectSelector & { attemptId: string };
+export type IntakeResumeInput = ProjectSelector & { requestId: string };
+export type IntakeIssuesInput = IntakeReadSelector & IntakeIssueFilters;
+export type IntakeSendInput = ProjectSelector & { sendId: string; numbers: number[] };
+export type IntakeSendOutcomeInput = ProjectSelector & { sendId: string };
+export type IntakeAutomationsInput = ProjectSelector & { create?: boolean };
+
+export interface IntakeStatus {
+  manual: { enabled: boolean };
+  github: {
+    enabled: boolean;
+    readiness: "unknown" | "ready" | "failed";
+    error: { code: string; message: string } | null;
+  };
+  paused: boolean;
+  pausedReason: string | null;
+  sweepMinutes: number;
+  lastSweepAt: string | null;
+  nextSweepAt: string | null;
+  sweepResult: IntakeSweepOutcome | null;
+  sweepReason: string | null;
+}
+
+interface IntakeProjectScope {
+  projectId: string;
+  projectName: string;
+}
+
+export interface ManualPendingRow {
+  source: "manual";
+  requestId: string;
+  title: string;
+  kind: WorkItemKind;
+  goesTo: IntakeAddFields["goesTo"];
+  issue: IntakeIssueLink | null;
+  createdAt: string;
+}
+
+export interface GithubPendingRow extends IntakeIssueLink {
+  source: "github";
+  title: string;
+  labels: string[];
+  labeledAt: string | null;
+}
+
+export interface BlockedIntakeRow {
+  source: IntakeSource;
+  key: string;
+  title: string;
+  reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim" | "uncertain-create";
+  since: string;
+  resumeRequestId?: string;
+}
+
+export interface FactoryPendingView {
+  work: boolean;
+  count: number;
+  paused: boolean;
+  pausedReason: IntakeSweepSkip | null;
+  blocked: BlockedIntakeRow[];
+  githubError: string | null;
+}
+
+export interface IntakePendingView extends FactoryPendingView {
+  manual: ManualPendingRow[];
+  github: GithubPendingRow[];
+}
+
+export interface AggregateIntakePendingView extends IntakePendingView {
+  manual: (ManualPendingRow & IntakeProjectScope)[];
+  github: (GithubPendingRow & IntakeProjectScope)[];
+  blocked: (BlockedIntakeRow & IntakeProjectScope)[];
+}
+
+export type ProjectIntakeStatus = IntakeStatus & IntakeProjectScope;
+
+export type ProjectIntakeIssues = IntakeIssuesResult & IntakeProjectScope;
+
+/** Project-scoped worker contract shared by the panel and public command client. */
+export interface IntakeApi {
+  intakeStatus(input?: IntakeReadSelector): Promise<IntakeStatus | ProjectIntakeStatus[]>;
+  intakeAdd(input: IntakeAddInput): Promise<IntakeAddResult>;
+  intakeResume(input: IntakeResumeInput): Promise<IntakeAddResult>;
+  intakeAddOutcome(input: IntakeAddOutcomeInput): Promise<IntakeAddOutcome>;
+  intakeIssues(input?: IntakeIssuesInput): Promise<IntakeIssuesResult | ProjectIntakeIssues[]>;
+  intakeSend(input: IntakeSendInput): Promise<IntakeSendResult>;
+  intakeSendOutcome(input: IntakeSendOutcomeInput): Promise<IntakeSendOutcome>;
+  intakePending(input?: IntakeReadSelector): Promise<IntakePendingView | AggregateIntakePendingView>;
+  intakeSweep(input?: ProjectSelector): Promise<IntakeSweepResult>;
+  intakeAutomations(input?: IntakeAutomationsInput): Promise<IntakeAutomationsResult>;
+  factoryPending(input?: ProjectSelector): Promise<FactoryPendingView>;
 }
 
 export type FactoryRootErrorCode = "no_project" | "remote_project" | "ambiguous" | "invalid_selector" | "host_failed";

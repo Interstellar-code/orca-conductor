@@ -25,6 +25,22 @@ const worker: OrcaWorker = {
   settings: { get: async () => null },
   log() {},
 };
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 
 const dshRefusal = "Agent dsh only supports --model and --effort in Chat mode. Switch dsh to Chat mode (or pass --surface chat), or omit --model.";
 const zcodeRefusal = "Agent zcode does not support launch-time model selection. Omit --model to run the model from its own config.";
@@ -120,7 +136,7 @@ describe("imported launch brief handoff", () => {
       const adapter = new OrcaAdapter(worker);
       vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: `p::${root}`, projectId: "p", path: root, name: "launch", project: "launch", kind: "folder", branch: null, hostId: null }]);
       const settings = async () => ({ directive: false, defaultTeam: "" });
-      const api = createApi({ adapter, store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings, problems: () => [] });
+      const api = createApi({ adapter, store, workItems: new WorkItems(root), eventLog: new EventLog(root), intake, settings, problems: () => [] });
       const checked = checkTeam({ version: 1, name: "Build", mode: "team", lead: { agent: "claude", surface },
         roles: [{ name: "builder", agent: "claude" }] });
       if (!checked.ok) throw new Error(checked.errors.join("; "));

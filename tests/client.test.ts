@@ -14,7 +14,8 @@ import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
-import type { EventsQuery, ItemsQuery, WorkItemSummary } from "../src/shared/views";
+import type { EventsQuery, IntakeApi, ItemsQuery, WorkItemSummary } from "../src/shared/views";
+import { intakeIssuesFixture, intakePendingFixture, partialIntakeSweepFixture } from "./fixtures/intake-view";
 
 const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const, lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [] };
 
@@ -733,5 +734,110 @@ describe("factory settings and workstreams CLI", () => {
     const agentCommands = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)];
     expect(agentCommands).not.toContain("agent-team save-factory-settings");
     expect(agentCommands).not.toContain("agent-team save-flow");
+  });
+});
+
+describe("intake CLI outcomes", () => {
+  const command = (handlers: Partial<IntakeApi & Pick<Api, "flows">>, name: string, ...args: string[]) => handleClient({
+    command: name, input: { args, operationId: "cli-attempt" }, terminalId: null, workspaceId: null,
+    userDataPath: null, cwd: "/code/app", client: true,
+  }, {
+    api: handlers as Api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
+  });
+
+  it("looks up the original operation without invoking Add or Send", async () => {
+    const api: Partial<IntakeApi> = {
+      intakeAddOutcome: async (input) => {
+        expect(input).toEqual({ projectId: "p1", attemptId: "lost-add" });
+        return { state: "incomplete", requestId: "IABCDEF12", code: "network", message: "Create unconfirmed." };
+      },
+      intakeSendOutcome: async (input) => {
+        expect(input).toEqual({ workspacePath: "/code/app", sendId: "lost-send" });
+        return { state: "incomplete", results: [{ number: 44, result: "uncertain" }, { number: 45, result: "unattempted" }] };
+      },
+    };
+    expect(await command(api, "intake", "add", "--outcome", "lost-add", "--project", "p1")).toMatchObject({
+      exitCode: 0, text: expect.stringContaining("Do not submit a new Add."),
+      data: { state: "incomplete", requestId: "IABCDEF12" },
+    });
+    expect(await command(api, "intake", "send", "--outcome=lost-send")).toMatchObject({
+      exitCode: 0, text: "Send incomplete.\n#44  uncertain\n#45  unattempted",
+    });
+    expect(await command({ intakeAddOutcome: async () => ({ state: "not-seen" }) }, "intake", "add", "--outcome", "not-bound"))
+      .toMatchObject({ exitCode: 0, data: { state: "not-seen" } });
+    expect(await command({}, "intake", "add", "--outcome", "lost-add", "--open-issue")).toMatchObject({ exitCode: 1 });
+    expect(await command({}, "intake", "send", "--outcome=lost-send", "44")).toMatchObject({ exitCode: 1 });
+    expect(await command({}, "intake", "send", "--outcome")).toMatchObject({ exitCode: 1 });
+  });
+
+  it("resolves workstream and block titles to IDs and refuses unknown targets before adding", async () => {
+    const { id, flow, counts } = FLOW_PRESETS[0];
+    const block = flow.blocks[0]!;
+    let additions = 0;
+    const api: Partial<IntakeApi & Pick<Api, "flows">> = {
+      flows: async () => ({ ok: true, projectId: "p1", root: "/code/app", bad: [], presets: [],
+        flows: [{ id, flow, counts, path: "", digest: "", modifiedAt: "", problems: [], stageNumbers: {} }] }),
+      intakeAdd: async ({ title, kind, goesTo, projectId }) => {
+        additions++;
+        expect(projectId).toBe("p1");
+        expect(goesTo).toEqual({ workstream: id, block: block.id });
+        return { ok: true, request: { id: "IABCDEF12", title, kind, goesTo: goesTo!, issue: null, createdAt: "2026-12-10T09:00:00.000Z" } };
+      },
+    };
+    const add = (target: string) => command(api, "intake", "add", "Export Markdown", "--project", "p1", "--goes-to", target);
+    expect(await add(`${flow.name.toUpperCase()}/${block.title.toUpperCase()}`)).toMatchObject({ exitCode: 0 });
+    expect(await add(`${id}/${block.id}`)).toMatchObject({ exitCode: 0 });
+    expect(await add(`${id}/not-a-block`)).toMatchObject({ exitCode: 1, text: expect.stringContaining("Unknown or ambiguous block") });
+    expect(additions).toBe(2);
+  });
+
+  it("uses the project selector and reports issue counts independently of the displayed rows", async () => {
+    const api: Partial<IntakeApi> = { intakeIssues: async (input) => {
+      expect(input).toEqual({ projectId: "p1", filter: "in", search: "tab", limit: 1 });
+      return intakeIssuesFixture;
+    } };
+    const result = await command(api, "intake", "issues", "--filter=in", "--search", "tab", "--limit", "1", "--project", "p1");
+    expect(result).toMatchObject({ isError: false, exitCode: 0, data: intakeIssuesFixture });
+    expect(result.text).toContain("#44  Remember the last tab · in-factory · Triage");
+    expect(result.text).toContain("1 not in factory · 1 in factory · 2 open");
+    expect(await command({}, "intake", "issues", "--filter", "closed")).toMatchObject({ isError: true, exitCode: 1 });
+  });
+
+  it("distinguishes no work, paused, partial discovery and error without dropping blocked work", async () => {
+    const { manual: _, github: _github, ...base } = intakePendingFixture;
+    const api = (work: boolean, paused: boolean, githubError: string | null): Partial<IntakeApi> => ({
+      factoryPending: async () => ({ ...base, count: work ? 1 : 0, work, paused, pausedReason: paused ? "paused" : null, githubError }),
+    });
+    expect(await command(api(false, false, null), "factory", "pending")).toMatchObject({ exitCode: 4, isError: false, text: expect.stringContaining("Nothing waiting.") });
+    expect(await command(api(false, true, null), "factory", "pending")).toMatchObject({ exitCode: 4, text: expect.stringContaining("The factory is paused, so the sweep waits.") });
+    expect(await command(api(true, false, "gh unavailable"), "factory", "pending")).toMatchObject({ exitCode: 0, text: expect.stringContaining("gh unavailable") });
+    expect(await command(api(false, false, "gh unavailable"), "factory", "pending")).toMatchObject({
+      exitCode: 1, isError: true, text: expect.stringContaining("resume I1234ABCE"),
+    });
+  });
+
+  it("keeps successful Send and sweep results visible on exit 1", async () => {
+    const api: Partial<IntakeApi> = {
+      intakeSend: async (input) => {
+        expect(input).toEqual({ workspacePath: "/code/app", numbers: [44, 45], sendId: "cli-attempt" });
+        return { labelled: 1, results: [{ number: 44, result: "labelled" }, { number: 45, result: "error", error: "label rejected" }] };
+      },
+      intakeSweep: async () => partialIntakeSweepFixture,
+    };
+    expect(await command(api, "intake", "send", "44", "45")).toMatchObject({
+      exitCode: 1, text: "#44  labelled\n#45  error · label rejected\n1 labelled.",
+    });
+    expect(await command(api, "intake", "sweep")).toMatchObject({ exitCode: 1, isError: true, data: partialIntakeSweepFixture });
+    expect(await command({}, "intake", "resume", "I1234ABCD", "--kind", "bug")).toMatchObject({ exitCode: 1, text: expect.stringContaining("Unknown flag --kind") });
+    expect(await command({}, "intake", "add", "x", "--open-issue=false")).toMatchObject({ exitCode: 1, text: expect.stringContaining("does not take a value") });
+  });
+
+  it("keeps read-only automation reporting distinct from an unverified installation", async () => {
+    const api: Partial<IntakeApi> = { intakeAutomations: async () => ({
+      automations: [{ name: "Intake sweep", command: "/bin/conductor intake sweep", trigger: "Every 5 min", precheck: null, runs: "command", status: "unknown" }],
+      reason: "Automation setup is unverified.",
+    }) };
+    expect(await command(api, "intake", "automations")).toMatchObject({ exitCode: 0 });
+    expect(await command(api, "intake", "automations", "--create")).toMatchObject({ exitCode: 1, text: expect.stringContaining("unverified") });
   });
 });

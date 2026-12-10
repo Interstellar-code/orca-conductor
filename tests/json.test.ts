@@ -9,6 +9,22 @@ import { EventLog } from "../src/worker/event-log";
 import { WorkItems } from "../src/worker/work-items";
 
 const orcaJson = z.json();
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 
 /** A team as the editor holds it: a new candidate with its model and effort unset. */
 const draft = {
@@ -79,7 +95,7 @@ describe("renaming a preset", () => {
       log() {},
     } as unknown as OrcaWorker;
     const dir = mkdtempSync(join(tmpdir(), "conductor-presets-"));
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string) => ({ ...draft, name });
     expect((await api.savePreset({ preset: { team: team("common") as never } })).ok).toBe(true);
     expect((await api.savePreset({ preset: { team: team("GPT领导") as never } })).ok).toBe(true);
@@ -119,7 +135,7 @@ describe("editing a preset", () => {
       log() {},
     } as unknown as OrcaWorker;
     const dir = mkdtempSync(join(tmpdir(), "conductor-presets-"));
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string, role?: string) => ({ ...draft, name, ...(role ? { roles: [{ name: role, agent: "claude", folders: [], instructions: "" }] } : {}) });
     await api.savePreset({ preset: { team: team("common") as never } });
     await api.savePreset({ preset: { team: team("GPT领导") as never } });

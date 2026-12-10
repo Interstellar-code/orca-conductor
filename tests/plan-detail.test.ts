@@ -20,6 +20,22 @@ const worker: OrcaWorker = {
   settings: { get: async () => null },
   log() {},
 };
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 const now = "2026-12-09T12:00:00Z";
 const data = { id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team" as const, title: "Build", now };
 const plan: PlanProvenance = {
@@ -33,7 +49,7 @@ let api: Api;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-plan-detail-"));
   store = new Store(root);
-  api = createApi({ adapter: new OrcaAdapter(worker), store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
+  api = createApi({ adapter: new OrcaAdapter(worker), store, workItems: new WorkItems(root), eventLog: new EventLog(root), intake, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });

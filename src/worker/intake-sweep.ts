@@ -1,0 +1,215 @@
+import { randomUUID } from "node:crypto";
+import type { IntakeSweepResult } from "../shared/intake";
+import { sourceKeyOf } from "../shared/intake";
+import type { ProjectSelector } from "../shared/views";
+import type { CreateWorkItemInput, WorkItem } from "../shared/work-items";
+import type { FactoryWriter } from "./factory-writer";
+import { intakeEligibility, intakeError, issueKeyForItem, nextSweepAt, type IntakeCandidate, type IntakeContext, type IntakeService } from "./intake";
+import { IntakeStoreError, type IntakeClaim } from "./intake-store";
+import type { WorkItems } from "./work-items";
+
+/** F7 owns the real replayable receipt implementation and must wire it before enabling recurring admission. */
+export interface IntakeReceiptPort {
+  route(item: WorkItem, operation: { id: string; useStoredTarget: true }): Promise<"routed" | "needs" | "escalated">;
+}
+
+type SweepDeps = {
+  intake: IntakeService;
+  writer: Pick<FactoryWriter, "createItemOnce" | "recordOnce">;
+  items: Pick<WorkItems, "all" | "get">;
+  /** Deliberately absent in F6 production. The injected port exercises preparation, not the F7 gate. */
+  receipt?: IntakeReceiptPort;
+  beforeRoute?(item: WorkItem): Promise<"go" | "hold">;
+};
+
+function itemMatchesClaim(item: WorkItem, claim: IntakeClaim): boolean {
+  if (item.projectId !== claim.projectId) return false;
+  if (claim.issue) return issueKeyForItem(item) === claim.key;
+  return item.sourceRef?.kind === "manual" && item.sourceRef.id === claim.requestId;
+}
+
+export class IntakeSweep {
+  private readonly active = new Set<string>();
+
+  constructor(private readonly deps: SweepDeps) {}
+
+  async run(selector: ProjectSelector = {}): Promise<IntakeSweepResult> {
+    const { intake } = this.deps;
+    const project = await intake.resolveProject(selector);
+    const { projectId } = project;
+    const result: IntakeSweepResult = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
+    if (this.active.has(projectId)) {
+      result.skipped = "busy";
+      await this.recordResult(projectId, result, false);
+      return result;
+    }
+    this.active.add(projectId);
+    try {
+      const context = await intake.contextFor(project);
+      result.nextAt = nextSweepAt(result.at, context.settings);
+      // Fail closed on damaged sweep state before writing items or advancing receipts.
+      await intake.store.sweepState(projectId);
+      if (context.paused) result.skipped = "paused";
+      else await this.process(context, result);
+    } catch (error) {
+      result.errors.push({ source: "sweep", ...intakeError(error) });
+    } finally {
+      try {
+        await this.recordResult(projectId, result, true);
+      } finally {
+        this.active.delete(projectId);
+      }
+    }
+    return result;
+  }
+
+  private async process(context: IntakeContext, result: IntakeSweepResult): Promise<void> {
+    const { intake, items, receipt } = this.deps;
+    const { projectId } = context.project;
+    const local = await intake.inspect(context, { discover: false });
+    const failedKeys = new Set<string>();
+    const failedRequests = new Set<string>();
+    for (const request of local.requestAudits) {
+      try {
+        if (intakeEligibility(await intake.contextFor(context.project), "manual", "committed-audit")) await intake.auditRequest(request);
+      } catch (error) {
+        failedRequests.add(request.id);
+        result.errors.push({ source: "manual", ...intakeError(error) });
+      }
+    }
+    for (const audit of local.sendAudits) {
+      try {
+        if (intakeEligibility(await intake.contextFor(context.project), "github", "committed-audit")) await intake.auditSend(audit);
+      } catch (error) {
+        failedKeys.add(sourceKeyOf(projectId, { kind: "github", repository: audit.chunk.repository, number: audit.number }));
+        result.errors.push({ source: "github", ...intakeError(error) });
+      }
+    }
+    let persistedItems: WorkItem[] | undefined;
+    const userLabelHistory = new Set<string>();
+    for (const chunk of await intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
+      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain")) {
+        userLabelHistory.add(sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }));
+      }
+    }
+    for (const claim of local.claimAudits) {
+      if (failedKeys.has(claim.key) || (claim.requestId && failedRequests.has(claim.requestId))) continue;
+      try {
+        if (!intakeEligibility(await intake.contextFor(context.project), claim.source, "committed-audit")) continue;
+        const item = claim.itemId ? await items.get(claim.itemId) : (persistedItems ??= await items.all()).find((value) => itemMatchesClaim(value, claim));
+        if (!item || !itemMatchesClaim(item, claim)) throw new IntakeStoreError("unverified-claim", "The committed intake item could not be verified.");
+        await intake.store.recordClaimItem(claim.key, item.id);
+        await this.auditClaim(context, claim, item, userLabelHistory);
+      } catch (error) {
+        failedKeys.add(claim.key);
+        result.errors.push({ source: claim.source, ...intakeError(error) });
+      }
+    }
+    if (!receipt || (!context.settings.intake.manual.enabled && !context.settings.intake.github.enabled)) {
+      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = "intake-off";
+      else result.ran = true;
+      return;
+    }
+    const fresh = await intake.contextFor(context.project);
+    if (fresh.paused) {
+      result.skipped = "paused";
+      return;
+    }
+    const inspection = await intake.inspect(fresh);
+    result.ran = true;
+    if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
+    for (const candidate of inspection.candidates) {
+      if (failedKeys.has(candidate.key) || (candidate.requestId && failedRequests.has(candidate.requestId))) continue;
+      try {
+        const current = await intake.contextFor(context.project);
+        if (!intakeEligibility(current, candidate.source, "admission")) continue;
+        await this.advance(current, candidate, result, receipt, userLabelHistory);
+      } catch (error) {
+        result.errors.push({ source: candidate.source, ...intakeError(error) });
+      }
+    }
+  }
+
+  private async advance(context: IntakeContext, { marker, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
+    receipt: IntakeReceiptPort, userLabelHistory: ReadonlySet<string>): Promise<void> {
+    const { intake, items, writer, beforeRoute } = this.deps;
+    if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
+    if (candidate.requestId) {
+      const request = await intake.store.getRequest(context.project.projectId, candidate.requestId);
+      if (!request) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
+      await intake.auditRequest(request);
+    }
+    const claim = await intake.store.bindClaim({ ...candidate, at: result.at });
+    let item: WorkItem;
+    if (claim.itemId) {
+      const existing = await items.get(claim.itemId);
+      if (!existing || !itemMatchesClaim(existing, claim)) throw new IntakeStoreError("unverified-claim", "The saved intake item could not be verified.");
+      item = existing;
+    } else {
+      const label = context.settings.intake.github.label;
+      const sourceRef: CreateWorkItemInput["sourceRef"] = claim.issue
+        ? { kind: "github", id: String(claim.issue.number), url: claim.issue.url, label }
+        : { kind: "manual", id: claim.requestId!, url: null, label: null };
+      const saved = await writer.createItemOnce({
+        ...context.project, title: claim.title, details: claim.details, kind: claim.kind, source: claim.source,
+        goesTo: claim.goesTo, labels: claim.labels, sourceRef,
+      }, (value) => itemMatchesClaim(value, claim), claim.at);
+      item = saved.item;
+      if (saved.created) result.claimed.push({ itemId: item.id, source: claim.source, issue: claim.issue, title: claim.title });
+      await intake.store.recordClaimItem(claim.key, item.id);
+    }
+    const latest = await intake.contextFor(context.project);
+    if (!intakeEligibility(latest, claim.source, "committed-audit")) return;
+    await this.auditClaim(latest, claim, item, userLabelHistory);
+    if (!intakeEligibility(latest, claim.source, "admission")) return;
+    if (!claim.routeAcknowledged) {
+      const decision = await beforeRoute?.(item);
+      if (decision !== "hold") {
+        const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true });
+        if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
+          throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
+        }
+        if (outcome === "routed") result.routed++;
+      }
+      await intake.store.acknowledgeClaim(claim.key, "routeAcknowledged");
+    }
+    await intake.store.completeClaim(claim.key);
+  }
+
+  private async auditClaim(context: IntakeContext, claim: IntakeClaim, item: WorkItem, userLabelHistory: ReadonlySet<string>): Promise<void> {
+    if (claim.auditAcknowledged) return;
+    if (claim.source === "github" && claim.issue && !userLabelHistory.has(claim.key)) {
+      const label = item.sourceRef?.label ?? context.settings.intake.github.label;
+      await this.deps.writer.recordOnce(`intake-claim:${claim.key}`, {
+        kind: "github", action: "labeled", text: `#${claim.issue.number} labeled ${label}`, meta: "by GitHub",
+        itemId: item.id, projectId: claim.projectId, actor: "github",
+      }, claim.at);
+    }
+    await this.deps.intake.store.acknowledgeClaim(claim.key, "auditAcknowledged");
+  }
+
+  private async recordResult(projectId: string, result: IntakeSweepResult, save: boolean): Promise<void> {
+    if (save && result.nextAt !== null) {
+      const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
+      try {
+        await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome, reason: result.errors[0]?.code ?? result.skipped });
+      } catch (error) {
+        const failure = intakeError(error);
+        if (!result.errors.some(({ code, message }) => code === failure.code && message === failure.message)) {
+          result.errors.push({ source: "sweep", ...failure });
+        }
+      }
+    }
+    const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
+    const reason = result.errors[0]?.code ?? result.skipped;
+    try {
+      await this.deps.writer.recordOnce(`intake-sweep:${randomUUID()}`, {
+        kind: "automation", action: "sweep-ran", text: "Intake sweep ran", projectId, actor: "automation",
+        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : "Nothing new to route"),
+        data: { result: outcome, reason, claimed: result.claimed.length, automation: "Intake sweep" },
+      }, result.at);
+    } catch (error) {
+      result.errors.push({ source: "sweep", ...intakeError(error) });
+    }
+  }
+}
