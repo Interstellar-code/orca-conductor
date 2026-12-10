@@ -5,19 +5,35 @@ import type { ProjectSelector } from "../shared/views";
 import type { CreateWorkItemInput, WorkItem } from "../shared/work-items";
 import type { FactoryWriter } from "./factory-writer";
 import { intakeEligibility, intakeError, issueKeyForItem, nextSweepAt, type IntakeCandidate, type IntakeContext, type IntakeService } from "./intake";
-import { IntakeStoreError, type IntakeClaim } from "./intake-store";
+import { IntakeStoreError, type IntakeClaim, type IntakeProject } from "./intake-store";
+import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
 
-/** F7 owns the real replayable receipt implementation and must wire it before enabling recurring admission. */
+/** Routing owns the durable item receipt; a sweep advances its claim only after the receipt audit. */
 export interface IntakeReceiptPort {
   route(item: WorkItem, operation: { id: string; useStoredTarget: true }): Promise<"routed" | "needs" | "escalated">;
+}
+
+export function intakeRoutingReceipt(routing: Pick<RoutingService, "routeIntake">): IntakeReceiptPort {
+  return {
+    route: async (item, operation) => {
+      try {
+        const receipt = await routing.routeIntake(item.id, item.projectId, operation.id);
+        if (!receipt.acknowledged) throw new IntakeStoreError("invalid-receipt", "Routing did not acknowledge the receipt.");
+        return receipt.outcome.outcome;
+      } catch (error) {
+        if (error instanceof RoutingReadError) throw new IntakeStoreError(error.serviceError.code, error.message);
+        throw error;
+      }
+    },
+  };
 }
 
 type SweepDeps = {
   intake: IntakeService;
   writer: Pick<FactoryWriter, "createItemOnce" | "recordOnce">;
   items: Pick<WorkItems, "all" | "get">;
-  /** Deliberately absent in F6 production. The injected port exercises preparation, not the F7 gate. */
+  /** Without a receipt the worker may only reconcile already committed intake evidence. */
   receipt?: IntakeReceiptPort;
   beforeRoute?(item: WorkItem): Promise<"go" | "hold">;
 };
@@ -34,28 +50,59 @@ export class IntakeSweep {
   constructor(private readonly deps: SweepDeps) {}
 
   async run(selector: ProjectSelector = {}): Promise<IntakeSweepResult> {
+    return this.runProject(await this.deps.intake.resolveProject(selector));
+  }
+
+  startScheduled(listProjects: () => Promise<IntakeProject[]>, log: (message: string) => void): () => void {
+    if (typeof this.deps.receipt?.route !== "function") return () => {};
+    let ticking = false;
+    let stopped = false;
+    const timer = setInterval(() => {
+      if (ticking) return;
+      ticking = true;
+      void (async () => {
+        for (const project of await listProjects()) {
+          if (stopped) return;
+          await this.runProject(project, true).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
+        }
+      })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`)).finally(() => { ticking = false; });
+    }, 60_000);
+    timer.unref?.();
+    return () => { stopped = true; clearInterval(timer); };
+  }
+
+  private async runProject(project: IntakeProject, scheduled = false): Promise<IntakeSweepResult> {
     const { intake } = this.deps;
-    const project = await intake.resolveProject(selector);
     const { projectId } = project;
     const result: IntakeSweepResult = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
     if (this.active.has(projectId)) {
       result.skipped = "busy";
-      await this.recordResult(projectId, result, false);
+      if (!scheduled) await this.recordResult(projectId, result, false);
       return result;
     }
     this.active.add(projectId);
+    let record = true;
     try {
       const context = await intake.contextFor(project);
+      // Check durable progress even when a scheduled run is not yet due.
+      const previous = await intake.store.sweepState(projectId);
+      if (scheduled && (context.paused || (!context.settings.intake.manual.enabled && !context.settings.intake.github.enabled)
+        || (previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at)))) {
+        record = false;
+        return result;
+      }
       result.nextAt = nextSweepAt(result.at, context.settings);
-      // Fail closed on damaged sweep state before writing items or advancing receipts.
-      await intake.store.sweepState(projectId);
       if (context.paused) result.skipped = "paused";
       else await this.process(context, result);
     } catch (error) {
       result.errors.push({ source: "sweep", ...intakeError(error) });
+      if (scheduled && result.nextAt === null) {
+        record = false;
+        await intake.recordPrecheckError(projectId, intakeError(error));
+      }
     } finally {
       try {
-        await this.recordResult(projectId, result, true);
+        if (record) await this.recordResult(projectId, result, true);
       } finally {
         this.active.delete(projectId);
       }
@@ -158,14 +205,12 @@ export class IntakeSweep {
     await this.auditClaim(latest, claim, item);
     if (!intakeEligibility(latest, claim.source, "admission")) return;
     if (!claim.routeAcknowledged) {
-      const decision = await beforeRoute?.(item);
-      if (decision !== "hold") {
-        const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true });
-        if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
-          throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
-        }
-        if (outcome === "routed") result.routed++;
+      if (await beforeRoute?.(item) === "hold") return;
+      const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true });
+      if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
+        throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
       }
+      if (outcome === "routed") result.routed++;
       await intake.store.acknowledgeClaim(claim.key, "routeAcknowledged");
     }
     await intake.store.completeClaim(claim.key);

@@ -2,14 +2,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { GithubError, type GithubIssue } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
-import { IntakeSweep, type IntakeReceiptPort } from "../src/worker/intake-sweep";
+import { IntakeSweep, intakeRoutingReceipt, type IntakeReceiptPort } from "../src/worker/intake-sweep";
+import { createRouting } from "../src/worker/routing";
 import { WorkItems } from "../src/worker/work-items";
+import { listWorkstreamFlows } from "../src/worker/workstream-flows";
 
 const originalTime = "2026-12-31T23:59:55.000Z";
 const nextMonth = "2027-01-01T00:02:00.000Z";
@@ -301,4 +304,115 @@ it("keeps the pending result when the error-event append itself fails", async ()
     github: () => ({ ...deps.github!(repository, projectPath), listIssues: async () => { throw new GithubError("network", "offline"); } }),
   });
   expect(await broken.pending(scope)).toMatchObject({ work: true, count: 1, githubError: "offline" });
+});
+
+async function installSupport() {
+  const flows = join(projectPath, ".conductor", "workstreams");
+  await mkdir(flows);
+  const support = FLOW_PRESETS.find(({ id }) => id === "support")!;
+  await writeFile(join(flows, "support.flow.json"), JSON.stringify(support.flow));
+}
+
+function realRoutes(routeWriter: Pick<FactoryWriter, "recordOnce"> = writer, routeItems = items) {
+  return createRouting({
+    items: routeItems, writer: routeWriter,
+    project: async () => ({ ok: true, root: projectPath, projectId }),
+    readFlows: (project) => listWorkstreamFlows(project, async () => true),
+    clock: () => now,
+  });
+}
+
+it("keeps the scheduled sweep off when the receipt is not wired", () => {
+  const listProjects = vi.fn(async () => []);
+  const timer = vi.spyOn(globalThis, "setInterval");
+  try {
+    new IntakeSweep({ intake: new IntakeService(deps), items, writer }).startScheduled(listProjects, () => {})();
+    expect(timer).not.toHaveBeenCalled();
+    expect(listProjects).not.toHaveBeenCalled();
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+it("completes real routed, needs and escalated handoffs with one receipt event each", async () => {
+  await installSupport();
+  const intake = new IntakeService(deps);
+  await intake.add({ ...manual, goesTo: null, title: "Needs an owner pick" });
+  await intake.add({ ...manual, attemptId: "bad-target", title: "Invalid stored target" });
+  remote.set(44, issue(44));
+  const routing = realRoutes();
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: intakeRoutingReceipt(routing) });
+  expect(await sweep.run(scope)).toMatchObject({ routed: 1, errors: [] });
+  expect(await store.listClaims(projectId)).toEqual([]);
+  expect(await items.all()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: "github", visits: [expect.objectContaining({ workstream: "support", stage: "in" })] }),
+    expect.objectContaining({ title: "Needs an owner pick", status: "needs", visits: [], flow: expect.objectContaining({ awaiting: expect.objectContaining({ code: "no-rule" }) }) }),
+    expect.objectContaining({ title: "Invalid stored target", status: "escalated", visits: [], flow: expect.objectContaining({ awaiting: expect.objectContaining({ code: "unknown-workstream" }) }) }),
+  ]));
+  expect(await sweep.run(scope)).toMatchObject({ routed: 0, claimed: [], errors: [] });
+  expect(await audit("routed")).toHaveLength(1);
+  expect(await audit("needs-route")).toHaveLength(1);
+  expect(await audit("escalated")).toHaveLength(1);
+});
+
+it("recovers a claim with real settings and route audit failures across restart", async () => {
+  await installSupport();
+  remote.set(44, issue(44));
+  const intake = new IntakeService(deps);
+  const healthy = intakeRoutingReceipt(realRoutes());
+  const damaged = new IntakeSweep({ intake, items, writer, receipt: {
+    route: async (...args) => {
+      await writeFile(settingsPath, "broken JSON");
+      return healthy.route(...args);
+    },
+  } });
+  expect(await damaged.run(scope)).toMatchObject({ routed: 0, errors: [{ code: "invalid_json" }] });
+  expect(await store.listClaims(projectId)).toMatchObject([{ auditAcknowledged: true, routeAcknowledged: false }]);
+  expect(await items.all()).toMatchObject([{ visits: [] }]);
+  await settings();
+  const crash = realRoutes({ recordOnce: async (...args) => {
+    await writer.recordOnce(...args);
+    throw new Error("route audit reply lost");
+  } });
+  expect(await new IntakeSweep({ intake, items, writer, receipt: intakeRoutingReceipt(crash) }).run(scope))
+    .toMatchObject({ routed: 0, claimed: [], errors: [{ message: "route audit reply lost" }] });
+  expect(await crash.queuedItems(projectId)).toEqual([]);
+  expect(await store.listClaims(projectId)).toMatchObject([{ routeAcknowledged: false }]);
+
+  now = nextMonth;
+  const reopenedItems = new WorkItems(worker);
+  const restarted = realRoutes(writer, reopenedItems);
+  const sweep = new IntakeSweep({ intake: new IntakeService({ ...deps, store: new IntakeStore(worker) }), items: reopenedItems, writer, receipt: intakeRoutingReceipt(restarted) });
+  expect(await sweep.run(scope)).toMatchObject({ routed: 1, claimed: [], errors: [] });
+  expect(await store.listClaims(projectId)).toEqual([]);
+  expect(await restarted.queuedItems(projectId)).toMatchObject([{ item: { visits: [{ workstream: "support", stage: "in", at: originalTime }] }, identity: { ordinal: 0 } }]);
+  expect(await audit("routed")).toEqual([expect.objectContaining({ at: originalTime, projectId, actor: "conductor" })]);
+});
+
+it("clears the original no-match claim after an owner pick without removing the new visit", async () => {
+  await installSupport();
+  const intake = new IntakeService(deps);
+  await intake.add({ ...manual, goesTo: null });
+  const stopped = realRoutes({ recordOnce: async (...args) => {
+    await writer.recordOnce(...args);
+    throw new Error("no-match audit reply lost");
+  } });
+  expect(await new IntakeSweep({ intake, items, writer, receipt: intakeRoutingReceipt(stopped) }).run(scope))
+    .toMatchObject({ routed: 0, errors: [{ message: "no-match audit reply lost" }] });
+  const [claim] = await store.listClaims(projectId);
+  if (!claim.itemId) throw new Error("Expected a durable claim and item.");
+  const expected = await items.routeSnapshot(claim.itemId);
+  if (!expected) throw new Error("Expected a route snapshot.");
+  const reopenedItems = new WorkItems(worker);
+  const restarted = realRoutes(writer, reopenedItems);
+  await restarted.routeOwner(claim.itemId, {
+    projectId, operationId: "owner-pick", request: { mode: "pick-target", target: { workstream: "support", block: "tri" } },
+    expectedRevision: expected.revision, expectedVisit: expected.visit,
+  });
+  expect(await new IntakeSweep({ intake: new IntakeService({ ...deps, store: new IntakeStore(worker) }), items: reopenedItems, writer, receipt: intakeRoutingReceipt(restarted) }).run(scope))
+    .toMatchObject({ routed: 0, claimed: [], errors: [] });
+  expect(await store.listClaims(projectId)).toEqual([]);
+  expect(await restarted.queuedItems(projectId)).toMatchObject([{ operationId: "owner-pick", item: { flow: null, visits: [{ stage: "tri" }] } }]);
+  expect(await audit("needs-route")).toEqual([expect.objectContaining({ itemId: claim.itemId, projectId })]);
+  expect(await audit("routed")).toEqual([expect.objectContaining({ itemId: claim.itemId, projectId, actor: "user" })]);
 });

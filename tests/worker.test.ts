@@ -12,10 +12,12 @@ import activateWorker, { deactivate as deactivateWorker } from "../src/worker/ma
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { Store, type LeadSession } from "../src/worker/store";
 import { EventLog } from "../src/worker/event-log";
+import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir } from "../src/shared/paths";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 
 const worker: OrcaWorker = {
@@ -1608,4 +1610,90 @@ it("builds the API without an intake dependency and rejects intake calls", async
   const dir = join(root, ".data");
   const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});
+
+it.each([true, false])("discovers scheduled intake only when the verified route port is enabled (%s)", async (enabled) => {
+  const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "o-intake-")));
+  const previousHome = process.env.HOME;
+  const previousProfile = process.env.USERPROFILE;
+  const projectPath = join(fakeHome, "checkout");
+  const projectId = "proj-intake";
+  const folder = join(projectPath, ".conductor", "workstreams");
+  const repository = "acme/app";
+  const workerRoot = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src"));
+  const namespace = dataDir(workerRoot, process.platform, fakeHome);
+  const listIssues = vi.fn(async () => [{
+    number: 44, title: "Handle a bug", body: "See src/ui/panel.tsx", state: "open" as const,
+    url: `https://github.com/${repository}/issues/44`, labels: ["factory", "bug"], author: "tester", createdAt: "2026-03-01T10:00:00Z",
+  }]);
+  const commands = new Map<string, (input: unknown) => unknown>();
+  const fakeHost: OrcaWorker = {
+    ...worker,
+    host: {
+      ...worker.host,
+      call: async <T,>(method: string) => (method === "project.list"
+        ? { projects: [{ id: projectId, name: "Intake fixture", hostId: "local", path: projectPath }] }
+        : {}) as T,
+    },
+    panels: {
+      ...worker.panels,
+      handle: (name, handler) => {
+        commands.set(name, (input) => handler(input, {}));
+        return { dispose() { commands.delete(name); } };
+      },
+    },
+  };
+  let scheduledTick: (() => void) | undefined;
+  const interval = globalThis.setInterval;
+  const capture = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+    if (ms === 60_000 && typeof fn === "function") {
+      scheduledTick = () => fn();
+      return { unref() {} } as unknown as ReturnType<typeof setInterval>;
+    }
+    return interval(fn, ms, ...args);
+  }) as typeof setInterval);
+  try {
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    mkdirSync(folder, { recursive: true });
+    const support = FLOW_PRESETS.find(({ id }) => id === "support")!;
+    writeFileSync(join(folder, "support.flow.json"), JSON.stringify(support.flow));
+    writeFileSync(join(projectPath, ".conductor", "factory.json"), JSON.stringify({ version: 1, intake: { github: { repository } } }));
+    await activateWorker(fakeHost, {
+      ...(!enabled && { scheduledIntake: false }),
+      intakePorts: { github: () => ({
+        listIssues, getIssue: async () => null, findIssuesByMarker: async () => [],
+        createIssue: async () => { throw new Error("Scheduled intake must not create remote issues."); },
+        ensureLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },
+        addLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },
+      }) },
+    });
+    const persisted = new WorkItems(namespace);
+    if (!enabled) {
+      expect(scheduledTick).toBeUndefined();
+      expect(await commands.get("api.intakeSweep")!({ projectId })).toMatchObject({ skipped: "receipt-unwired" });
+      expect(listIssues).not.toHaveBeenCalled();
+      expect(await persisted.all()).toEqual([]);
+      return;
+    }
+    expect(scheduledTick).toBeTypeOf("function");
+    scheduledTick!();
+    const intake = new IntakeStore(namespace);
+    await vi.waitFor(async () => {
+      expect(await intake.sweepState(projectId)).toMatchObject({ result: "ran" });
+    });
+    expect(listIssues).toHaveBeenCalledOnce();
+    expect(await intake.listClaims(projectId)).toEqual([]);
+    const [queued] = await persisted.queuedRouteEntries(projectId);
+    expect(queued).toMatchObject({ identity: { ordinal: 0 }, item: { flow: null, visits: [{ workstream: "support", stage: "in" }] } });
+    expect(queued.operationId).toMatch(/^intake-route:/);
+    const { events } = await new EventLog(namespace).list();
+    expect(events.filter(({ action }) => action === "routed")).toEqual([expect.objectContaining({ itemId: queued.item.id, projectId, actor: "conductor" })]);
+  } finally {
+    deactivateWorker();
+    capture.mockRestore();
+    if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });
