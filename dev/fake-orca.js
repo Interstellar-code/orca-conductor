@@ -97,7 +97,7 @@
     if (approval === "long") {
       pendingGrant.action = "sendBackCard";
       pendingGrant.target = `docs/plans/${"long-path-".repeat(14)}X.md`;
-      pendingGrant.detail = `Recheck the board against ${"long-unbroken-note".repeat(14)} before submission.`;
+      pendingGrant.detail = `Project project\nNote: Recheck  the board.\n  Compare against ${"long-unbroken-note".repeat(14)} before submission.`;
     }
     clearTimeout(expiry);
     expiry = setTimeout(closeGrant, 120_000);

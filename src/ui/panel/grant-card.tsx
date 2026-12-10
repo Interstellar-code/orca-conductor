@@ -153,7 +153,7 @@ export function TerminalRequestCard({ request }: { request: GrantRequestView }) 
   return (
     <section className="card stack" aria-label={t("app.approval.terminalLabel")} style={wrapText}>
       <strong>{t("app.approval.terminalTitle", { action, target: request.target })}</strong>
-      <span className="small muted">{request.detail}</span>
+      <span className="small muted" style={{ whiteSpace: "pre-wrap" }}>{request.detail}</span>
       <div className="row wrap between">
         <span className="small">{t("app.approval.code")} <code>{request.code.slice(0, 3)} {request.code.slice(3)}</code></span>
         <Button size="sm" disabled={busy} onClick={() => void deny()}>{t("app.approval.deny")}</Button>

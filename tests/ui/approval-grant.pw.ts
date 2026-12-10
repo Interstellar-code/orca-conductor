@@ -122,10 +122,13 @@ test("expiry clears a request without polling; a new fake worker requires a fres
   await expect(terminal(page)).toBeVisible();
 });
 
-test("long terminal action text wraps at narrow panel width, even without a lead", async ({ page }) => {
+test("a narrow terminal card preserves multiline Send back detail, even without a lead", async ({ page }) => {
   await open(page, "long", 280);
   await request(page);
   await expect(terminal(page).getByText(/docs\/plans\/.{100}/)).toBeVisible();
+  const detail = terminal(page).getByText(/Note: Recheck/);
+  await expect(detail).toBeVisible();
+  expect(await detail.innerText()).toContain("Project project\nNote: Recheck  the board.\n  Compare against");
   await expect(terminal(page).getByRole("button", { name: "Deny" })).toBeVisible();
   await expectNoSideScroll(page);
   await expectLook(page, terminal(page), "approval-terminal-narrow.png");
