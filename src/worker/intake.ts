@@ -263,13 +263,22 @@ export class IntakeService {
       let reservation: IntakeSendIntent | null = null;
       let labelStarted = false;
       try {
-        const issue = await gh.getIssue(number);
-        this.setReadiness(context, null);
-        if (!issue || issue.state !== "open") {
-          await this.store.recordSendResult(chunk, { number, result: issue ? "not-open" : "not-found" });
-          continue;
+        for (let observation = 0; ; observation++) {
+          const generation = await this.store.sendGeneration(chunk, number);
+          const issue = await gh.getIssue(number);
+          this.setReadiness(context, null);
+          if (!issue || issue.state !== "open") {
+            await this.store.recordSendResult(chunk, { number, result: issue ? "not-open" : "not-found" });
+            break;
+          }
+          try {
+            reservation = await this.store.reserveSend(chunk, number, labelMatches(issue.labels, chunk.label), this.now(), generation);
+            break;
+          } catch (error) {
+            // Repeat only the GET, once. A second race leaves this issue unattempted.
+            if (observation !== 0 || !(error instanceof IntakeStoreError) || error.code !== "send-observation-stale") throw error;
+          }
         }
-        reservation = await this.store.reserveSend(chunk, number, labelMatches(issue.labels, chunk.label), this.now());
         if (!reservation) continue;
         await gh.ensureLabel(chunk.label);
         labelStarted = true;
@@ -278,7 +287,7 @@ export class IntakeService {
         const { code, message } = intakeError(error);
         if (error instanceof GithubError) this.setReadiness(context, { code, message });
         transient.set(number, message);
-        if (!labelStarted || (error instanceof GithubError && !error.uncertain)) {
+        if (code !== "send-observation-stale" && (!labelStarted || (error instanceof GithubError && !error.uncertain))) {
           await this.store.recordSendResult(chunk, { number, result: "error", error: message }, reservation?.operationId);
         }
         continue;

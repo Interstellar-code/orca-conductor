@@ -75,20 +75,20 @@ describe("durable intake store", () => {
 
   it("persists independently confirmed, uncertain and unattempted Send results", async () => {
     const send = await store.bindSend(project.projectId, "send", repository, "factory", [44, 45, 46]);
-    const first = await store.reserveSend(send, 44, false, at);
+    const first = await store.reserveSend(send, 44, false, at, await store.sendGeneration(send, 44));
     expect(first?.at).toBe(at);
     await store.recordSendResult(send, { number: 44, result: "error", error: "stale competing response" });
     await store.recordSendResult(send, { number: 44, result: "labelled" }, first!.operationId);
-    expect(await store.reserveSend(send, 45, false, at)).not.toBeNull();
+    expect(await store.reserveSend(send, 45, false, at, await store.sendGeneration(send, 45))).not.toBeNull();
     const restarted = new IntakeStore(dir);
-    expect(await restarted.reserveSend(send, 45, false, at)).toBeNull();
+    expect(await restarted.reserveSend(send, 45, false, at, await restarted.sendGeneration(send, 45))).toBeNull();
     expect(await restarted.sendOutcome(project.projectId, "send")).toEqual({ state: "incomplete", results: [
       { number: 44, result: "labelled" }, { number: 45, result: "uncertain" }, { number: 46, result: "unattempted" },
     ] });
     expect(await restarted.sendOutcome(other.projectId, "send")).toEqual({ state: "not-seen" });
     await expect(restarted.bindSend(project.projectId, "send", repository, "factory", [46])).rejects.toMatchObject({ code: "send-conflict" });
     const later = await restarted.bindSend(project.projectId, "later", repository, "factory", [45]);
-    expect(await restarted.reserveSend(later, 45, false, at)).toBeNull();
+    expect(await restarted.reserveSend(later, 45, false, at, await restarted.sendGeneration(later, 45))).toBeNull();
     expect((await restarted.listSends(project.projectId)).find((chunk) => chunk.sendId === "send")?.rows[0].intent).toEqual({ ...first, acknowledged: false });
   });
 

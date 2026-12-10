@@ -191,6 +191,44 @@ it("discovers a marked issue using its original manual kind and target, never as
   expect(await restarted.addOutcome({ ...selection, attemptId: "attempt" })).toMatchObject({ state: "committed", request: { kind: "chore", goesTo: addInput.goesTo } });
 });
 
+it("re-observes a stale label snapshot from a distinct Send and still allows relabelling after external removal", async () => {
+  remote.set(44, issue(44, { labels: [] }));
+  const original = deps.github!(repository, projectPath);
+  const read = barrier();
+  const release = barrier();
+  const addLabel = vi.fn(original.addLabel);
+  const delayed = {
+    ...original, addLabel,
+    getIssue: vi.fn(async (number: number) => {
+      const observed = structuredClone(await original.getIssue(number));
+      if (delayed.getIssue.mock.calls.length === 1) {
+        read.release();
+        await release.promise;
+      }
+      return observed;
+    }),
+  };
+  const slow = new IntakeService({ ...deps, github: () => delayed });
+  const fast = new IntakeService({ ...deps, store: new IntakeStore(storage), github: () => ({ ...original, addLabel }) });
+  const input = { ...selection, numbers: [44] };
+  const olderSnapshot = slow.send({ ...input, sendId: "older-snapshot" });
+  await read.promise;
+  expect(await fast.send({ ...input, sendId: "winning-send" })).toEqual({ labelled: 1, results: [{ number: 44, result: "labelled" }] });
+  release.release();
+  expect(await olderSnapshot).toEqual({ labelled: 0, results: [{ number: 44, result: "already" }] });
+  expect(delayed.getIssue).toHaveBeenCalledTimes(2);
+  expect(addLabel).toHaveBeenCalledTimes(1);
+  expect(await recorded("labeled")).toEqual([expect.objectContaining({ at: now, actor: "user" })]);
+
+  const restarted = new IntakeService({ ...deps, store: new IntakeStore(storage), github: () => ({ ...original, addLabel }) });
+  expect(await restarted.send({ ...input, sendId: "present" })).toEqual({ labelled: 0, results: [{ number: 44, result: "already" }] });
+  expect(await recorded("labeled")).toHaveLength(1);
+  remote.get(44)!.labels = [];
+  expect(await restarted.send({ ...input, sendId: "removed" })).toEqual({ labelled: 1, results: [{ number: 44, result: "labelled" }] });
+  expect(addLabel).toHaveBeenCalledTimes(2);
+  expect(await recorded("labeled")).toHaveLength(2);
+});
+
 it.each([false, true])("keeps label attribution uncertain across restart and closure (remote accepted: %s)", async (accepted) => {
   const client = deps.github!(repository, projectPath);
   remote.set(44, issue(44, { labels: [] }));

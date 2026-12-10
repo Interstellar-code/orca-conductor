@@ -373,7 +373,7 @@ export class IntakeStore {
     return this.transaction(async () => (await this.sendSourceState(chunk, number)).generation);
   }
 
-  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration = 0): Promise<IntakeSendIntent | null> {
+  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration: number): Promise<IntakeSendIntent | null> {
     return this.updateSend(chunk, number, async (entry, row) => {
       if (row.outcome.result !== "unattempted") return null;
       const { generation, uncertain } = await this.sendSourceState(entry, number);
