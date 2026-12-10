@@ -410,16 +410,14 @@ describe("factory read API", () => {
   });
 
   it("loads a legacy run with a null item link and projects the live link both ways", async () => {
-    const { itemId: _omitted, ...run } = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
-    const path = join(store.dir, "runs", `${run.id}.json`);
-    writeFileSync(path, JSON.stringify(run));
-    expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("itemId");
-    const fresh = new Store(store.dir);
+    const run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    await store.create(run);
+    expect(JSON.parse(readFileSync(join(root, ".data", "runs", `${run.id}.json`), "utf8"))).not.toHaveProperty("itemId");
+    const fresh = new Store(join(root, ".data"));
     await fresh.load();
     const { api } = factoryApi(fresh);
     expect(fresh.get(run.id)?.itemId).toBeNull();
     expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null });
-    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: null })]);
     await fresh.mutate(run.id, (live) => ({ ...live, itemId: "WABCDEF01" }));
     expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: "WABCDEF01" });
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);

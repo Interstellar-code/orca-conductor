@@ -316,7 +316,9 @@ export class Store {
   }
 
   private async save(run: Run): Promise<void> {
-    await writeAtomic(join(this.dir, "runs", `${run.id}.json`), JSON.stringify(run, null, 2) + "\n");
+    // Keep the original disk shape for one-offs without changing the published run.
+    const saved = run.itemId === null ? { ...run, itemId: undefined } : run;
+    await writeAtomic(join(this.dir, "runs", `${run.id}.json`), JSON.stringify(saved, null, 2) + "\n");
     this.runs.set(run.id, run);
     this.onChange(run.id);
   }

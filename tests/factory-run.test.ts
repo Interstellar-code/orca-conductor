@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -30,15 +30,17 @@ describe("factory run links", () => {
     });
   });
 
-  it("uses null for a one-off and leaves old run links absent", async () => {
+  it("uses null in memory for a one-off and omits the item link on disk", async () => {
     await withStore(async (store) => {
       const oneOff = createRun(input);
       expect(oneOff.itemId).toBeNull();
-      const { itemId: _absent, ...legacy } = oneOff;
-      await writeFile(join(store.dir, "runs", `${legacy.id}.json`), JSON.stringify(legacy));
+      await store.create(oneOff);
+      expect(store.get(oneOff.id)?.itemId).toBeNull();
+      const saved = JSON.parse(await readFile(join(store.dir, "runs", `${oneOff.id}.json`), "utf8"));
+      expect(saved).not.toHaveProperty("itemId");
       const reloaded = new Store(store.dir);
       await reloaded.load();
-      const run = reloaded.get(legacy.id);
+      const run = reloaded.get(oneOff.id);
       expect(run?.itemId).toBeNull();
       for (const key of ["workstream", "block", "reworkRound", "projectId", "workstreamName", "blockTitle"]) {
         expect(run).not.toHaveProperty(key);
