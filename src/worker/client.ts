@@ -2,10 +2,13 @@
 // the same socket as `agent-team`, without a terminal of its own: it lists projects and teams, starts a team session
 // with a request, waits for the lead, confirms a brief, talks to the lead and reads the run. The panel's own actions
 // do the work, so a session started here is the same as one started in the panel.
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { ApprovalError } from "../shared/approvals";
 import { formatFlowCounts } from "../shared/flow-presets";
+import type { IntakeRequestResult } from "../shared/intake";
+import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, intakeSendNumbersSchema, type IntakeAddResult, type IntakeExitCode } from "../shared/intake";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
@@ -14,6 +17,7 @@ import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelec
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
 import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
+import { intakeError } from "./intake";
 import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
 
 export const CLIENT_BIN = "orca-conductor";
@@ -36,6 +40,7 @@ type Args = { words: string[]; flags: Record<string, string | true> };
 const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
+const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
@@ -48,6 +53,10 @@ export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
     if (item === "--") {
       words.push(...list.slice(index + 1));
       break;
+    }
+    if (extra === INTAKE_VALUED && item.startsWith("--details=")) {
+      flags.details = item.slice("--details=".length);
+      continue;
     }
     const match = item.match(/^--([a-z][a-z-]*)(?:=(.*))?$/);
     if (!match) {
@@ -104,6 +113,15 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
+  ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
+  ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
+  ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
+  ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
+  ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
+  ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
+  ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
+  ${CLIENT_BIN} intake automations [--create] [--project <id|path>]
+                                                 Intake exits 4 for no work, paused, off or busy
   ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]
                                                  List, check or install project flows without overwriting existing files
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
@@ -299,13 +317,169 @@ function reportLines(run: RunDetail): string[] {
   return lines;
 }
 
+const intakeReply = (lines: (string | null | false | undefined)[], data: unknown, exitCode: IntakeExitCode = INTAKE_EXIT.ok): ShimResponse =>
+  ({ ...ok(lines, data), isError: exitCode === INTAKE_EXIT.error, exitCode });
+
+const pendingReason = {
+  paused: "The factory is paused, so the sweep waits.",
+  "intake-off": "Intake is off for this project.",
+  busy: "An intake sweep is already running.",
+  "quiet-hours": "The factory is in quiet hours.",
+};
+
+async function intakeTarget(api: Api, scope: ProjectSelector, value: string | undefined) {
+  if (value === undefined || value.toLowerCase() === "conductor") return null;
+  const [workstream, block, extra] = value.split("/");
+  if (!workstream?.trim() || !block?.trim() || extra !== undefined) throw new Error("--goes-to needs conductor or <workstream>/<block>.");
+  const catalog = await api.flows(scope);
+  if (!catalog.ok) throw new Error(catalog.error.message);
+  const flow = catalog.flows.find(({ id }) => id === workstream);
+  const names = flow ? [flow] : catalog.flows.filter(({ flow: { name } }) => name.toLowerCase() === workstream.toLowerCase());
+  if (names.length !== 1) throw new Error(`Unknown or ambiguous workstream: ${workstream}.`);
+  const chosen = names[0]!;
+  const exact = chosen.flow.blocks.find(({ id }) => id === block);
+  const titles = exact ? [exact] : chosen.flow.blocks.filter(({ title }) => title.toLowerCase() === block.toLowerCase());
+  if (titles.length !== 1) throw new Error(`Unknown or ambiguous block: ${block}.`);
+  return { workstream: chosen.id, block: titles[0]!.id };
+}
+
+const intakeRequestLine = (request: IntakeRequestResult) =>
+  `${request.id}  ${request.title}${request.issue ? ` · #${request.issue.number} ${request.issue.url}` : ""}`;
+
+function intakeAddReply(result: IntakeAddResult, selector: ProjectSelector): ShimResponse {
+  if (!result.ok) {
+    const project = selector.projectId ?? selector.workspacePath;
+    const resume = `${CLIENT_BIN} intake resume ${result.requestId}${project ? ` --project ${shellQuote(project)}` : ""}`;
+    return intakeReply([result.message, `Request ${result.requestId}. Resume: ${resume}`],
+      { code: result.code, error: result.message, requestId: result.requestId }, INTAKE_EXIT.error);
+  }
+  const { request } = result;
+  return intakeReply([intakeRequestLine(request)], { request });
+}
+
+async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Args, factory: boolean): Promise<ShimResponse> {
+  const [action, ...args] = words;
+  const allowed: Record<string, readonly string[]> = {
+    add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], issues: ["filter", "search", "limit"],
+    send: ["outcome"], pending: [], sweep: [], automations: ["create"],
+  };
+  try {
+    if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|issues|send|pending|sweep|automations.");
+    for (const [name, value] of Object.entries(flags)) {
+      if (name !== "project" && !allowed[action]!.includes(name)) throw new Error(`Unknown flag --${name} for intake ${action}.`);
+      if (name === "open-issue" || name === "create") {
+        if (value !== true) throw new Error(`--${name} does not take a value.`);
+      } else if (value === true || (name !== "details" && name !== "search" && isBlankFlag(value))) {
+        throw new Error(`--${name} needs a value.`);
+      }
+    }
+    const project = factorySelector(request.cwd, text(flags.project));
+    const outcomeId = text(flags.outcome);
+    if (outcomeId !== undefined) {
+      if (args.length || Object.keys(flags).some((flag) => flag !== "outcome" && flag !== "project")) {
+        throw new Error("--outcome only accepts an operation ID and an optional --project.");
+      }
+      if (action === "add") {
+        const outcome = await api.intakeAddOutcome({ ...project, attemptId: outcomeId });
+        if (outcome.state === "committed") return intakeReply(["Add committed.", intakeRequestLine(outcome.request)], outcome);
+        if (outcome.state === "incomplete") {
+          return intakeReply([`Add incomplete: request ${outcome.requestId}.`, outcome.message,
+            "Use intake resume with this request ID in the same project and socket. Do not submit a new Add."], outcome);
+        }
+        return intakeReply(["No durable Add attempt was found in the selected project."], outcome);
+      }
+      const outcome = await api.intakeSendOutcome({ ...project, sendId: outcomeId });
+      if (outcome.state === "not-seen") return intakeReply(["No durable Send was found in the selected project."], outcome);
+      return intakeReply([
+        `Send ${outcome.state}.`,
+        ...outcome.results.map((row) => `#${row.number}  ${row.result}${row.result === "error" ? ` · ${row.error}` : ""}`),
+      ], outcome);
+    }
+    const input = request.input as { operationId?: unknown; stdin?: unknown } | null;
+    const operationId = () => typeof input?.operationId === "string" ? input.operationId : randomUUID();
+    switch (action) {
+      case "add": {
+        if (args.length !== 1) throw new Error('Usage: orca-conductor intake add "<title>".');
+        const details = flags.details === "-" ? input?.stdin : flags.details;
+        if (flags.details === "-" && typeof details !== "string") throw new Error("--details - requires stdin from the public CLI.");
+        const fields = intakeAddFieldsSchema.parse({ title: args[0], details, kind: text(flags.kind) ?? "feature", openIssue: flags["open-issue"] === true });
+        fields.goesTo = await intakeTarget(api, project, text(flags["goes-to"]));
+        return intakeAddReply(await api.intakeAdd({ ...project, ...fields, attemptId: operationId() }), project);
+      }
+      case "resume":
+        if (args.length !== 1) throw new Error("Usage: orca-conductor intake resume <request-id>.");
+        return intakeAddReply(await api.intakeResume({ ...project, requestId: intakeRequestIdSchema.parse(args[0]) }), project);
+      case "issues": {
+        if (args.length) throw new Error("intake issues does not take positional arguments.");
+        const limit = text(flags.limit);
+        const query = intakeIssueFiltersSchema.parse({ filter: text(flags.filter), search: text(flags.search), limit: limit === undefined ? undefined : /^\d+$/.test(limit) ? Number(limit) : NaN });
+        const result = await api.intakeIssues({ ...project, ...query });
+        if (Array.isArray(result)) throw new Error("Expected one project's GitHub issues.");
+        return intakeReply([
+          ...result.issues.map(({ number, title, state, item }) => `#${number}  ${title} · ${state}${item?.stage ? ` · ${item.stage}` : ""}`),
+          `${result.repository} · ${result.counts.notIn} not in factory · ${result.counts.in} in factory · ${result.counts.all} open`,
+        ], result);
+      }
+      case "send": {
+        const numbers = intakeSendNumbersSchema.parse(args.map((word) => /^\d+$/.test(word) ? Number(word) : NaN));
+        const result = await api.intakeSend({ ...project, sendId: operationId(), numbers });
+        return intakeReply([
+          ...result.results.map((row) => `#${row.number}  ${row.result}${row.result === "error" ? ` · ${row.error}` : ""}`),
+          `${result.labelled} labelled.`,
+        ], result, result.results.some(({ result }) => result === "error") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+      }
+      case "pending": {
+        if (args.length) throw new Error("pending does not take positional arguments.");
+        const rows = factory ? null : await api.intakePending(project);
+        const result = rows ?? await api.factoryPending(project);
+        const error = !result.work && !result.paused ? result.githubError : null;
+        return intakeReply([
+          ...rows?.manual.map(({ requestId, title, kind }) => `${requestId}  ${title} · Manual · ${kind}`) ?? [],
+          ...rows?.github.map(({ number, title }) => `#${number}  ${title} · GitHub`) ?? [],
+          ...result.blocked.map(({ title, reason, resumeRequestId }) => `Blocked: ${title} · ${reason}${resumeRequestId ? ` · resume ${resumeRequestId}` : ""}`),
+          result.githubError,
+          error ? null : result.pausedReason ? pendingReason[result.pausedReason] : result.work ? `${result.count} waiting.` : "Nothing waiting.",
+        ], result, error ? INTAKE_EXIT.error : result.work ? INTAKE_EXIT.ok : INTAKE_EXIT.noWork);
+      }
+      case "sweep": {
+        if (args.length) throw new Error("intake sweep does not take positional arguments.");
+        const result = await api.intakeSweep(project);
+        return intakeReply([
+          ...result.claimed.map(({ itemId, title, issue }) => `${itemId}  ${title}${issue ? ` · #${issue.number}` : ""}`),
+          ...result.errors.map(({ source, message }) => `${source}: ${message}`),
+          result.skipped ? pendingReason[result.skipped] : `${result.claimed.length} claimed · ${result.routed} routed`,
+        ], result, result.errors.length ? INTAKE_EXIT.error : result.skipped ? INTAKE_EXIT.noWork : INTAKE_EXIT.ok);
+      }
+      case "automations": {
+        if (args.length) throw new Error("intake automations does not take positional arguments.");
+        const create = flags.create === true;
+        const result = await api.intakeAutomations({ ...project, create });
+        return intakeReply([
+          ...result.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
+          result.reason,
+        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+      }
+      default:
+        throw new Error(`Unknown intake action: ${action}.`);
+    }
+  } catch (error) {
+    const { code, message } = intakeError(error);
+    return intakeReply([message], { code, error: message }, INTAKE_EXIT.error);
+  }
+}
+
 /** Runs one `orca-conductor` command. */
 export async function handleClient(request: ShimRequest, deps: ClientDeps): Promise<ShimResponse> {
   const { api } = deps;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
-  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : command === "workstreams" ? WORKSTREAM_FLAGS : undefined);
+  const parsed = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS
+    : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : undefined);
+  const { words, flags } = parsed;
+  if (command === "intake" || (command === "factory" && words[0] === "pending")) {
+    return handleIntake(request, api, parsed, command === "factory");
+  }
 
   const leads = async () => (await api.state()).leads;
   const lead = async (given: string | undefined) => pickLead(await leads(), given);

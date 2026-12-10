@@ -136,6 +136,15 @@ export class WorkItems {
   }
 
   async create(input: CreateWorkItemInput, now: string): Promise<WorkItem> {
+    return (await this.createInternal(input, now)).item;
+  }
+
+  /** The synchronous predicate must only check the item's identity. */
+  async createOnce(input: CreateWorkItemInput, now: string, matches: (item: WorkItem) => boolean): Promise<{ item: WorkItem; created: boolean }> {
+    return this.createInternal(input, now, matches);
+  }
+
+  private async createInternal(input: CreateWorkItemInput, now: string, matches?: (item: WorkItem) => boolean): Promise<{ item: WorkItem; created: boolean }> {
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const fields = normalizeCreateInput(input);
     if (!fields.ok) throw new Error(fields.error);
@@ -145,6 +154,11 @@ export class WorkItems {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
         await mkdir(join(this.dir, "items"), { recursive: true, mode: 0o700 });
+      }
+      if (matches) {
+        for await (const record of this.records()) {
+          if (matches(record.item)) return { item: record.item, created: false };
+        }
       }
       const claimed = await this.claimed();
       let id: string;
@@ -157,7 +171,7 @@ export class WorkItems {
       await lock.release();
     }
     this.onChange?.();
-    return item;
+    return { item, created: true };
   }
 
   async setStage(id: string, input: SetWorkItemStageInput, now: string): Promise<WorkItem> {

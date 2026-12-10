@@ -29,6 +29,22 @@ const worker: OrcaWorker = {
   settings: { get: async () => null },
   log() {},
 };
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 
 /** Orca without Orca: launches become terminal ids, sends are recorded, every agent is alive. */
 class FakeOrca extends OrcaAdapter {
@@ -171,7 +187,7 @@ function factoryApi(runStore = store) {
   const dir = join(root, ".data");
   const workItems = new WorkItems(dir);
   const eventLog = new EventLog(dir);
-  const api = createApi({ adapter: fake, store: runStore, workItems, eventLog, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+  const api = createApi({ adapter: fake, store: runStore, workItems, eventLog, intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   return { api, workItems, eventLog };
 }
 

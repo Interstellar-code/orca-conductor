@@ -8,9 +8,10 @@ import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-setti
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
+import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
@@ -21,7 +22,7 @@ import type { ApprovalService } from "./approvals";
 import { advance, resolveModel } from "./collab";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
+import { mutatePresets, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
@@ -44,6 +45,7 @@ export interface ApiDeps {
   workItems: WorkItems;
   eventLog: EventLog;
   approvals?: ApprovalService;
+  intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
@@ -581,7 +583,8 @@ export function createApi(deps: ApiDeps) {
     createTeam: async ({ root, name, presetId }: { root: string; name: string; presetId?: string }) => {
       const preset = presetId ? (await readPresets(orca)).find((entry) => entry.id === presetId) : undefined;
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
-      const file = await saveTeamFile(root, team);
+      const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
+      const file = await saveTeamFile(root, team, { slug });
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };
     },
@@ -644,6 +647,7 @@ export function createApi(deps: ApiDeps) {
       if (!project.ok) return project;
       return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
     },
+    ...deps.intake,
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);
       if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
@@ -717,48 +721,50 @@ export function createApi(deps: ApiDeps) {
       const checked = checkTeam(team);
       return checked.ok ? { ok: true as const, team: checked.team } : { ok: false as const, errors: checked.errors };
     },
-    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => ({ file: await saveTeamFile(root, team, file) }),
+    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => ({ file: await saveTeamFile(root, team, { file }) }),
     teamFiles: async ({ root }: { root: string }) => teamFiles(root),
     presets: async () => readPresets(orca),
     savePreset: async ({ preset }: { preset: { id?: string; team: Team } }) => {
       const checked = checkTeam(preset.team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
-      const list = await readPresets(orca);
-      // Saving a team as a preset again updates the preset of the same name.
-      const id = preset.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
-      const entry: Preset = { id, team: checked.team, updatedAt: new Date().toISOString() };
-      await writePresets(orca, list.some((item) => item.id === id) ? list.map((item) => (item.id === id ? entry : item)) : [...list, entry]);
-      return { ok: true as const, id };
+      return mutatePresets(orca, (list) => {
+        // Saving a team as a preset again updates the preset of the same name.
+        const id = preset.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
+        const entry: Preset = { id, team: checked.team, updatedAt: new Date().toISOString() };
+        const presets = list.some((item) => item.id === id) ? list.map((item) => (item.id === id ? entry : item)) : [...list, entry];
+        return { result: { ok: true as const, id }, presets };
+      });
     },
     /** Saves a preset edited in the team editor: same id, new team; its name must stay unique. */
     updatePreset: async ({ id, team }: { id: string; team: unknown }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
-      const list = await readPresets(orca);
-      const preset = list.find((item) => item.id === id);
-      if (!preset) return { ok: false as const, errors: ["preset: no preset has this id"] };
-      const title = teamTitle(checked.team);
-      if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
-        return { ok: false as const, errors: [`name: another preset is also called "${title}"`] };
-      }
-      const entry: Preset = { ...preset, team: { ...checked.team, preset: undefined }, updatedAt: new Date().toISOString() };
-      await writePresets(orca, list.map((item) => (item.id === id ? entry : item)));
-      return { ok: true as const, preset: entry };
+      return mutatePresets<{ ok: true; preset: Preset } | { ok: false; errors: string[] }>(orca, (list) => {
+        const preset = list.find((item) => item.id === id);
+        if (!preset) return { result: { ok: false, errors: ["preset: no preset has this id"] } };
+        const title = teamTitle(checked.team);
+        if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
+          return { result: { ok: false, errors: [`name: another preset is also called "${title}"`] } };
+        }
+        const entry: Preset = { ...preset, team: { ...checked.team, preset: undefined }, updatedAt: new Date().toISOString() };
+        return { result: { ok: true, preset: entry }, presets: list.map((item) => (item.id === id ? entry : item)) };
+      });
     },
     renamePreset: async ({ id, name }: { id: string; name: string }) => {
       const title = name.trim();
       if (!title) return { ok: false as const, error: "empty" as const };
-      const list = await readPresets(orca);
-      const preset = list.find((item) => item.id === id);
-      if (!preset) return { ok: false as const, error: "missing" as const };
-      if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { ok: false as const, error: "taken" as const };
-      await writePresets(orca, list.map((item) => (item.id === id ? { ...item, team: { ...item.team, name: title }, updatedAt: new Date().toISOString() } : item)));
-      return { ok: true as const };
+      return mutatePresets<{ ok: true } | { ok: false; error: "missing" | "taken" }>(orca, (list) => {
+        if (!list.some((item) => item.id === id)) return { result: { ok: false, error: "missing" } };
+        if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { result: { ok: false, error: "taken" } };
+        const updatedAt = new Date().toISOString();
+        const presets = list.map((item) => (item.id === id ? { ...item, team: { ...item.team, name: title }, updatedAt } : item));
+        return { result: { ok: true }, presets };
+      });
     },
-    deletePreset: async ({ id }: { id: string }) => {
-      await writePresets(orca, (await readPresets(orca)).filter((item) => item.id !== id));
-      return { ok: true };
-    },
+    deletePreset: async ({ id }: { id: string }) => mutatePresets(orca, (list) => {
+      const presets = list.filter((item) => item.id !== id);
+      return { result: { ok: true }, presets: presets.length === list.length ? undefined : presets };
+    }),
   };
 }
 

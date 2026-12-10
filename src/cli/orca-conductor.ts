@@ -1,6 +1,7 @@
 // `orca-conductor`: drives the Conductor plugin in Orca from any shell, for other agents and people (see
 // worker/client.ts for the commands). It sends one request to the plugin's worker over its socket and prints the answer.
 //   orca-conductor <command> [arguments] [--json]      orca-conductor help
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
@@ -88,15 +89,17 @@ async function promptOwnerCode(expiresAt: string): Promise<string | null> {
  * Sends the request to the first of `paths` that is this user's socket and answers (another user's may stand where the
  * plugin's was, see socketOwner); "unreachable" when none does.
  */
-async function reach(paths: readonly string[], request: unknown, timeoutMs: number): Promise<TerminalReply> {
+type IntakeMutation = "add" | "send";
+
+async function reach(paths: readonly string[], request: unknown, timeoutMs: number, mutation?: IntakeMutation) {
   for (const path of paths) {
     const owner = socketOwner(path);
     if (owner === "foreign") process.stderr.write(`orca-conductor: ${path} belongs to another user; not using it.\n`);
     if (owner !== "own") continue;
-    const answer = await send(path, request, timeoutMs);
-    if (answer !== "unreachable") return answer;
+    const answer = await send(path, request, timeoutMs, mutation);
+    if (answer !== "unreachable") return { answer, path };
   }
-  return "unreachable";
+  return null;
 }
 
 function readStdin(): Promise<string> {
@@ -110,13 +113,23 @@ function readStdin(): Promise<string> {
   });
 }
 
-function send(path: string, request: unknown, timeoutMs: number): Promise<TerminalReply> {
+function isIntakeMutationReply(reply: ShimResponse | null, mutation: IntakeMutation): boolean {
+  if (!reply || typeof reply.text !== "string" || typeof reply.isError !== "boolean") return false;
+  if (reply.exitCode !== undefined && reply.exitCode !== (reply.isError ? 1 : 0)) return false;
+  const data = reply.data as { error?: unknown; request?: { id?: unknown; title?: unknown }; results?: unknown; labelled?: unknown } | null | undefined;
+  if (reply.isError && typeof data?.error === "string") return true;
+  return mutation === "add"
+    ? !reply.isError && typeof data?.request?.id === "string" && typeof data.request.title === "string"
+    : Array.isArray(data?.results) && typeof data?.labelled === "number";
+}
+
+function send(path: string, request: unknown, timeoutMs: number, mutation?: IntakeMutation): Promise<ShimResponse | "unreachable" | "dropped"> {
   return new Promise((resolve) => {
     const socket = connect(path);
     let buffer = "";
     let connected = false;
     let settled = false;
-    const finish = (value: { text: string; isError: boolean; data?: unknown } | "unreachable" | "dropped") => {
+    const finish = (value: ShimResponse | "unreachable" | "dropped") => {
       if (settled) return;
       settled = true;
       socket.destroy();
@@ -133,14 +146,45 @@ function send(path: string, request: unknown, timeoutMs: number): Promise<Termin
       const end = buffer.indexOf("\n");
       if (end < 0) return;
       try {
-        finish(JSON.parse(buffer.slice(0, end)));
+        const reply: ShimResponse = JSON.parse(buffer.slice(0, end));
+        finish(mutation && !isIntakeMutationReply(reply, mutation) ? "dropped" : reply);
       } catch {
-        finish({ text: "The plugin sent an answer that is not JSON.", isError: true });
+        finish(mutation ? "dropped" : { text: "The plugin sent an answer that is not JSON.", isError: true });
       }
     });
     socket.on("error", () => finish(connected ? "dropped" : "unreachable"));
     socket.on("close", () => finish(connected ? "dropped" : "unreachable"));
   });
+}
+
+/** Extract only the intake flags that affect dispatch and recovery. The worker validates the command. */
+function intakeInvocation(args: string[]) {
+  let action: string | undefined;
+  let project: string | undefined;
+  let details: string | undefined;
+  let lookup = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--") {
+      action ??= args[index + 1];
+      break;
+    }
+    const flag = /^--([a-z][a-z-]*)(?:=(.*))?$/.exec(arg);
+    if (!flag) {
+      if (arg.startsWith("--details=")) details = arg.slice("--details=".length);
+      else action ??= arg;
+      continue;
+    }
+    const [, name, inline] = flag;
+    if (name === "outcome") lookup = true;
+    if (!["details", "kind", "goes-to", "project", "filter", "search", "limit", "outcome"].includes(name!)) continue;
+    const next = args[index + 1];
+    const value = inline ?? (next !== undefined && !next.startsWith("--") ? args[++index] : undefined);
+    if (name === "project") project = value?.trim() || undefined;
+    if (name === "details") details = value;
+  }
+  const mutation: IntakeMutation | undefined = !lookup && (action === "add" || action === "send") ? action : undefined;
+  return { mutation, project, details };
 }
 
 async function main(): Promise<number> {
@@ -169,9 +213,17 @@ async function main(): Promise<number> {
     process.stderr.write(json ? `${JSON.stringify(refusal.data)}\n` : `${refusal.text}\n`);
     return 1;
   }
-  // `-` reads the rest (a long request or message) from stdin.
-  const dash = args.indexOf("-");
-  if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  const invocation = verb === "intake" ? intakeInvocation(args) : undefined;
+  const mutation = invocation?.mutation;
+  const operationId = mutation ? randomUUID() : undefined;
+  let stdin: string | undefined;
+  if (mutation === "add" && invocation?.details === "-") {
+    stdin = await readStdin();
+  } else if (verb !== "intake") {
+    // Existing commands use `-` for a long request or message, trimmed as before.
+    const dash = args.indexOf("-");
+    if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
+  }
   const paths = socketsOf(named);
   // `wait` and `start --wait` may take as long as asked, and a little longer.
   const valueOf = (flag: string) => {
@@ -180,29 +232,52 @@ async function main(): Promise<number> {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1000;
-  const wire = (command: string, input: unknown) => reach(paths, {
-    command, input, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true,
-  }, timeoutMs);
+  const wire = async (cmd: string, input: unknown): Promise<TerminalReply> => {
+    const res = await reach(paths, {
+      command: cmd, input, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true,
+    }, timeoutMs);
+    return res ? res.answer : "unreachable";
+  };
   const separator = args.indexOf("--");
   const list = args.indexOf("--list");
-  const answer = verb === "approve" && list >= 0 && (separator < 0 || list < separator)
-    ? await wire("approval-records", { args: args.filter((_arg, index) => index !== list) })
-    : ownerVerb ? await requestOwnerAction({ verb, args }, {
+  const request = { command, input: verb === "intake" ? { args, operationId, stdin } : { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
+  let reached: { answer: ShimResponse | "dropped"; path: string } | null;
+  if (verb === "approve" && list >= 0 && (separator < 0 || list < separator)) {
+    const answer = await wire("approval-records", { args: args.filter((_arg, index) => index !== list) });
+    reached = answer === "unreachable" ? null : { answer, path: "" };
+  } else if (ownerVerb) {
+    const answer = await requestOwnerAction({ verb, args }, {
       send: wire, prompt: promptOwnerCode, report: (text) => process.stderr.write(`${text}\n`),
-    }) : await wire(command, { args });
-  if (answer === "unreachable") {
+    });
+    reached = answer === "unreachable" ? null : { answer, path: "" };
+  } else {
+    reached = await reach(paths, request, timeoutMs, mutation);
+  }
+  if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
     return 2;
   }
+  const { answer, path } = reached;
   if (answer === "dropped") {
-    const message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it). Check with \`orca-conductor sessions\` before trying again.`;
-    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
+    let message = `orca-conductor: the plugin stopped answering during "${command}" (Orca may have reloaded it).`;
+    let data: { attemptId?: string; sendId?: string; recoveryCommand?: string } = {};
+    if (mutation && operationId) {
+      const quote = (arg: string) => `'${arg.replace(/'/g, "'\\''")}'`;
+      const scope = invocation?.project ? ` --project=${quote(invocation.project)}` : "";
+      const recoveryCommand = `cd -- ${quote(request.cwd)} && orca-conductor --socket ${quote(path)} intake ${mutation} --outcome ${quote(operationId)}${scope}`;
+      const identity = mutation === "add" ? "attemptId" : "sendId";
+      data = { [identity]: operationId, recoveryCommand };
+      message += `\nThe outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it up:\n  ${recoveryCommand}`;
+    } else {
+      message += " Check with `orca-conductor sessions` before trying again.";
+    }
+    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message, ...data })}\n` : `${message}\n`);
     return 3;
   }
   if (json) process.stdout.write(`${JSON.stringify({ ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, null, 2)}\n`);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
-  return answer.isError ? 1 : 0;
+  return answer.exitCode ?? (answer.isError ? 1 : 0);
 }
 
 if (typeof require !== "undefined" && require.main === module) {

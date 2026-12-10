@@ -4,11 +4,27 @@ import { z } from "zod";
 import { toJson } from "../src/shared/json";
 import { checkTeam } from "../src/shared/team";
 import type { OrcaWorker } from "../src/worker/adapter";
-import { readPresets, writePresets } from "../src/worker/teams";
+import { mutatePresets, readPresets } from "../src/worker/teams";
 import { EventLog } from "../src/worker/event-log";
 import { WorkItems } from "../src/worker/work-items";
 
 const orcaJson = z.json();
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 
 /** A team as the editor holds it: a new candidate with its model and effort unset. */
 const draft = {
@@ -46,7 +62,7 @@ describe("values that cross to Orca", () => {
     const checked = checkTeam(draft);
     expect(checked.ok).toBe(true);
     if (!checked.ok) return;
-    await writePresets(orca, [{ id: "p-1", team: checked.team, updatedAt: "now" }]);
+    await mutatePresets(orca, () => ({ result: undefined, presets: [{ id: "p-1", team: checked.team, updatedAt: "now" }] }));
     const presets = await readPresets(orca);
     expect(presets.map((preset) => [preset.id, preset.team.candidates[0]!.agent, preset.team.candidates[0]!.notes])).toEqual([["p-1", "codex", ""]]);
   });
@@ -79,7 +95,7 @@ describe("renaming a preset", () => {
       log() {},
     } as unknown as OrcaWorker;
     const dir = mkdtempSync(join(tmpdir(), "conductor-presets-"));
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string) => ({ ...draft, name });
     expect((await api.savePreset({ preset: { team: team("common") as never } })).ok).toBe(true);
     expect((await api.savePreset({ preset: { team: team("GPT领导") as never } })).ok).toBe(true);
@@ -119,7 +135,7 @@ describe("editing a preset", () => {
       log() {},
     } as unknown as OrcaWorker;
     const dir = mkdtempSync(join(tmpdir(), "conductor-presets-"));
-    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const api = createApi({ adapter: new OrcaAdapter(worker), store: new Store(dir), workItems: new WorkItems(dir), eventLog: new EventLog(dir), intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
     const team = (name: string, role?: string) => ({ ...draft, name, ...(role ? { roles: [{ name: role, agent: "claude", folders: [], instructions: "" }] } : {}) });
     await api.savePreset({ preset: { team: team("common") as never } });
     await api.savePreset({ preset: { team: team("GPT领导") as never } });

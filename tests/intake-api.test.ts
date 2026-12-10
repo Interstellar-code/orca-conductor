@@ -1,0 +1,235 @@
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { conductorStateRoot, dataDir } from "../src/shared/paths";
+import type { IntakeApi } from "../src/shared/views";
+import type { OrcaWorker } from "../src/worker/adapter";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { GithubError, type GithubIssue } from "../src/worker/github";
+import { IntakeService, type IntakeServiceDeps, type SendLabelEvidence } from "../src/worker/intake";
+import { IntakeStore } from "../src/worker/intake-store";
+import { IntakeSweep } from "../src/worker/intake-sweep";
+import activate, { deactivate } from "../src/worker/main";
+import { acquireWorkLock, type WorkLock } from "../src/worker/work-lock";
+import { WorkItems } from "../src/worker/work-items";
+
+const repository = "acme/app";
+const pluginRoot = fileURLToPath(new URL("../src", import.meta.url)).replace(/[\\/]$/, "");
+const scope = { projectId: "first" };
+const at = "2026-12-10T09:00:00.000Z";
+const preset = FLOW_PRESETS[0];
+const goesTo = { workstream: preset.id, block: preset.flow.blocks[0].id };
+const addInput = { ...scope, attemptId: "frame-add-1", title: "Export Markdown", details: "preserved details", kind: "chore" as const, goesTo, openIssue: true };
+type IntakeGithub = ReturnType<NonNullable<IntakeServiceDeps["github"]>>;
+type PanelHandler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+let home: string;
+let root: string;
+let namespace: string;
+let firstProject: string;
+let secondProject: string;
+let calls: Map<string, PanelHandler>;
+let post: Mock<OrcaWorker["panels"]["post"]>;
+let remote: Map<number, GithubIssue>;
+let github: IntakeGithub;
+let evidence: ((input: SendLabelEvidence) => Promise<SendLabelEvidence | null>) | undefined;
+let held: WorkLock | undefined;
+
+async function settings(path: string, manual = true, githubEnabled = true) {
+  await mkdir(join(path, ".conductor", "workstreams"), { recursive: true });
+  await writeFile(join(path, ".conductor", "factory.json"), JSON.stringify({ version: 1, intake: {
+    manual: { enabled: manual }, github: { repository, enabled: githubEnabled }, sweepMinutes: 7,
+  } }));
+  await writeFile(join(path, ".conductor", "workstreams", `${preset.id}.flow.json`), JSON.stringify(preset.flow));
+}
+
+function issue(number: number, patch: Partial<GithubIssue> = {}): GithubIssue {
+  return { number, title: `Issue ${number}`, body: "Issue body", state: "open", url: `https://github.com/${repository}/issues/${number}`,
+    labels: [], author: "octocat", createdAt: at, ...patch };
+}
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => { open = resolve; });
+  return { promise, open };
+}
+
+function host(): OrcaWorker {
+  const register = () => ({ dispose() {} });
+  return {
+    api: { major: 1, minor: 9 },
+    host: {
+      has: () => true,
+      async call<T>(method: string): Promise<T> {
+        switch (method) {
+          case "project.list": return { projects: [
+            { id: "first", hostId: "local", path: firstProject, name: "First", kind: "git" },
+            { id: "second", hostId: "local", path: secondProject, name: "Second", kind: "git" },
+          ] } as T;
+          case "settings.get": return { settings: {} } as T;
+          case "workspace.list": return { workspaces: [] } as T;
+          default: return null as T;
+        }
+      },
+    },
+    commands: { register }, hooks: { on: register }, events: { on: register },
+    panels: { handle: (name, handler) => { calls.set(name, handler); return { dispose() { calls.delete(name); } }; }, post },
+    storage: { get: async () => null, set: async () => {} }, settings: { get: async () => null }, log: () => {},
+  };
+}
+
+async function start() {
+  calls = new Map();
+  await activate(host(), { intakePorts: { github: () => github, sendEvidence: (input) => evidence ? evidence(input) : Promise.resolve(null) } });
+}
+
+async function call<K extends keyof IntakeApi>(method: K, ...[input]: Parameters<IntakeApi[K]>): Promise<Awaited<ReturnType<IntakeApi[K]>>> {
+  const handler = calls.get(`api.${method}`);
+  if (!handler) throw new Error(`Missing registered panel method ${method}`);
+  const reply = await handler(JSON.parse(JSON.stringify(input ?? {})), { panel: "inbox" });
+  return JSON.parse(JSON.stringify(reply));
+}
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "ci-ap-"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  root = conductorStateRoot(home);
+  namespace = dataDir(pluginRoot, process.platform, home);
+  firstProject = join(home, "first");
+  secondProject = join(home, "second");
+  await settings(firstProject);
+  await settings(secondProject);
+  post = vi.fn<OrcaWorker["panels"]["post"]>();
+  remote = new Map();
+  evidence = undefined;
+  held = undefined;
+  github = {
+    listIssues: async (query) => [...remote.values()].filter((row) => (!query?.state || query.state === "all" || row.state === query.state)
+      && (!query?.label || row.labels.includes(query.label))),
+    findIssuesByMarker: async (marker) => [...remote.values()].filter((row) => row.body.split("\n").includes(marker)),
+    getIssue: async (number) => remote.get(number) ?? null,
+    ensureLabel: async () => {},
+    addLabel: async (number, label) => { remote.get(number)!.labels.push(label); },
+    createIssue: async (title, body, label) => {
+      const row = issue(44, { title, body, labels: [label] });
+      remote.set(row.number, row);
+      return row;
+    },
+  };
+});
+afterEach(async () => {
+  await held?.release();
+  deactivate();
+  vi.unstubAllEnvs();
+  await rm(home, { force: true, recursive: true });
+});
+
+it("distinguishes not-seen, incomplete and committed across lost panel replies, restart and queue cleanup", async () => {
+  await start();
+  const outcomeInput = { ...scope, attemptId: addInput.attemptId };
+  const loseBeforeDispatch = async () => { throw new Error("panel request was not delivered"); };
+  await expect(loseBeforeDispatch()).rejects.toThrow("not delivered");
+  expect(await call("intakeAddOutcome", outcomeInput)).toEqual({ state: "not-seen" });
+  const create = github.createIssue;
+  const entered = gate();
+  const respond = gate();
+  github.createIssue = vi.fn(async (title, body, label) => {
+    await create(title, body, label);
+    entered.open();
+    await respond.promise;
+    throw new GithubError("network", "create response lost", true);
+  });
+  const discarded = call("intakeAdd", addInput).then(() => { throw new Error("panel reply discarded"); });
+  const lost = expect(discarded).rejects.toThrow("panel reply discarded");
+  await entered.promise;
+  const incomplete = await call("intakeAddOutcome", outcomeInput);
+  expect(incomplete.state).toBe("incomplete");
+  if (incomplete.state !== "incomplete") throw new Error("Missing incomplete response");
+  const resume = { ...scope, requestId: incomplete.requestId };
+  await expect(call("intakeAdd", { ...addInput, details: "replacement" })).rejects.toMatchObject({ code: "attempt-conflict" });
+  await expect(call("intakeResume", { ...resume, projectId: "second" })).rejects.toMatchObject({ code: "request-not-found" });
+  respond.open();
+  await lost;
+  deactivate();
+  await start();
+  expect(await call("intakeAddOutcome", { ...outcomeInput, projectId: "second" })).toEqual({ state: "not-seen" });
+  await expect(call("intakeResume", resume).then(() => { throw new Error("committed reply lost"); })).rejects.toThrow("committed reply lost");
+  expect(await call("intakeAddOutcome", outcomeInput)).toMatchObject({ state: "committed", request: { id: resume.requestId, goesTo, kind: "chore", issue: { number: 44 } } });
+
+  // Use the explicitly injected preparation port, not the disabled production path.
+  const intakeStore = new IntakeStore(namespace, { stateRoot: root });
+  const items = new WorkItems(namespace, { stateRoot: root });
+  const eventLog = new EventLog(namespace, { stateRoot: root });
+  const writer = new FactoryWriter(items, eventLog, () => at);
+  const state = new FactoryState(root, namespace);
+  const intake = new IntakeService({ store: intakeStore, writer, items, isPaused: (id) => state.isPaused(id),
+    resolveProject: async () => ({ ...scope, projectName: "First", projectPath: firstProject }), github: () => github, clock: () => at });
+  expect(await new IntakeSweep({ intake, items, writer, receipt: { route: async () => "routed" } }).run(scope)).toMatchObject({ routed: 1, errors: [] });
+  expect(await call("intakePending", scope)).toMatchObject({ work: false, manual: [], github: [] });
+  expect(await call("intakeAddOutcome", outcomeInput)).toMatchObject({ state: "committed", request: { id: resume.requestId } });
+  expect((await items.all())[0]).toMatchObject({ goesTo, details: addInput.details });
+  expect(github.createIssue).toHaveBeenCalledTimes(1);
+});
+
+it("keeps independent Send outcomes after interrupted transport, and accepts only matching evidence", async () => {
+  await start();
+  for (const number of [44, 45, 46]) remote.set(number, issue(number));
+  const apply = github.addLabel;
+  github.addLabel = vi.fn(async (number, label) => {
+    await apply(number, label);
+    if (number === 45) held = await acquireWorkLock(namespace, { stateRoot: root });
+  });
+  const sendId = "frame-send-1";
+  const input = { ...scope, sendId, numbers: [44, 45, 46] };
+  await expect(call("intakeSend", input)).rejects.toMatchObject({ name: "WorkLockBusyError" });
+  await held!.release();
+  held = undefined;
+  remote.get(45)!.state = "closed";
+  deactivate();
+  await start();
+  expect(await call("intakeSendOutcome", { ...scope, sendId })).toEqual({ state: "incomplete", results: [
+    { number: 44, result: "labelled" }, { number: 45, result: "uncertain" }, { number: 46, result: "unattempted" },
+  ] });
+  expect(await call("intakeSendOutcome", { projectId: "second", sendId })).toEqual({ state: "not-seen" });
+  await expect(call("intakeSend", { ...input, numbers: [45] })).rejects.toMatchObject({ code: "send-conflict" });
+  expect(await call("intakePending", scope)).toMatchObject({ blocked: [expect.objectContaining({ reason: "uncertain-send" })] });
+  evidence = async (input) => ({ ...input, operationId: "not-the-Send" });
+  await call("intakeSweep", scope);
+  expect(await call("intakeSendOutcome", { ...scope, sendId })).toMatchObject({ state: "incomplete", results: expect.arrayContaining([{ number: 45, result: "uncertain" }]) });
+  evidence = async (input) => input;
+  await call("intakeSweep", scope);
+  expect(await call("intakeSendOutcome", { ...scope, sendId })).toMatchObject({ state: "incomplete", results: expect.arrayContaining([{ number: 45, result: "labelled" }]) });
+  expect(github.addLabel).toHaveBeenCalledTimes(2);
+  const audit = (await new EventLog(namespace, { stateRoot: root }).list()).events.filter((event) => event.action === "labeled");
+  expect(audit.map(({ actor, text }) => [actor, text])).toEqual([["user", "#45 labeled factory"], ["user", "#44 labeled factory"]]);
+});
+
+it("reports source enablement, readiness and sweep fields independently; reads and invalid requests do not create queue state", async () => {
+  await settings(firstProject, false, true);
+  await settings(secondProject, true, false);
+  await start();
+  const before = await readdir(namespace);
+  expect(await call("intakeStatus", { allProjects: true })).toEqual([
+    expect.objectContaining({ projectId: "first", manual: { enabled: false }, github: { enabled: true, readiness: "unknown", error: null } }),
+    expect.objectContaining({ projectId: "second", manual: { enabled: true }, github: { enabled: false, readiness: "unknown", error: null } }),
+  ]);
+  expect(await call("intakePending", { allProjects: true })).toMatchObject({ count: 0 });
+  expect(await call("intakeStatus", scope)).toMatchObject({ github: { readiness: "ready" }, sweepResult: null });
+  await expect(call("intakeAdd", { ...addInput, title: " " })).rejects.toThrow();
+  await expect(call("intakePending", { projectPath: firstProject } as never)).rejects.toThrow();
+  expect(await readdir(namespace)).toEqual(before);
+  github.listIssues = async () => { throw new GithubError("gh-unauthenticated", "gh not authenticated"); };
+  await expect(call("intakeIssues", scope)).rejects.toMatchObject({ code: "gh-unauthenticated" });
+  expect(await call("intakeStatus", scope)).toMatchObject({ github: { enabled: true, readiness: "failed", error: { code: "gh-unauthenticated" } } });
+  const state = new FactoryState(root, namespace);
+  await state.setPaused(scope.projectId, true, at);
+  expect(await call("intakeAdd", { ...addInput, openIssue: false })).toMatchObject({ ok: true });
+  expect(await call("intakeSweep", scope)).toMatchObject({ skipped: "paused", claimed: [], errors: [] });
+  expect(await call("intakeStatus", scope)).toMatchObject({ paused: true, pausedReason: "paused", sweepResult: "skipped", sweepReason: "paused", sweepMinutes: 7, lastSweepAt: expect.any(String), nextSweepAt: expect.any(String) });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith("changed", { runs: [] }), { timeout: 1_500 });
+});
