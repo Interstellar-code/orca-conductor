@@ -5,7 +5,7 @@ Review: egm-required
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .conductor/teams/plan-build.team.json
+Team: .conductor/teams/m2-bootstrap.team.json
 
 ## Goal
 
@@ -34,7 +34,7 @@ Rows 1, 2 and 4 are what S0 must make true or replace. Row 2's "no agent" and ro
 
 How the worker runs Orca commands today (`src/worker/adapter.ts`): `OrcaAdapter.runCli` runs `orca <args> --json` through `cliCommand` with a deliberately small environment (`HOME`, a `PATH` of the CLI's folder and system folders, `TMPDIR`, `ORCA_USER_DATA_PATH` set to the plugin's profile; none of the worker's other `ORCA_*` variables, so the CLI does not act for someone else). `cliAs` runs the same command in a calling agent's own shell when `callerIs(handle)` matches (`src/worker/caller.ts`: `asCaller`, `currentCaller`), so Orca sees the agent as the actor; the worker's own work (a sweep, a status event) has no caller and uses `runCli`. No code today calls `orca automations`; `src/shared/work-items.ts` already reserves the `automation` and `github` event kinds. S0 asks whether `runCli(["automations", ...])` is a viable creation path, which is what a "Changes apply at once" settings write would need.
 
-Task roles are from `.conductor/teams/plan-build.team.json`. The team builds the probe and the findings skeleton; the live run is the owner's. No task changes `src/`. This plan has no UI task, so `builder-ui` stays idle.
+Task roles are from `.conductor/teams/m2-bootstrap.team.json`. The team builds and verifies the probe kit offline; the live run is the owner's. No task changes `src/`.
 
 ## Requirements
 
@@ -65,7 +65,7 @@ Task roles are from `.conductor/teams/plan-build.team.json`. The team builds the
    (applies to: 1, 2, 3)
 2. Safety: the spike creates only automations whose name starts with `conductor-spike-`, uses the schedule "every 5 min" at minimum or a manual run if the CLI has one, always deletes them, and never edits an existing automation (the owner already has a stall watch that uses a precheck). The owner approves a scratch issue and disposable non-main CI-enabled PR base and both PR branches; nothing merges to `main`. Close or merge both PRs only into that base, then remove the PR branches, base and scratch label or issue. All live steps are the owner's, on the Mac; the team builds the probe and the findings skeleton only.
    (applies to: 1, 2, 3)
-3. Worker-managed installation qualifies only when creation, list, update or pause, and deletion are each verified in the worker context, along with correlated recurring reachability and recorded setup provenance. If any required operation fails or remains untested, separately test owner CLI installation and, if needed, exact Orca UI setup; creation alone and worker failure alone prove neither fallback. Record per-operation capability, installation profile, owner context and selection steps, absolute executable, project, repository, cadence, runner and intended worker listener. Correlate each recurring stand-in precheck and agent response's resolved endpoint to that listener; otherwise mark installation unverified. F6 alone verifies the real precheck and eligible-item sweep with the same provenance. If E is no, use a verified agent or scheduled sweep and liveness pass and change "no agent" copy. If G is no, F8 uses the liveness pass. If C shows errors and skips are indistinguishable, the precheck wrapper prints the failure and exits 0 so the sweep reports it, and the worker records a `sweep-ran` error event; otherwise retain exit 1 and the event.
+3. Worker-managed installation qualifies only when creation, list, update or pause, and deletion are each verified in the worker context, along with correlated recurring reachability and recorded setup provenance. If any of those checks fails or remains untested, separately test owner CLI installation and, if needed, exact Orca UI setup; creation alone and worker failure alone prove neither fallback. Record per-operation capability, installation profile, owner context and selection steps, absolute executable, project, repository, cadence, runner and intended worker listener. Correlate each recurring stand-in precheck and agent response's resolved endpoint to that listener; otherwise mark installation unverified. F6 alone verifies the real precheck and eligible-item sweep with the same provenance. If E is no, use a verified agent or scheduled sweep and liveness pass and change "no agent" copy. If G is no, F8 uses the liveness pass. If C shows errors and skips are indistinguishable, the precheck wrapper prints the failure and exits 0 so the sweep reports it, and the worker records a `sweep-ran` error event; otherwise retain exit 1 and the event.
    (applies to: 3)
 4. Findings are evidence, not authorization. The findings never record a token, a webhook URL or an automation id that grants access; ids are trimmed to the last 6 characters.
    (applies to: 3)
@@ -98,7 +98,7 @@ The disposable automations call a tiny command the script prints for the owner t
 
 | Q | How it is tested | Pass looks like | Decision it drives |
 |---|---|---|---|
-| A | Capture effective worker CLI and profile at invocation; run CRUD and caller-marked comparison, then check owner-default visibility and owner installation whenever any worker operation is failed or untested | Each required CRUD operation and correlated host installation independently observed, with provenance; unknown inputs mean A not tested | F6 chooses only a fully qualified worker-managed path or verified owner installation |
+| A | Capture effective worker CLI and profile at invocation; run CRUD and caller-marked comparison, then check owner-default visibility and owner installation whenever worker-managed installation does not qualify under Decision 3 | Each required CRUD operation and correlated host installation independently observed, with provenance; unknown inputs mean A not tested | F6 chooses only a fully qualified worker-managed path or verified owner installation |
 | B | Keep separate live fixtures installed while observing the UI and trigger | row and fired run show project, repo, runner and cadence | F6 records reproducible setup |
 | C | Precheck exit 4 (skip), exit 1 (error), exit 2, then exit 0 (agent runs), one cycle each; compare run records | skip and run observed; error distinguishable from skip, or not | The sweep's precheck is exactly `orca-conductor factory pending` (exit 0 when work); if error equals skip, F6 wraps it and writes a `sweep-ran` error event (Decision 3) |
 | D | Scheduled agent prompt runs a read-only pending command or pre-F6 `sessions --json`; correlate the resolved endpoint to the intended worker listener | Successful output including an empty list, with endpoint correlation; distinguish command errors from transport failures | Host reachability only; F6 separately proves real recurring sweep |
@@ -128,7 +128,7 @@ F6 uses worker creation only when every required management operation and host i
 2. Live Orca, GitHub, PR and automation steps are the owner's, on the Mac. The team does not run `orca automations create`, push, or open a PR, and does not run `orca plugin dev load`.
 3. Follow `AGENTS.md`: two-space indentation, double quotes, semicolons in the script. Findings contain no secrets, tokens or full automation ids.
 4. Do not edit an existing automation, and do not leave a `conductor-spike-*` automation, label or PR behind; the script reports leftovers.
-5. No UI task: this plan has none (no `src/ui/`, no `docs/designs/` change), so there is no harness or Playwright work and `builder-ui` takes no task.
+5. No UI task: no `src/ui/` or `docs/designs/` changes, harness work, or Playwright tests.
 
 ## Risks
 
@@ -163,19 +163,25 @@ Q6 — What if question I reaches a panel handler through a route outside the pa
 - Done when: the file has the header, the decision matrix table with rows for each automation in design rows 1, 2 and 4 and each of A to I set to `not tested`, a section for each of A to I with empty Command, Output, Verdict and Decision lines, the "Copy for F6 and F8" block and the "Open after the spike" list; `grep -c "^## [A-I]\." docs/plans/M2S0-AutomationsSpike.findings.md` prints 9; no section claims a result.
 - Detail: Create `docs/plans/M2S0-AutomationsSpike.findings.md`. Use the Test matrix for section titles and columns and Decision 3 for fallbacks. Record each required management operation separately, distinguish unsupported signals from routes not built or not tested, and reserve F7.5 actual-route checks. Do not fill any verdict: the owner does that from the live run.
 
-### 3. Review
-- Role: reviewer
+### 3. Verify the probe kit offline
+- Role: tester
 - After: 2
 - Files: none
-- Done when: the reviewer maps A to I to S0 and F7.5, confirms dry-run shows exact recorded-name recovery and cleanup without writes, confirms live controls refuse ambiguous matches, and checks that `git diff --stat -- src dist package.json orca-plugin.json` is empty; gaps are sent back.
+- Done when: independently check the dry-run commands in Gates 1–3. With a temporary home and a local stand-in for the documented CLI executable input, invoke the documented live start command without its required profile and assert a nonzero exit with no CLI calls. In the same isolated setup, seed a disposable session record with one exact fixture name and no resolved ID; have the stand-in list two records with that exact name and different IDs. Invoke the documented cleanup command with the fixture profile and assert a nonzero exit, an ambiguity report and no delete call. Record commands and exit codes. Do not invoke Orca, contact GitHub, or change the findings.
+
+### 4. Review
+- Role: reviewer
+- After: 3
+- Files: none
+- Done when: the reviewer maps A to I to S0 and F7.5, confirms dry-run shows exact recorded-name recovery and cleanup without writes, checks task 3's refusal evidence, and verifies `git diff --stat <kickoff-commit> -- src dist package.json orca-plugin.json` is empty; gaps are sent back. The lead supplies the worktree HEAD recorded before task 1.
 - Detail: Use Design's Test matrix and Findings file as the review checklist. No live probe is run by this task.
 
 ## Acceptance
 
-1. Task 1 and 2 are done as above, and `git diff --stat -- src dist` is empty.
+1. Tasks 1–4 are done as above, and the reviewer records that the protected paths are unchanged from the kickoff commit.
 2. Owner captures the loaded worker invocation, effective executable, profile and child environment provenance without credentials, or marks A not tested; records raw and `runCli`-compatible outcomes, independently tests worker list, update or pause and deletion per fixture, and confirms creator cleanup separately from visibility. Durable distinct CRUD and live session records permit exact-name recovery after interruption.
 3. Owner keeps live fixtures through all precheck, agent and trigger observations; sections C–G record commands and results before cleanup. G separately records CI completion and merge events for agent-authored and manual PRs against the owner-approved disposable non-main CI-enabled base; absent qualifying CI is not tested. Both PRs, branches and base are cleaned up.
-4. If any required worker management operation fails or is untested, owner separately attempts CLI or UI installation and records per-operation results, profile, owner context, selection, intended listener and settings. Host installation evidence requires correlating each recurring stand-in precheck and agent response's resolved endpoint with that listener; otherwise findings say unverified. F6 alone verifies production precheck and recurring sweep processing an eligible item with matching provenance.
+4. If worker-managed installation does not qualify under Decision 3, the owner separately attempts CLI or UI installation and records per-operation results, profile, owner context, selection, intended listener and settings. Host installation evidence requires correlating each recurring stand-in precheck and agent response's resolved endpoint with that listener; otherwise findings say unverified. F6 alone verifies production precheck and recurring sweep processing an eligible item with matching provenance.
 5. Section I records the panel `api.state` control and selected outside routes as reachability only, plus any supported host-authenticated owner signal observed read-only and its provenance, distinguishing unsupported from not tested. S0 marks actual F7.5 routes not built/not tested; F7.5's boundary tests refuse each recorded outside route on the owner handlers (F7.5 Decision 3). Live fixtures are removed afterward.
 6. Every verdict is evidence-bounded or `not tested` with a reason; the matrix separates worker creation from owner CLI/UI installation and records event-driven or liveness paths.
 7. The design rows this feeds are answerable from the findings: Intake sweep ("Every 5 min", Claude · Sonnet 5.5 · low, precheck `orca-conductor factory pending`), GitHub label trigger (`github.labeled label=factory`, Orca bot · no agent), and Stage hand-off (`ci_passed, pr_merged`, Conductor · no agent); where the answer is no, the findings list the copy that changes.
@@ -185,7 +191,7 @@ Q6 — What if question I reaches a panel handler through a route outside the pa
 1. `node scripts/spike-automations.mjs --dry-run` exits 0 and lists generated probe instructions with only `conductor-spike-` names in the create cycle; this does not prove live capability (proves: G1)
 2. `node scripts/spike-automations.mjs --dry-run` includes generated read-only reach probe instructions (precheck, agent prompt, bot) using `bin/orca-conductor` by absolute path; this does not prove live capability (proves: G2)
 3. `grep -c "^## [A-I]\." docs/plans/M2S0-AutomationsSpike.findings.md` prints 9, and rows F and G exist for `github.labeled`, `ci_passed` and `pr_merged`, and section I exists (proves: G3, G5)
-4. Owner on the Mac records dated evidence or `not tested` for A–I, worker invocation and environment provenance, per-operation qualification and conditional owner fallback, listener-correlated recurring stand-in precheck and agent responses or explicit unverified status, both PR controls and bounded `api.state` reachability; reports unconfirmed fixture deletions. The signal handoff distinguishes unsupported from not tested and records actual F7.5 routes as not built/not tested; F7.5's boundary tests refuse each recorded outside route (proves: G1, G2, G3, G4, G5)
+4. Owner on the Mac records dated evidence or `not tested` for A–I, worker invocation and environment provenance, per-operation qualification and conditional owner fallback, listener-correlated recurring stand-in precheck and agent responses or explicit unverified status, both PR controls and bounded `api.state` reachability; reports unconfirmed fixture deletions. The signal handoff distinguishes unsupported from not tested and records actual F7.5 routes as not built/not tested. Refusal checks on the implemented handlers belong to F7.5 and do not gate S0. (proves: G1, G2, G3, G4, G5)
 
 ## Not in scope
 

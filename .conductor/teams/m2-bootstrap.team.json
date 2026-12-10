@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "M2 Bootstrap",
+  "goal": "Implement one accepted M2 bootstrap plan (S0 or F5.6) from its imported task board. Keep the plan's task numbers, roles, dependencies, file ownership and Done when criteria. Show the brief and wait for owner confirmation before kickoff. The lead installs dependencies once as needed, runs the plan's lead gates, and reports task results, relevant commands and output, and session-branch commits. Stop before any push, PR, GitHub write, plugin reload, or live probe. Owner tasks, live Mac checks and pilot configuration belong to the owner; never dispatch them to a member. Ask the owner in reply text, not an interactive prompt.",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "model": "openai-codex/gpt-6.2-sol",
+    "effort": "high",
+    "surface": "terminal"
+  },
+  "roles": [
+    {
+      "name": "builder-core",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "high",
+      "surface": "terminal",
+      "folders": ["scripts", "src/shared", "src/worker", "src/cli"],
+      "instructions": "Implement the assigned core tasks. Edit only the files each task lists, run its focused checks, and report exact results to the lead. Follow the repository's CodeGraph impact rule for shared contracts. Commit only on the session branch and never push. Never run live probes or change the owner's factory configuration."
+    },
+    {
+      "name": "builder-tests-docs",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["docs/plans", "README.md", "AGENTS.md"],
+      "instructions": "Write only the documentation named by your task and run its focused checks. Leave unobserved spike findings marked not tested. Commit only on the session branch and never push."
+    },
+    {
+      "name": "tester",
+      "agent": "antigravity",
+      "model": "gemini-pro-orchestrator",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Run only the independent checks named by your task, with disposable local fixtures where needed. Report commands, exit codes and failures to the lead. Do not edit tracked files, install dependencies, commit, run live probes, or run the lead's full gates."
+    },
+    {
+      "name": "reviewer",
+      "agent": "omp",
+      "model": "9router-cloud/auto",
+      "effort": "high",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Review the implementation and test evidence against the plan's decisions, tasks and acceptance criteria. Report blockers with file and line evidence; send fixes back through the lead. Do not edit, commit, install dependencies, run live probes or run the lead's full gates."
+    }
+  ],
+  "candidates": []
+}

@@ -1,0 +1,6 @@
+{"id":"bootstrap-s0-1","round":5,"reviewer":"egm-design","severity":"major","issue":"Worker CRUD could pass while recurrence failed without triggering owner fallback.","outcome":"fixed","evidence":"Decision 3, matrix row A, and Acceptance 4 use full worker qualification."}
+{"id":"bootstrap-s0-2","round":5,"reviewer":"egm-design","severity":"major","issue":"S0's gate included downstream F7.5 refusal checks.","outcome":"fixed","evidence":"Gate 4 leaves actual-handler refusal to F7.5."}
+{"id":"bootstrap-s0-3","round":5,"reviewer":"egm-implementation-readiness","severity":"major","issue":"The tester had no isolated method to verify refusal and cleanup.","outcome":"fixed","evidence":"Task 3 defines a temporary home, stand-in executable, and missing-profile and ambiguous-name assertions."}
+{"id":"bootstrap-s0-4","round":5,"reviewer":"egm-implementation-readiness","severity":"major","issue":"An unstaged-only diff missed protected-path edits already committed on the branch.","outcome":"fixed","evidence":"Task 4 compares against the recorded kickoff commit."}
+{"type":"verdict","reviewer":"egm","result":"pass","digest":"sha256:6eed124fb2560b903f826be78885bab9175e68fc4a5af731fb19aa57574ffda2"}
+{"type":"verdict","reviewer":"readiness","result":"pass","digest":"sha256:6eed124fb2560b903f826be78885bab9175e68fc4a5af731fb19aa57574ffda2"}
