@@ -615,18 +615,23 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
-    saveFactorySettings: async (input: ProjectSelector & { settings: unknown }, ownerContext?: unknown): Promise<FactorySettingsView> => {
+    saveFactorySettings: async (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
       const project = await factoryRoot(adapter, input);
       if (!project.ok) return project;
       const path = join(project.root, PROJECT_DIR, "factory.json");
-      if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFactorySettings", payload: input.settings }, ownerContext)) {
+      const { settings, expectedRevision } = input;
+      if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFactorySettings", payload: { settings, expectedRevision } }, ownerContext)) {
         return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
+      }
+      if (typeof expectedRevision !== "string" || !expectedRevision) {
+        return { ok: false, error: { code: "stale_revision", path, message: "Read the factory settings revision before saving." } };
       }
       const { factoryWriter, validateFactoryRoutingTarget } = deps;
       if (!factoryWriter) {
         return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
       }
-      const saved = await saveFactorySettings(project.root, input.settings, {
+      const saved = await saveFactorySettings(project.root, settings, {
+        expectedRevision,
         validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
         audit: {
           namespace: store.dir, projectId: project.projectId,

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { describeRule, routeItem, type FlowIndex } from "../src/shared/routing";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
@@ -11,7 +12,7 @@ import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
-import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
+import { editRoutingRules, readFactorySettings, saveFactorySettings as writeFactorySettings } from "../src/worker/factory-settings";
 
 const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
 const intake = {
@@ -95,9 +96,19 @@ async function writeExisting(contents: string | Buffer = original) {
   await fs.writeFile(file, contents);
 }
 
+async function revision(root: string) {
+  const snapshot = await readFactorySettings(root);
+  if (!snapshot.ok) throw new Error(snapshot.error.message);
+  return snapshot.revision;
+}
+
+async function saveFactorySettings(root: string, input: unknown, expectedRevision?: string) {
+  return writeFactorySettings(root, input, { expectedRevision: expectedRevision ?? await revision(root) });
+}
+
 describe("factory settings", () => {
   it("returns defaults without creating directories or files", async () => {
-    const expected = { ok: true, path: file, settings, source: "defaults" };
+    const expected = { ok: true, path: file, settings, source: "defaults", revision: "defaults" };
     expect(await readFactorySettings(root)).toEqual(expected);
     expect(await fs.readdir(root)).toEqual([]);
     await fs.mkdir(projectDir(root));
@@ -109,15 +120,15 @@ describe("factory settings", () => {
     const legacy = join(root, ".agents", "factory.json");
     await fs.mkdir(join(root, ".agents"));
     await fs.writeFile(legacy, malformed);
-    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "defaults" });
-    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
+    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "defaults", revision: "defaults" });
+    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     expect(await fs.readFile(legacy, "utf8")).toBe(malformed);
   });
 
   it("reads the current file, not a cached value", async () => {
     await writeExisting();
-    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "file" });
+    expect(await readFactorySettings(root)).toEqual({ ok: true, path: file, settings, source: "file", revision: expect.any(String) });
     await fs.writeFile(file, malformed);
     expect(await readFactorySettings(root)).toEqual(failure("invalid_json", file));
   });
@@ -125,17 +136,17 @@ describe("factory settings", () => {
   it("reports the resolved path for successful reads and saves through a root alias", async () => {
     const alias = await rootAlias();
     await writeExisting();
-    expect(await readFactorySettings(alias)).toEqual({ ok: true, path: file, settings, source: "file" });
-    expect(await saveFactorySettings(alias, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
+    expect(await readFactorySettings(alias)).toEqual({ ok: true, path: file, settings, source: "file", revision: expect.any(String) });
+    expect(await saveFactorySettings(alias, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
   it("writes canonical JSON on explicit saves without affecting another root", async () => {
     const other = await fs.mkdtemp(join(root, "other-"));
-    const saved = { ok: true, path: file, settings: edited, source: "file" };
+    const saved = { ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) };
     expect(await saveFactorySettings(root, edited)).toEqual(saved);
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
-    expect(await readFactorySettings(other)).toEqual({ ok: true, path: settingsPath(other), settings, source: "defaults" });
+    expect(await readFactorySettings(other)).toEqual({ ok: true, path: settingsPath(other), settings, source: "defaults", revision: "defaults" });
     expect(await fs.readdir(other)).toEqual([]);
     await fs.writeFile(file, original);
     expect(await saveFactorySettings(root, edited)).toEqual(saved);
@@ -145,7 +156,7 @@ describe("factory settings", () => {
   it("rejects an unsupported incoming version before inspecting the root alias", async () => {
     const alias = await rootAlias();
     await writeExisting();
-    expect(await saveFactorySettings(alias, { version: 2 })).toEqual(failure("unsupported_version", settingsPath(alias)));
+    expect(await saveFactorySettings(alias, { version: 2 }, "unused")).toEqual(failure("unsupported_version", settingsPath(alias)));
     expect(fs.realpath).not.toHaveBeenCalled();
     expect(await fs.readFile(file, "utf8")).toBe(original);
   });
@@ -156,12 +167,12 @@ describe("factory settings", () => {
     ["array", []],
   ])("rejects %s both as save input and on disk", async (_label, input) => {
     await writeExisting();
-    expect(await saveFactorySettings(root, input)).toEqual(failure("invalid_settings", file));
+    expect(await saveFactorySettings(root, input, "unused")).toEqual(failure("invalid_settings", file));
     expect(await fs.readFile(file, "utf8")).toBe(original);
     const bytes = Buffer.from(JSON.stringify(input));
     await fs.writeFile(file, bytes);
     expect(await readFactorySettings(root)).toEqual(failure("invalid_settings", file));
-    expect(await saveFactorySettings(root, settings)).toEqual(failure("invalid_settings", file));
+    expect(await saveFactorySettings(root, settings, "unused")).toEqual(failure("invalid_settings", file));
     expect(await fs.readFile(file)).toEqual(bytes);
   });
 
@@ -181,14 +192,14 @@ describe("factory settings", () => {
     const bytes = Buffer.from(contents);
     await writeExisting(bytes);
     expect(await readFactorySettings(root)).toEqual(failure(code, file));
-    expect(await saveFactorySettings(root, settings)).toEqual(failure(code, file));
+    expect(await saveFactorySettings(root, settings, "unused")).toEqual(failure(code, file));
     expect(await fs.readFile(file)).toEqual(bytes);
   });
 
   it("reports a missing root at its lexical path", async () => {
     const missing = join(root, "missing");
     expect(await readFactorySettings(missing)).toEqual(failure("read_failed", settingsPath(missing)));
-    expect(await saveFactorySettings(missing, settings)).toEqual(failure("read_failed", settingsPath(missing)));
+    expect(await saveFactorySettings(missing, settings, "unused")).toEqual(failure("read_failed", settingsPath(missing)));
     expect(await fs.readdir(root)).toEqual([]);
   });
 
@@ -197,7 +208,7 @@ describe("factory settings", () => {
     if (label === ".conductor is a regular file") await fs.writeFile(projectDir(root), "sentinel");
     else await fs.mkdir(file, { recursive: true });
     expect(await readFactorySettings(alias)).toEqual(failure("read_failed", file));
-    expect(await saveFactorySettings(alias, settings)).toEqual(failure("read_failed", file));
+    expect(await saveFactorySettings(alias, settings, "unused")).toEqual(failure("read_failed", file));
   });
 
   it("refuses a root alias resolving to a regular file at the resolved path", async () => {
@@ -212,7 +223,7 @@ describe("factory settings", () => {
     }
     const expected = failure("read_failed", settingsPath(target));
     expect(await readFactorySettings(alias)).toEqual(expected);
-    expect(await saveFactorySettings(alias, settings)).toEqual(expected);
+    expect(await saveFactorySettings(alias, settings, "unused")).toEqual(expected);
   });
 
   it.each(process.platform === "win32" ? ["directory"] : ["directory", "file"])("refuses a linked settings %s without modifying its target", async (kind) => {
@@ -226,7 +237,7 @@ describe("factory settings", () => {
     }
     const expected = failure("read_failed", settingsPath(workspace));
     expect(await readFactorySettings(workspace)).toEqual(expected);
-    expect(await saveFactorySettings(workspace, settings)).toEqual(expected);
+    expect(await saveFactorySettings(workspace, settings, "unused")).toEqual(expected);
     expect(await fs.readFile(file, "utf8")).toBe(original);
   });
 
@@ -237,7 +248,7 @@ describe("factory settings", () => {
       if (path === file) await fs.unlink(file);
       return actual.readFile(path, options);
     });
-    const result = operation === "read" ? await readFactorySettings(alias) : await saveFactorySettings(alias, settings);
+    const result = operation === "read" ? await readFactorySettings(alias) : await saveFactorySettings(alias, settings, "unused");
     expect(result).toEqual(failure("read_failed", file));
     expect(await fs.readdir(projectDir(root))).toEqual([]);
   });
@@ -248,7 +259,7 @@ describe("factory settings", () => {
     expect(await saveFactorySettings(root, edited)).toEqual(failure("write_failed", file));
     expect(await fs.readFile(file, "utf8")).toBe(original);
     expect(await fs.readdir(projectDir(root))).toEqual(["factory.json"]);
-    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file" });
+    expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
   });
 
@@ -279,10 +290,10 @@ describe("factory settings", () => {
       const second = saveFactorySettings(alias, edited);
       const independent = saveFactorySettings(other, edited);
       started.push(second, independent);
-      expect(await within(independent, "separate root save")).toEqual({ ok: true, path: settingsPath(other), settings: edited, source: "file" });
+      expect(await within(independent, "separate root save")).toEqual({ ok: true, path: settingsPath(other), settings: edited, source: "file", revision: expect.any(String) });
       expect(await fs.readFile(settingsPath(other), "utf8")).toBe(canonical);
       release.release();
-      const saved = { ok: true, path: file, settings: edited, source: "file" };
+      const saved = { ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) };
       expect(await within(first, "first save")).toEqual(outcome === "failure" ? failure("write_failed", file) : saved);
       expect(await within(second, "alias save")).toEqual(outcome === "failure" ? saved : failure("invalid_json", file));
       expect(await fs.readFile(file, "utf8")).toBe(outcome === "failure" ? canonical : malformed);
@@ -316,19 +327,27 @@ describe("factory settings API", () => {
     return { api, eventLog, factoryState };
   }
 
+  async function settingsRevision(api: ReturnType<typeof settingsApi>["api"]) {
+    const snapshot = await api.factorySettings({ projectId });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    return snapshot.revision;
+  }
+
   it("reports all effective settings and keeps pause state separate", async () => {
     const { api, eventLog, factoryState } = settingsApi();
     await factoryState.setPaused(projectId, true, at);
     const pauseFile = join(root, "factory-state.json");
     const before = await fs.readFile(pauseFile, "utf8");
     expect(await api.factorySettings({ projectId })).toMatchObject({
-      ok: true, projectId, root, source: "defaults", path: file, settings, paused: true, pausedSince: at,
+      ok: true, projectId, root, source: "defaults", path: file, settings, revision: "defaults", paused: true, pausedSince: at,
       decisions: expect.arrayContaining([{ id: "route", name: "Inbox routing", fallback: "send-to-owner" }]),
     });
-    expect(await api.saveFactorySettings({ projectId, settings: edited }, owner)).toMatchObject({ ok: true, source: "file", settings: edited, paused: true });
-    expect(await api.factorySettings({ projectId })).toMatchObject({ ok: true, settings: edited, paused: true });
+    const saved = await api.saveFactorySettings({ projectId, settings: edited, expectedRevision: await settingsRevision(api) }, owner);
+    expect(saved).toMatchObject({ ok: true, source: "file", settings: edited, paused: true, revision: expect.any(String) });
+    if (!saved.ok) throw new Error(saved.error.message);
+    expect(await api.factorySettings({ projectId })).toMatchObject({ ok: true, settings: edited, paused: true, revision: saved.revision });
     expect(await fs.readFile(pauseFile, "utf8")).toBe(before);
-    expect(await api.saveFactorySettings({ projectId, settings: edited }, owner)).toMatchObject({ ok: true });
+    expect(await api.saveFactorySettings({ projectId, settings: edited, expectedRevision: saved.revision }, owner)).toMatchObject({ ok: true, revision: saved.revision });
     expect((await eventLog.list()).events).toEqual([
       expect.objectContaining({ kind: "you", action: "settings-changed", actor: "user", projectId }),
     ]);
@@ -336,9 +355,10 @@ describe("factory settings API", () => {
 
   it("does not write on an unverified request, a default no-op, or an invalid input", async () => {
     const { api, eventLog } = settingsApi();
-    expect(await api.saveFactorySettings({ projectId, settings: edited })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
-    expect(await api.saveFactorySettings({ projectId, settings }, owner)).toMatchObject({ ok: true, source: "defaults" });
-    expect(await api.saveFactorySettings({ projectId, settings: { ...edited, paused: false } }, owner)).toMatchObject({ ok: false, error: { code: "invalid_settings" } });
+    const expectedRevision = await settingsRevision(api);
+    expect(await api.saveFactorySettings({ projectId, settings: edited, expectedRevision })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+    expect(await api.saveFactorySettings({ projectId, settings, expectedRevision }, owner)).toMatchObject({ ok: true, source: "defaults" });
+    expect(await api.saveFactorySettings({ projectId, settings: { ...edited, paused: false }, expectedRevision }, owner)).toMatchObject({ ok: false, error: { code: "invalid_settings" } });
     await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await eventLog.list()).events).toEqual([]);
   });
@@ -356,7 +376,7 @@ describe("factory settings API", () => {
       if (failurePoint === "after append") await appendOnce(...args);
       throw new Error("audit outcome uncertain");
     });
-    const input = { projectId, settings: edited };
+    const input = { projectId, settings: edited, expectedRevision: await settingsRevision(api) };
     expect(await api.saveFactorySettings(input, owner)).toMatchObject({ ok: false, error: { code: "event_failed" } });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     const original = (await eventLog.list()).events;
@@ -367,7 +387,8 @@ describe("factory settings API", () => {
     const replay = vi.spyOn(restarted.eventLog, "appendOnce");
     expect(await restarted.api.saveFactorySettings(input)).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
     expect((await restarted.eventLog.list()).events).toEqual(original);
-    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true, settings: edited });
+    const retry = { ...input, expectedRevision: await settingsRevision(restarted.api) };
+    expect(await restarted.api.saveFactorySettings(retry, owner)).toMatchObject({ ok: true, settings: edited });
     const rows = (await restarted.eventLog.list()).events;
     expect(rows).toEqual([expect.objectContaining({
       id: "2026-03-000001", at: new Date(at).toISOString(), kind: "you", action: "settings-changed", actor: "user", projectId,
@@ -375,7 +396,7 @@ describe("factory settings API", () => {
     if (failurePoint === "after append") expect(rows).toEqual(original);
     expect(before).not.toHaveBeenCalled();
     expect(replay).toHaveBeenCalledExactlyOnceWith(...once.mock.calls[0]);
-    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect(await restarted.api.saveFactorySettings(retry, owner)).toMatchObject({ ok: true });
     expect(replay).toHaveBeenCalledTimes(1);
     expect((await restarted.eventLog.list()).events).toEqual(rows);
   });
@@ -387,14 +408,14 @@ describe("factory settings API", () => {
       if (to === file) throw new Error("replacement refused");
       await actual.rename(from, to);
     });
-    const input = { projectId, settings: edited };
+    const input = { projectId, settings: edited, expectedRevision: await settingsRevision(api) };
     expect(await api.saveFactorySettings(input, owner)).toEqual(failure("write_failed", file));
     expect(await fs.readFile(file, "utf8")).toBe(original);
     expect((await eventLog.list()).events).toEqual([]);
     vi.mocked(fs.rename).mockImplementation(actual.rename);
     await fs.writeFile(file, canonical);
     const restarted = settingsApi();
-    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect(await restarted.api.saveFactorySettings({ ...input, expectedRevision: await settingsRevision(restarted.api) }, owner)).toMatchObject({ ok: true });
     expect((await restarted.eventLog.list()).events).toEqual([]);
   });
 
@@ -405,13 +426,13 @@ describe("factory settings API", () => {
       await actual.rename(from, to);
       if (to === file) throw new Error("lost replacement acknowledgement");
     });
-    const input = { projectId, settings: edited };
+    const input = { projectId, settings: edited, expectedRevision: await settingsRevision(api) };
     expect(await api.saveFactorySettings(input, owner)).toEqual(failure("write_failed", file));
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     expect((await eventLog.list()).events).toEqual([]);
     vi.mocked(fs.rename).mockImplementation(actual.rename);
     const restarted = settingsApi();
-    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect(await restarted.api.saveFactorySettings({ ...input, expectedRevision: await settingsRevision(restarted.api) }, owner)).toMatchObject({ ok: true });
     expect((await restarted.eventLog.list()).events).toEqual([expect.objectContaining({
       at: new Date(at).toISOString(), kind: "you", action: "settings-changed", projectId,
     })]);
@@ -421,11 +442,79 @@ describe("factory settings API", () => {
     const { api } = settingsApi(["development"]);
     const rules = settings.routing.rules;
     const kept = { ...settings, routing: { rules: [rules[2], rules[0]] } };
-    expect(await api.saveFactorySettings({ projectId, settings: kept }, owner)).toMatchObject({ ok: true });
+    expect(await api.saveFactorySettings({ projectId, settings: kept, expectedRevision: await settingsRevision(api) }, owner)).toMatchObject({ ok: true });
     const before = await fs.readFile(file, "utf8");
     const newRule = { ...rules[1], goesTo: { workstream: "does-not-exist", block: null } };
-    expect(await api.saveFactorySettings({ projectId, settings: { ...settings, routing: { rules: [newRule] } } }, owner))
+    expect(await api.saveFactorySettings({ projectId, settings: { ...settings, routing: { rules: [newRule] } }, expectedRevision: await settingsRevision(api) }, owner))
       .toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
     expect(await fs.readFile(file, "utf8")).toBe(before);
+  });
+
+  it("refuses a stale full snapshot after a targeted routing edit", async () => {
+    const { api } = settingsApi();
+    const snapshot = await api.factorySettings({ projectId });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    const result = await editRoutingRules(root, { action: "remove", id: "docs-label" }, {});
+    expect(result).toMatchObject({ ok: true, revision: expect.not.stringMatching(snapshot.revision) });
+    const before = await fs.readFile(file, "utf8");
+    expect(await api.saveFactorySettings({
+      projectId, expectedRevision: snapshot.revision,
+      settings: { ...snapshot.settings, gates: { ...snapshot.settings.gates, planApproval: false } },
+    }, owner)).toMatchObject({ ok: false, error: { code: "stale_revision" } });
+    expect(await fs.readFile(file, "utf8")).toBe(before);
+    const current = await api.factorySettings({ projectId });
+    expect(current).toMatchObject({ ok: true, settings: { routing: { rules: snapshot.settings.routing.rules.filter(({ id }) => id !== "docs-label") } } });
+  });
+
+  it("lists persisted stale rules, skips a missing flow, and does not skip a broken explicit block", async () => {
+    const missing = { id: "missing", when: { labels: ["custom"] }, goesTo: { workstream: "ghost", block: null } };
+    const active = { id: "active", when: { kinds: ["bug"] }, goesTo: { workstream: "support", block: null } };
+    const broken = { ...missing, id: "broken", goesTo: { workstream: "support", block: "removed" } };
+    await writeExisting(JSON.stringify({ version: 1, routing: { rules: [missing, active, broken] } }));
+    const index: FlowIndex = new Map([
+      ["support", { state: "valid", title: "Support", blocks: new Set(["in", "tri"]), start: "in", firstTeamStage: () => "Triage" }],
+    ]);
+    const snapshot = await readFactorySettings(root);
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    expect(snapshot.settings.routing.rules.map((rule) => describeRule(rule, index))).toMatchObject([
+      { id: "missing", active: false }, { id: "active", active: true, firstStage: "Triage" }, { id: "broken", active: false },
+    ]);
+    const facts = { projectKnown: true, labels: ["custom"], files: [], request: { mode: "force-rules" }, fallback: "send-to-owner" } as const;
+    expect(routeItem({ ...facts, kind: "bug" }, snapshot.settings.routing.rules, index)).toMatchObject({ outcome: "routed", ruleIndex: 1 });
+    expect(routeItem({ ...facts, kind: "chore" }, snapshot.settings.routing.rules, index)).toMatchObject({ outcome: "escalated", code: "unknown-block" });
+    expect(await editRoutingRules(root, { action: "move", id: "missing", toIndex: 1 }, {})).toMatchObject({
+      ok: true, settings: { routing: { rules: [active, missing, broken] } },
+    });
+    const before = await fs.readFile(file, "utf8");
+    expect(await editRoutingRules(root, { action: "add", rule: { ...missing, id: "bad-add", when: { labels: ["unique"] } } },
+      { validateTarget: async () => false })).toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
+    expect(await editRoutingRules(root, { action: "add", rule: { ...active, id: "duplicate" } },
+      { validateTarget: async () => true })).toMatchObject({ ok: false, error: { code: "duplicate_routing_condition" } });
+    expect(await fs.readFile(file, "utf8")).toBe(before);
+  });
+
+  it("does not resurrect a stale row when a move overlaps its removal", async () => {
+    const atReplacement = barrier();
+    const release = barrier();
+    vi.mocked(fs.rename).mockImplementationOnce(async (from, to) => {
+      atReplacement.release();
+      await release.wait;
+      await actual.rename(from, to);
+    });
+    const removal = editRoutingRules(root, { action: "remove", id: "docs-label" }, {});
+    let move: ReturnType<typeof editRoutingRules> | undefined;
+    try {
+      await within(atReplacement.wait, "removal replacement");
+      move = editRoutingRules(await rootAlias(), { action: "move", id: "docs-label", toIndex: 0 }, {});
+      release.release();
+      expect(await within(removal, "removal commit")).toMatchObject({ ok: true });
+      expect(await within(move, "queued move")).toMatchObject({ ok: false, error: { code: "routing_rule_not_found" } });
+      expect(await readFactorySettings(root)).toMatchObject({
+        ok: true, settings: { routing: { rules: settings.routing.rules.filter(({ id }) => id !== "docs-label") } },
+      });
+    } finally {
+      release.release();
+      await within(Promise.allSettled([removal, move]), "routing edits to settle");
+    }
   });
 });

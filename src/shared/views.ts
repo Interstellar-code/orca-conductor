@@ -145,13 +145,15 @@ export interface IntakeApi {
 export type FactoryRootErrorCode = "no_project" | "remote_project" | "ambiguous" | "invalid_selector" | "host_failed";
 export type FactoryServiceError<Code extends string> = { code: Code; path: string; message: string };
 export type FactorySettingsViewErrorCode = FactoryRootErrorCode | "invalid_json" | "invalid_settings" | "unsupported_version"
-  | "read_failed" | "write_failed" | "invalid_routing_target" | "owner_unverified" | "event_failed";
+  | "read_failed" | "write_failed" | "invalid_routing_target" | "duplicate_routing_condition" | "routing_rule_not_found"
+  | "stale_revision" | "owner_unverified" | "event_failed";
 export type FactorySettingsView = {
   ok: true;
   projectId: string;
   root: string;
   path: string;
   source: "file" | "defaults";
+  revision: string;
   settings: FactorySettings;
   paused: boolean;
   pausedSince: string | null;

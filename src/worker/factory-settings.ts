@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { validateStateFile } from "../shared/paths";
 import { PROJECT_DIR } from "../shared/team";
 import { isTimestamp } from "../shared/work-items";
@@ -18,6 +18,9 @@ const messages = {
   read_failed: "Cannot read factory settings at this path.",
   write_failed: "Cannot save factory settings at this path.",
   invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
+  duplicate_routing_condition: "A new or changed routing rule duplicates another condition.",
+  routing_rule_not_found: "The routing rule no longer exists.",
+  stale_revision: "Factory settings changed. Read the latest revision and retry.",
   event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save.",
 };
 
@@ -32,15 +35,19 @@ type Failure<Code extends FactorySettingsErrorCode = FactorySettingsErrorCode> =
   ok: false;
   error: FactorySettingsError<Code>;
 };
-type ReadErrorCode = Exclude<FactorySettingsErrorCode, "write_failed" | "invalid_routing_target" | "event_failed">;
-type Saved = { ok: true; path: string; settings: FactorySettings };
+type ReadErrorCode = "read_failed" | "invalid_json" | "invalid_settings" | "unsupported_version";
+type Saved = { ok: true; path: string; settings: FactorySettings; revision: string };
 export type FactorySettingsReadResult = (Saved & { source: "file" | "defaults" }) | Failure<ReadErrorCode>;
 export type FactorySettingsSaveResult = (Saved & { source: "file" | "defaults" }) | Failure;
 
-interface SaveOptions {
+export interface SettingsWriteOptions {
   validateTarget?: (target: RoutingRule["goesTo"]) => Promise<boolean>;
   audit?: SettingsSaveAudit;
+  expectedRevision?: string;
 }
+
+type SettingsEdit = (current: FactorySettings) => FactorySettings | "routing_rule_not_found" | "invalid_settings";
+export type RoutingEdit = { action: "add"; rule: unknown } | { action: "remove"; id: string } | { action: "move"; id: string; toIndex: number };
 
 interface SettingsSaveAudit {
   namespace: string;
@@ -62,7 +69,7 @@ type SettingsSaveStep = { result: FactorySettingsSaveResult; intent?: undefined 
   | { result?: FactorySettingsSaveResult; intent: SettingsSaveIntent };
 
 type Location = { ok: true; path: string; directory: BigIntStats } | Failure<"read_failed">;
-type Inspection = { ok: true; settings: FactorySettings } | { ok: true; projectDirMissing: boolean } | Failure<ReadErrorCode>;
+type Inspection = { ok: true; settings: FactorySettings; revision: string } | { ok: true; projectDirMissing: boolean } | Failure<ReadErrorCode>;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const pendingSaves = new Map<string, Promise<FactorySettingsSaveResult>>();
@@ -95,14 +102,19 @@ async function locate(root: string): Promise<Location> {
 
 async function lstatIfPresent(path: string) {
   try {
-    return await lstat(path);
+    return await lstat(path, { bigint: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 
+function revisionOf(bytes: string | Buffer, file: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">): string {
+  return createHash("sha256").update(`${file.dev}:${file.ino}:${file.birthtimeNs}:`).update(bytes).digest("hex");
+}
+
 async function inspect(path: string): Promise<Inspection> {
   let bytes: Buffer;
+  let revision: string;
   try {
     const projectDir = await lstatIfPresent(dirname(path));
     if (!projectDir) return { ok: true, projectDirMissing: true };
@@ -111,6 +123,10 @@ async function inspect(path: string): Promise<Inspection> {
     if (!file) return { ok: true, projectDirMissing: false };
     if (!file.isFile()) return failure("read_failed", path);
     bytes = await readFile(path);
+    const after = await lstatIfPresent(path);
+    if (!after || file.dev !== after.dev || file.ino !== after.ino || file.birthtimeNs !== after.birthtimeNs
+      || file.mtimeNs !== after.mtimeNs || file.size !== after.size) return failure("read_failed", path);
+    revision = revisionOf(bytes, file);
   } catch {
     return failure("read_failed", path);
   }
@@ -122,7 +138,7 @@ async function inspect(path: string): Promise<Inspection> {
     return failure("invalid_json", path);
   }
   const settings = validateSettings(input);
-  return typeof settings === "string" ? failure(settings, path) : { ok: true, settings };
+  return typeof settings === "string" ? failure(settings, path) : { ok: true, settings, revision };
 }
 
 export async function readFactorySettings(root: string): Promise<FactorySettingsReadResult> {
@@ -131,30 +147,47 @@ export async function readFactorySettings(root: string): Promise<FactorySettings
   const { path } = location;
   const current = await inspect(path);
   if (!current.ok) return current;
-  if ("settings" in current) return { ok: true, path, settings: current.settings, source: "file" };
-  return { ok: true, path, settings: defaultFactorySettings(), source: "defaults" };
+  if ("settings" in current) return { ...current, path, source: "file" };
+  return { ok: true, path, settings: defaultFactorySettings(), source: "defaults", revision: "defaults" };
 }
 
 async function saveAt(
-  path: string, settings: FactorySettings, options: SaveOptions, beforeReplace?: (stagedFile: string) => Promise<void>,
+  path: string, edit: SettingsEdit, options: SettingsWriteOptions, beforeReplace?: (stagedFile: string) => Promise<void>,
 ): Promise<FactorySettingsSaveResult> {
   const current = await inspect(path);
   if (!current.ok) return current;
   const source = "settings" in current ? "file" : "defaults";
   const previous = "settings" in current ? current.settings : defaultFactorySettings();
-  if (isDeepStrictEqual(previous, settings)) return { ok: true, path, source, settings: previous };
+  const revision = "revision" in current ? current.revision : "defaults";
+  if (options.expectedRevision !== undefined && options.expectedRevision !== revision) return failure("stale_revision", path);
+  const changed = edit(previous);
+  if (typeof changed === "string") return failure(changed, path);
+  const settings = validateSettings(changed);
+  if (typeof settings === "string") return failure(settings, path);
+  if (isDeepStrictEqual(previous, settings)) return { ok: true, path, source, settings: previous, revision };
   const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
+  const conditionCounts = new Map<string, number>();
+  for (const { when } of settings.routing.rules) {
+    const key = routingConditionKey(when);
+    conditionCounts.set(key, (conditionCounts.get(key) ?? 0) + 1);
+  }
   for (const rule of settings.routing.rules) {
     if (isDeepStrictEqual(oldRules.get(rule.id), rule)) continue;
+    if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure("duplicate_routing_condition", path);
     if (!await options.validateTarget?.(rule.goesTo)) return failure("invalid_routing_target", path);
   }
+  let writtenRevision = "";
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));
-    await writeAtomic(path, JSON.stringify(settings, null, 2) + "\n", beforeReplace);
+    const json = JSON.stringify(settings, null, 2) + "\n";
+    await writeAtomic(path, json, async (stagedFile) => {
+      writtenRevision = revisionOf(json, await lstat(stagedFile, { bigint: true }));
+      await beforeReplace?.(stagedFile);
+    });
   } catch {
     return failure("write_failed", path);
   }
-  return { ok: true, path, settings, source: "file" };
+  return { ok: true, path, settings, source: "file", revision: writtenRevision };
 }
 
 async function fileIdentity(path: string): Promise<SettingsSaveIntent["file"] | undefined> {
@@ -179,7 +212,7 @@ async function withAuditLock<T>(namespace: string, work: () => Promise<T>): Prom
   }
 }
 
-async function saveWithAudit(path: string, settings: FactorySettings, options: SaveOptions, audit: SettingsSaveAudit): Promise<FactorySettingsSaveResult> {
+async function saveWithAudit(path: string, edit: SettingsEdit, options: SettingsWriteOptions, audit: SettingsSaveAudit): Promise<FactorySettingsSaveResult> {
   const journal = join(audit.namespace, `settings-save-${createHash("sha256").update(path).digest("hex")}.json`);
   for (;;) {
     const step = await withAuditLock(audit.namespace, async (): Promise<SettingsSaveStep> => {
@@ -198,7 +231,7 @@ async function saveWithAudit(path: string, settings: FactorySettings, options: S
       const prepared: { intent?: SettingsSaveIntent } = {};
       let result: FactorySettingsSaveResult | undefined;
       if (!pending) {
-        result = await saveAt(path, settings, options, async (stagedFile) => {
+        result = await saveAt(path, edit, options, async (stagedFile) => {
           const file = await fileIdentity(stagedFile);
           if (!file) throw new Error("Missing staged settings file.");
           const intent: SettingsSaveIntent = {
@@ -238,15 +271,39 @@ async function saveWithAudit(path: string, settings: FactorySettings, options: S
   }
 }
 
-export async function saveFactorySettings(root: string, input: unknown, options: SaveOptions = {}): Promise<FactorySettingsSaveResult> {
+export async function saveFactorySettings(
+  root: string, input: unknown, options: SettingsWriteOptions & { expectedRevision: string },
+): Promise<FactorySettingsSaveResult> {
   const settings = validateSettings(input);
   if (typeof settings === "string") return failure(settings, settingsPath(root));
+  return updateFactorySettings(root, () => settings, options);
+}
+
+export function editRoutingRules(root: string, edit: RoutingEdit, options: SettingsWriteOptions): Promise<FactorySettingsSaveResult> {
+  return updateFactorySettings(root, (current) => {
+    const rules = current.routing.rules.slice();
+    if (edit.action === "add") {
+      const rule = RoutingRuleSchema.safeParse(edit.rule);
+      if (!rule.success) return "invalid_settings";
+      rules.push(rule.data);
+    } else {
+      const index = rules.findIndex(({ id }) => id === edit.id);
+      if (index < 0) return "routing_rule_not_found";
+      if (edit.action === "move" && (!Number.isInteger(edit.toIndex) || edit.toIndex < 0 || edit.toIndex >= rules.length)) return "invalid_settings";
+      const [rule] = rules.splice(index, 1);
+      if (edit.action === "move") rules.splice(edit.toIndex, 0, rule);
+    }
+    return { ...current, routing: { rules } };
+  }, options);
+}
+
+export async function updateFactorySettings(root: string, edit: SettingsEdit, options: SettingsWriteOptions = {}): Promise<FactorySettingsSaveResult> {
   const location = await locate(root);
   if (!location.ok) return location;
   const { path, directory: { dev, ino } } = location;
   const key = `${dev}:${ino}`;
   const previous = pendingSaves.get(key);
-  const work = () => options.audit ? saveWithAudit(path, settings, options, options.audit) : saveAt(path, settings, options);
+  const work = () => options.audit ? saveWithAudit(path, edit, options, options.audit) : saveAt(path, edit, options);
   const next = previous ? previous.then(work, work) : work();
   pendingSaves.set(key, next);
   try {

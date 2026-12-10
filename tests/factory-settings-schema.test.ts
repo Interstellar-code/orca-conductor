@@ -71,6 +71,11 @@ describe("FactorySettingsSchema", () => {
     expect(defaultFactorySettings()).toEqual(expected);
   });
 
+  it("keeps structurally valid legacy rules readable even when their conditions overlap and targets are stale", () => {
+    const rules = [rule, { ...rule, id: "legacy", goesTo: { workstream: "removed", block: "old" } }];
+    expect(FactorySettingsSchema.parse({ version: 1, routing: { rules } }).routing.rules).toEqual(rules);
+  });
+
   it("serves effective fallbacks for all 13 design points", () => {
     const settings = FactorySettingsSchema.parse({ version: 1, decisions: { route: { fallback: "hold" }, rolestart: { fallback: "hold" }, review: {} } });
     const fallbacks = Object.fromEntries(resolveDecisionPoints(settings).map(({ id, fallback }) => [id, fallback]));
