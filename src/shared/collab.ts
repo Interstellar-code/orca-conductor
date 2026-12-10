@@ -172,7 +172,19 @@ export interface PlanProvenance {
   review: "required-passed" | "not-required";
 }
 
-export interface Run {
+/** Factory location captured at launch, before flow titles can change. */
+export interface FactoryRunLink {
+  itemId: string;
+  workstream?: string;
+  block?: string;
+  /** One-based try for the qualified block, independent of the team's rounds. */
+  reworkRound?: number;
+  projectId?: string;
+  workstreamName?: string;
+  blockTitle?: string;
+}
+
+export interface Run extends Omit<FactoryRunLink, "itemId"> {
   version: 1;
   id: string;
   leadAgentId: string;
@@ -272,7 +284,7 @@ export function memberTitle(role: string, taken: readonly string[] = []): string
   return `${name} ${n}`;
 }
 
-export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; approvalId?: string; tabs?: Record<string, string>; now: string }): Run {
+export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; approvalId?: string; tabs?: Record<string, string>; factoryLink?: FactoryRunLink; now: string }): Run {
   const rounds = input.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
   return {
     version: 1,
@@ -291,6 +303,7 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
     outcomeBy: null,
     derivedOutcome: null,
     outcomeNote: "",
+    ...(input.factoryLink ?? { itemId: null }),
     round: 1,
     rounds,
     brief: input.brief ?? null,

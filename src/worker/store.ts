@@ -6,7 +6,7 @@ import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
-import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type PendingBrief, type Run } from "../shared/collab";
+import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { diffSignals } from "../shared/plan-signals";
@@ -55,6 +55,8 @@ export interface LeadSession {
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
   factory?: FactoryLaunch;
+  /** Worker-held display snapshot carried through PendingLaunch.lead to kickoff. */
+  runLink?: FactoryRunLink;
   agentSessionId: string | null;
   createdAt: string;
   endedAt: string | null;

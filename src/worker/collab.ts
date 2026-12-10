@@ -1656,9 +1656,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }));
         const stamp = now();
         let run = createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
-          reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team), now: stamp });
+          reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team),
+          factoryLink: visit ? { ...ctx.lead.runLink, itemId: visit.itemId } : undefined, now: stamp });
         if (visit) {
-          run.itemId = visit.itemId;
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
         }
