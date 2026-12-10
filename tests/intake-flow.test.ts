@@ -325,7 +325,7 @@ describe("the intake flow through the public command", () => {
     await run("add", "Export the run report as Markdown");
     const disabledSweep = new IntakeSweep({ intake: intakeService, items: workItems, writer: factoryWriter });
     const result = await disabledSweep.run({ projectId });
-    expect(result.skipped).toBe("intake-off");
+    expect(result.skipped).toBe("receipt-unwired");
     expect(result.claimed).toHaveLength(0);
     expect(await workItems.all()).toHaveLength(0);
   });

@@ -108,7 +108,7 @@ orca-conductor factory pending [--project <id|path>]
 - **`intake issues`**: lists open issues in the project's repository (`not-in-factory`, `next-sweep`, or `in-factory` with item id, status, and stage) with `--filter`, `--search`, and `--limit`. Counts (`notIn`, `in`, `all`) and title search cover every open issue across all pages before applying `--limit`. Read-only.
 - **`intake send <n…>`**: adds the factory label to open issues (creating the label if absent, up to 50 issue numbers per call) and reports per-issue results (`labelled`, `already`, `not-open`, `not-found`, or `error`). It never removes labels or edits or closes issues.
 - **`intake pending` / `factory pending`**: exhaust GitHub label pagination and report deduplicated pending counts (and Inbox lists for `intake pending`, plus blocked work separately). `factory pending` is the counts-only precheck used by automations. Both are read-only except for a deduplicated `sweep-ran` error event when a precheck fails. They show what is waiting, not what already happened: a request the sweep has already claimed is no longer listed, so neither command can tell you whether an earlier `intake add` or `intake send` committed. Use the `--outcome` lookup with the original operation ID for that.
-- **`intake sweep`**: runs one intake sweep for the selected project. Autonomous claims remain fail-closed and disabled until the routing receipt integration lands: without a receipt port, or with both intake sources off, the sweep only finishes work that is already committed (evidence-backed audit-only reconciliation) and never creates a new item. It returns `skipped: "intake-off"` (exit 4) only when there is no such audit work either; with committed work to reconcile it exits `0`, and `1` if that reconciliation fails.
+- **`intake sweep`**: runs one intake sweep for the selected project. Autonomous claims remain fail-closed and disabled until the routing receipt integration lands: without a receipt port, or with both intake sources off, the sweep only finishes work that is already committed (evidence-backed audit-only reconciliation) and never creates a new item. It returns `skipped: "intake-off"` (both sources off) or `skipped: "receipt-unwired"` (sources on, routing not wired yet), exit 4, only when there is no such audit work either; with committed work to reconcile it exits `0`, and `1` if that reconciliation fails.
 
 **Exit codes (`orca-conductor`):**
 
@@ -125,7 +125,7 @@ orca-conductor factory pending [--project <id|path>]
 **Settings in `.conductor/factory.json`.** Read from the project's root checkout (not a stage worktree):
 
 - `intake.manual.enabled` (default `true`): enable or disable manual intake.
-- `intake.github.enabled` (default `true`): enable or disable GitHub label intake.
+- `intake.github.enabled` (default `true`): enable or disable GitHub label intake. Manual-only projects with no `intake.github.repository` should set this to `false`; otherwise `intake pending` and `factory pending` report a `no-repository` error (exit `1`) when nothing is queued.
 - `intake.github.label` (default `"factory"`): label that marks an issue for the factory.
 - `intake.github.repository` (default `null`): `owner/repository` for GitHub intake.
 - `intake.sweepMinutes` (default `5`, range `1`–`60`): advisory sweep cadence in minutes.

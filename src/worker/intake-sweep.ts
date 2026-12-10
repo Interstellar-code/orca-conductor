@@ -86,12 +86,6 @@ export class IntakeSweep {
       }
     }
     let persistedItems: WorkItem[] | undefined;
-    const userLabelHistory = new Set<string>();
-    for (const chunk of await intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
-      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain")) {
-        userLabelHistory.add(sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }));
-      }
-    }
     for (const claim of local.claimAudits) {
       if (failedKeys.has(claim.key) || (claim.requestId && failedRequests.has(claim.requestId))) continue;
       try {
@@ -99,14 +93,15 @@ export class IntakeSweep {
         const item = claim.itemId ? await items.get(claim.itemId) : (persistedItems ??= await items.all()).find((value) => itemMatchesClaim(value, claim));
         if (!item || !itemMatchesClaim(item, claim)) throw new IntakeStoreError("unverified-claim", "The committed intake item could not be verified.");
         await intake.store.recordClaimItem(claim.key, item.id);
-        await this.auditClaim(context, claim, item, userLabelHistory);
+        await this.auditClaim(context, claim, item);
       } catch (error) {
         failedKeys.add(claim.key);
         result.errors.push({ source: claim.source, ...intakeError(error) });
       }
     }
-    if (!receipt || (!context.settings.intake.manual.enabled && !context.settings.intake.github.enabled)) {
-      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = "intake-off";
+    const sourcesOff = !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled;
+    if (!receipt || sourcesOff) {
+      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
       else result.ran = true;
       return;
     }
@@ -123,7 +118,7 @@ export class IntakeSweep {
       try {
         const current = await intake.contextFor(context.project);
         if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt, userLabelHistory);
+        await this.advance(current, candidate, result, receipt);
       } catch (error) {
         result.errors.push({ source: candidate.source, ...intakeError(error) });
       }
@@ -131,7 +126,7 @@ export class IntakeSweep {
   }
 
   private async advance(context: IntakeContext, { marker, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
-    receipt: IntakeReceiptPort, userLabelHistory: ReadonlySet<string>): Promise<void> {
+    receipt: IntakeReceiptPort): Promise<void> {
     const { intake, items, writer, beforeRoute } = this.deps;
     if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
     if (candidate.requestId) {
@@ -160,7 +155,7 @@ export class IntakeSweep {
     }
     const latest = await intake.contextFor(context.project);
     if (!intakeEligibility(latest, claim.source, "committed-audit")) return;
-    await this.auditClaim(latest, claim, item, userLabelHistory);
+    await this.auditClaim(latest, claim, item);
     if (!intakeEligibility(latest, claim.source, "admission")) return;
     if (!claim.routeAcknowledged) {
       const decision = await beforeRoute?.(item);
@@ -176,9 +171,18 @@ export class IntakeSweep {
     await intake.store.completeClaim(claim.key);
   }
 
-  private async auditClaim(context: IntakeContext, claim: IntakeClaim, item: WorkItem, userLabelHistory: ReadonlySet<string>): Promise<void> {
+  /** Read Send history at audit time, not at sweep start: a Send that lands during discovery must not also log a "by GitHub" label. */
+  private async userLabelled(projectId: string, key: string): Promise<boolean> {
+    for (const chunk of await this.deps.intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
+      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain")
+        && sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }) === key) return true;
+    }
+    return false;
+  }
+
+  private async auditClaim(context: IntakeContext, claim: IntakeClaim, item: WorkItem): Promise<void> {
     if (claim.auditAcknowledged) return;
-    if (claim.source === "github" && claim.issue && !userLabelHistory.has(claim.key)) {
+    if (claim.source === "github" && claim.issue && !await this.userLabelled(claim.projectId, claim.key)) {
       const label = item.sourceRef?.label ?? context.settings.intake.github.label;
       await this.deps.writer.recordOnce(`intake-claim:${claim.key}`, {
         kind: "github", action: "labeled", text: `#${claim.issue.number} labeled ${label}`, meta: "by GitHub",

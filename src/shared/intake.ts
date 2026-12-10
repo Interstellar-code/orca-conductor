@@ -75,7 +75,8 @@ export type IntakeRequest = z.output<typeof intakeRequestSchema>;
 
 const sweepResult = z.enum(["ran", "skipped", "error"]);
 export type IntakeSweepOutcome = z.output<typeof sweepResult>;
-export type IntakeSweepSkip = "paused" | "intake-off" | "busy" | "quiet-hours";
+/** `receipt-unwired`: intake is on but F7 has not wired the route receipt, so the sweep claims nothing. */
+export type IntakeSweepSkip = "paused" | "intake-off" | "busy" | "quiet-hours" | "receipt-unwired";
 export const intakeSweepStateSchema = z.strictObject({
   version: z.literal(1),
   projects: z.record(z.string().min(1), z.strictObject({ at: timestamp, result: sweepResult, reason: z.string().nullable() })),

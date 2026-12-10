@@ -91,7 +91,7 @@ it("does not claim work without an explicitly injected receipt implementation", 
   await intake.add(manual);
   remote.set(44, issue(44));
   const sweep = new IntakeSweep({ intake, items, writer });
-  expect(await sweep.run(scope)).toMatchObject({ ran: false, skipped: "intake-off", claimed: [], errors: [] });
+  expect(await sweep.run(scope)).toMatchObject({ ran: false, skipped: "receipt-unwired", claimed: [], errors: [] });
   expect(await items.all()).toEqual([]);
   expect(await intake.pending(scope)).toMatchObject({ work: true, count: 2 });
 });
@@ -252,4 +252,53 @@ it("distinguishes valid pause from settings damage without admitting work", asyn
   expect(await items.all()).toEqual([]);
   expect(route).not.toHaveBeenCalled();
   expect((await audit("sweep-ran")).map(({ data }) => data?.result)).toEqual(["error", "skipped"]);
+});
+
+it("reports intake off only when both sources are off, and a distinct reason when the receipt is unwired", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  expect(await new IntakeSweep({ intake, items, writer }).run(scope)).toMatchObject({ skipped: "receipt-unwired" });
+  await settings(false, false);
+  expect(await new IntakeSweep({ intake, items, writer }).run(scope)).toMatchObject({ skipped: "intake-off" });
+});
+
+it("creates one item for an issue whose URL names a renamed repository", async () => {
+  remote.set(44, issue(44, { url: "https://github.com/acme/renamed/issues/44" }));
+  const intake = new IntakeService(deps);
+  const route = routed();
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
+  expect(await sweep.run(scope)).toMatchObject({ errors: [], claimed: [{ issue: { number: 44 } }] });
+  expect(await sweep.run(scope)).toMatchObject({ errors: [], claimed: [] });
+  expect(await items.all()).toHaveLength(1);
+  expect((await intake.pending(scope))).toMatchObject({ work: false, count: 0 });
+});
+
+it("does not double-log a label that a Send recorded while the sweep was discovering", async () => {
+  remote.set(44, issue(44, { labels: ["bug"] }));
+  const intake = new IntakeService(deps);
+  const listIssues = deps.github!(repository, projectPath).listIssues;
+  let sent = false;
+  const racing = new IntakeService({ ...deps, github: () => ({ ...deps.github!(repository, projectPath), listIssues: async (query) => {
+    const rows = await listIssues(query);
+    if (!sent) {
+      sent = true;
+      // A Send lands after the sweep started but before its claim audit.
+      await intake.send({ ...scope, sendId: "send-44", numbers: [44] });
+    }
+    return rows;
+  } }) });
+  const result = await new IntakeSweep({ intake: racing, items, writer, receipt: { route: routed() } }).run(scope);
+  expect(result.errors).toEqual([]);
+  expect((await audit("labeled")).map(({ actor }) => actor)).toEqual(["user"]);
+});
+
+it("keeps the pending result when the error-event append itself fails", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  const broken = new IntakeService({
+    ...deps,
+    writer: { recordOnce: async () => { throw new Error("event log busy"); } },
+    github: () => ({ ...deps.github!(repository, projectPath), listIssues: async () => { throw new GithubError("network", "offline"); } }),
+  });
+  expect(await broken.pending(scope)).toMatchObject({ work: true, count: 1, githubError: "offline" });
 });

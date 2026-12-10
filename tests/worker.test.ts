@@ -1537,3 +1537,9 @@ describe("run outcomes, end paths and archived views", () => {
     }
   });
 });
+
+it("builds the API without an intake dependency and rejects intake calls", async () => {
+  const dir = join(root, ".data");
+  const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+  await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});

@@ -40,7 +40,8 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
-  intake: IntakeApi;
+  /** Optional so a caller that never serves intake (and F7.5 tests) need not stub it; handlers then reject. */
+  intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
@@ -195,6 +196,13 @@ function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runC
   for (const visit of item.visits) if (visit.runId !== null) runs.add(visit.runId);
   return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
 }
+
+const intakeUnavailable = async (): Promise<never> => { throw new Error("Intake is not available in this worker."); };
+const unavailableIntake: IntakeApi = {
+  intakeStatus: intakeUnavailable, intakeAdd: intakeUnavailable, intakeResume: intakeUnavailable, intakeAddOutcome: intakeUnavailable,
+  intakeIssues: intakeUnavailable, intakeSend: intakeUnavailable, intakeSendOutcome: intakeUnavailable, intakePending: intakeUnavailable,
+  intakeSweep: intakeUnavailable, intakeAutomations: intakeUnavailable, factoryPending: intakeUnavailable,
+};
 
 export function createApi(deps: ApiDeps) {
   function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
@@ -603,7 +611,7 @@ export function createApi(deps: ApiDeps) {
       if (!project.ok) return project;
       return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
     },
-    ...deps.intake,
+    ...(deps.intake ?? unavailableIntake),
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);
       if (status !== undefined && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
