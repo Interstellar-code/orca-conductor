@@ -115,6 +115,7 @@ describe("gate and dormant brief consumers", () => {
       const owner = { caller: { contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID, surface: "panel" } };
       await expect(confirm(request, {})).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
       await store.patchLead("lead", { factory: { itemId: scope.itemId, blockId: scope.blockId, briefDigest: digestBrief(brief) } });
+      await expect(api.confirmBrief({ terminalId: "lead" })).resolves.toEqual({ ok: false, notified: false });
       await expect(confirm(request, owner)).resolves.toMatchObject({ ok: false, code: "APPROVAL_SCOPE_MISMATCH" });
       expect(store.pendingBrief("lead")?.confirmedBy).toBeUndefined();
       await store.patchLead("lead", { factory: undefined });

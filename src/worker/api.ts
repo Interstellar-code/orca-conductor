@@ -456,8 +456,15 @@ export function createApi(deps: ApiDeps) {
 
   async function confirmBrief(input: { terminalId: string }): Promise<{ ok: boolean; notified: boolean }> {
     const lead = store.lead(input.terminalId);
-    if (!lead?.brief) return { ok: false, notified: false };
-    await store.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
+    if (!lead?.brief || lead.factory) return { ok: false, notified: false };
+    let confirmed = false;
+    await store.updateIndex((index) => {
+      const current = index.leads[input.terminalId];
+      if (!current?.brief || current.factory) return;
+      index.leads[input.terminalId] = { ...current, brief: { ...current.brief, confirmedBy: "panel" } };
+      confirmed = true;
+    });
+    if (!confirmed) return { ok: false, notified: false };
     const text = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Conductor panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text);
     return { ok: true, notified };
