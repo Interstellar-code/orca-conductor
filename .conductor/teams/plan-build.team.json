@@ -54,9 +54,7 @@
     },
     {
       "name": "reviewer",
-      "agent": "omp",
-      "model": "9router-cloud/auto",
-      "effort": "high",
+      "agent": "antigravity",
       "surface": "terminal",
       "folders": [],
       "instructions": "Read-only reviewer: never edit files or commit. Review each done task against its plan task (Files, Done when), the Technical Plan and the Acceptance items, with file:line evidence; send back what misses the plan with exact feedback. Check that nothing marked Deferred was built. Use codegraph explore/impact and rg. Do not run installs or the full gates."
