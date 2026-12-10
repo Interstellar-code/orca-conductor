@@ -582,4 +582,128 @@ describe("flow-sync reconciliation", () => {
     await engine.tick();
     expect((await log.list({ itemId: waiter.id })).events.filter((e) => e.action === "handed-off")).toHaveLength(1);
   });
+
+
+  it("resumes a repaired entry escalation even when a later item is queued for the same workstream", async () => {
+    const projectId = "proj-a";
+    let currentFlows: EngineProject = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { alpha: { flow: alphaFlow, problems: [{ blockId: "tri", code: "PICK_TEAM", text: "Triage: pick a team" }] } },
+    };
+    const engine = createEngine({
+      items, state, writer, clock: () => now,
+      project: async () => currentFlows,
+      start: async () => launched("R00000060"),
+    });
+
+    // The first item is admitted into alpha/tri and escalates on the broken block.
+    const broken = await route(projectId, "alpha", "Broken triage", "tri");
+    await engine.tick();
+    expect(await items.get(broken.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "flow-problems" } } });
+
+    // A second item is queued for the same workstream while the first one waits.
+    const queued = await route(projectId, "alpha", "Queued behind", "fix");
+    await engine.tick();
+    expect(await items.get(queued.id)).toMatchObject({ status: "open", flow: null });
+
+    // Repair alpha: the parked entry must resume instead of deadlocking behind the queued item.
+    currentFlows = { root, settings: defaultFactorySettings(), flows: { alpha: { flow: alphaFlow } } };
+    now = later;
+    const sync = createFlowSync({
+      items, state, clock: () => now, load: async () => currentFlows,
+      recoveryOf: () => ({ kind: "entry", target: { workstream: "alpha", block: "tri" } }),
+    });
+    const result = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    expect(result.resumed).toEqual([broken.id]);
+
+    const resumed = (await items.get(broken.id))!;
+    expect(resumed.status).toBe("working");
+    expect(resumed.flow?.block).toBe("tri");
+    expect(resumed.flow?.tries).toEqual({ "alpha/tri": 1 });
+    expect(resumed.flow?.pendingEffect).toMatchObject({ type: "start-stage", workstream: "alpha", block: "tri" });
+  });
+
+  it("resumes a repaired cross-workstream move behind an older admitted item without overtaking it", async () => {
+    const projectId = "proj-a";
+    const sourceFlow = FlowSchema.parse({
+      version: 1,
+      name: "Source",
+      color: "#60a5fa",
+      blocks: [intake, fix, end],
+      links: [link("in", "fix"), link("fix", "beta/fix")],
+    });
+    const betaFlow = FlowSchema.parse({
+      version: 1,
+      name: "Beta",
+      color: "#34d399",
+      blocks: [intake, triage, fix, end],
+      links: [link("in", "tri"), link("tri", "fix"), link("fix", "done")],
+    });
+    let currentFlows: EngineProject = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: {
+        source: { flow: sourceFlow },
+        beta: { flow: betaFlow, problems: [{ blockId: "fix", code: "PICK_TEAM", text: "Beta fix: pick a team" }] },
+      },
+    };
+    const engine = createEngine({
+      items, state, writer, clock: () => now,
+      project: async () => currentFlows,
+      start: async () => launched("R00000061"),
+    });
+
+    // An older item is admitted into beta and holds beta's capacity.
+    const older = await route(projectId, "beta", "Older beta entry", "tri");
+    await engine.tick();
+    expect(await items.get(older.id)).toMatchObject({ status: "working", flow: { workstream: "beta", block: "tri" } });
+
+    // A newer item reaches source/fix; its cross-workstream move to the broken beta/fix escalates.
+    const mover = await route(projectId, "source", "Mover", "fix");
+    await engine.tick();
+    const started = (await items.get(mover.id))!;
+    const fixEffect = started.flow!.pendingEffect!;
+    await engine.handle(mover.id, {
+      effectId: fixEffect.id,
+      visit: fixEffect.visit,
+      type: "stage-closed",
+      runId: "R00000061",
+      outcome: "done",
+      by: "lead",
+      endReason: "lead-closed",
+      tasks: [{ state: "done" }],
+      note: "Done",
+      at: initial,
+    });
+    const exitEffect = (await items.get(mover.id))!.flow!.pendingEffect!;
+    await engine.handle(mover.id, { effectId: exitEffect.id, visit: exitEffect.visit, type: "exit-result", result: "pass", detail: "Passed" });
+    expect(await items.get(mover.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "flow-problems" } } });
+
+    // Repair beta/fix: the exact edge replays and waits for beta's capacity.
+    currentFlows = {
+      root,
+      settings: defaultFactorySettings(),
+      flows: { source: { flow: sourceFlow }, beta: { flow: betaFlow } },
+    };
+    now = later;
+    const sync = createFlowSync({
+      items, state, clock: () => now, load: async () => currentFlows,
+      recoveryOf: () => ({
+        kind: "move", source: { workstream: "source", block: "fix" },
+        target: { workstream: "beta", block: "fix" }, linkId: "fix-beta/fix", spendTry: true, note: "Passed",
+      }),
+    });
+    const result = await items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+
+    // The repaired move replays and parks on beta's capacity instead of overtaking the older item.
+    expect(result.resumed).toEqual([mover.id]);
+    const waiting = (await items.get(mover.id))!;
+    expect(waiting.status).toBe("waiting");
+    expect(waiting.flow?.pendingHandoff).toMatchObject({ target: { workstream: "beta", block: "fix" } });
+    expect(waiting.flow?.block).toBe("fix");
+    // The older admitted item still holds beta and no handoff committed yet.
+    expect(await items.get(older.id)).toMatchObject({ status: "working", flow: { workstream: "beta", block: "tri" } });
+    expect((await log.list({ itemId: mover.id })).events.filter((e) => e.action === "handed-off")).toHaveLength(0);
+  });
 });
