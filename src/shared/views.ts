@@ -23,6 +23,7 @@ export interface ProjectSelector {
 }
 
 export type ApprovalSelector = ProjectSelector & { allProjects?: boolean };
+export type WorkstreamsSelector = ProjectSelector & { allProjects?: boolean };
 export type ApprovalLookup = ApprovalSelector & ({ planPath: string; phase: number | null } | { itemId: string; blockId: string; visitAt: string });
 export type ApprovalView = {
   [K in ApprovalRecord["kind"]]: Omit<Extract<ApprovalRecord, { kind: K }>, "mac" | "history" | "principal">;

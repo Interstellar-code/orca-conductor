@@ -14,6 +14,7 @@ import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/te
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
+import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
@@ -37,6 +38,7 @@ import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import type { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
+import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 
 export interface ApiDeps {
@@ -696,6 +698,23 @@ export function createApi(deps: ApiDeps) {
     flows: async (selector: ProjectSelector = {}): Promise<FlowsView> => {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? listWorkstreamFlows(project, flowTeamResolver(project.root)) : project;
+    },
+    workstreams: async ({ allProjects, ...selector }: WorkstreamsSelector = {}): Promise<WorkstreamsView> => {
+      if ((allProjects !== undefined && typeof allProjects !== "boolean") || (allProjects && (selector.projectId !== undefined || selector.workspacePath !== undefined))) {
+        throw new Error("Select one project or all projects.");
+      }
+      const selected = allProjects ? null : await factoryRoot(adapter, selector);
+      if (selected && !selected.ok) throw new Error(selected.error.message);
+      const { projects } = await orca.host.call<{ projects: { id: string; path: string | null; name?: string; hostId: string; hidden?: boolean }[] }>("project.list", {});
+      const readers = selected?.ok ? [{ ...selected, projectName: projects.find(({ id }) => id === selected.projectId)?.name || baseName(selected.root) }]
+        : projects.flatMap(({ id, path, hostId, name, hidden }) => hostId === "local" && !hidden && path && isAbsolute(path)
+          ? [{ ok: true as const, projectId: id, root: path, projectName: name || baseName(path) }] : []);
+      if (!readers.length) return { workstreams: [], teams: [] };
+      await store.load();
+      const [items, presets, approvals] = await Promise.all([workItems.all(), readPresets(orca), deps.approvals?.readApprovalRecords() ?? []]);
+      const runs = store.allRuns();
+      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, approvals, presets, eventLog })));
+      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
     },
     saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
