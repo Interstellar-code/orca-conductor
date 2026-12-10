@@ -4,7 +4,7 @@ import { z } from "zod";
 import { toJson } from "../src/shared/json";
 import { checkTeam } from "../src/shared/team";
 import type { OrcaWorker } from "../src/worker/adapter";
-import { readPresets, writePresets } from "../src/worker/teams";
+import { mutatePresets, readPresets } from "../src/worker/teams";
 import { EventLog } from "../src/worker/event-log";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -62,7 +62,7 @@ describe("values that cross to Orca", () => {
     const checked = checkTeam(draft);
     expect(checked.ok).toBe(true);
     if (!checked.ok) return;
-    await writePresets(orca, [{ id: "p-1", team: checked.team, updatedAt: "now" }]);
+    await mutatePresets(orca, () => ({ result: undefined, presets: [{ id: "p-1", team: checked.team, updatedAt: "now" }] }));
     const presets = await readPresets(orca);
     expect(presets.map((preset) => [preset.id, preset.team.candidates[0]!.agent, preset.team.candidates[0]!.notes])).toEqual([["p-1", "codex", ""]]);
   });

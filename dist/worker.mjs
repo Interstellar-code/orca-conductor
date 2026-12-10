@@ -969,7 +969,7 @@ var OrcaAdapter = class _OrcaAdapter {
 };
 
 // src/worker/api.ts
-import { existsSync as existsSync4 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir5, writeFile as writeFile2 } from "node:fs/promises";
 import { dirname as dirname3, join as join12 } from "node:path";
 
@@ -994,8 +994,8 @@ function newRunId(random = Math.random) {
 function memberName(member) {
   return member.title.trim().toLowerCase() === member.role.trim().toLowerCase() ? member.title : `${member.title} (${member.role})`;
 }
-function memberTitle(role, taken = []) {
-  const name2 = role.trim();
+function memberTitle(role2, taken = []) {
+  const name2 = role2.trim();
   const used = new Set(taken.map((title) => title.trim().toLowerCase()));
   if (!used.has(name2.toLowerCase())) return name2;
   let n = 2;
@@ -1499,15 +1499,15 @@ function markInbox(run, agentId, seq, now2) {
 }
 function unstaffedRoles(run) {
   if (run.status !== "active" || run.mode !== "team") return [];
-  const staffed = (role) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
+  const staffed = (role2) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role2));
   const roles = [];
   for (const task of run.tasks) {
-    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role) => sameRole(role, task.role))) roles.push(task.role);
+    if (task.role && taskReady(run, task) && !staffed(task.role) && !roles.some((role2) => sameRole(role2, task.role))) roles.push(task.role);
   }
   return roles;
 }
-function retireRole(run, role, now2) {
-  const leaving = run.members.filter((member) => sameRole(member.role, role) && !member.retired).map((member) => member.agentId);
+function retireRole(run, role2, now2) {
+  const leaving = run.members.filter((member) => sameRole(member.role, role2) && !member.retired).map((member) => member.agentId);
   if (!leaving.length) return run;
   return {
     ...run,
@@ -21945,9 +21945,9 @@ var TeamSchema = object({
   preset: object({ id: string2(), name: string2() }).optional()
 }).superRefine((team, ctx) => {
   const roleNames = /* @__PURE__ */ new Set();
-  team.roles.forEach((role, index) => {
-    const key2 = role.name.toLowerCase();
-    if (roleNames.has(key2)) ctx.addIssue({ code: "custom", path: ["roles", index, "name"], message: `duplicate role name "${role.name}"` });
+  team.roles.forEach((role2, index) => {
+    const key2 = role2.name.toLowerCase();
+    if (roleNames.has(key2)) ctx.addIssue({ code: "custom", path: ["roles", index, "name"], message: `duplicate role name "${role2.name}"` });
     roleNames.add(key2);
   });
   const candidateNames = /* @__PURE__ */ new Set();
@@ -22008,7 +22008,7 @@ function teamTable(team) {
   return [
     "| Role | Agent/model | Folders |",
     "| --- | --- | --- |",
-    ...team.roles.map((role) => `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : "(any)"} |`)
+    ...team.roles.map((role2) => `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} |`)
   ];
 }
 function candidateList(team) {
@@ -22087,7 +22087,7 @@ function teamRules() {
   ];
 }
 function orchestratorPrompt(team, source) {
-  const notes = team.roles.filter((role) => role.instructions.trim()).map((role) => `- ${role.name}: ${role.instructions.trim()}`);
+  const notes = team.roles.filter((role2) => role2.instructions.trim()).map((role2) => `- ${role2.name}: ${role2.instructions.trim()}`);
   return [
     "You are the lead of an agent team in Orca. The user talks to you; the team's members work for you, each in its own agent in your workspace: a chat (Orca's graphical client) or a terminal, as the team says.",
     team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
@@ -22140,21 +22140,21 @@ ${request.trim()}` : `${head}
 
 Then reply with a short summary of the team (roles and candidates with agent/model) and the mode, and say you are ready for a request. Do not start members yet.`;
 }
-function memberSystemPrompt(team, role) {
+function memberSystemPrompt(team, role2) {
   return [
-    `You are the "${role.name}" member of an agent team in Orca. Your work comes from the team's lead, not from the user directly.`,
+    `You are the "${role2.name}" member of an agent team in Orca. Your work comes from the team's lead, not from the user directly.`,
     team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
-    role.folders.length ? `Your folders: ${role.folders.join(", ")}. Stay inside them unless a task says otherwise.` : "You have no folder limit, but keep to what your task asks.",
-    role.instructions.trim() ? `Role notes: ${role.instructions.trim()}` : "",
+    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}. Stay inside them unless a task says otherwise.` : "You have no folder limit, but keep to what your task asks.",
+    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
     `You reach the team only through the \`${TEAM_BIN}\` command on your PATH (\`${TEAM_BIN} <command> '<json>'\`, or the JSON on stdin; \`${TEAM_BIN} help\` lists the commands). Messages for you are added to the output of any ${TEAM_BIN} command you run.`,
     `Each message from the lead says what kind of run it is: a delegation task, which you do alone and finish with \`${M.report}\`, or a team run with a shared task board and message board, which you use through \`${M.read}\`, \`${M.task}\`, \`${M.post}\` and \`${M.claim}\`.`
   ].filter(Boolean).join("\n");
 }
-function roleHeader(role) {
+function roleHeader(role2) {
   return [
-    `Your role in this session: ${role.name}.`,
-    role.instructions.trim() ? `Role notes: ${role.instructions.trim()}` : "",
-    role.folders.length ? `Your folders: ${role.folders.join(", ")}.` : ""
+    `Your role in this session: ${role2.name}.`,
+    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
+    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}.` : ""
   ].filter(Boolean).join(" ");
 }
 function delegationTaskPrompt(run, task) {
@@ -22170,7 +22170,7 @@ function delegationTaskPrompt(run, task) {
   ].join("\n");
 }
 function rosterLines(roster) {
-  return roster.map((role) => `- ${role.name}: folders ${role.folders.length ? role.folders.join(", ") : "(any)"}${role.instructions.trim() ? ` · ${role.instructions.trim()}` : ""}`);
+  return roster.map((role2) => `- ${role2.name}: folders ${role2.folders.length ? role2.folders.join(", ") : "(any)"}${role2.instructions.trim() ? ` · ${role2.instructions.trim()}` : ""}`);
 }
 var sameRole2 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
 function taskBrief(task) {
@@ -22188,8 +22188,8 @@ function boardProtocol(run) {
     `- When no ready task is left for you, post "done" with a short summary and end your turn. The plugin wakes you when a task opens up for you.`
   ];
 }
-function teamKickoffPrompt(run, brief, roster, role, header = "") {
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole2(task.role, role.name)));
+function teamKickoffPrompt(run, brief, roster, role2, header = "") {
+  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || sameRole2(task.role, role2.name)));
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
     "",
@@ -22197,7 +22197,7 @@ function teamKickoffPrompt(run, brief, roster, role, header = "") {
     "",
     "## Members in this run",
     ...rosterLines(roster),
-    `You are "${role.name}".${header ? ` ${header}` : ""}`,
+    `You are "${role2.name}".${header ? ` ${header}` : ""}`,
     "",
     "## The task board",
     taskBoardText(run),
@@ -22291,8 +22291,8 @@ function chatNote(bin) {
     `Team messages from the lead or other members arrive as Orca mail (a message from "Conductor"). Answer with \`${TEAM_BIN}\` tools, such as ${M.report}, not with \`orca orchestration reply\`.`
   ].join("\n");
 }
-function memberStartPrompt(team, role, work) {
-  return `${memberSystemPrompt(team, role)}
+function memberStartPrompt(team, role2, work) {
+  return `${memberSystemPrompt(team, role2)}
 
 ${work}`;
 }
@@ -22329,6 +22329,202 @@ function plannerPrompt(goal, file2, known = KNOWN_AGENTS) {
     "- model may be empty (the CLI's default); otherwise use a model id that CLI accepts, such as opus / sonnet / haiku for claude."
   ].join("\n");
 }
+
+// src/shared/preset-teams.ts
+var opus = { agent: "claude", model: "claude-opus-5-5", surface: "chat" };
+var sonnet = { agent: "claude", model: "claude-sonnet-5-5", surface: "chat" };
+var haiku = { agent: "claude", model: "claude-haiku-5-5", effort: "low", surface: "chat" };
+var fable = { agent: "claude", model: "claude-fable-5-2", effort: "max", surface: "chat" };
+var codex = { agent: "codex", model: "gpt-5.5-codex", effort: "medium", surface: "chat" };
+var gemini = { agent: "gemini", model: "gemini-2.5-pro", effort: void 0, surface: "terminal" };
+var safeGit = "Never use git checkout or git stash to undo work, never push, never touch main.";
+var receipt = (reviewer) => `Return type="verdict", reviewer="${reviewer}", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.`;
+function role(name2, runtime, instructions, folders = []) {
+  return { name: name2, ...runtime, folders, instructions };
+}
+var PRESET_TEAMS = [
+  {
+    // Three roles pass one plan between them: the planner writes, the reviewer finds problems, the checker confirms each is settled.
+    id: "plan-review",
+    team: {
+      version: 1,
+      name: "Plan review team",
+      mode: "team",
+      lead: { ...opus, effort: "high" },
+      goal: [
+        "Use the orchestration skill. For manual Planning, draft with egm-draft. For factory Planning, use the plan template without egm-draft's interactive section gates; record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
+        "Set Review: egm-required. Resolve findings, freeze final bytes and obtain the reviewer EGM verdict and egm-check readiness verdict for those bytes before completing Planning. Use egm-review for both reviews.",
+        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; verdicts or resolution notes alone are not dispositions.',
+        'Dispatch both literal receipt instructions: type="verdict", reviewer="egm" for reviewer or reviewer="readiness" for egm-check, result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Have each reviewer return its result and digest separately.',
+        "The Planning lead alone writes the sibling .review.jsonl. Serially upsert both verdicts in one replacement regardless of arrival order, preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
+        "Any edit after freezing invalidates both verdicts: freeze again and repeat both reviews. Failed reviews or unresolved findings block completion and Plan check. Never write code; stop before any push or PR."
+      ].join(" "),
+      roles: [
+        role(
+          "planner",
+          { ...opus, effort: "high" },
+          "For manual Planning use egm-draft; for factory Planning use the plan template without its interactive approval gates, recording proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it.",
+          ["docs/plans/"]
+        ),
+        role(
+          "reviewer",
+          fable,
+          `Use egm-review. Review the draft as a skeptic; return findings and, after resolution, the EGM result and digest of the frozen final bytes to the lead. ${receipt("egm")}`,
+          ["docs/plans/"]
+        ),
+        role(
+          "egm-check",
+          { ...sonnet, effort: "medium" },
+          `Use egm-review. Check dispositions and implementation readiness against the same frozen final bytes; return the readiness result and digest to the lead. ${receipt("readiness")}`,
+          ["docs/plans/"]
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // Several roles build at once across worker, shared and UI files; they need a shared board, file claims and review.
+    id: "plan-build",
+    team: {
+      version: 1,
+      name: "Plan build team",
+      mode: "team",
+      lead: { ...opus, effort: "medium" },
+      goal: `Implement an accepted plan from docs/plans/ in this repo (the request names the plan file). Lead: read the plan in full; its Decisions and Design sections are settled, do not reopen them. Turn its Steps and Files tables into the brief and board tasks, one task per step or file group. Members run only their own focused tests; the lead alone runs the checkpoint gates. ${safeGit} Use the orchestration skill.`,
+      roles: [
+        role(
+          "builder",
+          codex,
+          `Build the worker and shared steps. Commit small, on the session branch only. Use CodeGraph. ${safeGit}`,
+          ["src/worker/", "src/shared/"]
+        ),
+        role(
+          "builder-2",
+          codex,
+          `Build the UI steps; follow the design system in src/ui/styles.css. Use CodeGraph. ${safeGit}`,
+          ["src/ui/"]
+        ),
+        role(
+          "reviewer",
+          fable,
+          "Review each finished task against the plan and its tests. Use CodeGraph and test-driven-development."
+        ),
+        role(
+          "tester",
+          gemini,
+          "Write and run the focused tests for each task. Use orca-cli.",
+          ["tests/"]
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // Tester, evidence and reviewer check the same change, and each needs the others' results.
+    id: "qa-live",
+    team: {
+      version: 1,
+      name: "Live QA team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Check the change live in Orca and in the dev harnesses. Record evidence (screenshots, command output) for every check in the run report.",
+      roles: [
+        role("tester", gemini, "Drive the harnesses and Orca; report what you saw. Use orca-cli.", ["dev/"]),
+        role("evidence", { ...sonnet, effort: "medium" }, "Collect and label the evidence for each check. Use orca-cli."),
+        role("reviewer", { ...opus, effort: "high" }, "Decide pass or fail per check from the evidence. Use CodeGraph.")
+      ],
+      candidates: []
+    }
+  },
+  {
+    // One role runs fixed steps in order. Nothing to share, so the lead sends it one work packet.
+    id: "release",
+    team: {
+      version: 1,
+      name: "Release team",
+      mode: "delegation",
+      lead: { ...opus, effort: "medium" },
+      goal: "Prepare the release and report the result; do not autonomously tag, publish or push.",
+      roles: [
+        role(
+          "releaser",
+          { ...opus, effort: "medium" },
+          "Run the release steps in order and stop on any failure. Report the files changed and the check output, including any failed step. Do not autonomously tag, publish or push. Never use git checkout or git stash to undo work."
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A tracer and a sizer work on the same bug and compare notes on a shared board.
+    id: "bug-triage",
+    team: {
+      version: 1,
+      name: "Bug triage team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Find the cause and the size of the reported bug. Do not fix it.",
+      roles: [
+        role("tracer", { ...sonnet, effort: "medium" }, "Trace the bug to its cause with CodeGraph and the logs."),
+        role("sizer", haiku, "Estimate the size of the fix.")
+      ],
+      candidates: [
+        { name: "debugger", ...opus, effort: "high", notes: "Add when a trace needs a second look at a crash or a race." }
+      ]
+    }
+  },
+  {
+    // The fix, its review and its tests depend on each other, so they share a board.
+    id: "bug-fix",
+    team: {
+      version: 1,
+      name: "Bug fix team",
+      mode: "team",
+      lead: codex,
+      goal: "Fix the bug the triage found, with a test that fails before the fix. Use CodeGraph.",
+      roles: [
+        role("fixer", codex, `Write the failing test, then the fix. Use CodeGraph. ${safeGit}`),
+        role("reviewer", fable, "Review the fix and its test."),
+        role("tester", gemini, "Run the suites the fix touches.", ["tests/"])
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A designer lists what is off, a builder changes it and a checker confirms; they share a board.
+    id: "ui-polish",
+    team: {
+      version: 1,
+      name: "UI polish team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Fix UI bugs and polish against the design canvas. Use impeccable.",
+      roles: [
+        role("designer", { ...sonnet, effort: "medium" }, "Compare with the design canvas and list what is off. Use impeccable.", ["src/ui/"]),
+        role("builder", codex, `Make the changes the designer listed. ${safeGit}`, ["src/ui/"]),
+        role("checker", haiku, "Check the result in the harness.", ["dev/"])
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A writer and a reviewer work on the same pages, so they share a board.
+    id: "docs-write",
+    team: {
+      version: 1,
+      name: "Docs team",
+      mode: "team",
+      lead: { ...sonnet, effort: "low" },
+      goal: "Write or update the docs the request names, matched to the code as it is now.",
+      roles: [
+        role("writer", { ...sonnet, effort: "low" }, "Write the docs; check each claim against the code. Use CodeGraph.", ["docs/", "README.md"]),
+        role("reviewer", haiku, "Check the docs read clearly and match the code.", ["docs/"])
+      ],
+      candidates: []
+    }
+  }
+];
+var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id2 }) => id2);
 
 // src/shared/flow.ts
 var MAX_EVENTS = 400;
@@ -22761,7 +22957,7 @@ function readTasks(rows, depth, phaseLine, labels, phase, report) {
     const values = fields(block2, ["Role", "After", "Files", "Done when"], ["Screens", "Detail"], report);
     const roleRow = values.get("Role");
     const rawRole = unquote(roleRow?.text ?? "");
-    const role = rawRole === "anyone" ? null : rawRole;
+    const role2 = rawRole === "anyone" ? null : rawRole;
     if (/^(?:lead|owner)$/i.test(rawRole)) report("ROLE_UNKNOWN", roleRow.line, `${rawRole} is a gate, not a task role.`);
     const afterRow = values.get("After");
     const afterText = unquote(afterRow?.text ?? "none");
@@ -22785,7 +22981,7 @@ function readTasks(rows, depth, phaseLine, labels, phase, report) {
       n: expected,
       line: block2.line,
       title,
-      role,
+      role: role2,
       roleLine: roleRow?.line ?? block2.line,
       after: after ?? [],
       files: canonicalFiles,
@@ -23017,7 +23213,7 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
 }
 function projectPlan(selection) {
   const { brief, tasks, selected, phases, rounds, planApproval, review, status } = selection;
-  const roles = [...new Set(tasks.flatMap(({ role }) => role ? [role] : []))];
+  const roles = [...new Set(tasks.flatMap(({ role: role2 }) => role2 ? [role2] : []))];
   return {
     brief,
     roles,
@@ -23328,7 +23524,6 @@ import { join as join5, relative as relative2, sep as sep2 } from "node:path";
 import { promisify } from "node:util";
 
 // src/worker/teams.ts
-import { existsSync as existsSync3 } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join as join4 } from "node:path";
 async function teamFiles(root) {
@@ -23346,31 +23541,88 @@ async function ensureIgnored(root) {
   const ignore = join4(root, PROJECT_DIR, ".gitignore");
   await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
 }
-async function saveTeamFile(root, team, file2) {
+async function saveTeamFile(root, team, { file: file2, slug: slug2 } = {}) {
   const checked = checkTeam(team);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
   await mkdir(join4(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
-  let relative4 = file2;
-  if (!relative4) {
-    const base = teamFileName(teamTitle(checked.team));
-    relative4 = `${TEAMS_DIR}/${base}`;
-    for (let index = 2; existsSync3(join4(root, relative4)); index += 1) relative4 = `${TEAMS_DIR}/${base.slice(0, -TEAM_SUFFIX.length)}-${index}${TEAM_SUFFIX}`;
+  const text2 = serializeTeam(checked.team);
+  if (file2) {
+    await writeFile(join4(root, file2), text2);
+    return file2;
   }
-  await writeFile(join4(root, relative4), serializeTeam(checked.team));
-  return relative4;
+  const stem = slug2 ?? teamFileName(teamTitle(checked.team)).slice(0, -TEAM_SUFFIX.length);
+  for (let index = 1; ; index += 1) {
+    const relative4 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+    try {
+      await writeFile(join4(root, relative4), text2, { flag: "wx" });
+      return relative4;
+    } catch (error62) {
+      if (error62.code !== "EEXIST") throw error62;
+    }
+  }
 }
 var PRESETS_KEY = "presets";
-async function readPresets(orca2) {
-  const value = await orca2.storage.get(PRESETS_KEY).catch(() => null);
-  const list = Array.isArray(value) ? value : [];
-  return list.flatMap((entry) => {
-    const parsed = PresetSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
+var StoredPresets = external_exports.strictObject({
+  version: external_exports.literal(1),
+  presets: external_exports.array(external_exports.unknown()),
+  seeded: external_exports.array(external_exports.string().min(1))
+});
+var presetWrites = /* @__PURE__ */ new WeakMap();
+function unpackPresets(value) {
+  if (value == null) return { presets: [], seeded: [] };
+  if (Array.isArray(value)) return { presets: value, seeded: [] };
+  return StoredPresets.parse(value);
 }
-async function writePresets(orca2, presets) {
-  await orca2.storage.set(PRESETS_KEY, toJson(presets.map((preset2) => PresetSchema.parse(preset2))));
+async function readPresets(orca2) {
+  try {
+    const { presets } = unpackPresets(await orca2.storage.get(PRESETS_KEY));
+    return presets.flatMap((entry) => {
+      const parsed = PresetSchema.safeParse(entry);
+      return parsed.success ? [parsed.data] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+function mutatePresets(orca2, transform2) {
+  const { storage } = orca2;
+  const change = async () => {
+    const stored = unpackPresets(await storage.get(PRESETS_KEY));
+    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
+    const update = transform2(presets, stored.seeded);
+    if (update.presets) {
+      const seeded = new Set(stored.seeded);
+      const originals = new Map(presets.map((preset2, index) => [preset2, stored.presets[index]]));
+      for (const { id: id2 } of presets) if (PRESET_TEAM_IDS.includes(id2)) seeded.add(id2);
+      const entries = update.presets.map((preset2) => {
+        if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
+        return originals.get(preset2) ?? PresetSchema.parse(preset2);
+      });
+      await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+    }
+    return update.result;
+  };
+  const previous = presetWrites.get(storage) ?? Promise.resolve();
+  const next = previous.then(change, change);
+  presetWrites.set(storage, next);
+  const clear = () => {
+    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
+  };
+  void next.then(clear, clear);
+  return next;
+}
+function seedPresets(orca2) {
+  return mutatePresets(orca2, (presets, seeded) => {
+    const present = new Set(presets.map(({ id: id2 }) => id2));
+    const unseeded = PRESET_TEAMS.filter(({ id: id2 }) => !seeded.includes(id2));
+    const additions = unseeded.filter(({ id: id2 }) => !present.has(id2));
+    if (additions.length) {
+      const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      return { result: void 0, presets: [...presets, ...additions.map((preset2) => ({ ...preset2, updatedAt }))] };
+    }
+    return { result: void 0, presets: unseeded.length ? presets : void 0 };
+  });
 }
 async function teamOfLead(orca2, lead) {
   const source = lead.source;
@@ -23389,12 +23641,13 @@ async function teamOfLead(orca2, lead) {
 async function resolveNamedTeam(orca2, root, name2, defaultTeam) {
   const files = (await teamFiles(root)).filter((entry) => entry.team);
   const presets = await readPresets(orca2);
-  const wanted = (name2 || defaultTeam).trim().toLowerCase();
-  const match = (title, file2) => title.toLowerCase() === wanted || (file2 ?? "").toLowerCase().endsWith(`/${wanted}${TEAM_SUFFIX}`);
+  const wanted = (name2 || defaultTeam).trim();
   if (wanted) {
-    const file2 = files.find((entry) => match(entry.title, entry.file));
+    const folded = wanted.toLowerCase();
+    const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
+    const file2 = files.find((entry) => entry.file.toLowerCase() === wantedFile) ?? files.find((entry) => entry.title.toLowerCase() === folded);
     if (file2) return { team: file2.team, source: { kind: "file", file: file2.file } };
-    const preset2 = presets.find((entry) => match(teamTitle(entry.team)) || entry.id === wanted);
+    const preset2 = presets.find((entry) => entry.id === wanted) ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
     if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
     if (name2) return null;
   }
@@ -23534,7 +23787,7 @@ async function importPlan(input2) {
     return fail3("TEAM_RESOLVE", error62 instanceof Error ? error62.message : String(error62));
   }
   if (!team) return fail3("TEAM_RESOLVE", `No team or preset matches ${JSON.stringify(projection.team)} in this workspace.`);
-  const checked = validatePlan(plan, { phase: input2.phase, roles: team.team.roles.map((role) => role.name) });
+  const checked = validatePlan(plan, { phase: input2.phase, roles: team.team.roles.map((role2) => role2.name) });
   if (!checked.selection) return invalid(checked.errors);
   const entry = input2.entry?.trim() || null;
   if ((projection.phase ?? 1) > 1 && !entry) return fail3("ENTRY_REF", "A later phase requires an entry git ref already in this workspace's HEAD history.");
@@ -24166,9 +24419,9 @@ async function orcaConversation(cli, orcaSessionId) {
   const entries = result?.entries;
   if (!Array.isArray(entries)) return null;
   return entries.flatMap((entry) => {
-    const { kind, role, text: text2 } = entry && typeof entry === "object" ? entry : {};
-    if (kind !== "message" || role !== "user" && role !== "assistant" || typeof text2 !== "string" || !text2.trim()) return [];
-    return [{ role, text: text2 }];
+    const { kind, role: role2, text: text2 } = entry && typeof entry === "object" ? entry : {};
+    if (kind !== "message" || role2 !== "user" && role2 !== "assistant" || typeof text2 !== "string" || !text2.trim()) return [];
+    return [{ role: role2, text: text2 }];
   });
 }
 function isOrcaMail(text2) {
@@ -24288,9 +24541,9 @@ async function userConfirmed(leadId, pending, quote) {
 var HELPER = "helper";
 var RESERVED = /* @__PURE__ */ new Set([HELPER, "lead", TO_ALL, "anyone"]);
 function roleSpec(ctx, name2) {
-  const fixed = ctx.team.roles.find((role) => key(role.name) === key(name2));
+  const fixed = ctx.team.roles.find((role2) => key(role2.name) === key(name2));
   if (fixed) return { ...fixed, formed: false };
-  const formed = ctx.sessionRoles.find((role) => key(role.name) === key(name2));
+  const formed = ctx.sessionRoles.find((role2) => key(role2.name) === key(name2));
   const candidateOf = ctx.team.candidates.find((entry) => key(entry.name) === key(formed?.candidate ?? ""));
   if (formed) return { name: formed.name, agent: formed.agent, model: formed.model, effort: formed.effort, ...candidateOf?.surface ? { surface: candidateOf.surface } : {}, folders: formed.folders, instructions: formed.instructions, formed: true };
   const candidate = ctx.team.candidates.find((entry) => key(entry.name) === key(name2));
@@ -24525,21 +24778,21 @@ var staffing = /* @__PURE__ */ new Set();
 var isStaffing = (runId) => [...staffing].some((lock) => lock.startsWith(`${runId}:`));
 function staffableRoles(ctx, run) {
   if (run.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) return [];
-  return unstaffedRoles(run).filter((role) => {
-    const spec = roleSpec(ctx, role);
+  return unstaffedRoles(run).filter((role2) => {
+    const spec = roleSpec(ctx, role2);
     return spec !== null && spec.name !== HELPER;
   });
 }
 async function staff(runId) {
   const run = store.get(runId);
   if (!run || run.mode !== "team" || run.status !== "active" || !run.brief) return;
-  const roles = unstaffedRoles(run).filter((role) => !staffing.has(`${runId}:${key(role)}`));
+  const roles = unstaffedRoles(run).filter((role2) => !staffing.has(`${runId}:${key(role2)}`));
   if (!roles.length) return;
   const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
-  for (const role of roles) {
+  for (const role2 of roles) {
     const current = store.get(runId);
     if (current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) break;
-    const spec = roleSpec(ctx, role);
+    const spec = roleSpec(ctx, role2);
     if (!spec) continue;
     const lock = `${runId}:${key(spec.name)}`;
     if (staffing.has(lock)) continue;
@@ -24552,7 +24805,7 @@ async function staff(runId) {
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error62) {
-      console.error(`[conductor] run ${runId}: could not staff ${role}`, error62);
+      console.error(`[conductor] run ${runId}: could not staff ${role2}`, error62);
     } finally {
       staffing.delete(lock);
     }
@@ -24943,8 +25196,8 @@ ${extra}` };
 async function lockIfAuto(ctx, leadId, mode) {
   if (ctx.effective === "auto" && !ctx.locked) await store.lockSession(leadId, mode);
 }
-function mirrorTask(run, role, agentId, title, task) {
-  const result = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role }], "lead", now());
+function mirrorTask(run, role2, agentId, title, task) {
+  const result = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
   const id2 = result.added[0]?.id;
   const mirrored = { ...result.run, tasks: result.run.tasks.map((entry) => entry.id === id2 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title } : entry) };
   return id2 ? attachPacket(mirrored, id2) : mirrored;
@@ -24993,18 +25246,18 @@ function buildTools() {
     return `This session is in ${ctx.effective} mode (${how}). ${MODE_HINT[ctx.effective]} The user can switch the mode with the "Mode" button on your chat's composer.`;
   };
   const hint = (ctx) => {
-    const fixed = ctx.team.roles.map((role) => role.name);
-    const formed = ctx.sessionRoles.map((role) => role.name);
+    const fixed = ctx.team.roles.map((role2) => role2.name);
+    const formed = ctx.sessionRoles.map((role2) => role2.name);
     return [
       fixed.length ? `Roles: ${fixed.join(", ")}.` : "",
       formed.length ? `Roles you formed: ${formed.join(", ")}.` : "",
       ctx.team.candidates.length ? `Candidates: ${ctx.team.candidates.map((candidate) => candidate.name).join(", ")}. Give one work under a job name: role "tester" and candidate "<name>"; or form a role on one with ${L.role}.` : `Or "${HELPER}".`
     ].filter(Boolean).join(" ");
   };
-  const unknownRole = (ctx, role) => `Unknown role "${role}". ${hint(ctx)}`;
+  const unknownRole = (ctx, role2) => `Unknown role "${role2}". ${hint(ctx)}`;
   const notAJob = (name2) => `${name2} is a candidate, not a job. Name the job in role (such as api, tester or docs) and the candidate in candidate: {"role": "tester", "candidate": "${name2}"}.`;
-  const jobRole = (ctx, role, candidate) => {
-    const name2 = role.trim();
+  const jobRole = (ctx, role2, candidate) => {
+    const name2 = role2.trim();
     const wanted = candidate?.trim() ?? "";
     const fixed = ctx.team.roles.find((entry) => key(entry.name) === key(name2));
     const formed = ctx.sessionRoles.find((entry) => key(entry.name) === key(name2));
@@ -25049,7 +25302,7 @@ function buildTools() {
     const { team } = ctx;
     const lines = [];
     if (team.roles.length) {
-      lines.push("Fixed roles:", "| Role | Agent/model | Folders |", "| --- | --- | --- |", ...team.roles.map((role) => `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : "(any)"} |`));
+      lines.push("Fixed roles:", "| Role | Agent/model | Folders |", "| --- | --- | --- |", ...team.roles.map((role2) => `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} |`));
     }
     if (team.candidates.length) {
       lines.push("", "Candidate members (give one work under a job name: role is the job, such as tester, candidate is the candidate; assign by description, and never give a candidate work its description rules out):");
@@ -25057,15 +25310,15 @@ function buildTools() {
         lines.push(`- ${candidate.name} (${runtimeLabel(candidate)})`, ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`) : ["  (no description)"]);
       }
       lines.push("", ctx.sessionRoles.length ? "Roles you formed in this session:" : "Roles you formed in this session: none.");
-      if (ctx.sessionRoles.length) lines.push("| Role | Candidate | Folders | Instructions |", "| --- | --- | --- | --- |", ...ctx.sessionRoles.map((role) => `| ${role.name} | ${role.candidate} (${runtimeLabel(role)}) | ${role.folders.length ? role.folders.join(", ") : "(any)"} | ${excerpt(role.instructions, 120) || "-"} |`));
+      if (ctx.sessionRoles.length) lines.push("| Role | Candidate | Folders | Instructions |", "| --- | --- | --- | --- |", ...ctx.sessionRoles.map((role2) => `| ${role2.name} | ${role2.candidate} (${runtimeLabel(role2)}) | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} | ${excerpt(role2.instructions, 120) || "-"} |`));
     } else {
       lines.push(`| ${HELPER} | ${runtimeLabel(team.lead)} | (any; delegation only, when no role fits) |`);
     }
     return lines.join("\n");
   };
   const teamSpecs = (ctx, names, tasks) => {
-    const fromTasks = tasks.map((task) => task.role).filter((role) => !!role);
-    const wanted = names?.length ? names : fromTasks.length ? fromTasks : ctx.team.roles.length ? ctx.team.roles.map((role) => role.name) : ctx.sessionRoles.map((role) => role.name);
+    const fromTasks = tasks.map((task) => task.role).filter((role2) => !!role2);
+    const wanted = names?.length ? names : fromTasks.length ? fromTasks : ctx.team.roles.length ? ctx.team.roles.map((role2) => role2.name) : ctx.sessionRoles.map((role2) => role2.name);
     if (!wanted.length) return `No roles yet. ${hint(ctx)}`;
     const specs = [];
     for (const name2 of [...wanted, ...fromTasks]) {
@@ -25126,18 +25379,18 @@ function buildTools() {
     }),
     async execute({ name: name2, candidate, instructions, folders, remove }, { agent }) {
       const ctx = await leadContext(agent);
-      if (!ctx.team.candidates.length) return fail(`This team has no candidate members, so it uses its fixed roles: ${ctx.team.roles.map((role2) => role2.name).join(", ")}.`);
+      if (!ctx.team.candidates.length) return fail(`This team has no candidate members, so it uses its fixed roles: ${ctx.team.roles.map((role3) => role3.name).join(", ")}.`);
       const roleName = name2.trim();
       if (RESERVED.has(key(roleName))) return fail(`"${roleName}" is reserved; pick another name.`);
-      if (ctx.team.roles.some((role2) => key(role2.name) === key(roleName))) return fail(`"${roleName}" is a fixed role of the team; pick another name.`);
+      if (ctx.team.roles.some((role3) => key(role3.name) === key(roleName))) return fail(`"${roleName}" is a fixed role of the team; pick another name.`);
       if (ctx.team.candidates.some((entry) => key(entry.name) === key(roleName))) return fail(`"${roleName}" is a candidate's name, not a job; name the role after its job, such as api or tester.`);
-      const existing = ctx.sessionRoles.find((role2) => key(role2.name) === key(roleName));
+      const existing = ctx.sessionRoles.find((role3) => key(role3.name) === key(roleName));
       const active = store.leadRun(agent.id, true);
       const busy2 = active?.members.some((member) => !member.retired && key(member.role) === key(roleName) && (member.state === "working" || member.state === "attention"));
       if (remove) {
         if (!existing) return fail(`There is no role "${roleName}" you formed.`);
         if (busy2) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
-        await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role2) => role2 !== existing));
+        await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role3) => role3 !== existing));
         if (active) await store.mutate(active.id, (current) => retireRole(current, roleName, now()));
         return leadMail(agent.id, ok(`Removed ${roleName}.`));
       }
@@ -25146,7 +25399,7 @@ function buildTools() {
       if (!pick2) return fail(candidate ? `There is no candidate "${candidate}". Candidates: ${list}.` : `Pick a candidate for the new role. Candidates: ${list}.`);
       const moved = existing !== void 0 && (existing.agent !== pick2.agent || existing.model !== pick2.model || existing.effort !== pick2.effort);
       if (moved && busy2) return fail(`A member of ${roleName} is still working on ${existing.candidate}: end your turn, and change it once the plugin tells you it reported.`);
-      const role = {
+      const role2 = {
         name: existing?.name ?? roleName,
         candidate: pick2.name,
         agent: pick2.agent,
@@ -25156,13 +25409,13 @@ function buildTools() {
         instructions: (instructions ?? existing?.instructions ?? "").trim(),
         createdAt: existing?.createdAt ?? now()
       };
-      await store.setSessionRoles(agent.id, [...ctx.sessionRoles.filter((entry) => entry !== existing), role]);
+      await store.setSessionRoles(agent.id, [...ctx.sessionRoles.filter((entry) => entry !== existing), role2]);
       if (moved && active) {
-        await store.mutate(active.id, (current) => retireRole(current, role.name, now()));
+        await store.mutate(active.id, (current) => retireRole(current, role2.name, now()));
         await advance(active.id);
       }
       const where = `${pick2.name} (${runtimeLabel(pick2)})`;
-      return leadMail(agent.id, ok(`${existing ? "Updated" : "Formed"} ${role.name} on ${where}${role.folders.length ? `, folders ${role.folders.join(", ")}` : ""}.${moved ? " Its earlier member is retired." : ""}`));
+      return leadMail(agent.id, ok(`${existing ? "Updated" : "Formed"} ${role2.name} on ${where}${role2.folders.length ? `, folders ${role2.folders.join(", ")}` : ""}.${moved ? " Its earlier member is retired." : ""}`));
     }
   });
   const delegateTool = defineTool({
@@ -25239,7 +25492,7 @@ ${task}` : task));
         ...warnings.length ? ["", "Warnings:", ...warnings.map((warning) => `- ${warning}`)] : [],
         "",
         "End your turn now: the plugin messages you when the members have reported, and when one writes to you or needs the user."
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title: memberTitle2, state }) => ({ role, agentId, title: memberTitle2, state })) });
+      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title: memberTitle2, state }) => ({ role: role2, agentId, title: memberTitle2, state })) });
     }
   });
   const BriefInput = object({
@@ -25274,7 +25527,7 @@ ${task}` : task));
       const ctx = await leadContext(agent);
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const plan = (tasks ?? []).map((task) => ({ title: task.title, detail: task.detail, role: task.role?.trim() || null, after: (task.after ?? []).map(String), files: task.files }));
-      const asks = [...(tasks ?? []).filter((task) => task.role?.trim()).map((task) => ({ role: task.role, candidate: task.candidate })), ...(roles ?? []).map((role) => ({ role }))];
+      const asks = [...(tasks ?? []).filter((task) => task.role?.trim()).map((task) => ({ role: task.role, candidate: task.candidate })), ...(roles ?? []).map((role2) => ({ role: role2 }))];
       const resolved = jobRoles(ctx, asks);
       if (typeof resolved === "string") return fail(resolved);
       const specs = teamSpecs(resolved.ctx, roles, plan);
@@ -25294,7 +25547,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         briefText({ ...recorded, userConfirmation: "" }),
         "",
         "Task plan:",
-        ...plan.length ? planText(plan) : pending.roles.map((role, index) => `${index + 1}. ${role}: its part of the brief (${role})`),
+        ...plan.length ? planText(plan) : pending.roles.map((role2, index) => `${index + 1}. ${role2}: its part of the brief (${role2})`),
         "",
         `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
         "",
@@ -25367,7 +25620,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       if (pending.plan) {
         const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
         if (digest !== pending.plan.digest) return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
-        const unknown2 = pending.roles.find((name2) => !ctx.team.roles.some((role) => role.name === name2));
+        const unknown2 = pending.roles.find((name2) => !ctx.team.roles.some((role2) => role2.name === name2));
         if (unknown2) return fail(`The plan's role "${unknown2}" is no longer fixed on this team. Correct the plan and import it again.`);
       }
       const tasks = pending.tasks ?? [];
@@ -25413,7 +25666,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         taskBoardText(run, leadReadsOne),
         "",
         "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title }) => ({ role, agentId, title })) });
+      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title }) => ({ role: role2, agentId, title })) });
     }
   });
   const tasksTool = defineTool({
@@ -25449,14 +25702,14 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       const ctx = await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run || run.status !== "active") return fail(`There is no team run in progress. Start one with ${L.kickoff} after intake.`);
-      const anyone = (role) => key(role) === "anyone";
+      const anyone = (role2) => key(role2) === "anyone";
       const named = [...add ?? [], ...update ?? []].filter((entry) => typeof entry.role === "string" && entry.role.trim() !== "" && !anyone(entry.role));
       const resolved = jobRoles(ctx, named);
       if (typeof resolved === "string") return fail(resolved);
       const helperRole = named.find((entry) => roleSpec(resolved.ctx, entry.role)?.name === HELPER);
       if (helperRole) return fail(unknownRole(ctx, helperRole.role));
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
-      const roleName = (role) => roleSpec(resolved.ctx, role)?.name ?? role;
+      const roleName = (role2) => roleSpec(resolved.ctx, role2)?.name ?? role2;
       const errors = [];
       await store.mutate(run.id, (current) => {
         let state = current;
@@ -25549,12 +25802,12 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       agentId: string2().optional().describe("The member's agent id, when several members share a role"),
       message: string2().min(1)
     }),
-    async execute({ role, agentId, message }, { agent }) {
+    async execute({ role: role2, agentId, message }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
       if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role !== void 0 && key(entry.role) === key(role) && !entry.retired);
-      if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
+      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role2 !== void 0 && key(entry.role) === key(role2) && !entry.retired);
+      if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
       if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       const spec = roleSpec(ctx, member.role);
       const header = spec ? headerFor(spec) : "";
@@ -25606,7 +25859,7 @@ ${message}` : message)).catch(() => false);
 ${stalled}` : "") : "Every member has finished." : pendingPlans(run).length ? `Plans wait for your approval: review them with ${L.tasks}, then end your turn.` : run.members.some((member) => member.state === "attention") ? `A member needs the user (a permission prompt or an error): tell the user which one. ${endTurn}` : `Members are still working. ${endTurn}`;
       return leadMail(agent.id, ok(`${head}
 
-${text2}`, { runId: run.id, final, members: run.members.map(({ role, title, state }) => ({ role, title, state })) }));
+${text2}`, { runId: run.id, final, members: run.members.map(({ role: role2, title, state }) => ({ role: role2, title, state })) }));
     }
   });
   const boardTool = defineTool({
@@ -25855,23 +26108,23 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         if (!error62) reply = `${input2.id.toUpperCase()} is back on the board. Say why on the board (${MEMBER_TOOLS.post}).`;
       } else if (input2.action === "add") {
         error62 = need(input2.title, "a title") ?? void 0;
-        const role = input2.role?.trim() && key(input2.role) !== "anyone" ? input2.role.trim() : null;
-        if (!error62 && role) {
+        const role2 = input2.role?.trim() && key(input2.role) !== "anyone" ? input2.role.trim() : null;
+        if (!error62 && role2) {
           const run = store.get(runId);
           const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId }).catch(() => null);
-          const spec = ctx ? roleSpec(ctx, role) : null;
+          const spec = ctx ? roleSpec(ctx, role2) : null;
           const roles = run.members.filter((entry) => !entry.retired).map((entry) => entry.role).join(", ");
-          if (!spec || spec.name === HELPER) error62 = `Unknown role "${role}". Roles in this run: ${roles}; ask the lead for another.`;
+          if (!spec || spec.name === HELPER) error62 = `Unknown role "${role2}". Roles in this run: ${roles}; ask the lead for another.`;
         }
         if (!error62) {
           let added = [];
           await store.mutate(runId, (current) => {
-            const result = addTasks(current, [{ title: input2.title, detail: input2.detail, role, after: input2.after, files: input2.files }], member.role, now());
+            const result = addTasks(current, [{ title: input2.title, detail: input2.detail, role: role2, after: input2.after, files: input2.files }], member.role, now());
             error62 = result.errors[0];
             added = result.added;
             return result.run;
           });
-          if (!error62) reply = `Added ${added.map((task) => task.id).join(", ")}. It goes to ${role ?? "anyone"} once it is ready.`;
+          if (!error62) reply = `Added ${added.map((task) => task.id).join(", ")}. It goes to ${role2 ?? "anyone"} once it is ready.`;
         }
       } else if (input2.action === "plan") {
         error62 = need(input2.id, "the task id") ?? need(input2.text, "the plan") ?? void 0;
@@ -27583,7 +27836,7 @@ async function leadView(deps, lead) {
     state,
     createdAt: lead.createdAt,
     ended: lead.endedAt !== null,
-    roles: lead.roles.map((role) => ({ name: role.name, candidate: role.candidate, agent: role.agent, model: role.model })),
+    roles: lead.roles.map((role2) => ({ name: role2.name, candidate: role2.candidate, agent: role2.agent, model: role2.model })),
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
     pendingBrief: pendingView(lead),
     run: run ? runView(run, (agentId) => deps.store.member(agentId)) : null,
@@ -27851,7 +28104,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     let root = lead.path;
     let ids;
-    if (existsSync4(lead.path)) {
+    if (existsSync3(lead.path)) {
       ids = [...new Set([workspaces.find((row) => row.path === lead.path)?.id, lead.workspaceId].filter((id2) => !!id2))];
     } else {
       const fallback = await reportFallback(lead, workspaces);
@@ -27872,7 +28125,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   async function reportFallback(lead, workspaces) {
     const projectId = lead.projectId ?? workspaceProjectId(lead.workspaceId);
     const sameProject = (row2) => projectId ? row2.projectId === projectId : !!lead.projectName && row2.project === lead.projectName;
-    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync4(row2.path) && sameProject(row2));
+    const live = (workspaces ?? []).filter((row2) => row2.path !== lead.path && existsSync3(row2.path) && sameProject(row2));
     const main = live.find((row2) => row2.isMainWorktree === true) ?? live.find((row2) => row2.kind === "folder") ?? live.find((row2) => row2.branch === "main" || row2.branch === "master");
     if (main) return { id: main.id, path: main.path };
     const focused = await adapter.focusedWorkspace().catch(() => null);
@@ -27903,7 +28156,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
       let file2 = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync4(join12(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join12(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file2, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file: file2, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -27915,7 +28168,8 @@ ${prompt}`, focus: false });
     createTeam: async ({ root, name: name2, presetId }) => {
       const preset2 = presetId ? (await readPresets(orca2)).find((entry) => entry.id === presetId) : void 0;
       const team = preset2 ? { ...structuredClone(preset2.team), name: name2.trim() || teamTitle(preset2.team), preset: { id: preset2.id, name: teamTitle(preset2.team) } } : blankTeam(name2.trim());
-      const file2 = await saveTeamFile(root, team);
+      const slug2 = preset2 && PRESET_TEAM_IDS.includes(preset2.id) ? preset2.id : void 0;
+      const file2 = await saveTeamFile(root, team, { slug: slug2 });
       const opened = await openFileAt(root, file2);
       return { file: file2, opened: opened.ok, error: opened.error };
     },
@@ -28046,47 +28300,49 @@ ${prompt}`, focus: false });
       const checked = checkTeam(team);
       return checked.ok ? { ok: true, team: checked.team } : { ok: false, errors: checked.errors };
     },
-    saveTeam: async ({ root, team, file: file2 }) => ({ file: await saveTeamFile(root, team, file2) }),
+    saveTeam: async ({ root, team, file: file2 }) => ({ file: await saveTeamFile(root, team, { file: file2 }) }),
     teamFiles: async ({ root }) => teamFiles(root),
     presets: async () => readPresets(orca2),
     savePreset: async ({ preset: preset2 }) => {
       const checked = checkTeam(preset2.team);
       if (!checked.ok) return { ok: false, errors: checked.errors };
-      const list = await readPresets(orca2);
-      const id2 = preset2.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
-      const entry = { id: id2, team: checked.team, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      await writePresets(orca2, list.some((item) => item.id === id2) ? list.map((item) => item.id === id2 ? entry : item) : [...list, entry]);
-      return { ok: true, id: id2 };
+      return mutatePresets(orca2, (list) => {
+        const id2 = preset2.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
+        const entry = { id: id2, team: checked.team, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        const presets = list.some((item) => item.id === id2) ? list.map((item) => item.id === id2 ? entry : item) : [...list, entry];
+        return { result: { ok: true, id: id2 }, presets };
+      });
     },
     /** Saves a preset edited in the team editor: same id, new team; its name must stay unique. */
     updatePreset: async ({ id: id2, team }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false, errors: checked.errors };
-      const list = await readPresets(orca2);
-      const preset2 = list.find((item) => item.id === id2);
-      if (!preset2) return { ok: false, errors: ["preset: no preset has this id"] };
-      const title = teamTitle(checked.team);
-      if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
-        return { ok: false, errors: [`name: another preset is also called "${title}"`] };
-      }
-      const entry = { ...preset2, team: { ...checked.team, preset: void 0 }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      await writePresets(orca2, list.map((item) => item.id === id2 ? entry : item));
-      return { ok: true, preset: entry };
+      return mutatePresets(orca2, (list) => {
+        const preset2 = list.find((item) => item.id === id2);
+        if (!preset2) return { result: { ok: false, errors: ["preset: no preset has this id"] } };
+        const title = teamTitle(checked.team);
+        if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
+          return { result: { ok: false, errors: [`name: another preset is also called "${title}"`] } };
+        }
+        const entry = { ...preset2, team: { ...checked.team, preset: void 0 }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+        return { result: { ok: true, preset: entry }, presets: list.map((item) => item.id === id2 ? entry : item) };
+      });
     },
     renamePreset: async ({ id: id2, name: name2 }) => {
       const title = name2.trim();
       if (!title) return { ok: false, error: "empty" };
-      const list = await readPresets(orca2);
-      const preset2 = list.find((item) => item.id === id2);
-      if (!preset2) return { ok: false, error: "missing" };
-      if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { ok: false, error: "taken" };
-      await writePresets(orca2, list.map((item) => item.id === id2 ? { ...item, team: { ...item.team, name: title }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() } : item));
-      return { ok: true };
+      return mutatePresets(orca2, (list) => {
+        if (!list.some((item) => item.id === id2)) return { result: { ok: false, error: "missing" } };
+        if (list.some((item) => item.id !== id2 && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { result: { ok: false, error: "taken" } };
+        const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        const presets = list.map((item) => item.id === id2 ? { ...item, team: { ...item.team, name: title }, updatedAt } : item);
+        return { result: { ok: true }, presets };
+      });
     },
-    deletePreset: async ({ id: id2 }) => {
-      await writePresets(orca2, (await readPresets(orca2)).filter((item) => item.id !== id2));
-      return { ok: true };
-    }
+    deletePreset: async ({ id: id2 }) => mutatePresets(orca2, (list) => {
+      const presets = list.filter((item) => item.id !== id2);
+      return { result: { ok: true }, presets: presets.length === list.length ? void 0 : presets };
+    })
   };
 }
 
@@ -28518,7 +28774,7 @@ async function handleClient(request, deps) {
     case "presets": {
       const { presets } = await api.state();
       return ok2(presets.length ? presets.map(presetLine) : ["No presets yet. Save a team as a preset from the team editor."], {
-        presets: presets.map((preset2) => ({ id: preset2.id, name: teamTitle(preset2.team), mode: preset2.team.mode, lead: preset2.team.lead, roles: preset2.team.roles.map((role) => ({ name: role.name, agent: role.agent, model: role.model })), candidates: preset2.team.candidates.map((entry) => ({ name: entry.name, agent: entry.agent, model: entry.model })) }))
+        presets: presets.map((preset2) => ({ id: preset2.id, name: teamTitle(preset2.team), mode: preset2.team.mode, lead: preset2.team.lead, roles: preset2.team.roles.map((role2) => ({ name: role2.name, agent: role2.agent, model: role2.model })), candidates: preset2.team.candidates.map((entry) => ({ name: entry.name, agent: entry.agent, model: entry.model })) }))
       });
     }
     case "sessions": {
@@ -29496,6 +29752,8 @@ async function activate(orca2, { cliPath } = {}) {
     const store2 = new Store(namespace, log);
     await store2.load();
     if (cancelled) throw cancelledError;
+    await seedPresets(orca2).catch((error62) => log(`Conductor presets: unable to seed built-ins: ${error62 instanceof Error ? error62.message : String(error62)}`));
+    if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString(), log);
@@ -29566,8 +29824,8 @@ function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWrite
   orca2.events.on("agent.status.changed", (payload) => {
     const terminalId = OrcaAdapter.handleOf(payload) ?? void 0;
     if (process.env.AGENT_TEAM_DEBUG || debugStatus) {
-      const role = store2.lead(terminalId) ? "lead" : store2.member(terminalId)?.title ?? "-";
-      orca2.log(`status ${role} ${terminalId?.slice(5, 13)} ${payload.state} main=${payload.mainAgent?.state ?? "-"}/${payload.mainAgent?.outcome ?? "-"}`);
+      const role2 = store2.lead(terminalId) ? "lead" : store2.member(terminalId)?.title ?? "-";
+      orca2.log(`status ${role2} ${terminalId?.slice(5, 13)} ${payload.state} main=${payload.mainAgent?.state ?? "-"}/${payload.mainAgent?.outcome ?? "-"}`);
     }
     adapter.noteStatus({ ...payload, terminalId });
     void onAgentStatus({ ...payload, terminalId }).catch((error62) => orca2.log(`status: ${String(error62)}`));
