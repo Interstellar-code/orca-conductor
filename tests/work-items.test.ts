@@ -18,13 +18,14 @@ import {
   timestampOf,
   type WorkItem,
 } from "../src/shared/work-items";
-import { WorkItems } from "../src/worker/work-items";
+import { WorkItems, type RouteDecision, type RouteOperation } from "../src/worker/work-items";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return { ...actual, rename: vi.fn(actual.rename) };
 });
 import { eventMonthFile, workItemFile } from "../src/shared/paths";
+import { EventLog } from "../src/worker/event-log";
 
 const T1 = "2026-12-08T18:00:00.000Z";
 const T2 = "2026-12-08T19:00:00.000Z";
@@ -329,17 +330,15 @@ describe("work item storage", () => {
 
   it("creates an open record and closes the previous visit when staging", async () => {
     const item = await items.create(input, T1);
-    const path = workItemFile(dir, item.id);
     expect(item).toMatchObject({ status: "open", createdAt: T1, updatedAt: T1, visits: [] });
-    expect(await fs.readFile(path, "utf8")).toBe(`${JSON.stringify(item, null, 2)}\n`);
-    expect(normalizeWorkItem(JSON.parse(await fs.readFile(path, "utf8")))).toEqual(item);
+    expect(await items.get(item.id)).toEqual(item);
     await items.setStage(item.id, { workstream: "Delivery", stage: "Plan", runId: "R11111111" }, T1);
     const updated = await items.setStage(item.id, { workstream: "Delivery", stage: "Build" }, T2);
     expect(updated).toMatchObject({ status: "working", updatedAt: T2, visits: [
       { stage: "Plan", leftAt: T2, at: T1, runId: "R11111111" },
       { stage: "Build", leftAt: null, at: T2, runId: null },
     ] });
-    expect(normalizeWorkItem(JSON.parse(await fs.readFile(path, "utf8")))).toEqual(updated);
+    expect(await new WorkItems(dir).get(item.id)).toEqual(updated);
   });
 
   it("retries occupied ids and sorts by instant then descending id", async () => {
@@ -451,5 +450,145 @@ describe("work item storage", () => {
     await items.setStage(item.id, stage, T2);
     expect(await items.get(item.id)).toMatchObject({ updatedAt: T2, visits: [{ stage: "Build" }] });
     expect(items.onChange).toHaveBeenCalledTimes(1);
+  });
+
+  const projectId = "project-a";
+  const target = { workstream: "support", block: "tri" };
+  const picked: RouteDecision = { outcome: { outcome: "routed", target, via: "explicit", reason: "You picked it" }, stage: "tri" };
+  const unmatched: RouteDecision = { outcome: { outcome: "needs", code: "no-rule", reason: "No routing rule matched" } };
+  const automatic = (operationId: string): RouteOperation => ({ origin: "intake", operationId, projectId });
+
+  async function pick(itemId: string, operationId: string): Promise<RouteOperation> {
+    const snapshot = await items.routeSnapshot(itemId);
+    if (!snapshot) throw new Error("Missing test item.");
+    return {
+      origin: "owner", projectId, operationId, request: { mode: "pick-target", target },
+      expectedRevision: snapshot.revision, expectedVisit: snapshot.visit,
+    };
+  }
+
+  async function returnToInbox(itemId: string) {
+    const path = workItemFile(dir, itemId);
+    const record = JSON.parse(await fs.readFile(path, "utf8"));
+    record.item.visits.at(-1).leftAt = T1;
+    await fs.writeFile(path, JSON.stringify(record));
+    await items.setFlowState(itemId, null, "open", T1);
+  }
+
+  it("serializes concurrent picks and replays the original operation before route guards", async () => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    const first = await pick(id, "first");
+    const second = await pick(id, "second");
+    const results = await Promise.allSettled([
+      items.route(id, first, T1, () => picked),
+      new WorkItems(dir).route(id, second, T1, () => picked),
+    ]);
+    expect(results.filter((result) => result.status === "rejected")).toMatchObject([{ reason: { code: "stale-item" } }]);
+    const winner = results.find((result) => result.status === "fulfilled");
+    if (!winner) throw new Error("No pick committed.");
+    expect(await items.get(id)).toMatchObject({ status: "open", flow: null, visits: [{ workstream: "support", stage: "tri", at: T1, leftAt: null }] });
+    await items.setStatus(id, "shipped", T1);
+    const reloaded = new WorkItems(dir);
+    expect(await reloaded.route(id, winner.value.operation, T2, () => { throw new Error("Must not recompute receipt"); })).toEqual(winner.value);
+    const binding = winner.value.operation;
+    if (binding.origin !== "owner") throw new Error("Expected an owner receipt.");
+    await expect(reloaded.route(id, { ...binding, request: { mode: "force-rules" } }, T1, () => picked)).rejects.toMatchObject({ code: "route-conflict" });
+    await expect(reloaded.route(id, { ...binding, projectId: "another" }, T1, () => picked)).rejects.toMatchObject({ code: "scope-mismatch" });
+  });
+
+  it.each([
+    ["shipped without a visit", "shipped", false],
+    ["shipped with a closed visit", "shipped", true],
+    ["ended without a visit", "ended", false],
+    ["ended with a closed visit", "ended", true],
+  ] as const)("refuses %s even with fresh owner authority", async (_label, status, hasVisit) => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    if (hasVisit) {
+      await items.setStage(id, { workstream: "support", stage: "tri" }, T1);
+      await returnToInbox(id);
+    }
+    await items.setStatus(id, status, T1);
+    const before = await items.get(id);
+    await expect(items.route(id, await pick(id, status), T1, () => picked)).rejects.toMatchObject({ code: "not-routable" });
+    expect(await items.get(id)).toEqual(before);
+  });
+
+  it("rejects an open visit or active flow (including takeover)", async () => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    await items.setStage(id, { workstream: "support", stage: "tri" }, T1);
+    await expect(items.route(id, await pick(id, "open"), T1, () => picked)).rejects.toMatchObject({ code: "not-routable" });
+    await returnToInbox(id);
+    await items.route(id, automatic("waiting"), T1, () => unmatched);
+    const waiting = await items.get(id);
+    if (!waiting?.flow) throw new Error("Expected flow awaiting routing");
+    await items.setFlowState(id, { ...waiting.flow, ...target, takenOver: { at: T1, worktreePath: null } }, "open", T1);
+    await expect(items.route(id, await pick(id, "takeover"), T1, () => picked)).rejects.toMatchObject({ code: "not-routable" });
+  });
+
+  it("does not commit either the waiting outcome or receipt if replacement fails", async () => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    const path = workItemFile(dir, id);
+    const before = await fs.readFile(path);
+    const operation = automatic("unmatched");
+    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("route replacement failed"));
+    await expect(items.route(id, operation, T1, () => unmatched)).rejects.toThrow("route replacement failed");
+    const reloaded = new WorkItems(dir);
+    expect(await fs.readFile(path)).toEqual(before);
+    expect(await reloaded.routeReceipt(id, operation)).toBeUndefined();
+    expect(await reloaded.route(id, operation, T1, () => unmatched)).toMatchObject({ acknowledged: false, visitOrdinal: null, outcome: unmatched.outcome });
+    expect(await reloaded.get(id)).toMatchObject({
+      status: "needs", visits: [], flow: { awaiting: { kind: "route", code: "no-rule", reason: "No routing rule matched", at: T1 } },
+    });
+    await expect(reloaded.route(id, automatic("another-intake"), T1, () => picked)).rejects.toMatchObject({ code: "not-routable" });
+  });
+
+  it("merges an old audit acknowledgement into a newer pick", async () => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    const receipt = await items.route(id, automatic("unmatched"), T1, () => unmatched);
+    const events = new EventLog(dir);
+    await events.appendOnce(receipt.auditKey, receipt.event, receipt.at);
+    const owner = await pick(id, "pick");
+    const committed = await new WorkItems(dir).route(id, owner, T1, () => picked);
+    await items.acknowledgeRoute(receipt);
+    const reloaded = new WorkItems(dir);
+    expect(await reloaded.routeReceipt(id, receipt.operation)).toMatchObject({ acknowledged: true, outcome: unmatched.outcome });
+    expect(await reloaded.routeReceipt(id, owner)).toEqual(committed);
+    expect(await reloaded.get(id)).toMatchObject({ flow: null, status: "open", visits: [{ stage: "tri", leftAt: null }] });
+    expect(await reloaded.queuedRouteEntries(projectId)).toEqual([]);
+    await reloaded.acknowledgeRoute(committed);
+    expect(await items.queuedRouteEntries(projectId)).toMatchObject([{ identity: { itemId: id, ordinal: 0 }, operationId: "pick" }]);
+  });
+
+  it("distinguishes visits at the same instant and refuses an outdated item revision", async () => {
+    const { id } = await items.create({ ...input, projectId }, T1);
+    const first = await items.route(id, await pick(id, "first"), T1, () => picked);
+    await items.acknowledgeRoute(first);
+    const queuedFirst = await items.queuedRouteEntry(id);
+    expect(queuedFirst).toMatchObject({ identity: { itemId: id, ordinal: 0 }, operationId: "first" });
+    await returnToInbox(id);
+    const stale = await pick(id, "stale");
+    await items.setStatus(id, "needs", T1);
+    await expect(items.route(id, stale, T1, () => picked)).rejects.toMatchObject({ code: "stale-item" });
+    const second = await items.route(id, await pick(id, "second"), T1, () => picked);
+    expect(second).toMatchObject({ visitOrdinal: 1 });
+    const reloaded = new WorkItems(dir);
+    expect(await reloaded.queuedRouteEntry(id)).toBeUndefined();
+    await reloaded.acknowledgeRoute(second);
+    expect(await items.queuedRouteEntry(id)).toMatchObject({ identity: { itemId: id, ordinal: 1 }, operationId: "second" });
+    expect(await items.get(id)).toMatchObject({ visits: [{ at: T1, leftAt: T1 }, { at: T1, leftAt: null }] });
+  });
+
+  it("assigns an existing legacy visit its ordinal and tracks all later item mutations", async () => {
+    const legacy = sampleItem({ projectId, visits: [{ workstream: "support", stage: "old", at: T1, leftAt: T1, runId: null, note: "" }] });
+    await fs.mkdir(join(dir, "items"));
+    await fs.writeFile(workItemFile(dir, legacy.id), JSON.stringify(legacy));
+    expect(await items.routeSnapshot(legacy.id)).toMatchObject({ revision: 0, visit: { itemId: legacy.id, ordinal: 0 } });
+    await items.setStatus(legacy.id, "needs", T1);
+    expect(await items.routeSnapshot(legacy.id)).toMatchObject({ revision: 1 });
+    const committed = await items.route(legacy.id, await pick(legacy.id, "legacy"), T1, () => picked);
+    await items.setFlowState(legacy.id, null, "open", T1);
+    const recovered = new WorkItems(dir);
+    expect(await recovered.routeSnapshot(legacy.id)).toMatchObject({ revision: 3, visit: { itemId: legacy.id, ordinal: 1 } });
+    expect(await recovered.routeReceipt(legacy.id, committed.operation)).toEqual(committed);
   });
 });
