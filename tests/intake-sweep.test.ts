@@ -1,0 +1,255 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { GithubError, type GithubIssue } from "../src/worker/github";
+import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
+import { IntakeStore } from "../src/worker/intake-store";
+import { IntakeSweep, type IntakeReceiptPort } from "../src/worker/intake-sweep";
+import { WorkItems } from "../src/worker/work-items";
+
+const originalTime = "2026-12-31T23:59:55.000Z";
+const nextMonth = "2027-01-01T00:02:00.000Z";
+const repository = "acme/app";
+const projectId = "one";
+const scope = { projectId };
+const target = { workstream: "docs", block: "tri" };
+const manual = { projectId, attemptId: "add", title: "Manual request", details: "Manual details", kind: "chore" as const, goesTo: target };
+let root: string;
+let projectPath: string;
+let worker: string;
+let settingsPath: string;
+let now: string;
+let store: IntakeStore;
+let items: WorkItems;
+let events: EventLog;
+let state: FactoryState;
+let writer: FactoryWriter;
+let deps: IntakeServiceDeps;
+let remote: Map<number, GithubIssue>;
+
+async function settings(manualEnabled = true, githubEnabled = true) {
+  await writeFile(settingsPath, JSON.stringify({ version: 1, intake: {
+    manual: { enabled: manualEnabled }, github: { enabled: githubEnabled, repository },
+  } }));
+}
+
+function issue(number: number, patch: Partial<GithubIssue> = {}): GithubIssue {
+  return { number, title: `GitHub ${number}`, body: `Body ${number}`, state: "open", url: `https://github.com/${repository}/issues/${number}`,
+    labels: ["factory", "bug"], author: "octocat", createdAt: originalTime, ...patch };
+}
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => { open = resolve; });
+  return { promise, open };
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "conductor-sweep-"));
+  projectPath = join(root, "project");
+  worker = join(root, "worker");
+  await mkdir(join(projectPath, ".conductor"), { recursive: true });
+  settingsPath = join(projectPath, ".conductor", "factory.json");
+  await settings();
+  now = originalTime;
+  store = new IntakeStore(worker);
+  items = new WorkItems(worker);
+  events = new EventLog(worker);
+  state = new FactoryState(root, worker);
+  writer = new FactoryWriter(items, events, () => now);
+  remote = new Map();
+  let next = 44;
+  deps = {
+    store, writer, items, clock: () => now,
+    resolveProject: async () => ({ projectId, projectPath, projectName: "Acme" }),
+    isPaused: (id) => state.isPaused(id),
+    github: () => ({
+      listIssues: async () => [...remote.values()].filter((row) => row.state === "open"),
+      findIssuesByMarker: async (marker) => [...remote.values()].filter((row) => row.body.split("\n").includes(marker)),
+      getIssue: async (number) => remote.get(number) ?? null,
+      ensureLabel: async () => {},
+      addLabel: async (number, label) => { remote.get(number)!.labels.push(label); },
+      createIssue: async (title, body, label) => {
+        const row = issue(next++, { title, body, labels: [label, "bug"] });
+        remote.set(row.number, row);
+        return row;
+      },
+    }),
+  };
+});
+afterEach(async () => { await rm(root, { force: true, recursive: true }); });
+
+const routed = () => vi.fn<IntakeReceiptPort["route"]>(async () => "routed");
+const audit = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
+
+it("does not claim work without an explicitly injected receipt implementation", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  remote.set(44, issue(44));
+  const sweep = new IntakeSweep({ intake, items, writer });
+  expect(await sweep.run(scope)).toMatchObject({ ran: false, skipped: "intake-off", claimed: [], errors: [] });
+  expect(await items.all()).toEqual([]);
+  expect(await intake.pending(scope)).toMatchObject({ work: true, count: 2 });
+});
+
+it("keeps independent successes on a mixed error and resumes only the failed stable handoff", async () => {
+  remote.set(44, issue(44));
+  remote.set(45, issue(45));
+  const intake = new IntakeService(deps);
+  const route = vi.fn<IntakeReceiptPort["route"]>().mockImplementationOnce(async () => "needs")
+    .mockRejectedValueOnce(new Error("receipt unavailable")).mockResolvedValueOnce("escalated");
+  const result = await new IntakeSweep({ intake, items, writer, receipt: { route } }).run(scope);
+  expect(result).toMatchObject({ ran: true, routed: 0, claimed: [{ issue: { number: 44 } }, { issue: { number: 45 } }], errors: [{ source: "github", message: "receipt unavailable" }] });
+  expect((await audit("sweep-ran"))[0].data).toMatchObject({ result: "error", claimed: 2 });
+  expect(await store.listClaims(projectId)).toEqual([expect.objectContaining({ issue: { number: 45, url: issue(45).url } })]);
+  remote.get(45)!.state = "closed";
+  const restarted = new IntakeService({ ...deps, store: new IntakeStore(worker) });
+  expect(await new IntakeSweep({ intake: restarted, items, writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [], errors: [] });
+  expect(route).toHaveBeenCalledTimes(3);
+  expect(route.mock.calls[2][1]).toEqual(route.mock.calls[1][1]);
+  expect(await items.all()).toHaveLength(2);
+  expect(await audit("labeled")).toHaveLength(2);
+  expect(await store.listClaims(projectId)).toEqual([]);
+});
+
+it("resumes after the item write and after appendOnce, including original audit time across months", async () => {
+  remote.set(44, issue(44));
+  const intake = new IntakeService(deps);
+  const route = routed();
+  const crashAfterItem = new IntakeSweep({ intake, items, receipt: { route }, writer: {
+    recordOnce: writer.recordOnce.bind(writer),
+    createItemOnce: async (...args) => { await writer.createItemOnce(...args); throw new Error("crash before item agreement"); },
+  } });
+  expect(await crashAfterItem.run(scope)).toMatchObject({ errors: [{ message: "crash before item agreement" }] });
+  expect(await items.all()).toHaveLength(1);
+  expect(await store.listClaims(projectId)).toEqual([expect.objectContaining({ itemId: null })]);
+  const crashAfterAudit = new IntakeSweep({ intake: new IntakeService({ ...deps, store: new IntakeStore(worker) }), items, receipt: { route }, writer: {
+    createItemOnce: writer.createItemOnce.bind(writer),
+    recordOnce: async (...args) => {
+      const event = await writer.recordOnce(...args);
+      if (event.action === "labeled") throw new Error("crash after audit append");
+      return event;
+    },
+  } });
+  expect(await crashAfterAudit.run(scope)).toMatchObject({ errors: [{ message: "crash after audit append" }] });
+  expect(route).not.toHaveBeenCalled();
+  now = nextMonth;
+  const restarted = new IntakeService({ ...deps, store: new IntakeStore(worker) });
+  expect(await new IntakeSweep({ intake: restarted, items: new WorkItems(worker), writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [], routed: 1, errors: [] });
+  expect(await items.all()).toHaveLength(1);
+  expect(await audit("labeled")).toEqual([expect.objectContaining({ at: originalTime, actor: "github" })]);
+});
+
+it("returns busy during a running sweep, and concurrent work stores deduplicate under the same lock", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  const started = gate();
+  const released = gate();
+  const route = vi.fn<IntakeReceiptPort["route"]>(async () => { started.open(); await released.promise; return "routed"; });
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
+  const first = sweep.run(scope);
+  await started.promise;
+  expect(await sweep.run(scope)).toMatchObject({ skipped: "busy", ran: false });
+  released.open();
+  expect(await first).toMatchObject({ routed: 1, errors: [] });
+  expect(route).toHaveBeenCalledTimes(1);
+  const sourceRef = { kind: "manual", id: "I1234ABCD", url: null, label: null } as const;
+  const input = { title: "Same", kind: "chore", source: "manual", projectId, sourceRef } as const;
+  const operations = await Promise.all([items, new WorkItems(worker)].map((instance) => instance.createOnce(
+    input, originalTime, (row) => row.projectId === projectId && row.sourceRef?.id === sourceRef.id,
+  )));
+  expect(operations.map(({ created }) => created).sort()).toEqual([false, true]);
+  expect(operations[0].item.id).toBe(operations[1].item.id);
+});
+
+it("binds a manually opened issue seen before local acknowledgement and does not claim it twice", async () => {
+  const client = deps.github!(repository, projectPath);
+  const create = client.createIssue;
+  const started = gate();
+  const released = gate();
+  client.createIssue = vi.fn(async (title, body, label) => {
+    await create(title, body, label);
+    started.open();
+    await released.promise;
+    throw new GithubError("network", "lost create response", true);
+  });
+  const intake = new IntakeService({ ...deps, github: () => client });
+  const adding = intake.add({ ...manual, openIssue: true });
+  await started.promise;
+  const original = await intake.addOutcome({ ...scope, attemptId: manual.attemptId });
+  expect(original.state).toBe("incomplete");
+  if (original.state !== "incomplete") throw new Error("Missing incomplete request");
+  const route = routed();
+  expect(await new IntakeSweep({ intake, items, writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [{ source: "manual", issue: { number: 44 } }], routed: 1, errors: [] });
+  released.open();
+  expect(await adding).toMatchObject({ ok: true });
+  const restarted = new IntakeService({ ...deps, store: new IntakeStore(worker), github: () => client });
+  expect(await restarted.resume({ ...scope, requestId: original.requestId })).toMatchObject({ ok: true, request: { kind: "chore", goesTo: target } });
+  expect(await new IntakeSweep({ intake: restarted, items, writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [], routed: 0, errors: [] });
+  expect(await items.all()).toEqual([expect.objectContaining({ kind: "chore", source: "manual", goesTo: target })]);
+  expect(client.createIssue).toHaveBeenCalledTimes(1);
+});
+
+it.each(["manual", "github"] as const)("reconciles %s audit after item creation while blocking a disabled source's route", async (source) => {
+  const intake = new IntakeService(deps);
+  if (source === "manual") await intake.add(manual);
+  else remote.set(44, issue(44));
+  const route = routed();
+  const sweep = new IntakeSweep({ intake, items, receipt: { route }, writer: {
+    recordOnce: writer.recordOnce.bind(writer),
+    createItemOnce: async (...args) => {
+      const saved = await writer.createItemOnce(...args);
+      await settings(source !== "manual", source !== "github");
+      return saved;
+    },
+  } });
+  expect(await sweep.run(scope)).toMatchObject({ claimed: [{ source }], routed: 0, errors: [] });
+  expect(await store.listClaims(projectId)).toEqual([expect.objectContaining({ source, auditAcknowledged: true, routeAcknowledged: false })]);
+  expect(await intake.factoryPending(scope)).toMatchObject({ count: 0, work: false, blocked: [{ reason: "source-off" }] });
+  expect(route).not.toHaveBeenCalled();
+  await settings();
+  expect(await new IntakeSweep({ intake, items, writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [], routed: 1, errors: [] });
+});
+
+it.each(["manual-create", "github-send"] as const)("blocks admission after remote %s was accepted when that source is switched off", async (scenario) => {
+  const client = deps.github!(repository, projectPath);
+  const route = routed();
+  const intake = new IntakeService({ ...deps, github: () => client });
+  if (scenario === "manual-create") {
+    const create = client.createIssue;
+    client.createIssue = async (title, body, label) => {
+      const row = await create(title, body, label);
+      await settings(false, true);
+      return row;
+    };
+    expect(await intake.add({ ...manual, openIssue: true })).toMatchObject({ ok: true });
+  } else {
+    remote.set(44, issue(44, { labels: [] }));
+    const apply = client.addLabel;
+    client.addLabel = async (number, label) => { await apply(number, label); await settings(true, false); };
+    const interrupted = new IntakeService({ ...deps, github: () => client, writer: { recordOnce: async () => { throw new Error("before label audit"); } } });
+    await expect(interrupted.send({ ...scope, sendId: "send", numbers: [44] })).rejects.toThrow("before label audit");
+  }
+  expect(await new IntakeSweep({ intake, items, writer, receipt: { route } }).run(scope)).toMatchObject({ claimed: [], routed: 0, errors: [] });
+  expect(await items.all()).toEqual([]);
+  expect(route).not.toHaveBeenCalled();
+  if (scenario === "github-send") expect(await audit("labeled")).toEqual([expect.objectContaining({ actor: "user" })]);
+});
+
+it("distinguishes valid pause from settings damage without admitting work", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  await state.setPaused(projectId, true, originalTime);
+  const route = routed();
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
+  expect(await sweep.run(scope)).toMatchObject({ skipped: "paused", errors: [] });
+  await writeFile(settingsPath, "broken JSON");
+  expect(await sweep.run(scope)).toMatchObject({ skipped: null, errors: [{ code: "invalid_json" }] });
+  expect(await items.all()).toEqual([]);
+  expect(route).not.toHaveBeenCalled();
+  expect((await audit("sweep-ran")).map(({ data }) => data?.result)).toEqual(["error", "skipped"]);
+});
