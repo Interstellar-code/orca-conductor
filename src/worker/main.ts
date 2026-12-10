@@ -14,7 +14,7 @@ import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
-import { approvalWorkspace, createOwnerRegistry } from "./approval-grants";
+import { approvalWorkspace, createOwnerRegistry, fromPanel } from "./approval-grants";
 import { ApprovalService } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
@@ -27,9 +27,10 @@ import { FactoryWriter } from "./factory-writer";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
-import { IntakeSweep } from "./intake-sweep";
+import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
+import { createRouting, type RoutingService } from "./routing";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
@@ -47,9 +48,11 @@ const pluginRoot = (() => {
 /** Logs every agent status change to `orca plugin logs`; on while the plugin is young. */
 const debugStatus = false;
 
-type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence"> };
+// The worker activation and restart tests are the enablement gate for the original receipt port.
+const SCHEDULED_INTAKE_VERIFIED = true;
+type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -97,6 +100,15 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
+    const adapter = new OrcaAdapter(orca, cliPath);
+    const routing = createRouting({
+      items: workItems, writer: factoryWriter, log,
+      clock: () => new Date().toISOString(),
+      project: (projectId) => factoryRoot(adapter, { projectId }),
+      readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
+    });
+    await routing.drain().catch((error) => log(`Routing recovery: ${String(error)}`));
+    if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
       stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(),
       openVisit: async (repo, itemId, blockId) => {
@@ -117,8 +129,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     const factoryState = new FactoryState(root, namespace);
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const adapter = new OrcaAdapter(orca, cliPath);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, scheduledIntake, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -145,7 +156,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
-  factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
+  routing: RoutingService, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -167,8 +179,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       return flows.ok ? flows.flows.find(({ id }) => id === workstream)?.flow.blocks.find(({ id }) => id === stage)?.title ?? null : null;
     },
   });
-  // F7 must wire the receipt and pass its replay gate before enabling recurring admission.
-  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter });
+  const receipt = scheduledIntake && typeof routing.routeIntake === "function" ? intakeRoutingReceipt(routing) : undefined;
+  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter, receipt });
   const intakeApi: IntakeApi = {
     intakeStatus: (input) => intake.status(input),
     intakeAdd: (input) => intake.add(input),
@@ -227,11 +239,16 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
-  const api = createApi({ adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, intake: intakeApi, settings, problems: () => problems });
+  const api = createApi({
+    adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    problems: () => problems,
+    authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
+  });
   for (const [name, handler] of Object.entries(api)) {
-    orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>) => {
-      // The answer must be plain JSON too (see shared/json.ts).
-      return toJson(await (handler as (input: unknown) => unknown)(input ?? {}));
+    const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
+    orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
+      // Generic requests do not get host authority; only these frame-only settings methods do.
+      return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {}, settingsWrite ? context : undefined));
     });
   }
   const owner = createOwnerRegistry({
@@ -239,6 +256,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
+    routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }) },
+    actions: {
+      routeCard: {
+        execute: async ({ itemId, request, expectedRevision, expectedVisit }, { operationId, projectId }) => ({
+          outcome: (await routing.routeOwner(itemId, { request, expectedRevision, expectedVisit, operationId, projectId })).outcome,
+        }),
+      },
+    },
     changed: postChanged,
   });
   owner.registerPanels(orca.panels);
@@ -352,12 +377,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     return handleShim(request, caller);
   };
   const stopSweep = startSweep();
+  const stopIntakeSweep = intakeSweep.startScheduled(listProjects, (message) => orca.log(message));
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
   // A lead ends after two sweeps in a row that find its terminal gone (it may be starting or reattaching).
   const misses = new Map<string, number>();
   const liveness = setInterval(() => {
     void (async () => {
+      await routing.drain().catch((error) => orca.log(`Routing recovery: ${String(error)}`));
       for (const lead of store.leads().filter((entry) => !entry.endedAt)) {
         const seen = adapter.agents.get(lead.terminalId);
         if (seen && Date.now() - seen.at < 120_000) {
@@ -385,6 +412,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     serve,
     stop: () => {
       owner.dispose();
+      stopIntakeSweep();
       stopSweep();
       clearInterval(liveness);
       clearTimeout(pending ?? undefined);

@@ -77,6 +77,12 @@ export interface WorkItemVisit {
   via?: string | null;
 }
 
+/** The ordinal is the zero-based slot in the item's append-only visit history. */
+export interface WorkItemVisitIdentity {
+  itemId: string;
+  ordinal: number;
+}
+
 export interface WorkItem extends WorkItemRouting {
   version: 1;
   id: string;

@@ -17,12 +17,21 @@ export const RoutingConditionSchema = z.strictObject({
 }).refine(({ labels, kinds, filesUnder }) => labels !== undefined || kinds !== undefined || filesUnder !== undefined, "At least one condition is required.");
 export type RoutingCondition = z.infer<typeof RoutingConditionSchema>;
 
-const routingRuleSchema = z.strictObject({
+export const RoutingRuleSchema = z.strictObject({
   id: slug,
   when: RoutingConditionSchema,
   goesTo: z.strictObject({ workstream: workstreamIdSchema, block: blockIdSchema.nullable() }),
 });
-export type RoutingRule = z.infer<typeof routingRuleSchema>;
+export type RoutingRule = z.infer<typeof RoutingRuleSchema>;
+
+export function routingConditionKey({ labels, kinds, filesUnder }: RoutingCondition): string {
+  const sorted = (values: string[] | undefined) => values && [...new Set(values)].sort();
+  return JSON.stringify([
+    sorted(labels?.map((label) => label.trim().toLowerCase())),
+    sorted(kinds),
+    sorted(filesUnder?.map((prefix) => prefix.replace(/\/$/, ""))),
+  ]);
+}
 
 const defaultRules: RoutingRule[] = [
   { id: "bug-label", when: { labels: ["bug"] }, goesTo: { workstream: "support", block: null } },
@@ -96,7 +105,7 @@ export const FactorySettingsSchema = z.strictObject({
     manual: z.strictObject({ enabled: z.boolean().default(true) }).prefault({}),
   }).prefault({}),
   routing: z.strictObject({
-    rules: z.array(routingRuleSchema).refine(uniqueIds, "Routing rule ids must be unique.").prefault(defaultRules),
+    rules: z.array(RoutingRuleSchema).refine(uniqueIds, "Routing rule ids must be unique.").prefault(defaultRules),
   }).prefault({}),
   gates: z.strictObject({
     planApproval: z.boolean().default(true),

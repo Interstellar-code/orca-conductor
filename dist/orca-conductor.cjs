@@ -283,7 +283,7 @@ function intakeInvocation(args) {
     if (name === "details") details = value;
   }
   const mutation = !lookup && (action === "add" || action === "send") ? action : void 0;
-  return { mutation, project, details };
+  return { action, mutation, project, details };
 }
 async function main() {
   const argv = process.argv.slice(2);
@@ -305,7 +305,8 @@ async function main() {
   }
   const command = args.shift() ?? "help";
   const verb = command.trim().toLowerCase();
-  const ownerVerb = verb === "approve" || verb === "revoke" || verb === "undo";
+  const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
+  const ownerVerb = invocation?.action === "route" ? "intake-route" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
   if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
     const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
     process.stderr.write(json ? `${JSON.stringify(refusal.data)}
@@ -313,7 +314,6 @@ async function main() {
 `);
     return 1;
   }
-  const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
   const mutation = invocation?.mutation;
   const operationId = mutation ? (0, import_node_crypto2.randomUUID)() : void 0;
   let stdin;
@@ -350,7 +350,7 @@ async function main() {
     const answer2 = await wire("approval-records", { args: args.filter((_arg, index) => index !== list) });
     reached = answer2 === "unreachable" ? null : { answer: answer2, path: "" };
   } else if (ownerVerb) {
-    const answer2 = await requestOwnerAction({ verb, args }, {
+    const answer2 = await requestOwnerAction({ verb: ownerVerb, args }, {
       send: wire,
       prompt: promptOwnerCode,
       report: (text) => process.stderr.write(`${text}

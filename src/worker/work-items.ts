@@ -1,24 +1,101 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
 import { normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
-import { compareTimestamps, currentVisit, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus } from "../shared/work-items";
+import type { RouteOutcome } from "../shared/routing";
+import { compareTimestamps, currentVisit, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 
-const itemRecordSchema = z.looseObject({
-  recordVersion: z.literal(1),
-  item: z.unknown(),
-  revision: z.int().nonnegative(),
-  receipts: z.record(z.string().min(1), z.looseObject({
-    visitOrdinal: z.int().nonnegative().nullable(),
-    acknowledged: z.boolean(),
-  })),
-});
+const id = z.string().min(1);
+const ordinal = z.int().nonnegative();
+const identitySchema = z.strictObject({ itemId: id, ordinal });
+const target = z.strictObject({ workstream: id, block: id.nullable() });
+const request = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("force-rules") }),
+  z.strictObject({ mode: z.literal("pick-target"), target }),
+]);
+const operationFields = { operationId: id, projectId: id.nullable() };
+const operationSchema = z.discriminatedUnion("origin", [
+  z.strictObject({ ...operationFields, origin: z.literal("intake") }),
+  z.strictObject({
+    ...operationFields, origin: z.literal("owner"), request,
+    expectedVisit: identitySchema.nullable(), expectedRevision: ordinal,
+  }),
+]);
+export type RouteOperation = z.infer<typeof operationSchema>;
 
-type ItemRecord = { item: WorkItem; privateRecord?: z.infer<typeof itemRecordSchema> };
+const routeCode = z.enum(["no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block"]);
+const outcomeSchema = z.discriminatedUnion("outcome", [
+  z.strictObject({ outcome: z.literal("routed"), target, via: z.enum(["explicit", "rule"]), ruleIndex: ordinal.optional(), reason: id }),
+  z.strictObject({ outcome: z.literal("needs"), code: z.literal("no-rule"), reason: id }),
+  z.strictObject({ outcome: z.literal("escalated"), code: routeCode, reason: id }),
+]) satisfies z.ZodType<RouteOutcome>;
+const auditSchema = z.strictObject({
+  kind: z.literal("conductor"), action: z.enum(["routed", "needs-route", "escalated"]),
+  text: id, meta: id, itemId: id, projectId: id.nullable(), actor: z.enum(["conductor", "user"]),
+  data: z.strictObject({ code: routeCode }).nullable(),
+});
+const routeSchema = z.strictObject({
+  operation: operationSchema, outcome: outcomeSchema, event: auditSchema,
+  at: z.string().refine(isTimestamp), auditKey: id,
+});
+const receiptSchema = z.looseObject({
+  visitOrdinal: ordinal.nullable(),
+  acknowledged: z.boolean(),
+  route: routeSchema.optional(),
+});
+const itemRecordSchema = z.looseObject({
+  recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
+  receipts: z.record(id, receiptSchema),
+});
+type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
+export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
+export type RouteDecision =
+  | { outcome: Extract<RouteOutcome, { outcome: "routed" }>; stage: string }
+  | { outcome: Exclude<RouteOutcome, { outcome: "routed" }> };
+
+export interface RouteSnapshot {
+  item: WorkItem;
+  revision: number;
+  visit: WorkItemVisitIdentity | null;
+}
+
+export interface QueuedRouteEntry {
+  item: WorkItem;
+  identity: WorkItemVisitIdentity;
+  operationId: string;
+}
+
+export class RouteMutationError extends Error {
+  constructor(readonly code: "scope-mismatch" | "stale-item" | "route-conflict" | "not-routable", message: string) {
+    super(message);
+  }
+}
+
+function visitIdentity(item: WorkItem): WorkItemVisitIdentity | null {
+  return item.visits.length ? { itemId: item.id, ordinal: item.visits.length - 1 } : null;
+}
+
+function receiptFor(record: ItemRecord, operation: RouteOperation): RouteReceipt | undefined {
+  if (record.item.projectId !== operation.projectId) throw new RouteMutationError("scope-mismatch", "The item belongs to a different project.");
+  if (!Object.hasOwn(record.receipts, operation.operationId)) return;
+  const { visitOrdinal, acknowledged, route } = record.receipts[operation.operationId];
+  if (!route || !isDeepStrictEqual(route.operation, operation)) throw new RouteMutationError("route-conflict", "This route operation has a different payload.");
+  return { ...route, visitOrdinal, acknowledged };
+}
+
+function queuedEntry({ item, receipts }: ItemRecord): QueuedRouteEntry | undefined {
+  if (item.flow !== null || item.status === "shipped" || item.status === "ended") return;
+  const identity = visitIdentity(item);
+  if (!identity || item.visits[identity.ordinal].leftAt !== null) return;
+  for (const [operationId, receipt] of Object.entries(receipts)) {
+    if (receipt.visitOrdinal === identity.ordinal && receipt.acknowledged) return { item, identity, operationId };
+  }
+}
 
 export class WorkItems {
   private readonly lockOptions: WorkLockOptions;
@@ -58,17 +135,129 @@ export class WorkItems {
   }
 
   async queuedItems(projectId: string): Promise<WorkItem[]> {
-    const queued: WorkItem[] = [];
-    for await (const { item, privateRecord } of this.records()) {
-      if (!privateRecord || item.projectId !== projectId || item.flow !== null || item.status === "shipped" || item.status === "ended") continue;
-      const ordinal = item.visits.length - 1;
-      const visit = item.visits[ordinal];
-      if (!visit || visit.leftAt !== null) continue;
-      if (Object.values(privateRecord.receipts).some(({ visitOrdinal, acknowledged }) => visitOrdinal === ordinal && acknowledged)) {
-        queued.push(item);
+    return (await this.queuedRouteEntries(projectId)).map(({ item }) => item);
+  }
+
+  async queuedRouteEntries(projectId: string): Promise<QueuedRouteEntry[]> {
+    const queued: QueuedRouteEntry[] = [];
+    for await (const record of this.records()) {
+      if (record.item.projectId !== projectId) continue;
+      const entry = queuedEntry(record);
+      if (entry) queued.push(entry);
+    }
+    return queued.sort((a, b) => compareTimestamps(a.item.visits[a.identity.ordinal].at, b.item.visits[b.identity.ordinal].at)
+      || a.item.id.localeCompare(b.item.id));
+  }
+
+  /** Admission callers use this while holding the admission lock, not the queued snapshot. */
+  async queuedRouteEntry(id: string): Promise<QueuedRouteEntry | undefined> {
+    const record = isWorkItemId(id) ? await this.read(id) : undefined;
+    return record ? queuedEntry(record) : undefined;
+  }
+
+  async routeSnapshot(id: string): Promise<RouteSnapshot | undefined> {
+    const record = isWorkItemId(id) ? await this.read(id) : undefined;
+    if (record) return { item: record.item, revision: record.revision, visit: visitIdentity(record.item) };
+  }
+
+  async routeReceipt(id: string, operation: RouteOperation): Promise<RouteReceipt | undefined> {
+    const record = isWorkItemId(id) ? await this.read(id) : undefined;
+    if (record) return receiptFor(record, operation);
+  }
+
+  async *pendingRouteReceipts(): AsyncGenerator<RouteReceipt> {
+    for await (const { receipts } of this.records()) {
+      for (const { route, visitOrdinal, acknowledged } of Object.values(receipts)) {
+        if (route && !acknowledged) yield { ...route, visitOrdinal, acknowledged };
       }
     }
-    return queued.sort((a, b) => compareTimestamps(a.visits.at(-1)!.at, b.visits.at(-1)!.at) || a.id.localeCompare(b.id));
+  }
+
+  /** The worker passes only internal intake or verified owner operations. The receipt binds that payload. */
+  async route(id: string, operation: RouteOperation, at: string, decide: (item: WorkItem) => RouteDecision): Promise<RouteReceipt> {
+    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
+    const binding = operationSchema.parse(operation);
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let receipt: RouteReceipt;
+    try {
+      const record = await this.requireRecord(id);
+      const existing = receiptFor(record, binding);
+      if (existing) return existing;
+      if (!isTimestamp(at)) throw new Error("Invalid route timestamp.");
+      const { item } = record;
+      const previous = visitIdentity(item);
+      if (binding.origin === "owner" && (binding.expectedRevision !== record.revision || !isDeepStrictEqual(previous, binding.expectedVisit))) {
+        throw new RouteMutationError("stale-item", "The item changed; read its latest revision and visit before routing.");
+      }
+      if (item.status === "shipped" || item.status === "ended" || item.flow?.workstream != null || item.visits.at(-1)?.leftAt === null
+        || (binding.origin === "intake" && (item.status === "needs" || item.status === "escalated"))) {
+        throw new RouteMutationError("not-routable", "This item is not available for routing.");
+      }
+      const decision = decide(item);
+      const { outcome } = decision;
+      let visitOrdinal: number | null = null;
+      if ("stage" in decision) {
+        const { target, reason } = decision.outcome;
+        visitOrdinal = item.visits.length;
+        item.visits.push({ workstream: target.workstream, stage: decision.stage, at, leftAt: null, runId: null, note: reason });
+        item.status = "open";
+        item.flow = null;
+      } else {
+        item.status = decision.outcome.outcome;
+        item.flow = {
+          workstream: null, block: null, seq: 0, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+          sendBackBypass: null, awaiting: { kind: "route", code: decision.outcome.code, reason: outcome.reason, at },
+          held: null, pendingHandoff: null, takenOver: null, clockFrom: null, lastResult: null, workspacePath: null,
+        };
+      }
+      const event: z.infer<typeof auditSchema> = {
+        kind: "conductor", itemId: id, projectId: item.projectId, meta: outcome.reason,
+        action: outcome.outcome === "needs" ? "needs-route" : outcome.outcome,
+        text: outcome.outcome === "routed" ? "Item routed" : outcome.outcome === "needs" ? "Item needs routing" : "Item routing escalated",
+        actor: outcome.outcome === "routed" ? (outcome.via === "explicit" ? "user" : "conductor") : (binding.origin === "owner" ? "user" : "conductor"),
+        data: outcome.outcome === "routed" ? null : { code: outcome.code },
+      };
+      const route = { operation: binding, outcome, event, at, auditKey: `route:${id}:${binding.operationId}` };
+      receipt = { ...route, visitOrdinal, acknowledged: false };
+      record.receipts = { ...record.receipts, [binding.operationId]: { route, visitOrdinal, acknowledged: false } };
+      item.updatedAt = at;
+      record.revision++;
+      await this.write(record);
+    } finally {
+      await lock.release();
+    }
+    this.onChange?.();
+    return receipt;
+  }
+
+  async acknowledgeRoute(receipt: RouteReceipt): Promise<void> {
+    const { operation, event, auditKey } = receipt;
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    try {
+      const record = await this.requireRecord(event.itemId);
+      const latest = receiptFor(record, operation);
+      if (!latest || latest.auditKey !== auditKey || latest.visitOrdinal !== receipt.visitOrdinal) {
+        throw new RouteMutationError("route-conflict", "The route receipt no longer matches.");
+      }
+      if (latest.acknowledged) return;
+      record.receipts[operation.operationId].acknowledged = true;
+      await this.write(record);
+    } finally {
+      await lock.release();
+    }
+  }
+
+  private async requireRecord(id: string): Promise<ItemRecord> {
+    const record = await this.read(id);
+    if (record === undefined) throw new Error(`Work item ${id} was not found.`);
+    if (record === null) throw new Error(`Work item ${id} is damaged.`);
+    return record;
+  }
+
+  private write(record: ItemRecord): Promise<void> {
+    const { id } = record.item;
+    validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
+    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`);
   }
 
   /**
@@ -118,11 +307,11 @@ export class WorkItems {
         const privateRecord = itemRecordSchema.safeParse(parsed);
         if (privateRecord.success) {
           const item = normalizeWorkItem(privateRecord.data.item);
-          if (item) record = { item, privateRecord: privateRecord.data };
+          if (item) record = { ...privateRecord.data, item };
         }
       } else {
         const item = normalizeWorkItem(parsed);
-        if (item) record = { item };
+        if (item) record = { item, recordVersion: 1, revision: 0, receipts: {} };
       }
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
@@ -166,7 +355,7 @@ export class WorkItems {
         id = newWorkItemId();
       } while (claimed.has(id) || validateFactoryPaths(stateRoot, this.dir, "items", `${id}.json`));
       item = { version: 1, id, ...fields.value, status: "open", visits: [], createdAt: now, updatedAt: now };
-      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(item, null, 2)}\n`);
+      await this.write({ item, recordVersion: 1, revision: 0, receipts: {} });
     } finally {
       await lock.release();
     }
@@ -216,16 +405,12 @@ export class WorkItems {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let item: WorkItem;
     try {
-      const existing = await this.read(id);
-      if (existing === undefined) throw new Error(`Work item ${id} was not found.`);
-      if (existing === null) throw new Error(`Work item ${id} is damaged.`);
-      const { privateRecord } = existing;
+      const existing = await this.requireRecord(id);
       item = existing.item;
       if (!patch(item)) return item;
       item.updatedAt = now;
-      const saved = privateRecord ? { ...privateRecord, item, revision: privateRecord.revision + 1 } : item;
-      validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
-      await writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(saved, null, 2)}\n`);
+      existing.revision++;
+      await this.write(existing);
     } finally {
       await lock.release();
     }

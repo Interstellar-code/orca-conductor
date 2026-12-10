@@ -1,7 +1,8 @@
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import { excerpt, taskOf, type Run } from "../shared/collab";
 import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-settings";
@@ -12,6 +13,7 @@ import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
@@ -29,9 +31,10 @@ import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
 import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
-import { readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult } from "./factory-settings";
+import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
+import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 
@@ -49,13 +52,24 @@ export interface ApiDeps {
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
+  routing?: RoutingService;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
-  authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow"; payload: unknown }, context: unknown) => Promise<boolean>;
+  authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
+}
+
+const routingFacts = z.object({
+  kind: z.enum(WORK_ITEM_KINDS).default("chore"),
+  labels: z.array(z.string()).default(() => []),
+  files: z.array(z.string()).default(() => []),
+});
+
+function routingFailure(code: string, message: string, path = ""): RoutingFailure {
+  return { ok: false, error: { code, path, message } };
 }
 
 export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined): RunView {
@@ -234,6 +248,54 @@ export function createApi(deps: ApiDeps) {
       ...(!state.ok && { stateError: state.error }),
       decisions: resolveDecisionPoints(result.settings),
     };
+  }
+
+  async function writeSettings(
+    selector: ProjectSelector, action: "saveFactorySettings" | "routingAdd" | "routingRemove" | "routingMove", payload: unknown,
+    ownerContext: unknown, save: (root: string, options: SettingsWriteOptions) => Promise<FactorySettingsSaveResult>,
+  ): Promise<FactorySettingsView> {
+    const project = await factoryRoot(adapter, selector);
+    if (!project.ok) return project;
+    const path = join(project.root, PROJECT_DIR, "factory.json");
+    if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action, payload }, ownerContext)) {
+      return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
+    }
+    const { factoryWriter, validateFactoryRoutingTarget } = deps;
+    if (!factoryWriter) {
+      return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
+    }
+    const saved = await save(project.root, {
+      validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
+      audit: {
+        namespace: store.dir, projectId: project.projectId,
+        append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
+          kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
+        }, at),
+      },
+    });
+    return settingsView(project, saved);
+  }
+
+  function writeRouting(selector: ProjectSelector, edit: RoutingEdit, ownerContext: unknown) {
+    const action = edit.action === "add" ? "routingAdd" : edit.action === "remove" ? "routingRemove" : "routingMove";
+    return writeSettings(selector, action, edit, ownerContext, (root, options) => editRoutingRules(root, edit, options));
+  }
+
+  async function readRouting<T>(project: FactoryProject, read: (routing: RoutingService) => Promise<T>): Promise<T | RoutingFailure> {
+    if (!deps.routing) return routingFailure("read_failed", "Factory routing is not available.", project.root);
+    try {
+      return await read(deps.routing);
+    } catch (error) {
+      if (error instanceof RoutingReadError) return { ok: false, error: error.serviceError };
+      throw error;
+    }
+  }
+
+  function projectRouting(project: FactoryProject): Promise<RoutingView> {
+    return readRouting(project, async (routing) => ({
+      ok: true, projectId: project.projectId, ...await routing.list(project),
+      manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+    }));
   }
 
   function flowTeamResolver(root: string) {
@@ -615,28 +677,51 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
-    saveFactorySettings: async (input: ProjectSelector & { settings: unknown }, ownerContext?: unknown): Promise<FactorySettingsView> => {
+    saveFactorySettings: (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
+      const { settings, expectedRevision } = input;
+      return writeSettings(input, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) =>
+        typeof expectedRevision === "string" && expectedRevision
+          ? saveFactorySettings(root, settings, { ...options, expectedRevision })
+          : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
+    },
+    routing: async ({ allProjects, ...selector }: ProjectSelector & { allProjects?: boolean } = {}): Promise<RoutesByProject> => {
+      if (allProjects !== undefined && typeof allProjects !== "boolean") return routingFailure("invalid_selector", "Select one project or all projects.");
+      if (!allProjects) {
+        const project = await factoryRoot(adapter, selector);
+        return project.ok ? projectRouting(project) : project;
+      }
+      if (selector.projectId !== undefined || selector.workspacePath !== undefined) return routingFailure("invalid_selector", "Select one project or all projects.");
+      const listed = await orca.host.call<{ projects: { id: string; path: string | null; hostId: string; hidden?: boolean }[] }>("project.list", {}).catch(() => null);
+      if (!listed) return routingFailure("host_failed", "Could not read the projects from the Orca host.");
+      const reads = listed.projects.flatMap(({ id, path, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute(path)
+        ? [projectRouting({ ok: true, projectId: id, root: path }).then((view) => ({ ...view, projectId: id }))] : []);
+      return { ok: true, projects: await Promise.all(reads) };
+    },
+    routingTest: async (input: ProjectSelector & { kind?: string; labels?: string[]; files?: string[] } = {}): Promise<RoutingTestView> => {
+      const facts = routingFacts.safeParse(input);
+      if (!facts.success) return routingFailure("invalid_input", "Use a valid item kind and lists of labels and files.");
       const project = await factoryRoot(adapter, input);
       if (!project.ok) return project;
-      const path = join(project.root, PROJECT_DIR, "factory.json");
-      if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFactorySettings", payload: input.settings }, ownerContext)) {
-        return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
-      }
-      const { factoryWriter, validateFactoryRoutingTarget } = deps;
-      if (!factoryWriter) {
-        return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
-      }
-      const saved = await saveFactorySettings(project.root, input.settings, {
-        validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
-        audit: {
-          namespace: store.dir, projectId: project.projectId,
-          append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
-            kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
-          }, at),
-        },
-      });
-      return settingsView(project, saved);
+      return readRouting(project, async (routing) => ({ ok: true, projectId: project.projectId, outcome: await routing.test(project, facts.data) }));
     },
+    routeTargets: async (input: ProjectSelector & { itemId?: string } = {}): Promise<RouteTargetsView> => {
+      const project = await factoryRoot(adapter, input);
+      if (!project.ok) return project;
+      const snapshot = input.itemId === undefined ? undefined : await workItems.routeSnapshot(input.itemId);
+      if (input.itemId !== undefined && snapshot?.item.projectId !== project.projectId) return routingFailure("not_found", "Work item was not found in this project.");
+      return readRouting(project, async (routing) => ({
+        ok: true, projectId: project.projectId, options: await routing.targets(project),
+        ...(snapshot && { item: { expectedRevision: snapshot.revision, expectedVisit: snapshot.visit } }),
+      }));
+    },
+    routeItem: async (_input: OwnerRouteInput): Promise<RoutingFailure> =>
+      routingFailure("owner_unverified", "Route overrides require the verified owner action in the Conductor panel or an interactive owner terminal."),
+    routingAdd: (input: ProjectSelector & { rule: unknown }, ownerContext?: unknown) =>
+      writeRouting(input, { action: "add", rule: input.rule }, ownerContext),
+    routingRemove: (input: ProjectSelector & { id: string }, ownerContext?: unknown) =>
+      writeRouting(input, { action: "remove", id: input.id }, ownerContext),
+    routingMove: (input: ProjectSelector & { id: string; toIndex: number }, ownerContext?: unknown) =>
+      writeRouting(input, { action: "move", id: input.id, toIndex: input.toIndex }, ownerContext),
     flows: async (selector: ProjectSelector = {}): Promise<FlowsView> => {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? listWorkstreamFlows(project, flowTeamResolver(project.root)) : project;

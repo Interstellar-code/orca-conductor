@@ -183,12 +183,15 @@ describe("project workstreams", () => {
     const current = { ...defaults, routing: { rules: [defaults.routing.rules[2], defaults.routing.rules[0],
       { id: "new", when: { labels: ["new"] }, goesTo: { workstream: "development", block: "build" } },
     ] } };
-    expect(await api.saveFactorySettings({ ...selector, settings: current }, owner)).toMatchObject({ ok: true });
+    const previous = await api.factorySettings(selector);
+    if (!previous.ok) throw new Error(previous.error.message);
+    const saved = await api.saveFactorySettings({ ...selector, settings: current, expectedRevision: previous.revision }, owner);
+    if (!saved.ok) throw new Error(saved.error.message);
     const path = join(root, ".conductor", "factory.json");
     const bytes = await readFile(path, "utf8");
     for (const goesTo of [{ workstream: "development", block: "missing" }, { workstream: "wrong-checkout", block: null }]) {
       const settings = { ...current, routing: { rules: current.routing.rules.map((rule) => rule.id === "new" ? { ...rule, goesTo } : rule) } };
-      expect(await api.saveFactorySettings({ ...selector, settings }, owner)).toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
+      expect(await api.saveFactorySettings({ ...selector, settings, expectedRevision: saved.revision }, owner)).toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });
       expect(await readFile(path, "utf8")).toBe(bytes);
     }
   });

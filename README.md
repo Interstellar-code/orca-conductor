@@ -111,7 +111,7 @@ orca-conductor factory pending [--project <id|path>]
 - **`intake issues`**: lists open issues in the project's repository (`not-in-factory`, `next-sweep`, or `in-factory` with item id, status, and stage) with `--filter`, `--search`, and `--limit`. Counts (`notIn`, `in`, `all`) and title search cover every open issue across all pages before applying `--limit`. Read-only.
 - **`intake send <n…>`**: adds the factory label to open issues (creating the label if absent, up to 50 issue numbers per call) and reports per-issue results (`labelled`, `already`, `not-open`, `not-found`, or `error`). It never removes labels or edits or closes issues.
 - **`intake pending` / `factory pending`**: exhaust GitHub label pagination and report deduplicated pending counts (and Inbox lists for `intake pending`, plus blocked work separately). `factory pending` is the counts-only precheck used by automations. Both are read-only except for a deduplicated `sweep-ran` error event when a precheck fails. They show what is waiting, not what already happened: a request the sweep has already claimed is no longer listed, so neither command can tell you whether an earlier `intake add` or `intake send` committed. Use the `--outcome` lookup with the original operation ID for that.
-- **`intake sweep`**: runs one intake sweep for the selected project. Autonomous claims remain fail-closed and disabled until the routing receipt integration lands: without a receipt port, or with both intake sources off, the sweep only finishes work that is already committed (evidence-backed audit-only reconciliation) and never creates a new item. It returns `skipped: "intake-off"` (both sources off) or `skipped: "receipt-unwired"` (sources on, routing not wired yet), exit 4, only when there is no such audit work either; with committed work to reconcile it exits `0`, and `1` if that reconciliation fails.
+- **`intake sweep`**: runs one intake sweep for the selected project: it discovers eligible intake, creates the item, routes it (the target stored on the item when it has one, otherwise the rule table) and records the route event. A claim only completes once that route receipt is acknowledged, so a routing failure leaves the work claimed and it is retried instead of lost. The worker runs the same sweep on its own for every project, so this is the manual entry point to the same path. It stays fail-closed: with both intake sources off, or with a routing receipt port that is not wired, the sweep only finishes work that is already committed (evidence-backed audit-only reconciliation) and never creates a new item. It then reports `skipped: "intake-off"` (both sources off) or `skipped: "receipt-unwired"` (sources on, routing not wired) and exits `4`, but only when there is no such audit work either; with committed work to reconcile it exits `0`, and `1` if that reconciliation or the routing failed.
 
 **Exit codes (`orca-conductor`):**
 
@@ -131,7 +131,7 @@ orca-conductor factory pending [--project <id|path>]
 - `intake.github.enabled` (default `true`): enable or disable GitHub label intake. Manual-only projects with no `intake.github.repository` should set this to `false`; otherwise `intake pending` and `factory pending` report a `no-repository` error (exit `1`) when nothing is queued.
 - `intake.github.label` (default `"factory"`): label that marks an issue for the factory.
 - `intake.github.repository` (default `null`): `owner/repository` for GitHub intake.
-- `intake.sweepMinutes` (default `5`, range `1`–`60`): advisory sweep cadence in minutes.
+- `intake.sweepMinutes` (default `5`, range `1`–`60`): how often the worker sweeps each project on its own, in minutes. The same interval is what the `intake automations` specification asks for.
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. While paused, `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."), while `intake add` and `intake send` still work. Corrupt or unreadable pause or settings state fails closed with exit `1`.
 
@@ -139,6 +139,44 @@ Pause state is stored separately per project in `~/.orca-conductor/factory-state
 
 1. **Worker creation (`orca-conductor intake automations --create`)**: asks the worker to create the automations through Orca when the host supports worker creation.
 2. **Owner setup (`orca-conductor intake automations`, read-only)**: checks existing automations and prints S0-verified owner installation commands or exact Orca UI steps (with absolute executable path, project, repository, and cadence) when verified. Where S0 has not verified a working worker or owner installation path, the command explicitly reports setup as **unverified** rather than printing an unverified fallback.
+
+### Routing rules
+
+Routing decides where an item enters the factory. Three paths, in order: a target you picked yourself or that is already stored on the item, then the first matching rule in the rule table, then the configured fallback when no rule matches. The table lives in `routing.rules` in `.conductor/factory.json` and is read from the project's root checkout on every routing call, so an edit applies at once.
+
+**How a rule matches.** A rule pairs a `when` condition with a `goesTo` target. Inside one field the values are alternatives: `labels: ["bug", "crash"]` matches an item carrying either label. Across fields all of them must hold: `labels: ["ui"]` and `kinds: ["bug"]` matches only a bug carrying the `ui` label. Labels match on the whole label, trimmed and case-insensitive, so `Bug ` matches `bug` and `debug` does not. `filesUnder` matches a path the item's text mentions when it sits under that directory, so `src/ui/` matches `src/ui/panel/a.tsx` but not `src/uix/a.ts`.
+
+**First match wins.** Rules are tried in the order they appear in the table, and the first active rule that matches decides. A rule whose workstream has no flow file, or a flow that fails validation, is inactive: it is skipped and never hides a later rule that does match.
+
+**An explicit target wins.** A target you picked yourself is used as given and the table is not consulted. Automatic intake uses the target stored on the item when it has one; `--auto` ignores that stored target and forces the table. Routing records the entry — the workstream and the stage the item enters at — and the workstream engine runs the item from there; routing itself starts nothing.
+
+**The default table.**
+
+| When | Goes to | First stage |
+| --- | --- | --- |
+| label: bug | Support | Triage |
+| label: feature or enhancement | Development | Planning |
+| label: documentation | Docs | Write |
+| kind: bug | Support | Triage |
+| kind: feature | Development | Planning |
+
+A manual request ("Conductor decides") runs the same table: it carries no labels, so the kind rules decide — a feature goes to Planning and a bug to Triage. A chore matches nothing and waits for you.
+
+**The Route decision.** Support's preset flow starts with a decision that asks which kind of bug it is, and that decision is rule-driven: a `ui` label or a file under `src/ui/` means UI, everything else means code. **Yes is code** (the item continues to Triage) and **no is UI** (it goes to UI fix). An item with no signal at all answers yes and goes to Triage instead of waiting for you. A rule route enters Support at its Start block, so the item reaches that decision; a pick of Support › Triage enters at Triage and skips it. The engine evaluates the decision when it runs the item — the "First stage" column in the table above only names the first team stage the flow reaches from the entry, it does not run it. A custom rule table or a changed fallback can change any of these outcomes.
+
+**When nothing matches.** The `route` decision point's fallback (`decisions.route.fallback` in `factory.json`, default `send-to-owner`) decides what happens next: the item stays in the Inbox as **needs** with the reason "No routing rule matched" until you pick a target for it, or it is **escalated** with the same code. An item that cannot be routed at all — no project, an unknown workstream, a flow that fails validation, or a block that is not in the flow — is escalated, with the reason recorded on the item.
+
+**Rules are edited in Settings, not from the shell.** The table is edited in the Conductor panel under Settings → Intake, a screen planned for a later milestone (as the Inbox is): there is no `routing add`, `routing remove` or `routing move` command, and the CLI can only read and test the table. Until that screen ships, edit `routing.rules` in `.conductor/factory.json` directly.
+
+```sh
+orca-conductor routing list [--project <id|path> | --all-projects]
+orca-conductor routing test [--label <a,b>] [--kind feature|bug|chore] [--files <p,q>] [--project <id|path>]
+orca-conductor intake route <id> <workstream>[/<block>] | --auto [--project <id|path>]
+```
+
+- **`routing list`**: prints the project's rules with their workstream, first stage and the fallback, and marks a rule whose workstream has no flow as inactive.
+- **`routing test`**: evaluates the table against the facts you give and prints the outcome, so you can check a rule before you trust it. Read-only.
+- **`intake route`**: routes one item, to the target you name (ids, or case-insensitive titles such as `Support/Triage`) or, with `--auto`, to whatever the table decides. It needs a verified owner: run it in an interactive owner terminal and enter the one-time code shown in the Conductor panel. The generic API and socket refuse routing overrides.
 
 ### Import a plan
 

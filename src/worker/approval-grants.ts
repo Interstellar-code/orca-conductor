@@ -6,12 +6,14 @@ import { ApprovalError, digestBrief, type ApprovalPrincipal, type ApprovalRecord
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import type { ApprovalView, GrantRequestView, OwnerResult, ProjectSelector } from "../shared/views";
+import { resolveTarget } from "../shared/routing";
+import type { ApprovalView, GrantRequestView, OwnerResult, ProjectSelector, RouteTargetsView } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
 import type { ApprovalService } from "./approvals";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { LeadSession, Store } from "./store";
+import { RouteMutationError, type RouteSnapshot } from "./work-items";
 
 export const CONDUCTOR_PANEL_CONTRIBUTION_ID = "dashboard";
 const REQUEST_MS = 120_000;
@@ -28,6 +30,20 @@ const project = { projectId: id.optional(), workspacePath: id.optional() };
 const visit = { itemId: id, blockId: id, visitAt: z.iso.datetime({ offset: true }) };
 const recordTarget = z.strictObject({ ...project, approvalId: id });
 const card = { ...visit, ...project, expectedRevision: id };
+const routeScope = { ...project, itemId: id };
+const routeAction = z.strictObject({
+  ...routeScope,
+  expectedRevision: z.int().nonnegative(),
+  expectedVisit: z.strictObject({ itemId: id, ordinal: z.int().nonnegative() }).nullable(),
+  request: z.discriminatedUnion("mode", [
+    z.strictObject({ mode: z.literal("pick-target"), target: z.strictObject({ workstream: id, block: id.nullable() }) }),
+    z.strictObject({ mode: z.literal("force-rules") }),
+  ]),
+});
+const routeCommand = z.discriminatedUnion("mode", [
+  z.strictObject({ ...routeScope, mode: z.literal("pick-target"), targetText: id }),
+  z.strictObject({ ...routeScope, mode: z.literal("force-rules") }),
+]);
 const schemas = {
   grantApproval: z.strictObject({
     ...project, terminalId: id.optional(), planPath: id.optional(), phase: z.number().int().positive().nullable().optional(),
@@ -44,7 +60,7 @@ const schemas = {
   takeOverCard: z.strictObject(card),
   confirmBriefCard: z.strictObject({ ...project, terminalId: id, expectedRevision: digest }),
   answerDecision: z.strictObject({ ...card, answer: z.string().trim().min(1) }),
-  routeCard: z.strictObject({ ...project, itemId: id, expectedRevision: id, destination: z.strictObject({ workstream: id, block: id }) }),
+  routeCard: routeAction,
 };
 export type OwnerActionName = keyof typeof schemas;
 export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerActionName[]);
@@ -83,6 +99,10 @@ interface RegistryDeps {
   ownerUser?: () => string;
   /** No verifier is installed on M2 hosts: the board gets no signal without separate host proof. */
   verifyBoard?: (context: unknown, projectId: string) => boolean;
+  routeDraft?: {
+    snapshot(itemId: string): Promise<RouteSnapshot | undefined>;
+    targets(projectId: string): Promise<RouteTargetsView>;
+  };
   actions?: { [K in EffectName]?: InjectedAction<K> };
 }
 
@@ -110,7 +130,7 @@ const requestInput = z.strictObject({ action: z.enum(OWNER_ACTION_NAMES), input:
 const denyInput = z.strictObject({ requestId: id });
 const boardInput = z.strictObject({ projectId: id });
 
-function fromPanel(context: unknown): boolean {
+export function fromPanel(context: unknown): boolean {
   if (!context || typeof context !== "object" || !("caller" in context)) return false;
   const { caller } = context;
   return !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "panel"
@@ -326,18 +346,40 @@ export class OwnerRegistry {
     try {
       return { ...await prepared.perform({ type: "owner", via, osUser }), ok: true };
     } catch (error) {
-      return this.refusal(error, prepared.operationId, !prepared.auditedByService);
+      const refusal = error instanceof RouteMutationError ? new ApprovalError("APPROVAL_SCOPE_MISMATCH", error.message) : error;
+      return this.refusal(refusal, prepared.operationId, !prepared.auditedByService);
     }
   }
 
   private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
+    let resolved: FactoryProject | undefined;
+    if (action === "routeCard" && via === "cli") {
+      const command = routeCommand.safeParse(raw);
+      if (command.success) {
+        const draft = this.deps.routeDraft;
+        if (!draft) throw new ApprovalError("GRANT_FORBIDDEN");
+        const { itemId, projectId, workspacePath } = command.data;
+        resolved = await this.deps.workspace({ projectId, workspacePath });
+        const snapshot = await draft.snapshot(itemId);
+        if (snapshot?.item.projectId !== resolved.projectId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Work item was not found in this project.");
+        let request: z.infer<typeof routeAction>["request"] = { mode: "force-rules" };
+        if (command.data.mode === "pick-target") {
+          const options = await draft.targets(resolved.projectId);
+          if (!options.ok) throw new ApprovalError("APPROVAL_UNREADABLE", options.error.message);
+          const target = resolveTarget(command.data.targetText, options.options);
+          if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The route target is unknown, ineligible or ambiguous in this project.");
+          request = { mode: "pick-target", target };
+        }
+        raw = { itemId, projectId: resolved.projectId, request, expectedRevision: snapshot.revision, expectedVisit: snapshot.visit };
+      }
+    }
     const parsed = schemas[action].safeParse(raw);
     if (!parsed.success) throw new ApprovalError("GRANT_FORBIDDEN", "Review the action and submit a valid owner request.");
     const operationId = randomUUID();
     if (action === "grantApproval") return this.preparePlan(parsed.data as OwnerInput<"grantApproval">, via, operationId);
     const input = parsed.data as OwnerInput<Exclude<OwnerActionName, "grantApproval">>;
     const lead = "terminalId" in input ? this.currentBrief(input) : undefined;
-    const { projectId, root } = await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
+    const { projectId, root } = resolved ?? await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
     const base = { action, operationId, projectId };
     if (action === "grantGateApproval") {
       const { itemId, blockId, visitAt } = input as OwnerInput<"grantGateApproval">;
@@ -377,7 +419,11 @@ export class OwnerRegistry {
     if ("expectedRevision" in effect) details.push(`Revision ${effect.expectedRevision}`);
     if ("note" in effect) details.push(`Note: ${effect.note}`);
     if ("answer" in effect) details.push(`Answer: ${effect.answer}`);
-    if ("destination" in effect) details.push(`Route: ${effect.destination.workstream} / ${effect.destination.block}`);
+    if ("request" in effect) {
+      details.push(effect.request.mode === "force-rules" ? "Route: run project rules"
+        : `Route: ${effect.request.target.workstream}${effect.request.target.block === null ? " (Start)" : ` / ${effect.request.target.block}`}`);
+      details.push(`Entry: ${effect.expectedVisit?.ordinal ?? "none"}`);
+    }
     // The effect only receives the parsed copy and resolved project, never the challenge or replacement input.
     return { ...base, target, detail: details.join("\n"), perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId, projectId }) };
   }
