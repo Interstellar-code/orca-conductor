@@ -19847,6 +19847,7 @@ function createRun(input2) {
     outcomeBy: null,
     derivedOutcome: null,
     outcomeNote: "",
+    ...input2.factoryLink ?? { itemId: null },
     round: 1,
     rounds,
     brief: input2.brief ?? null,
@@ -20550,7 +20551,9 @@ var ITEM_AWAITING_CODES = [
   "stage-run",
   "exit-check",
   "command",
-  "checks"
+  "checks",
+  "decision-held",
+  "handoff-capacity"
 ];
 var itemAwaitingSchema = external_exports.strictObject({
   kind: external_exports.enum(["stage-run", "exit-check", "decision", "command", "checks", "gate", "route", "escalation", "held"]),
@@ -20565,12 +20568,57 @@ var itemAwaitingSchema = external_exports.strictObject({
   round: count.optional(),
   limit: reworkLimitSchema.optional()
 });
+var repoRelativePath = external_exports.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path));
 var stageResultSchema = external_exports.strictObject({
   outcome: external_exports.enum(RUN_OUTCOMES).nullable(),
   note: external_exports.string(),
-  planPath: external_exports.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path)).nullable(),
+  planPath: repoRelativePath.nullable(),
   files: external_exports.array(external_exports.string()),
   failure: external_exports.string().nullable()
+});
+var planImportSchema = external_exports.strictObject({
+  repo: id,
+  canonicalPath: repoRelativePath.refine((path) => /^docs\/plans\/[^\\\0]+\.md$/.test(path)),
+  phase: external_exports.null(),
+  digest: external_exports.string().regex(/^sha256:[0-9a-f]{64}$/),
+  review: external_exports.literal("required-passed"),
+  labels: external_exports.array(external_exports.int().positive()).min(1),
+  tasks: external_exports.array(external_exports.strictObject({
+    title: id,
+    detail: external_exports.string().optional(),
+    role: id.nullable().optional(),
+    after: external_exports.array(external_exports.union([id, external_exports.int().positive()])).optional(),
+    files: external_exports.array(id).optional()
+  })).min(1)
+}).refine(({ labels, tasks }) => labels.length === tasks.length);
+var effectIdentity = { id, visit: id, started: external_exports.literal(true).optional() };
+var pendingEffectSchema = external_exports.discriminatedUnion("type", [
+  external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: external_exports.string() }),
+  external_exports.strictObject({
+    ...effectIdentity,
+    type: external_exports.literal("evaluate-exit"),
+    runId: id,
+    how: external_exports.enum(["checks", "checks-then-jev", "lead", "command", "pr-checks"])
+  }),
+  external_exports.strictObject({
+    ...effectIdentity,
+    type: external_exports.literal("run-command"),
+    command: id,
+    line: id,
+    source: external_exports.enum(["named", "inline"]),
+    mode: external_exports.enum(["check", "run"]),
+    onFail: external_exports.enum(["stop", "warn"]),
+    timeoutMin: external_exports.int().positive()
+  }),
+  external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("decide") }),
+  external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("park") })
+]);
+var gateOutcomeSchema = external_exports.strictObject({
+  decision: external_exports.enum(["approved", "changes", "skipped"]),
+  operationId: id,
+  visit: id,
+  note: external_exports.string(),
+  approvalId: id.optional()
 });
 var itemFlowSchema = external_exports.strictObject({
   workstream: blockId.nullable(),
@@ -20578,16 +20626,43 @@ var itemFlowSchema = external_exports.strictObject({
   seq: count,
   tries: external_exports.record(qualifiedBlockKeySchema, count),
   extraRounds: external_exports.record(qualifiedBlockKeySchema, count),
-  retry: external_exports.strictObject({ authorizationId: id, continuation: reworkContinuationSchema, authorized: external_exports.boolean() }).nullable(),
+  retry: external_exports.strictObject({
+    authorizationId: id,
+    continuation: reworkContinuationSchema,
+    authorized: external_exports.boolean(),
+    startBypass: external_exports.boolean().optional()
+  }).nullable(),
   appliedRetryAuthorizationIds: external_exports.array(id),
   sendBackBypass: external_exports.strictObject({ operationId: id, gateVisitId: id }).nullable(),
   awaiting: itemAwaitingSchema.nullable(),
-  held: external_exports.strictObject({ reason: external_exports.literal("paused"), since: external_exports.string(), next: qualifiedBlockSchema }).nullable(),
-  pendingHandoff: external_exports.strictObject({ ...qualifiedEdge, at: external_exports.string() }).nullable(),
+  held: external_exports.strictObject({
+    reason: external_exports.literal("paused"),
+    since: external_exports.string(),
+    next: qualifiedBlockSchema,
+    move: external_exports.strictObject({
+      ...qualifiedEdge,
+      linkId: id.nullable(),
+      rework: external_exports.enum(["owner", "machine"]).optional(),
+      note: external_exports.string(),
+      spendTry: external_exports.literal(false).optional()
+    }).optional()
+  }).nullable(),
+  pendingHandoff: external_exports.strictObject({
+    ...qualifiedEdge,
+    at: external_exports.string(),
+    note: external_exports.string().optional(),
+    rework: external_exports.enum(["owner", "machine"]).optional()
+  }).nullable(),
   takenOver: external_exports.strictObject({ at: external_exports.string(), worktreePath: external_exports.string().nullable() }).nullable(),
   clockFrom: external_exports.string().nullable(),
   lastResult: stageResultSchema.nullable(),
-  workspacePath: external_exports.string().nullable()
+  workspacePath: external_exports.string().nullable(),
+  entryReceiptId: id.optional(),
+  visit: id.optional(),
+  pendingEffect: pendingEffectSchema.nullable().optional(),
+  gateOutcome: gateOutcomeSchema.optional(),
+  planImport: planImportSchema.optional(),
+  terminal: external_exports.literal("shipped").optional()
 });
 function normalizeItemFlow(value) {
   if (value == null || typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) return null;
@@ -20599,6 +20674,51 @@ var WORK_ITEM_KINDS = ["feature", "bug", "chore"];
 var WORK_ITEM_SOURCES = ["manual", "github", "dart"];
 var WORK_ITEM_STATUSES = ["open", "working", "waiting", "needs", "escalated", "shipped", "ended"];
 var FACTORY_EVENT_KINDS = ["conductor", "decision", "command", "automation", "github", "team", "you"];
+var FACTORY_EVENT_ACTIONS = {
+  conductor: [
+    "routed",
+    "needs-route",
+    "stage-started",
+    "stage-moved",
+    "handed-off",
+    "shipped",
+    "gate-waiting",
+    "gate-skipped",
+    "escalated",
+    "held",
+    "returned-to-inbox",
+    "approval-used",
+    "approval-refused",
+    "approval-expired"
+  ],
+  decision: ["decided", "sent-to-you"],
+  command: ["started", "finished", "timed-out", "warned"],
+  automation: ["sweep-ran", "handoff-fired", "archive-cleaned"],
+  github: ["labeled"],
+  team: ["finished", "plan-approved"],
+  you: [
+    "request-added",
+    "brief-confirmed",
+    "gate-approved",
+    "gate-sent-back",
+    "retried",
+    "taken-over",
+    "undone",
+    "paused",
+    "resumed",
+    "settings-changed",
+    "approval-requested",
+    "approval-granted",
+    "approval-undone",
+    "approval-revoked",
+    "reopened",
+    "follow-up-started",
+    "returned-to-factory",
+    "workstream-saved",
+    "workstream-renamed",
+    "workstream-deleted"
+  ]
+};
 var eventDataSchema = external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).nullable().default(null);
 var projectIdSchema = external_exports.string().nullable().default(null);
 var workItemRoutingSchema = external_exports.object({
@@ -20745,6 +20865,7 @@ function normalizeWorkItem(value) {
   if (value.details !== void 0 && typeof value.details !== "string") return null;
   if (value.projectPath !== void 0 && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== void 0 && value.projectName !== null && typeof value.projectName !== "string") return null;
+  if (value.workspacePath !== void 0 && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;
   if (!isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt)) return null;
   const sourceRef = normalizeSourceRef(value.sourceRef);
   if (sourceRef === void 0) return null;
@@ -24074,11 +24195,27 @@ var receiptSchema = external_exports.looseObject({
   acknowledged: external_exports.boolean(),
   route: routeSchema.optional()
 });
+var flowEventSchema = external_exports.strictObject({
+  operationId: id3,
+  at: external_exports.string().refine(isTimestamp),
+  event: external_exports.custom((value) => {
+    const result = normalizeEventInput(value);
+    if (!result.ok) return false;
+    const actions = FACTORY_EVENT_ACTIONS[result.value.kind];
+    return actions.includes(result.value.action);
+  })
+});
+var FlowRevisionMismatchError = class extends Error {
+  constructor() {
+    super("The item revision changed before the flow transition could commit.");
+  }
+};
 var itemRecordSchema = external_exports.looseObject({
   recordVersion: external_exports.literal(1),
   item: external_exports.unknown(),
   revision: ordinal,
-  receipts: external_exports.record(id3, receiptSchema)
+  receipts: external_exports.record(id3, receiptSchema),
+  flowOutbox: external_exports.array(flowEventSchema).optional()
 });
 var RouteMutationError = class extends Error {
   constructor(code, message) {
@@ -24095,6 +24232,17 @@ function receiptFor(record2, operation2) {
   const { visitOrdinal, acknowledged, route } = record2.receipts[operation2.operationId];
   if (!route || !isDeepStrictEqual(route.operation, operation2)) throw new RouteMutationError("route-conflict", "This route operation has a different payload.");
   return { ...route, visitOrdinal, acknowledged };
+}
+function closeVisit(item, at, note) {
+  const visit4 = currentVisit(item);
+  if (!visit4) return false;
+  visit4.leftAt = at;
+  if (note !== void 0) visit4.note = note;
+  return true;
+}
+function retainWorktree(item, nextFlow) {
+  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath;
+  if (path != null) item.workspacePath = path;
 }
 function queuedEntry({ item, receipts }) {
   if (item.flow !== null || item.status === "shipped" || item.status === "ended") return;
@@ -24366,22 +24514,85 @@ var WorkItems = class {
     const fields2 = normalizeStageInput(input2);
     if (!fields2.ok) throw new Error(fields2.error);
     return this.update(id5, now2, (item) => {
-      const visit4 = currentVisit(item);
-      if (visit4) visit4.leftAt = now2;
+      closeVisit(item, now2);
       const { status, ...stage } = fields2.value;
       item.visits.push({ ...stage, at: now2, leftAt: null });
       item.status = status;
       return true;
     });
   }
-  async setFlowState(id5, flow, status, now2) {
-    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
-    const normalized2 = normalizeItemFlow(flow);
+  async attachRun(id5, runId, now2) {
+    if (typeof runId !== "string" || !runId.trim()) throw new Error("runId must not be blank.");
     return this.update(id5, now2, (item) => {
-      item.flow = normalized2;
-      item.status = status;
+      const visit4 = currentVisit(item);
+      if (!visit4) throw new Error(`Work item ${id5} has no open visit.`);
+      if (visit4.runId === runId) return false;
+      visit4.runId = runId;
       return true;
     });
+  }
+  async returnToInbox(id5, note, now2) {
+    if (typeof note !== "string") throw new Error("note must be a string.");
+    return this.update(id5, now2, (item) => {
+      const closed = closeVisit(item, now2, note);
+      if (!closed && item.flow === null && item.status === "open") return false;
+      retainWorktree(item);
+      item.flow = null;
+      item.status = "open";
+      return true;
+    });
+  }
+  async setFlowState(id5, flow, status, now2, commit) {
+    if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
+    const normalized2 = normalizeItemFlow(flow);
+    const open8 = commit?.openVisit ? normalizeStageInput(commit.openVisit) : void 0;
+    if (open8 && !open8.ok) throw new Error(open8.error);
+    return this.update(id5, now2, (item, record2) => {
+      if (commit && record2.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
+      if (commit && !open8 && (commit.closeNote === void 0 || !currentVisit(item)) && !commit.events?.length && status === item.status && isDeepStrictEqual(normalized2, item.flow)) return false;
+      if (open8 || commit?.closeNote !== void 0) closeVisit(item, now2, commit?.closeNote);
+      if (open8) {
+        const { status: _status, ...stage } = open8.value;
+        item.visits.push({ ...stage, at: now2, leftAt: null });
+      }
+      retainWorktree(item, normalized2);
+      item.flow = normalized2;
+      item.status = status;
+      if (commit?.events?.length) {
+        const outbox = record2.flowOutbox ??= [];
+        for (const entry of commit.events) {
+          const bound = flowEventSchema.parse({ ...entry, event: { ...entry.event, itemId: id5, projectId: item.projectId } });
+          const previous = outbox.find(({ operationId }) => operationId === bound.operationId);
+          if (!previous) outbox.push(bound);
+          else if (!isDeepStrictEqual(previous, bound)) throw new Error(`Flow event ${bound.operationId} already has a different payload.`);
+        }
+      }
+      return true;
+    });
+  }
+  async *pendingFlowEvents() {
+    for await (const { item, flowOutbox } of this.records()) {
+      for (const entry of flowOutbox ?? []) yield { itemId: item.id, entry };
+    }
+  }
+  /** Append/notify outside the item lock. If append succeeded before a crash, appendOnce adopts the original row. */
+  async replayFlowEvents(recordOnce) {
+    for await (const { itemId, entry } of this.pendingFlowEvents()) {
+      await recordOnce(entry.operationId, entry.event, entry.at);
+      const lock = await acquireWorkLock(this.dir, this.lockOptions);
+      try {
+        const record2 = await this.requireRecord(itemId);
+        const pending = record2.flowOutbox;
+        const index = pending?.findIndex((row2) => row2.operationId === entry.operationId) ?? -1;
+        if (pending && index !== -1) {
+          pending.splice(index, 1);
+          if (!pending.length) delete record2.flowOutbox;
+          await this.write(record2);
+        }
+      } finally {
+        await lock.release();
+      }
+    }
   }
   async setStatus(id5, status, now2, note) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
@@ -24403,7 +24614,7 @@ var WorkItems = class {
     try {
       const existing = await this.requireRecord(id5);
       item = existing.item;
-      if (!patch(item)) return item;
+      if (!patch(item, existing)) return item;
       item.updatedAt = now2;
       existing.revision++;
       await this.write(existing);
@@ -25498,7 +25709,8 @@ var Store = class {
     return this.mutate(id5, (run) => logEvents({ ...run }, events, (/* @__PURE__ */ new Date()).toISOString()));
   }
   async save(run) {
-    await writeAtomic(join7(this.dir, "runs", `${run.id}.json`), JSON.stringify(run, null, 2) + "\n");
+    const saved = run.itemId === null ? { ...run, itemId: void 0 } : run;
+    await writeAtomic(join7(this.dir, "runs", `${run.id}.json`), JSON.stringify(saved, null, 2) + "\n");
     this.runs.set(run.id, run);
     this.onChange(run.id);
   }
@@ -27197,10 +27409,10 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           plan: pending.plan,
           approvalId: selectedId,
           tabs: tabAliases(ctx.team),
+          factoryLink: visit4 ? { ...ctx.lead.runLink, itemId: visit4.itemId } : void 0,
           now: stamp
         });
         if (visit4) {
-          run.itemId = visit4.itemId;
           run.factoryVisit = { blockId: visit4.blockId, visitAt: visit4.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
         }

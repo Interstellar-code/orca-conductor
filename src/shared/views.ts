@@ -12,7 +12,8 @@ import type { CollabMode, TeamMode } from "./modes";
 import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus, WorkItemVisitIdentity } from "./work-items";
-import type { Flow } from "./workstream-flow";
+import type { ItemAwaiting } from "./item-flow";
+import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
 /** Project-scoped factory reads never silently widen to all projects. */
@@ -235,11 +236,85 @@ export type FlowsView = {
 export type FlowWriteView = (FlowFileView & { ok: true; projectId: string; root: string })
   | { ok: false; error: FactoryServiceError<FlowServiceErrorCode> };
 
+export type WorkstreamLiveState = "escalated" | "needs" | "waiting" | "working" | "idle";
+
+export interface WorkstreamBlockView {
+  id: string;
+  kind: FlowBlockKind;
+  stage: string | null;
+  title: string;
+  team: string | null;
+  lead: { agent: string; model: string | null } | null;
+  roles: number | null;
+  skills: string[];
+  exit: Extract<FlowBlock, { kind: "team" }>["exit"] | null;
+  reworkMax: number | null;
+  live: { items: number; state: WorkstreamLiveState } | null;
+  last?: { ok: boolean; text: string; at: string } | null;
+}
+
+export interface WorkstreamRunningItem {
+  projectId: string;
+  itemId: string;
+  label: string;
+  title: string;
+  blockId: string;
+  stageTitle: string;
+  team: string | null;
+  state: Exclude<WorkstreamLiveState, "idle">;
+  awaiting: ItemAwaiting["kind"] | null;
+  since: string;
+  round: number | null;
+  rounds: number | null;
+  go: { to: "run" | "approvals"; id: string; projectId: string } | null;
+}
+
+export interface WorkstreamTeamUsage {
+  projectId: string;
+  teamKey: string;
+  stages: { projectId: string; workstreamId: string; workstream: string; blockId: string; stageTitle: string }[];
+}
+
+export interface WorkstreamsView {
+  workstreams: {
+    projectId: string;
+    projectName: string;
+    id: string;
+    name: string;
+    color: string;
+    digest: string;
+    summary: { stages: number; decisions: number; commands: number; gates: number; inFlight: number | null };
+    blocks: WorkstreamBlockView[];
+    problems: FlowProblem[];
+    running: WorkstreamRunningItem[];
+  }[];
+  teams: WorkstreamTeamUsage[];
+}
+
+/** Present only when the run's factory item can be joined. */
+export interface RunFactory {
+  itemId: string;
+  itemLabel: string;
+  itemTitle: string;
+  itemStatus: WorkItemStatus;
+  workstreamId: string | null;
+  workstreamName: string | null;
+  workstreamColor: string | null;
+  blockId: string | null;
+  blockTitle: string | null;
+  stageNumber: string | null;
+  round: number | null;
+  limit: number | null;
+  extra: number;
+  waitingOn: "checks" | null;
+}
+
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 
 export interface RunView extends RunEndFields {
   id: string;
   itemId: string | null;
+  factory?: RunFactory;
   mode: CollabMode;
   title: string;
   status: "active" | "closed";
@@ -319,6 +394,7 @@ export interface FactoryEventPage {
 export interface RunDetail extends RunEndFields {
   id: string;
   itemId: string | null;
+  factory?: RunFactory;
   archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;
@@ -361,6 +437,7 @@ export type RunScope = "live" | "archived" | "all";
 export interface RunListQuery {
   scope?: RunScope;
   status?: "active" | "closed";
+  waitingOn?: "checks";
   /** Outcomes to match; "unknown" is a closed run with no outcome. */
   outcome?: (RunOutcome | "unknown")[];
   /** A lead id, or a unique prefix of one. */
@@ -378,6 +455,7 @@ export interface RunListQuery {
 /** One run as a list row: what a run needs to be listed, and nothing more. */
 export interface RunListEntry {
   id: string;
+  factory?: RunFactory;
   archived: boolean;
   mode: CollabMode;
   title: string;
