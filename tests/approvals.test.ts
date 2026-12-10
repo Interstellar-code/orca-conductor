@@ -116,6 +116,19 @@ describe("approval transitions", () => {
     await expect(approvals.consumePlanApproval(kickoff(revoked.id))).rejects.toMatchObject(refused("APPROVAL_REVOKED"));
   });
 
+  it("does not restore a published grant deleted before restart", async () => {
+    const granted = await plan();
+    await rm(recordFile(granted.id));
+    const restarted = service();
+    await restarted.recover();
+    await expect(readFile(recordFile(granted.id))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(restarted.consumePlanApproval(kickoff(granted.id))).rejects.toMatchObject(refused("APPROVAL_NOT_FOUND"));
+    const [journal] = (await readdir(join(dir, "approval-transitions"))).filter((name) => name.startsWith("audit-"));
+    const saved = JSON.parse(await readFile(join(dir, "approval-transitions", journal!), "utf8"));
+    expect(saved.rows[0]).toMatchObject({ action: "approval-refused", scope: { code: "APPROVAL_NOT_FOUND" } });
+    expect(saved.rows[0].scope).toEqual({ code: "APPROVAL_NOT_FOUND" });
+  });
+
   it("binds gate passage to one operation, approval and open visit without clock expiry", async () => {
     const old = await approvals.grantGateApproval({ principal, scope: gate, operationId: "gate-old" });
     const fresh = await approvals.grantGateApproval({ principal, scope: gate, operationId: "gate-fresh" });

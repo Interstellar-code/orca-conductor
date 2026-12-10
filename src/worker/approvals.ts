@@ -45,6 +45,7 @@ const approvalEntry = z.strictObject({
   ...entryBase,
   type: z.literal("approval"),
   order: z.number().int().positive(),
+  publicationPending: z.boolean(),
   boundOperation: opId.optional(),
   grant: ApprovalRecordSchema,
   terminal: ApprovalRecordSchema.optional(),
@@ -196,7 +197,7 @@ export class ApprovalService {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       }
       if (replay) {
-        await this.materializeRecord(tx.locked, record);
+        await this.reconcilePublication(tx.locked, entry);
         tx.changed.add(`${record.id}.json`);
         return record;
       }
@@ -270,9 +271,9 @@ export class ApprovalService {
       for (const name of names) {
         const entry = await this.readJournal(name);
         if (entry?.type !== "approval") continue;
-        const record = entry.terminal ?? entry.grant;
-        await this.materializeRecord(locked, record);
-        if (entry.kickoff && record.kind === "plan") {
+        if (!entry.publicationPending && !entry.kickoff) continue;
+        const record = await this.reconcilePublication(locked, entry);
+        if (entry.kickoff && record?.kind === "plan") {
           intents.push({ ...entry.kickoff, approvalId: record.id, repo: record.scope.repo, factoryGrant: record.factoryGrant });
         }
       }
@@ -344,8 +345,8 @@ export class ApprovalService {
         || (grant.kind === "plan" && (grant.planDigest !== fields.planDigest || !sameVisit(grant.factoryGrant, fields.factoryGrant)))) {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       }
-      const current = entry.terminal ?? grant;
-      await this.materializeRecord(tx.locked, current);
+      const current = await this.reconcilePublication(tx.locked, entry);
+      if (!current) throw new ApprovalError("APPROVAL_NOT_FOUND");
       tx.changed.add(name);
       return current as R;
     }
@@ -353,18 +354,20 @@ export class ApprovalService {
     do { id = `APR-${randomBytes(4).toString("hex")}`; }
     while (await tx.locked.get(id) || await this.readJournal(`${id}.json`));
     const name = `${id}.json`;
-    return await tx.locked.write({
+    const saved = await tx.locked.write({
       ...fields, version: 1, id, principal, grantedAt: tx.at, status: "granted", usedBy: null,
       history: [{ at: tx.at, action: "approval-granted", by: "owner", note: "" }],
     } as UnsignedApprovalRecord, {
       prepare: async (grant) => {
         await this.writeJournal(name, {
-          type: "approval", version: 1, order: order + 1, boundOperation: bound ? operationId : undefined, grant,
+          type: "approval", version: 1, order: order + 1, publicationPending: true, boundOperation: bound ? operationId : undefined, grant,
           rows: [row(tx.at, operationId, "approval-granted", project(grant))],
         });
         tx.changed.add(name);
       },
-    }) as R;
+    });
+    await this.markPublished(name, saved);
+    return saved as R;
   }
 
   private async exact(tx: Transaction, id: string): Promise<ApprovalEntry> {
@@ -413,7 +416,7 @@ export class ApprovalService {
   private async terminal<R extends ApprovalRecord>(tx: Transaction, entry: ApprovalEntry, record: R, action: "approval-used" | "approval-undone" | "approval-revoked", operationId: string, kickoff?: z.infer<typeof kickoffPayload>): Promise<R> {
     const name = `${record.id}.json`;
     const { mac: _mac, ...fields } = record as ApprovalRecord;
-    return await tx.locked.write({
+    const saved = await tx.locked.write({
       ...fields, history: [...fields.history, { at: tx.at, action, by: action === "approval-used" ? "conductor" : "owner", note: "" }],
     }, {
       prepare: async (terminal) => {
@@ -421,16 +424,32 @@ export class ApprovalService {
         if (terminal.usedBy?.kind === "kickoff") scope.runId = terminal.usedBy.runId;
         const rows = [...entry.rows, row(tx.at, operationId, action, scope)];
         if (terminal.usedBy?.kind === "gate") rows.push(row(tx.at, operationId, "gate-approved", scope));
-        await this.writeJournal(name, { ...entry, terminal, kickoff, rows });
+        await this.writeJournal(name, { ...entry, terminal, kickoff, rows, publicationPending: true });
         tx.changed.add(name);
       },
-    }) as R;
+    });
+    await this.markPublished(name, saved);
+    return saved as R;
   }
 
-  private async materializeRecord(locked: LockedApprovalStore, record: ApprovalRecord): Promise<void> {
-    if ((await locked.get(record.id))?.mac === record.mac) return;
-    const { mac, ...fields } = record;
-    await locked.write(fields, { expectedMac: mac });
+  private async markPublished(name: string, record: ApprovalRecord): Promise<void> {
+    const entry = await this.readJournal(name);
+    if (entry?.type !== "approval" || (entry.terminal ?? entry.grant).mac !== record.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
+    await this.writeJournal(name, { ...entry, publicationPending: false });
+  }
+
+  private async reconcilePublication(locked: LockedApprovalStore, entry: ApprovalEntry): Promise<ApprovalRecord | undefined> {
+    const record = entry.terminal ?? entry.grant;
+    const actual = await locked.get(record.id);
+    if (actual && actual.mac !== entry.grant.mac && actual.mac !== entry.terminal?.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
+    if (!entry.publicationPending) return actual && record;
+    // A published-but-deleted grant stays absent. Only the interrupted two-write transition can resume.
+    if (actual?.mac !== record.mac) {
+      const { mac, ...fields } = record;
+      await locked.write(fields, { expectedMac: mac });
+    }
+    await this.writeJournal(`${record.id}.json`, { ...entry, publicationPending: false });
+    return record;
   }
 
   private async folderExists(): Promise<boolean> {
