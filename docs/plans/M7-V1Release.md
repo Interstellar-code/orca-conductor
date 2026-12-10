@@ -25,7 +25,7 @@ v1.0 ships when all eight hold. Each line names how it is proven; F23.1 turns th
 | A2 | **Every milestone exit passes again, on real items.** The M2 to M6 exit steps (section 1.2) all happen during the real-backlog run, on backlog items, not on demo requests. | F23.2 run log, item history, Activity |
 | A3 | **The backlog ships through the factory.** At least 10 real issues of this repo enter through intake and reach the Release gate; at least 8 are merged by Rohit. All three presets carry at least one item (Development, Support, Docs). | F23.2 run log, GitHub |
 | A4 | **Unattended for real.** Two nights with items in flight, no hands on the keyboard, and the next morning the board alone says what happened (M5 exit, again). | F23.2 run log |
-| A5 | **The owner touches only two gates.** Across the run Rohit acts only at Plan approval and Release, plus escalations the factory raised itself. Any other time he has to step in (a terminal command, a hand edit of `factory.json`, a restart) is logged as a defect. | F23.2 intervention log, F23.3 triage |
+| A5 | **The owner touches only two gates.** Across the run Rohit acts only at Plan approval and Release, plus escalations the factory raised itself, plus the logged Deploy step (pull, build, reload at 08:00 or 18:00). Any other time he has to step in (a terminal command, a hand edit of `factory.json`, a restart) is logged as an intervention and filed as a `v1.0-blocker`. A5 is met when every intervention's cause is fixed with a test, or lowered by Rohit with a reason that lands in the release notes' known limitations; nights N1 and N2 have none. | F23.2 intervention log, F23.3 triage |
 | A6 | **No open blocker.** Every defect found is triaged (F23.3); none labelled `v1.0-blocker` is open; every fix has a test in the matching suite. | GitHub label query, `npm test`, `npm run test:ui`, `npm run typecheck` |
 | A7 | **Docs match the product.** README, release notes and AGENTS.md describe the factory as it ships; README screenshots are live captures, not designs; the design canvas and the roadmap show every feature done. | F23.4 checklist |
 | A8 | **Installs and upgrades cleanly.** A Git install of the `v1.0.0` tag works in a clean Orca; an upgrade from 0.9.0 on Rohit's Mac keeps runs, archive, items and events; the rollback steps work. | F23.5 install and upgrade check |
@@ -76,8 +76,12 @@ These stay out, in `boardHidden` as "v2" or "dropped", and the release notes say
 | Remote hosts (Ubuntu server, host choice, host columns in Skills, "Capacity and hosts") | Mac only (M2 decision 2, M5 decision 8) | dropped for v1.0 |
 | A conductor chat | None exists (M5 decision 6) | dropped |
 | Language switch in the run report | No owner (gap 3) | dropped for v1.0, v2 candidate |
+| Plan with AI and Enhance with AI | Later candidates (M4 decision 5) | v2 |
+| Cost and tokens | Orca records neither | dropped |
+| The illustrative Overview team cards | Drawn as illustration only | dropped for v1.0 |
+| The `inject` decision point | No reader (M6 decision 9) | v2 |
 | Factory on Windows, Linux, WSL or SSH workspaces | Mac only; team mode keeps its current platform support | dropped for v1.0 |
-| New factory features found useful during the run | M7 only fixes; ideas become `after-v1` issues | v1.1 or later |
+| New factory features found useful during the run | M7 only fixes; ideas become `after-v1` issues | v2 (the only later owner A1 accepts) |
 
 ## 3. The design, as the v1.0 checklist
 
@@ -108,9 +112,9 @@ Five features. Each gets its own plan, `docs/plans/M7F23.<n>-<Name>.md`, in cond
 
 1.  Write `docs/plans/M7-acceptance.md`: A1 to A8 as checkboxes, the section 1.2 exit replay, and the A1 audit table (section 3), filled from the live plugin.
 2.  Record which M2 to M6 exits were met by Dec 26; each unmet one is filed as a `v1.0-blocker`.
-3.  Set up this repo's factory: install the Development, Support and Docs presets and the preset teams into `.conductor/`, the `factory` label, the `unit` (`npm test`), `typecheck` (`npm run typecheck`) and `e2e` (`npm run test:ui`) commands, capacity, quiet hours and notifications as Rohit wants them for the week (gap 1).
-4.  Seed the backlog (decision 1): 10 to 14 real GitHub issues of this repo, each sized to ship in a day, covering all three presets: features (for example the release version on "shipped"), bugs found by Dec 26, chores, and the v1.0 docs pages (F23.4) as Docs items. Labels: `factory` when it enters, plus kind.
-5.  Create the triage labels `v1.0-blocker` and `after-v1`.
+3.  Set up this repo's factory: use the Development, Support and Docs preset flows (the eight preset teams are built in; a project file of the same name replaces one), the `factory` label, the `unit`, `typecheck` and `links` commands (each installs dependencies first, since a stage worktree starts without them; Rohit adds `e2e` live in Settings on Day 1 as M6 exit step 1), the UI testing address for the harness (M6 exit step 2), capacity (4 in flight), quiet hours (22:00 to 07:00) and notifications as Rohit wants them for the week (gap 1).
+4.  Seed the backlog (decision 1): 10 to 14 real GitHub issues of this repo, each sized to ship in a day, covering all three presets: features (for example the release version on "shipped"), bugs found by Dec 26, chores, and the v1.0 docs pages (F23.4) as Docs items. Issues are filed with their kind label only (`bug`, `enhancement`, `documentation`, `chore`); adding `factory` is the entry step Rohit takes per F23.2's day plan.
+5.  Create the labels `factory`, `v1.0-blocker`, `after-v1`, `chore` and `ui` (the repo already has `bug`, `enhancement` and `documentation`, which F7's default routing uses).
 
 Output: the checklist, the audit table, the seeded issues. No code.
 
@@ -145,8 +149,8 @@ Written as Docs-preset items where possible (gap 5), reviewed by Rohit at the Re
 
 1.  Version `1.0.0` in `package.json` and `orca-plugin.json` (kept aligned); minimum Orca version raised only if an M2 to M6 feature needs a newer host API (decision 7).
 2.  `npm ci`, `npm run build`, `npm run typecheck`, `npm test`, `npm run test:ui` green on the Mac; the tracked `dist/` rebuilt from the release commit, never hand-edited.
-3.  **Upgrade check** on a copy of Rohit's `~/.orca-conductor` and a 0.9.0 checkout: runs, archive, items, events and settings survive; the rollback steps in the release notes work.
-4.  **Clean install check:** `orca plugin install https://github.com/Interstellar-code/orca-conductor` at the tag in an Orca profile with no Conductor state; the getting-started steps of the README work as written.
+3.  **Upgrade check** under a scratch home (`HOME=<scratch>` or a second macOS user, because state follows the home folder and the plugin folder, not the Orca profile), seeded with a copy of the installed 0.9.0 folder: runs, archive, items, events and settings survive; the rollback steps in the release notes work.
+4.  **Clean install check:** `orca plugin install https://github.com/Interstellar-code/orca-conductor` at the tag on the latest stock Orca (Rohit's Mac runs a fork; 1.4.259 is declared, not tested), with no Conductor state; the getting-started steps of the README work as written.
 5.  **Release gate:** the release itself is the last item through the factory's Release gate. Rohit approves it with `M7-acceptance.md` ticked; only then is `v1.0.0` tagged and the GitHub release published with the release notes. The factory never tags or publishes on its own (settled decision).
 
 ### M7 exit (Dec 31)
@@ -168,11 +172,13 @@ flowchart LR
 
 What can start before Dec 26, with no M2 to M6 code: F23.1 items 1, 4 and 5 (the checklist skeleton, drafting backlog issues as text, the labels), and F23.4's release-notes and README outline. The audit, the run and the screenshots need the built plugin.
 
+F23.5's README "Releasing" text and AGENTS.md rows are written into its report and carried by F23.4's D1 and D3 items before the freeze, so F23.4 stays the only owner of those files.
+
 **Collision points:** M7 owns `docs/plans/M7-*.md`, `docs/releases/1.0.0.md`, the version fields and the release commit. It touches README, AGENTS.md, `canvas.json` and the roadmap boards only in F23.4, after M6's last design change merges. Fixes in F23.3 touch any file, each through its own PR; `dist/` is rebuilt after every merge, never merged by hand.
 
 ## 6. Risks
 
-1.  **M2 to M6 slip into M7's week.** Any milestone late by a day eats the run. Mitigation: F23.1 starts Dec 26 with the exit status; the slip orders already in M5 (risk 3) and M6 are the cuts, and each cut item moves to `boardHidden` as "after v1" with Rohit's yes, recorded in the release notes as a known limitation.
+1.  **M2 to M6 slip into M7's week.** Any milestone late by a day eats the run. Mitigation: F23.1 starts Dec 26 with the exit status; the slip orders already in M5 (risk 3) and M6 are the cuts, and each cut item moves to `boardHidden` as "v2" with Rohit's yes, recorded in the release notes as a known limitation.
 2.  **The factory fixing itself.** A bug in the engine can stop the items that would fix it. The hand-fix lane in F23.3 is the escape hatch; every use is logged.
 3.  **Too few natural events.** A week may produce no usage limit or stall. Provoke them on purpose (1.2) rather than leave A2 unproven.
 4.  **Five working days over the holidays.** Weekends count as working days on this roadmap; Dec 31 is fixed by the settled decision. The bar wins over the date (decision 2).
@@ -185,12 +191,12 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 1.  **Backlog source.** The repo has no open issues today. Seed 10 to 14 real issues in F23.1 from the follow-ups the plans already name (release version on "shipped", Playwright gaps, defects found by Dec 26, the v1.0 docs pages), sized for a day each, across all three presets. Real work this repo needs, not demo requests.
 2.  **Bar or date.** The bar wins. If A1 to A8 aren't met by Dec 31, ship `0.10.0` on Dec 31 as a release candidate and tag `v1.0.0` when the bar is met. The settled decision says "fully working and polished", so a date-only 1.0 would break it.
 3.  **Release version on "shipped" (design "in v0.5.16").** Make it a Development backlog item (adds `data.version` to `conductor/shipped` from the Release gate). It's small, real, and dogfoods Development end to end.
-4.  **Code freeze.** Dec 30 at 12:00; after it only `v1.0-blocker` fixes merge, and nothing new enters the factory.
-5.  **Jev in the run.** If the TypeSafe API is connected by Dec 26, run Jev in advise mode for the week and ship it off by default; if not, v1.0 ships with Jev off and the "Decisions are off" state is what A1 checks. Either way the settled rule holds: Jev never decides merge, release, deletion or plan gates.
+4.  **Code freeze.** Dec 30 at 12:00; after it only `v1.0-blocker` fixes merge, and nothing new enters the factory, except the single item "Release 1.0.0", which F23.2 enters at 11:30 that day and which carries the release through the Release gate. Every F23.4 and F23.5 PR merged after 12:00 names it with a `Blocker: #<issue>` line.
+5.  **Jev in the run.** Two dates, in sequence: Dec 24 decides how M6's exit records step 4 (live, or against the fake provider, M6 decision 7); Dec 26 decides Jev's state for this run, and a key that arrives Dec 25 or 26 makes M7 the first live check of M6 step 4. If the TypeSafe API is connected by Dec 26, run Jev in advise mode for the week, with one short `decide` window on the `route` and `exit` points only, for Docs and chore items, from Day 1 morning until M6 exit step 4 passes (the window's start and end go in the run-log header); then advise for the rest of the week; ship it off by default; if not, v1.0 ships with Jev off and the "Decisions are off" state is what A1 checks. Either way the settled rule holds: Jev never decides merge, release, deletion or plan gates.
 6.  **Fix lane for factory-breaking bugs.** Fix by hand on a branch with a PR Rohit merges, logged as an intervention; everything else goes through the factory as a Support Bug item.
 7.  **Minimum Orca version.** Keep 1.4.259 unless an M2 to M6 feature plan states a newer host API; F23.5 checks the built plugin against it on a clean install.
 8.  **Distribution.** Git install of the `v1.0.0` tag with a GitHub release, the same as 0.9.0; no npm package.
 9.  **Platform wording.** README says the factory is tested on macOS only; team mode keeps its current macOS, Linux and Windows (Git Bash) wording, unchanged and not retested in M7.
-10. **Feature split.** The five features of section 4. F23.1, F23.2, F23.4 and F23.5 get short feature plans; F23.3 is defined here and needs none.
+10. **Feature split.** The five features of section 4. All five get a feature plan; F23.3 gets one because it builds release tooling (a defect issue form, a blockers script and its test), which section 4 alone cannot carry.
 
 No questions are open. Each feature plan raises its own.
