@@ -21911,7 +21911,9 @@ var RuntimeSchema = object({
 var RoleSchema = RuntimeSchema.extend({
   name,
   folders: array(string2().trim().min(1)).default([]),
-  instructions: string2().default("")
+  instructions: string2().default(""),
+  /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
+  ownTab: boolean2().optional()
 });
 var CandidateSchema = RuntimeSchema.extend({
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
@@ -21999,6 +22001,7 @@ function tabAliases(team) {
   const aliases = {};
   const leaders = /* @__PURE__ */ new Map();
   for (const role of team.roles) {
+    if (role.ownTab) continue;
     const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role.name.trim().toLowerCase()] = leader;

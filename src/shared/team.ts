@@ -45,6 +45,8 @@ export const RoleSchema = RuntimeSchema.extend({
   name,
   folders: z.array(z.string().trim().min(1)).default([]),
   instructions: z.string().default(""),
+  /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
+  ownTab: z.boolean().optional(),
 });
 
 /**
@@ -163,13 +165,14 @@ export function sessionsOf(team: Pick<Team, "sessions">): { shareTabs: boolean; 
 
 /**
  * The roles that share a tab: each role that runs on the same agent, model, effort and surface as an earlier role of
- * the file maps (lower-cased name) to that earlier role's name. Empty when the team turns `shareTabs` off.
+ * the file maps (lower-cased name) to that earlier role's name. A role with `ownTab` neither leads a tab nor joins one. Empty when the team turns `shareTabs` off.
  */
 export function tabAliases(team: Pick<Team, "roles" | "sessions">): Record<string, string> {
   if (!sessionsOf(team).shareTabs) return {};
   const aliases: Record<string, string> = {};
   const leaders = new Map<string, string>();
   for (const role of team.roles) {
+    if (role.ownTab) continue;
     const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role.name.trim().toLowerCase()] = leader;

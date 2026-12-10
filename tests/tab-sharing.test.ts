@@ -31,6 +31,13 @@ describe("tab sharing in a team file", () => {
     expect(tabAliases(team([{ name: "a", agent: "omp" }, { name: "b", agent: "omp" }, { name: "c", agent: "omp" }]))).toEqual({ b: "a", c: "a" });
   });
 
+  it("keeps a role with ownTab in a tab of its own", () => {
+    const withReviewer = team([build, { name: "reviewer", agent: "omp", model: "gpt", effort: "high", ownTab: true }, docs]);
+    expect(tabAliases(withReviewer)).toEqual({ "builder-tests-docs": "builder-core" });
+    // An own-tab role doesn't lead a tab either: the next role with its runtime leads it.
+    expect(tabAliases(team([{ name: "a", agent: "omp", ownTab: true }, { name: "b", agent: "omp" }, { name: "c", agent: "omp" }]))).toEqual({ c: "b" });
+  });
+
   it("is on unless the team turns it off, and a file without the block stays as written", () => {
     expect(sessionsOf(team([build]))).toEqual({ shareTabs: true, lazyStart: true });
     expect(sessionsOf(team([build], { shareTabs: false }))).toEqual({ shareTabs: false, lazyStart: true });
