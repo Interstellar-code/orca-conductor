@@ -78,6 +78,8 @@ orca-conductor report <lead>        # the run: brief, tasks, what each member di
 orca-conductor runs [--scope live|archived|all] [--status active|closed] [--outcome a,b] [--lead <id>] [--project <path>] [--limit n] [--cursor c]
 orca-conductor items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
 orca-conductor events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
+orca-conductor factory settings | pending [--project <id|path>]
+orca-conductor intake add|resume|issues|send|pending|sweep|automations [--project <id|path>]
 orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 ```
 
@@ -85,6 +87,55 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
+
+### Intake (manual and GitHub label)
+
+Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. The Inbox UI is not shipped yet (planned for a later milestone); use `orca-conductor` from any shell:
+
+```sh
+orca-conductor intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
+orca-conductor intake resume <request-id> [--project <id|path>]
+orca-conductor intake add|send --outcome <id> [--project <id|path>]
+orca-conductor intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
+orca-conductor intake send <n…> [--project <id|path>]
+orca-conductor intake pending [--project <id|path>]
+orca-conductor intake sweep [--project <id|path>]
+orca-conductor intake automations [--create] [--project <id|path>]
+orca-conductor factory pending [--project <id|path>]
+```
+
+- **`intake add` / `intake resume`**: queues a manual request and prints its durable request id (`I` + 8 hex characters). `--details -` reads details from stdin; `--kind` defaults to `feature`; `--goes-to` accepts `conductor` or `<workstream>/<block>` (ids, or case-insensitive titles resolved to ids). With `--open-issue`, the request identity and original fields are persisted before creating the GitHub issue with the factory label; if creation is interrupted or fails, `intake resume <request-id>` resumes the same request in the same project without creating a second issue or accepting replacement fields. Use `intake add --outcome <id>` or `intake send --outcome <id>` to inspect a durable operation outcome without resubmitting it.
+- **`intake issues`**: lists open issues in the project's repository (`not-in-factory`, `next-sweep`, or `in-factory` with item id, status, and stage) with `--filter`, `--search`, and `--limit`. Counts (`notIn`, `in`, `all`) and title search cover every open issue across all pages before applying `--limit`. Read-only.
+- **`intake send <n…>`**: adds the factory label to open issues (creating the label if absent, up to 50 issue numbers per call) and reports per-issue results (`labelled`, `already`, `not-open`, `not-found`, or `error`). It never removes labels or edits or closes issues.
+- **`intake pending` / `factory pending`**: exhaust GitHub label pagination and report deduplicated pending counts (and Inbox lists for `intake pending`, plus blocked work separately). `factory pending` is the counts-only precheck used by automations. Both are read-only except for a deduplicated `sweep-ran` error event when a precheck fails.
+- **`intake sweep`**: runs one intake sweep for the selected project. Autonomous claims remain fail-closed and disabled until the routing receipt integration lands; `intake sweep` returns `skipped: "intake-off"` (exit 4) when no receipt port is wired or when both intake sources are off.
+
+**Exit codes (`orca-conductor`):**
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success; for `intake pending` and `factory pending`, actionable work is waiting. |
+| `1` | Error (`gh` missing or unauthenticated, no repository, network/rate-limit failure, damaged state, busy lock, invalid input, or partial sweep/send error). |
+| `2` | Orca with the Conductor plugin is not running. |
+| `3` | The plugin stopped answering during the command. |
+| `4` | No work or skipped: nothing waiting, valid factory pause, intake off, or another sweep is already running. |
+
+**GitHub CLI (`gh`) requirement.** GitHub intake calls `gh` with argument arrays (never through a shell), locating it via `ORCA_CONDUCTOR_GH`, then `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`. `gh` must be installed and logged in (`gh auth login`). Missing `gh`, missing authentication, missing repository configuration, network/rate-limit errors, and rejected labels are reported as distinct exit-1 failures and are never turned into "no work" (exit 4).
+
+**Settings in `.conductor/factory.json`.** Read from the project's root checkout (not a stage worktree):
+
+- `intake.manual.enabled` (default `true`): enable or disable manual intake.
+- `intake.github.enabled` (default `true`): enable or disable GitHub label intake.
+- `intake.github.label` (default `"factory"`): label that marks an issue for the factory.
+- `intake.github.repository` (default `null`): `owner/repository` for GitHub intake.
+- `intake.sweepMinutes` (default `5`, range `1`–`60`): advisory sweep cadence in minutes.
+
+Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. While paused, `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."), while `intake add` and `intake send` still work. Corrupt or unreadable pause or settings state fails closed with exit `1`.
+
+**Automations (`Intake sweep` and `GitHub label trigger`).** Both automations come from one specification produced by `orca-conductor intake automations`:
+
+1. **Worker creation (`orca-conductor intake automations --create`)**: asks the worker to create the automations through Orca when the host supports worker creation.
+2. **Owner setup (`orca-conductor intake automations`, read-only)**: checks existing automations and prints S0-verified owner installation commands or exact Orca UI steps (with absolute executable path, project, repository, and cadence) when verified. Where S0 has not verified a working worker or owner installation path, the command explicitly reports setup as **unverified** rather than printing an unverified fallback.
 
 ### Import a plan
 
@@ -201,6 +252,7 @@ Factory settings and workstream definitions are read from the Orca project's roo
 | `orca-conductor` command | What it does |
 | --- | --- |
 | `factory settings` | Show effective settings and whether the factory is Running or Paused. |
+| `factory pending` | Check actionable intake counts for the project without listing rows (exits `0`, `4`, or `1`). |
 | `workstreams list` | List project workstreams with block counts and problem totals. |
 | `workstreams check [<id>]` | Show validation problems for one workstream or all workstreams. |
 | `workstreams presets` | List Development, Support, and Docs with their required teams and commands. |
