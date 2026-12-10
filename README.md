@@ -166,7 +166,7 @@ A manual request ("Conductor decides") runs the same table: it carries no labels
 
 **When nothing matches.** The `route` decision point's fallback (`decisions.route.fallback` in `factory.json`, default `send-to-owner`) decides what happens next: the item stays in the Inbox as **needs** with the reason "No routing rule matched" until you pick a target for it, or it is **escalated** with the same code. An item that cannot be routed at all — no project, an unknown workstream, a flow that fails validation, or a block that is not in the flow — is escalated, with the reason recorded on the item.
 
-**Rules are edited in Settings, not from the shell.** The table is edited in the Conductor panel under Settings → Intake: there is no `routing add`, `routing remove` or `routing move` command, and the CLI can only read and test the table.
+**Rules are edited in Settings, not from the shell.** The table is edited in the Conductor panel under Settings → Intake, a screen planned for a later milestone (as the Inbox is): there is no `routing add`, `routing remove` or `routing move` command, and the CLI can only read and test the table. Until that screen ships, edit `routing.rules` in `.conductor/factory.json` directly.
 
 ```sh
 orca-conductor routing list [--project <id|path> | --all-projects]
