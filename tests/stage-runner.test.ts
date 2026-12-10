@@ -1,0 +1,176 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { type PlanImportProof } from "../src/shared/item-flow";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
+import { step } from "../src/shared/engine";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { createApi } from "../src/worker/api";
+import { handleShim, initCollaboration } from "../src/worker/collab";
+import { CommandRunner } from "../src/worker/commands";
+import { createEngine, type LaunchRequest } from "../src/worker/engine";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { onAgentLaunch, shellQuote } from "../src/worker/hooks";
+import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
+
+const at = new Date().toISOString();
+const flow = FLOW_PRESETS.find(({ id }) => id === "development")!.flow;
+const proof: PlanImportProof = { repo: "repo", canonicalPath: "docs/plans/feature.md", phase: null, digest: `sha256:${"a".repeat(64)}`,
+  labels: [1], tasks: [{ title: "Build feature", detail: "Keep the imported board" }], review: "required-passed" };
+let root: string;
+let dir: string;
+let path: string;
+let store: Store;
+let workItems: WorkItems;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "conductor-stage-"));
+  dir = join(root, "state");
+  path = join(root, "item-worktree");
+  store = new Store(dir);
+  workItems = new WorkItems(dir);
+});
+afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+async function request(block: string, existingPath = true): Promise<LaunchRequest> {
+  const item = await workItems.create({ title: "Ship feature", kind: "feature", projectId: "repo", source: "manual" }, at);
+  if (block === "build") item.visits.push({ workstream: "development", stage: "pgate", at, leftAt: at, runId: null, note: "" });
+  item.visits.push({ workstream: "development", stage: block, at, leftAt: null, runId: null, note: "" });
+  item.workspacePath = existingPath ? path : null;
+  const project = { root, settings: { ...defaultFactorySettings(), gates: { ...defaultFactorySettings().gates, runReleaseStage: true } },
+    flows: { development: { flow } } };
+  const result = step({ ...project, itemId: item.id, projectId: "repo", at, workspacePath: item.workspacePath }, null,
+    { type: "enter", workstream: "development", block, receiptId: "route", at });
+  const effect = result.effects.find((effect) => effect.type === "start-stage");
+  if (!effect || !result.state) throw new Error("Missing stage fixture");
+  item.flow = result.state;
+  return { item, effect, project, admittedAt: at };
+}
+
+function setup() {
+  const worker = { storage: { get: async () => PRESET_TEAMS.map((preset) => ({ ...preset, updatedAt: at })) }, log() {} } as unknown as OrcaWorker;
+  const adapter = new OrcaAdapter(worker);
+  vi.spyOn(adapter, "send").mockResolvedValue(true);
+  vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: "repo::item", path, projectId: "repo", branch: "stage", hostId: "local", kind: "worktree", name: "Item" }]);
+  const cli = vi.spyOn(adapter, "runCli").mockResolvedValue({ worktree: { id: "repo::item", path } });
+  const prompts: string[] = [];
+  const launch = vi.spyOn(adapter, "launch").mockImplementation(async (input) => {
+    const restarted = new Store(dir);
+    await restarted.load();
+    const event = await onAgentLaunch({ store: restarted, orca: worker, pluginRoot: root, socket: "unused", nodeBin: "node",
+      settings: async () => ({ directive: false, defaultTeam: "" }) },
+    { agent: input.agent, workspaceId: "repo::item", terminalId: "terminal-stage", command: `agent ${shellQuote(input.prompt)}`, env: {} });
+    prompts.push(event.command);
+    return { terminalId: "terminal-stage", surface: "terminal", note: null };
+  });
+  const runner = new StageRunner({ adapter, store, clock: () => at, readHead: async () => "a".repeat(40) });
+  return { runner, adapter, cli, launch, prompts };
+}
+
+it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and the imported board before starting the Build lead", async (decision) => {
+  const { adapter, cli, launch, prompts } = setup();
+  const input = await request("build");
+  input.item.flow!.planImport = proof;
+  input.item.flow!.gateOutcome = { decision, operationId: "plan-resolution", visit: "v:development/pgate", note: "Review complete",
+    ...(decision === "approved" && { approvalId: "exact-grant" }) };
+  for (const visit of input.item.visits) await workItems.setStage(input.item.id, visit, at);
+  await workItems.setFlowState(input.item.id, input.item.flow, "working", at);
+  const state = new FactoryState(root, dir);
+  const writer = new FactoryWriter(workItems, new EventLog(dir), () => at);
+  await state.setPaused("repo", true, at);
+  const pending = new Store(dir);
+  await pending.load();
+  const runner = new StageRunner({ adapter, store: pending, clock: () => at, readHead: async () => "a".repeat(40) });
+  const engine = createEngine({ items: workItems, state, writer, project: async () => input.project, clock: () => at, start: (request) => runner.start(request) });
+  await engine.tick();
+  expect(launch).not.toHaveBeenCalled();
+  await engine.resume("repo", "resume-build");
+  await engine.tick();
+  expect(await workItems.get(input.item.id)).toMatchObject({ workspacePath: path, flow: { pendingEffect: { started: true } } });
+  expect(cli).not.toHaveBeenCalled();
+  expect(launch.mock.calls[0]![0].path).toBe(path);
+  const restarted = new Store(dir);
+  await restarted.load();
+  const lead = restarted.lead("terminal-stage")!;
+  expect(lead.runLink).toMatchObject({ itemId: input.item.id, workstream: "development", block: "build", reworkRound: 1, projectId: "repo" });
+  expect(lead.brief).toMatchObject({ tasks: proof.tasks, plan: { path: proof.canonicalPath, digest: proof.digest, phase: null } });
+  expect(lead.factory?.authority).toEqual(decision === "approved" ? { kind: "approved", approvalId: "exact-grant" } : { kind: "skip" });
+  expect(await verifyStageBinding(dir, lead)).toMatchObject({ effectId: input.effect.id, visit: input.effect.visit, planVisit: "v:development/pgate" });
+  expect(await verifyStageBinding(dir, { ...lead, brief: { ...lead.brief!, tasks: [{ title: "Replace the board" }] } })).toBeNull();
+  expect(prompts[0]).toContain("worker-held");
+  await expect(new StageRunner({ adapter, store: restarted, clock: () => at }).lookup(input))
+    .resolves.toMatchObject({ status: "accepted", receipt: { leadId: "terminal-stage", workspacePath: path } });
+});
+
+it("does not fall back to a normal Build when approved authority has no exact grant", async () => {
+  const { runner, launch } = setup();
+  const input = await request("build");
+  input.item.flow!.planImport = proof;
+  input.item.flow!.gateOutcome = { decision: "approved", operationId: "op", visit: "v:development/pgate", note: "" };
+  await expect(runner.start(input)).rejects.toThrow(/exact approval/i);
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("creates the first worktree and issues Planning instructions for the canonical Build team and the last diagnostics", async () => {
+  const { runner, cli, prompts } = setup();
+  const input = await request("plan", false);
+  input.item.flow!.lastResult = { outcome: "partial", note: "Missing Review header", failure: "Plan import: Missing Review header", planPath: proof.canonicalPath, files: [] };
+  if (input.effect.type !== "start-stage") throw new Error("Expected a stage");
+  input.effect.round = 2;
+  await runner.start(input);
+  expect(cli).toHaveBeenCalledWith(expect.arrayContaining(["worktree", "create", "--repo", `path:${root}`]), 180_000);
+  expect(prompts[0]).toContain("preset:plan-build");
+  expect(prompts[0]).toContain("Plan import: Missing Review header");
+  expect(store.lead("terminal-stage")?.factory?.authority).toBeUndefined();
+});
+
+it("registers the actual Release delegation as a linked verify-only run without team kickoff", async () => {
+  const { runner, adapter, prompts } = setup();
+  const input = await request("rel");
+  const result = await runner.start(input);
+  expect(result).toMatchObject({ kind: "stage", runId: expect.stringMatching(/^R/), leadId: "terminal-stage" });
+  if (result.kind !== "stage") throw new Error("Expected stage receipt");
+  expect(store.get(result.runId!)).toMatchObject({ itemId: input.item.id, workstream: "development", block: "rel", mode: "delegation", tasks: [] });
+  expect(prompts[0]).toContain("Verify and report only");
+  expect(prompts[0]).not.toContain("Prepare the release");
+  expect(prompts[0]).toContain("release exit command");
+  initCollaboration(adapter, store, async (lead) => ({ team: lead.team, source: "Release fixture" }));
+  const close = await handleShim({ command: "close", terminalId: result.leadId, workspaceId: "repo::item", cwd: path, userDataPath: null,
+    input: { outcome: "done", note: "Verified without publishing" } });
+  expect(close.isError).toBe(false);
+  expect(store.get(result.runId!)).toMatchObject({ status: "closed", endReason: "lead-closed", outcome: "done" });
+
+  await mkdir(join(root, ".conductor"));
+  await mkdir(path);
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "release", name: "Release verification", line: "test -d . && printf verified" }] }));
+  vi.spyOn(adapter, "runInTerminal").mockImplementation(async (cwd, line) => {
+    const output = execFileSync("sh", ["-c", line], { cwd, encoding: "utf8" });
+    expect(output.split("\n")[0]).toBe("verified");
+    vi.spyOn(adapter, "readTerminal").mockResolvedValue(output.trimEnd().split("\n"));
+    return "release-command";
+  });
+  vi.spyOn(adapter, "closeTerminal").mockResolvedValue(undefined);
+  const command = new CommandRunner(adapter, () => 0);
+  const release = flow.blocks.find((block) => block.id === "rel");
+  if (release?.kind !== "team" || release.exit.by !== "command" || !release.exit.command) throw new Error("Missing Release exit command");
+  const handle = await command.start({ path, projectRoot: root, commandId: release.exit.command, workstream: "development" });
+  await expect(command.poll(handle)).resolves.toMatchObject({ exitCode: 0, timedOut: false });
+});
+
+it("keeps an ordinary api.start outside the factory authority path", async () => {
+  const { adapter } = setup();
+  const api = createApi({ adapter, store, workItems, eventLog: new EventLog(dir), settings: async () => ({}) as never, problems: () => [] });
+  const result = await api.start({ workspacePath: path, request: "Ordinary one-off work", team: { kind: "preset", presetId: "plan-build" } });
+  expect(result.path).toBe(path);
+  expect(store.lead(result.terminalId)).toMatchObject({ brief: null });
+  expect(store.lead(result.terminalId)?.factory).toBeUndefined();
+});

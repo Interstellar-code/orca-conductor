@@ -17,8 +17,8 @@ import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView,
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
-import { surfaceOf, type Surface } from "../shared/agents";
-import { LaunchRefused, type LaunchNote } from "./adapter";
+import { surfaceOf } from "../shared/agents";
+import { LaunchRefused } from "./adapter";
 import { approvalView, approvalWorkspace, pendingBriefRevision } from "./approval-grants";
 import type { ApprovalService } from "./approvals";
 import { advance, resolveModel } from "./collab";
@@ -33,6 +33,7 @@ import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState } from "./factory-state";
+import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import type { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
@@ -399,37 +400,6 @@ export function createApi(deps: ApiDeps) {
     };
   }
 
-  /**
-   * Starts the lead in a terminal or a chat, as its team says; a chat Orca refuses here falls back to a terminal. Orca's
-   * launch takes the model; where it refuses one for an agent, the terminal launch's hook adds the CLI's own flags.
-   */
-  async function startLead(input: { path: string; team: Team; prompt: string; chatPrompt?: string; terminalFallbackPrompt?: string }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
-    const lead = input.team.lead;
-    const wanted = surfaceOf(lead);
-    const model = lead.model && lead.agent === "pi" ? await resolveModel(lead.model) : lead.model;
-    const prompt = input.prompt;
-    let started: { terminalId: string; surface: Surface; note: LaunchNote };
-    try {
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, chatPrompt: input.chatPrompt, focus: true, surface: wanted });
-    } catch (error) {
-      if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt: input.terminalFallbackPrompt ?? prompt, focus: true, surface: "terminal" });
-    }
-    await noteLaunchAdjustment(lead.agent, started.note);
-    return started;
-  }
-
-  /** Tells the user when a launch had to give up its model (or its terminal) so the lead's model was not ignored silently. */
-  async function noteLaunchAdjustment(agent: string, note: LaunchNote): Promise<void> {
-    if (!note) return;
-    const text = note === "chat"
-      ? `${agent} takes a model only as a chat; it was started as one.`
-      : note === "effort"
-      ? `${agent} doesn't take that effort at launch; it runs its own default effort.`
-      : `${agent} doesn't take a model at launch; it runs its configured model.`;
-    await adapter.notify("Conductor", text).catch(() => undefined);
-  }
-
   /** Refuses a workspace in WSL: the plugin leaves its agents' launches alone, so they have no `agent-team`. */
   function notInWsl(path: string | null | undefined): void {
     if ((deps.platform ?? process.platform) === "win32" && isWslPath(path)) throw new Error("Agent teams can't run in a WSL workspace yet: its agents can't reach the plugin. Pick a Windows workspace.");
@@ -466,7 +436,7 @@ export function createApi(deps: ApiDeps) {
         if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
         return adapter.createWorkspace({ projectPath: input.projectPath!, name: input.newWorkspace!.name, baseBranch: input.newWorkspace!.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]\n${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
-      await noteLaunchAdjustment(team.lead.agent, made.note);
+      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
       await store.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
         index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!) } as LeadSession;
@@ -476,7 +446,8 @@ export function createApi(deps: ApiDeps) {
     const path = input.workspacePath ?? input.projectPath;
     if (!path) throw new Error("Pick a workspace or a project.");
     await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path }, createdAt: new Date().toISOString() });
-    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
+    const { terminalId } = await launchLead(adapter, { path, team, model, focus: true, prompt: marked, chatPrompt: chatMarked,
+      ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
     await store.updateIndex((index) => {
       const lead = index.leads[terminalId];
       index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path) } as LeadSession;
