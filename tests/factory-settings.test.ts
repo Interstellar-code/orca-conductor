@@ -72,6 +72,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -332,6 +333,80 @@ describe("factory settings API", () => {
     expect(await api.saveFactorySettings({ projectId, settings: { ...edited, paused: false } }, owner)).toMatchObject({ ok: false, error: { code: "invalid_settings" } });
     await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await eventLog.list()).events).toEqual([]);
+  });
+
+  it.each(["before append", "after append"])("recovers a settings audit across restart after failure %s", async (failurePoint) => {
+    vi.setSystemTime(new Date(at));
+    const { api, eventLog } = settingsApi();
+    const append = eventLog.append.bind(eventLog);
+    const appendOnce = eventLog.appendOnce.bind(eventLog);
+    const before = vi.spyOn(eventLog, "append").mockImplementationOnce(async (...args) => {
+      if (failurePoint === "after append") await append(...args);
+      throw new Error("audit outcome uncertain");
+    });
+    const once = vi.spyOn(eventLog, "appendOnce").mockImplementationOnce(async (...args) => {
+      if (failurePoint === "after append") await appendOnce(...args);
+      throw new Error("audit outcome uncertain");
+    });
+    const input = { projectId, settings: edited };
+    expect(await api.saveFactorySettings(input, owner)).toMatchObject({ ok: false, error: { code: "event_failed" } });
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+    const original = (await eventLog.list()).events;
+    expect(original).toHaveLength(failurePoint === "before append" ? 0 : 1);
+
+    vi.setSystemTime(new Date("2026-04-01T10:00:00Z"));
+    const restarted = settingsApi();
+    const replay = vi.spyOn(restarted.eventLog, "appendOnce");
+    expect(await restarted.api.saveFactorySettings(input)).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+    expect((await restarted.eventLog.list()).events).toEqual(original);
+    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true, settings: edited });
+    const rows = (await restarted.eventLog.list()).events;
+    expect(rows).toEqual([expect.objectContaining({
+      id: "2026-03-000001", at: new Date(at).toISOString(), kind: "you", action: "settings-changed", actor: "user", projectId,
+    })]);
+    if (failurePoint === "after append") expect(rows).toEqual(original);
+    expect(before).not.toHaveBeenCalled();
+    expect(replay).toHaveBeenCalledExactlyOnceWith(...once.mock.calls[0]);
+    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect(replay).toHaveBeenCalledTimes(1);
+    expect((await restarted.eventLog.list()).events).toEqual(rows);
+  });
+
+  it("does not audit a refused replacement even if an external edit later writes the intended bytes", async () => {
+    await writeExisting();
+    const { api, eventLog } = settingsApi();
+    vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+      if (to === file) throw new Error("replacement refused");
+      await actual.rename(from, to);
+    });
+    const input = { projectId, settings: edited };
+    expect(await api.saveFactorySettings(input, owner)).toEqual(failure("write_failed", file));
+    expect(await fs.readFile(file, "utf8")).toBe(original);
+    expect((await eventLog.list()).events).toEqual([]);
+    vi.mocked(fs.rename).mockImplementation(actual.rename);
+    await fs.writeFile(file, canonical);
+    const restarted = settingsApi();
+    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect((await restarted.eventLog.list()).events).toEqual([]);
+  });
+
+  it("recovers a replacement that reached disk before the worker could mark it committed", async () => {
+    vi.setSystemTime(new Date(at));
+    const { api, eventLog } = settingsApi();
+    vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+      await actual.rename(from, to);
+      if (to === file) throw new Error("lost replacement acknowledgement");
+    });
+    const input = { projectId, settings: edited };
+    expect(await api.saveFactorySettings(input, owner)).toEqual(failure("write_failed", file));
+    expect(await fs.readFile(file, "utf8")).toBe(canonical);
+    expect((await eventLog.list()).events).toEqual([]);
+    vi.mocked(fs.rename).mockImplementation(actual.rename);
+    const restarted = settingsApi();
+    expect(await restarted.api.saveFactorySettings(input, owner)).toMatchObject({ ok: true });
+    expect((await restarted.eventLog.list()).events).toEqual([expect.objectContaining({
+      at: new Date(at).toISOString(), kind: "you", action: "settings-changed", projectId,
+    })]);
   });
 
   it("keeps unchanged stale routing rules reorderable and refuses newly invalid targets", async () => {

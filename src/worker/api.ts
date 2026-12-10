@@ -572,8 +572,11 @@ export function createApi(deps: ApiDeps) {
       }
       const saved = await saveFactorySettings(project.root, input.settings, {
         validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
-        onChange: async () => {
-          await factoryWriter.record({ kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId: project.projectId });
+        audit: {
+          namespace: store.dir, projectId: project.projectId,
+          append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
+            kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
+          }, at),
         },
       });
       return settingsView(project, saved);
