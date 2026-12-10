@@ -28616,6 +28616,22 @@ function itemProgress(item) {
   for (const visit4 of item.visits) if (visit4.runId !== null) runs.add(visit4.runId);
   return { currentStage: currentVisit(item)?.stage ?? null, runCount: runs.size };
 }
+var intakeUnavailable = async () => {
+  throw new Error("Intake is not available in this worker.");
+};
+var unavailableIntake = {
+  intakeStatus: intakeUnavailable,
+  intakeAdd: intakeUnavailable,
+  intakeResume: intakeUnavailable,
+  intakeAddOutcome: intakeUnavailable,
+  intakeIssues: intakeUnavailable,
+  intakeSend: intakeUnavailable,
+  intakeSendOutcome: intakeUnavailable,
+  intakePending: intakeUnavailable,
+  intakeSweep: intakeUnavailable,
+  intakeAutomations: intakeUnavailable,
+  factoryPending: intakeUnavailable
+};
 function createApi(deps) {
   function resolveProjects(leads, workspaces) {
     const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
@@ -29027,7 +29043,7 @@ ${prompt}`, focus: false });
       if (!project3.ok) return project3;
       return changedFlow(await installFlowPreset(project3, input2.preset, input2.id, flowTeamResolver(project3.root)));
     },
-    ...deps.intake,
+    ...deps.intake ?? unavailableIntake,
     items: async ({ status, kind: kind2, projectPath, projectId, limit = 50 } = {}) => {
       validateLimit(limit);
       if (status !== void 0 && !WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid status.");
@@ -30111,8 +30127,9 @@ var GithubError = class extends Error {
     this.name = "GithubError";
   }
 };
+var GH_TIMEOUT_MS = 6e4;
 var execRunner = async (binary, args, options) => {
-  const { stdout } = await promisify2(execFile3)(binary, args, { ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await promisify2(execFile3)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   return stdout;
 };
 function findBinary(env) {
@@ -30742,6 +30759,10 @@ function intakeError(error62) {
 function intakeEligibility(context, source, phase) {
   return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled);
 }
+function issueRepository(link, fallback) {
+  const match = link ? /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(link.url) : null;
+  return match ? match[1] : fallback;
+}
 function issueKeyForItem(item) {
   const { projectId, sourceRef } = item;
   if (!projectId || sourceRef?.kind !== "github" || !sourceRef.url) return null;
@@ -30849,7 +30870,7 @@ var IntakeService = class {
     const { project: project3, settings } = context;
     const { projectId } = project3;
     try {
-      await this.auditRequest(request);
+      await this.auditRequest(request).catch(() => void 0);
       if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
       const grant = await this.store.reserveCreate(projectId, request.id);
       const original = grant.request;
@@ -31014,7 +31035,7 @@ ${marker}`, settings.intake.github.label);
     const result = { repository, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
     for (const issue3 of issues) {
-      const item = itemByKey.get(sourceKeyOf(project3.projectId, { kind: "github", repository, number: issue3.number }));
+      const item = itemByKey.get(sourceKeyOf(project3.projectId, { kind: "github", repository: issueRepository(issue3, repository), number: issue3.number }));
       const state = item ? "in-factory" : labelMatches(issue3.labels, label) ? "next-sweep" : "not-in-factory";
       const inFactory = state !== "not-in-factory";
       result.counts[inFactory ? "in" : "notIn"]++;
@@ -31111,7 +31132,7 @@ ${marker}`, settings.intake.github.label);
       projectId,
       source: "manual",
       requestId: request.id,
-      repository: request.openIssue?.repository ?? null,
+      repository: request.openIssue ? issueRepository(issue3, request.openIssue.repository) : null,
       issue: issue3,
       title: request.title,
       details: request.details,
@@ -31124,7 +31145,7 @@ ${marker}`, settings.intake.github.label);
       routeAcknowledged: false
     });
     for (const request of requests) {
-      const key2 = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: request.openIssue.repository, number: request.issue.number }) : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+      const key2 = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: issueRepository(request.issue, request.openIssue.repository), number: request.issue.number }) : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
       if (!request.outbox.acknowledged && intakeEligibility(context, "manual", "committed-audit")) {
         stage.add(key2);
         state.requestAudits.push(request);
@@ -31148,7 +31169,8 @@ ${marker}`, settings.intake.github.label);
         const discovered = /* @__PURE__ */ new Set();
         for (const issue3 of labelIssues) {
           if (issue3.state !== "open" || !labelMatches(issue3.labels, github.label)) continue;
-          const key2 = sourceKeyOf(projectId, { kind: "github", repository, number: issue3.number });
+          const issueRepo = issueRepository(issue3, repository);
+          const key2 = sourceKeyOf(projectId, { kind: "github", repository: issueRepo, number: issue3.number });
           if (itemKeys.has(key2) || claimKeys.has(key2) || manualRows.has(key2) || discovered.has(key2)) continue;
           discovered.add(key2);
           const markers = issue3.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
@@ -31184,7 +31206,7 @@ ${marker}`, settings.intake.github.label);
               projectId,
               source: "github",
               requestId: null,
-              repository,
+              repository: issueRepo,
               issue: linkOf(issue3),
               title: issue3.title,
               details: issue3.body,
@@ -31214,7 +31236,7 @@ ${marker}`, settings.intake.github.label);
   async recordPrecheckError(projectId, error62) {
     const at = this.now();
     const hour = at.slice(0, 13);
-    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error62.code, error62.message, hour]), {
+    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error62.code, hour]), {
       kind: "automation",
       action: "sweep-ran",
       text: "Intake sweep ran",
@@ -31229,10 +31251,10 @@ ${marker}`, settings.intake.github.label);
     try {
       inspection = await this.inspect(await this.contextFor(project3));
     } catch (error62) {
-      await this.recordPrecheckError(project3.projectId, intakeError(error62));
+      await this.recordPrecheckError(project3.projectId, intakeError(error62)).catch(() => void 0);
       throw error62;
     }
-    if (inspection.discoveryError) await this.recordPrecheckError(project3.projectId, inspection.discoveryError);
+    if (inspection.discoveryError) await this.recordPrecheckError(project3.projectId, inspection.discoveryError).catch(() => void 0);
     return inspection.view;
   }
   async pending(scope = {}) {
@@ -31513,6 +31535,7 @@ var pendingReason = {
   paused: "The factory is paused, so the sweep waits.",
   "intake-off": "Intake is off for this project.",
   busy: "An intake sweep is already running.",
+  "receipt-unwired": "The intake sweep is not enabled yet: routing is not wired, so waiting work stays queued.",
   "quiet-hours": "The factory is in quiet hours."
 };
 async function intakeTarget(api, scope, value) {
@@ -32460,12 +32483,6 @@ var IntakeSweep = class {
       }
     }
     let persistedItems;
-    const userLabelHistory = /* @__PURE__ */ new Set();
-    for (const chunk of await intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
-      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain")) {
-        userLabelHistory.add(sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }));
-      }
-    }
     for (const claim2 of local.claimAudits) {
       if (failedKeys.has(claim2.key) || claim2.requestId && failedRequests.has(claim2.requestId)) continue;
       try {
@@ -32473,14 +32490,15 @@ var IntakeSweep = class {
         const item = claim2.itemId ? await items.get(claim2.itemId) : (persistedItems ??= await items.all()).find((value) => itemMatchesClaim(value, claim2));
         if (!item || !itemMatchesClaim(item, claim2)) throw new IntakeStoreError("unverified-claim", "The committed intake item could not be verified.");
         await intake.store.recordClaimItem(claim2.key, item.id);
-        await this.auditClaim(context, claim2, item, userLabelHistory);
+        await this.auditClaim(context, claim2, item);
       } catch (error62) {
         failedKeys.add(claim2.key);
         result.errors.push({ source: claim2.source, ...intakeError(error62) });
       }
     }
-    if (!receipt2 || !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled) {
-      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = "intake-off";
+    const sourcesOff = !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled;
+    if (!receipt2 || sourcesOff) {
+      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
       else result.ran = true;
       return;
     }
@@ -32497,13 +32515,13 @@ var IntakeSweep = class {
       try {
         const current = await intake.contextFor(context.project);
         if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt2, userLabelHistory);
+        await this.advance(current, candidate, result, receipt2);
       } catch (error62) {
         result.errors.push({ source: candidate.source, ...intakeError(error62) });
       }
     }
   }
-  async advance(context, { marker, ...candidate }, result, receipt2, userLabelHistory) {
+  async advance(context, { marker, ...candidate }, result, receipt2) {
     const { intake, items, writer, beforeRoute } = this.deps;
     if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
     if (candidate.requestId) {
@@ -32536,7 +32554,7 @@ var IntakeSweep = class {
     }
     const latest = await intake.contextFor(context.project);
     if (!intakeEligibility(latest, claim2.source, "committed-audit")) return;
-    await this.auditClaim(latest, claim2, item, userLabelHistory);
+    await this.auditClaim(latest, claim2, item);
     if (!intakeEligibility(latest, claim2.source, "admission")) return;
     if (!claim2.routeAcknowledged) {
       const decision = await beforeRoute?.(item);
@@ -32551,9 +32569,16 @@ var IntakeSweep = class {
     }
     await intake.store.completeClaim(claim2.key);
   }
-  async auditClaim(context, claim2, item, userLabelHistory) {
+  /** Read Send history at audit time, not at sweep start: a Send that lands during discovery must not also log a "by GitHub" label. */
+  async userLabelled(projectId, key2) {
+    for (const chunk of await this.deps.intake.store.listSends(projectId)) for (const { outcome, intent } of chunk.rows) {
+      if (intent && (outcome.result === "labelled" || outcome.result === "uncertain") && sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number: outcome.number }) === key2) return true;
+    }
+    return false;
+  }
+  async auditClaim(context, claim2, item) {
     if (claim2.auditAcknowledged) return;
-    if (claim2.source === "github" && claim2.issue && !userLabelHistory.has(claim2.key)) {
+    if (claim2.source === "github" && claim2.issue && !await this.userLabelled(claim2.projectId, claim2.key)) {
       const label = item.sourceRef?.label ?? context.settings.intake.github.label;
       await this.deps.writer.recordOnce(`intake-claim:${claim2.key}`, {
         kind: "github",
