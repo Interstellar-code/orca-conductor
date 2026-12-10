@@ -112,6 +112,8 @@ F9 authenticates Retry and hands the intact escalation, unique operation/authori
 
 ### Pause (applies to: 5, 7)
 
+Added for M5: one `startHold(projectId, now)` returns why a start is held; the engine and `factory pending` both read it, and M2 returns the pause reason only. The `pausedReason` unions here and in F6 add `"quiet-hours"` (M5 emits it; M2 never does).
+
 F5.6 owns the persisted pause state, resume operation ID and start timestamp and locked `beginResume`/`finishResume` in its factory-state module. Pause atomically commits the flag and stable-ID `paused` outbox entry under that same lock; append after unlocking and replay on recovery. Resume remains admission-blocked while it stamps unfinished clock floors and asks F8 to durably preserve or requeue held continuations in entry-visit-time and item-ID order, including capacity-blocked destinations; it neither starts them nor waits for capacity. Authenticated decisions on existing gates commit held continuations under the same lock while Paused or Resuming; reconciliation serializes with those decisions through barrier clearance. Finish atomically clears the barrier and commits the project `resumed` event outbox; `appendOnce` drains it after unlocking. Recovery repeats incomplete steps with the original IDs and timestamps before actionable ticks or grants. Pause permits running teams and exit checks to finish, owner gate decisions, routing and recorded manual intake, but no automatic admission.
 
 ### Events (applies to: 2, 4)
@@ -271,6 +273,6 @@ Q7 — Is the gate timeout per block only, or also a `factory.json` default? —
 1. Any UI: Factory header banner, Approvals cards, Settings screen, flow editor gate block, run header text (F11 to F13, M3 and M4). F9 serves their data.
 2. Stall watch and its "after 2 nudges" limit, quiet hours, and per-workstream capacity (F17, M5).
 3. Take over, Undo presentation and the Approvals queue itself (F10); F9 owns the worker reopen transaction used by Undo. Retry on another model and fallback chains (F16, M5).
-4. Jev (the automatic decider) approving gates (F22); notifications for gate waits and escalations, including the GitHub comment (F18).
+4. Jev (the automatic decider, F22) never approves gates: a gate Approve and Send back stay owner actions (F7.5); notifications for gate waits and escalations, including the GitHub comment (F18).
 5. UI check gates and evidence (F21). The approval-record store and grant channel (F7.5) and F5.6's schemas, event table and paused-state module.
 6. Lead-decided decision blocks (no `agent-team decide`) and the Release team stage itself beyond the `runReleaseStage` switch.
