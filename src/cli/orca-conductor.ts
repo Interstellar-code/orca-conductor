@@ -4,6 +4,10 @@
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { callerHandle, sharedToolCaller } from "../shared/agents";
+import type { ShimResponse } from "../shared/ipc";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
 
 function pluginRoot(): string | null {
@@ -22,11 +26,69 @@ function socketsOf(named: string | undefined): string[] {
   return [...new Set([named, process.env.ORCA_CONDUCTOR_SOCKET, ...defaultConductorSockets(pluginRoot())].filter((path): path is string => !!path))];
 }
 
+type TerminalReply = ShimResponse | "unreachable" | "dropped";
+interface OwnerTerminalIO {
+  send(command: string, input: unknown): Promise<TerminalReply>;
+  prompt(expiresAt: string): Promise<string | null>;
+  report(text: string): void;
+}
+
+export function ownerTerminalAllowed(isTTY: boolean, env: NodeJS.ProcessEnv): boolean {
+  return isTTY && !callerHandle(env) && !sharedToolCaller(env) && env.AGENT_TEAM_SOCKET === undefined;
+}
+
+const terminalRefusal = (code: "GRANT_FORBIDDEN" | "GRANT_REQUEST_EXPIRED", message: string): ShimResponse => ({
+  isError: true, text: `${code}: ${message}`, data: { ok: false, code, error: message },
+});
+
+/** Reused by owner verbs: only the frozen request id and interactive code cross on redemption. */
+export async function requestOwnerAction(input: unknown, io: OwnerTerminalIO): Promise<TerminalReply> {
+  const opened = await io.send("owner-action-request", input);
+  if (typeof opened === "string" || opened.isError) return opened;
+  const data = opened.data as { requestId?: unknown; expiresAt?: unknown; digest?: unknown } | undefined;
+  if (!data || typeof data.requestId !== "string" || typeof data.expiresAt !== "string" || !Number.isFinite(Date.parse(data.expiresAt))) {
+    return terminalRefusal("GRANT_REQUEST_EXPIRED", "Open a new request and check the Conductor panel.");
+  }
+  const digest = typeof data.digest === "string" && /^sha256:[0-9a-f]{8}$/.test(data.digest) ? ` (${data.digest})` : "";
+  io.report(`This request needs the one-time code shown in the Conductor panel${digest}.`);
+  for (let attempt = 0; ; attempt++) {
+    const code = await io.prompt(data.expiresAt);
+    if (code === null) return terminalRefusal("GRANT_REQUEST_EXPIRED", "No code was entered. Open a new request if needed.");
+    const answer = await io.send("owner-action-redeem", { requestId: data.requestId, code });
+    if (typeof answer === "string" || !answer.isError || attempt === 2 || (answer.data as { code?: string } | undefined)?.code !== "GRANT_CODE_INVALID") {
+      return answer;
+    }
+    io.report("The code was not accepted. Check the code in the Conductor panel.");
+  }
+}
+
+async function promptOwnerCode(expiresAt: string): Promise<string | null> {
+  const remaining = Date.parse(expiresAt) - Date.now();
+  if (remaining <= 0) return null;
+  // Readline owns the TTY's raw mode and handles editing; discard its echo and history.
+  const quiet = new Writable({ write(_chunk, _encoding, done) { done(); } });
+  const reader = createInterface({ input: process.stdin, output: quiet, terminal: true, historySize: 0 });
+  const abort = new AbortController();
+  reader.once("SIGINT", () => abort.abort());
+  reader.once("close", () => abort.abort());
+  const timer = setTimeout(() => abort.abort(), Math.min(remaining, 120_000));
+  process.stderr.write("Code: ");
+  try {
+    return (await reader.question("", { signal: abort.signal })).trim();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    reader.close();
+    process.stderr.write("\n");
+  }
+}
+
 /**
  * Sends the request to the first of `paths` that is this user's socket and answers (another user's may stand where the
  * plugin's was, see socketOwner); "unreachable" when none does.
  */
-async function reach(paths: readonly string[], request: unknown, timeoutMs: number): Promise<Awaited<ReturnType<typeof send>>> {
+async function reach(paths: readonly string[], request: unknown, timeoutMs: number): Promise<TerminalReply> {
   for (const path of paths) {
     const owner = socketOwner(path);
     if (owner === "foreign") process.stderr.write(`orca-conductor: ${path} belongs to another user; not using it.\n`);
@@ -48,7 +110,7 @@ function readStdin(): Promise<string> {
   });
 }
 
-function send(path: string, request: unknown, timeoutMs: number): Promise<{ text: string; isError: boolean; data?: unknown } | "unreachable" | "dropped"> {
+function send(path: string, request: unknown, timeoutMs: number): Promise<TerminalReply> {
   return new Promise((resolve) => {
     const socket = connect(path);
     let buffer = "";
@@ -100,6 +162,13 @@ async function main(): Promise<number> {
     args.push(item);
   }
   const command = args.shift() ?? "help";
+  const verb = command.trim().toLowerCase();
+  const ownerVerb = verb === "approve" || verb === "revoke" || verb === "undo";
+  if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
+    const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
+    process.stderr.write(json ? `${JSON.stringify(refusal.data)}\n` : `${refusal.text}\n`);
+    return 1;
+  }
   // `-` reads the rest (a long request or message) from stdin.
   const dash = args.indexOf("-");
   if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
@@ -111,8 +180,16 @@ async function main(): Promise<number> {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1000;
-  const request = { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true };
-  const answer = await reach(paths, request, timeoutMs);
+  const wire = (command: string, input: unknown) => reach(paths, {
+    command, input, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true,
+  }, timeoutMs);
+  const separator = args.indexOf("--");
+  const list = args.indexOf("--list");
+  const answer = verb === "approve" && list >= 0 && (separator < 0 || list < separator)
+    ? await wire("approval-records", { args: args.filter((_arg, index) => index !== list) })
+    : ownerVerb ? await requestOwnerAction({ verb, args }, {
+      send: wire, prompt: promptOwnerCode, report: (text) => process.stderr.write(`${text}\n`),
+    }) : await wire(command, { args });
   if (answer === "unreachable") {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}\n` : `${message}\n`);
@@ -128,10 +205,12 @@ async function main(): Promise<number> {
   return answer.isError ? 1 : 0;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (error) => {
-    process.stderr.write(`orca-conductor: ${String(error)}\n`);
-    process.exit(1);
-  },
-);
+if (typeof require !== "undefined" && require.main === module) {
+  main().then(
+    (code) => process.exit(code),
+    (error) => {
+      process.stderr.write(`orca-conductor: ${String(error)}\n`);
+      process.exit(1);
+    },
+  );
+}
