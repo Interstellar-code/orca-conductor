@@ -356,8 +356,12 @@ function cleanupFixture(cli, file, record, fixture, creator, crud) {
     const prompt = `Edited disabled Conductor CRUD fixture ${randomUUID()}. Do not take any action.`;
     const edited = cli.invoke("worker", "automations", "edit", fixture.id, "--prompt", prompt);
     const saved = row(cli.invoke("worker", "automations", "show", fixture.id).result);
-    const observed = saved?.id === fixture.id && saved.name === fixture.name && saved.prompt === prompt;
-    info("worker edit qualification", { name: fixture.name, result: !edited.ok ? "failed" : observed ? "verified" : "unverified" });
+    const reason = saved?.id !== fixture.id || saved.name !== fixture.name ? "show did not return the exact fixture"
+      : typeof saved.prompt !== "string" ? "show did not expose the edited prompt"
+      : saved.prompt !== prompt ? "saved prompt differs from the requested value" : undefined;
+    info("worker edit qualification", {
+      name: fixture.name, field: "prompt", result: !edited.ok ? "failed" : reason ? "unverified" : "verified", reason,
+    });
   }
   const deletingRoute = crud ? "worker" : creator;
   let after = deleteAndObserve(cli, file, record, fixture, deletingRoute, match);
