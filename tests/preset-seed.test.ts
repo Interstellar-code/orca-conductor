@@ -1,19 +1,21 @@
 // The built-in preset teams in the plugin's own storage: seeding them once, never overwriting what the user changed,
 // and keeping a deleted built-in deleted across a restart.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DECISION_POINT_IDS, defaultFactorySettings } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
-import { checkTeam, type Preset, type Team } from "../src/shared/team";
+import { checkTeam, parseTeam, serializeTeam, type Preset, type Team } from "../src/shared/team";
+import { validateFlow } from "../src/shared/workstream-validate";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { Store } from "../src/worker/store";
-import { mutatePresets, readPresets, seedPresets } from "../src/worker/teams";
+import { mutatePresets, readPresets, resolveNamedTeam, seedPresets } from "../src/worker/teams";
 import { WorkItems } from "../src/worker/work-items";
-
 const PRESETS_KEY = "presets";
 
 /** The eight slugs, in the order the pack declares them. */
@@ -260,20 +262,34 @@ describe("what the user changed", () => {
 });
 
 describe("overlapping preset mutations", () => {
-  it("keeps the deletion when a rename and a delete overlap, across a restart", async () => {
-    const { orca } = fakeStorage();
+  it("keeps the deletion when a rename and a delete deterministically overlap, across a restart", async () => {
+    const { orca, stored } = fakeStorage();
     await seedPresets(orca);
-    const renamed = mutatePresets(orca, (presets) => ({
-      result: "renamed",
-      presets: presets.map((preset) => (preset.id === "qa-live" ? { ...preset, team: { ...preset.team, name: "Our QA" } } : preset)),
-    }));
-    const deleted = mutatePresets(orca, (presets) => ({
-      result: "deleted",
-      presets: presets.filter((preset) => preset.id !== "qa-live"),
-    }));
-    expect(await renamed).toBe("renamed");
-    await deleted;
+    const { api } = apiFor(orca, "overlap");
+    let releaseRead!: () => void;
+    let enteredRead!: () => void;
+    const paused = new Promise<void>((resolve) => { releaseRead = resolve; });
+    const inRead = new Promise<void>((resolve) => { enteredRead = resolve; });
+    const originalGet = orca.storage.get;
+    let pauseNext = true;
+    orca.storage.get = async (key: string) => {
+      const value = await originalGet(key);
+      if (pauseNext && key === PRESETS_KEY) {
+        pauseNext = false;
+        enteredRead();
+        await paused;
+      }
+      return value;
+    };
+    const renamed = api.renamePreset({ id: "qa-live", name: "Our QA" });
+    await inRead;
+    // Start delete while rename is paused mid-read; the lock serializes them end-to-end.
+    const deleted = api.deletePreset({ id: "qa-live" });
+    releaseRead();
+    expect(await renamed).toEqual({ ok: true });
+    expect(await deleted).toEqual({ ok: true });
     expect((await readPresets(orca)).map((preset) => preset.id)).not.toContain("qa-live");
+    expect(canonical(stored)!.seeded).toContain("qa-live");
     await seedPresets(orca);
     const after = (await readPresets(orca)).map((preset) => preset.id);
     expect(after).not.toContain("qa-live");
@@ -369,5 +385,184 @@ describe("the seeded teams", () => {
       expect(preset.team.goal).not.toMatch(/show the brief|wait for confirmation/i);
       for (const role of preset.team.roles) expect(role.instructions).not.toMatch(/show the brief|wait for confirmation/i);
     }
+  });
+});
+
+// ----- Copy to project, and the team a flow name resolves to.
+
+/** The plugin's storage plus the API that copies a preset into a checkout. */
+function apiFor(orca: OrcaWorker, name: string) {
+  const adapter = new OrcaAdapter(orca);
+  const openFile = vi.spyOn(adapter, "openFile").mockResolvedValue(undefined);
+  vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([]);
+  return {
+    adapter,
+    openFile,
+    api: createApi({
+      adapter,
+      store: new Store(join(dir, name)),
+      workItems: new WorkItems(join(dir, name)),
+      eventLog: new EventLog(join(dir, name)),
+      settings: async () => ({ directive: true, defaultTeam: "" }),
+      problems: () => [],
+    }),
+  };
+}
+
+describe("copying a built-in preset to a project", () => {
+  it("writes the slug file, which parses and resolves by slug", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const { api } = apiFor(orca, "copy1");
+    const root = join(dir, "project");
+    await mkdir(root, { recursive: true });
+    const copied = await api.createTeam({ root, name: "", presetId: "bug-fix" });
+    expect(copied.file).toBe(".conductor/teams/bug-fix.team.json");
+    const text = await readFile(join(root, copied.file), "utf8");
+    const parsed = parseTeam(text);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.team.roles.map((role) => role.name)).toEqual(["fixer", "reviewer", "tester"]);
+    // The project file wins over the preset afterwards.
+    const resolved = await resolveNamedTeam(orca, root, "bug-fix", "");
+    expect(resolved).toMatchObject({ source: { kind: "file", file: ".conductor/teams/bug-fix.team.json" } });
+  });
+
+  it("takes the first free numbered slug when the file is taken, and keeps both copies", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const { api } = apiFor(orca, "copy2");
+    const root = join(dir, "project2");
+    await mkdir(root, { recursive: true });
+    expect((await api.createTeam({ root, name: "", presetId: "bug-fix" })).file).toBe(".conductor/teams/bug-fix.team.json");
+    expect((await api.createTeam({ root, name: "", presetId: "bug-fix" })).file).toBe(".conductor/teams/bug-fix-2.team.json");
+    const names = (await readdir(join(root, ".conductor/teams"))).sort();
+    expect(names).toEqual(["bug-fix-2.team.json", "bug-fix.team.json"]);
+  });
+
+  it("retains both contents in distinct slug-suffix files when concurrent differently named copies race", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const { api } = apiFor(orca, "copy3");
+    const root = join(dir, "project3");
+    await mkdir(root, { recursive: true });
+    const copied = await Promise.all([
+      api.createTeam({ root, name: "Bug fix alpha", presetId: "bug-fix" }),
+      api.createTeam({ root, name: "Bug fix beta", presetId: "bug-fix" }),
+    ]);
+    expect(copied.map(({ file }) => file).sort()).toEqual([
+      ".conductor/teams/bug-fix-2.team.json",
+      ".conductor/teams/bug-fix.team.json",
+    ]);
+    const parsed = await Promise.all(copied.map(async ({ file }) => parseTeam(await readFile(join(root, file), "utf8"))));
+    for (const entry of parsed) expect(entry.ok).toBe(true);
+    const titles = parsed.map((entry) => (entry.ok ? entry.team.name : "")).sort();
+    expect(titles).toEqual(["Bug fix alpha", "Bug fix beta"]);
+  });
+  it("keeps an explicit team file edit as it is", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const { api } = apiFor(orca, "copy4");
+    const root = join(dir, "project4");
+    await mkdir(root, { recursive: true });
+    const file = ".conductor/teams/mine.team.json";
+    expect(await api.saveTeam({ root, team: draft("Mine"), file })).toEqual({ file });
+    expect((await api.saveTeam({ root, team: draft("Mine again"), file }))).toEqual({ file });
+    const parsed = parseTeam(await readFile(join(root, file), "utf8"));
+    expect(parsed.ok && parsed.team.name).toBe("Mine again");
+  });
+});
+
+describe("the team a flow name resolves to", () => {
+  it("prefers a project file over a preset of the same name", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const root = join(dir, "project5");
+    await mkdir(join(root, ".conductor/teams"), { recursive: true });
+    const project = checkTeam({
+      version: 1,
+      name: "Plan build team",
+      mode: "team",
+      lead: { agent: "claude", model: "claude-opus-5-5", effort: "medium" },
+      roles: [{ name: "builder-core", agent: "claude", folders: ["src/"], instructions: "Build core." }],
+    });
+    if (!project.ok) throw new Error(project.errors.join("; "));
+    await writeFile(join(root, ".conductor/teams/plan-build.team.json"), serializeTeam(project.team));
+    const resolved = await resolveNamedTeam(orca, root, "plan-build", "");
+    expect(resolved).toMatchObject({ source: { kind: "file", file: ".conductor/teams/plan-build.team.json" } });
+    expect(resolved?.team.roles.map((role) => role.name)).toEqual(["builder-core"]);
+  });
+
+  it("resolves an exact preset id before another preset's colliding title", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const bugFix = PRESET_TEAMS.find(({ id }) => id === "bug-fix")!.team;
+    // Place the colliding preset before the built-in so a first-match search would pick it wrongly.
+    const colliding: Preset = { id: "p-collide", team: { ...bugFix, name: "plan-build" }, updatedAt: "" };
+    await mutatePresets(orca, (presets) => ({ result: undefined, presets: [colliding, ...presets] }));
+    const resolved = await resolveNamedTeam(orca, join(dir, "empty"), "plan-build", "");
+    expect(resolved).toMatchObject({ source: { kind: "preset", presetId: "plan-build" } });
+    expect(resolved?.team.name).toBe("Plan build team");
+  });
+
+  it("finds a preset by its title when no id matches", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const resolved = await resolveNamedTeam(orca, join(dir, "empty"), "Bug fix team", "");
+    expect(resolved).toMatchObject({ source: { kind: "preset", presetId: "bug-fix" } });
+  });
+
+  it("finds a built-in that was deleted nowhere else", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    await mutatePresets(orca, (presets) => ({ result: undefined, presets: presets.filter((preset) => preset.id !== "docs-write") }));
+    expect(await resolveNamedTeam(orca, join(dir, "empty"), "docs-write", "")).toBeNull();
+    // Another valid resolution still works.
+    expect(await resolveNamedTeam(orca, join(dir, "empty"), "bug-fix", "")).toMatchObject({ source: { kind: "preset", presetId: "bug-fix" } });
+  });
+});
+
+// The flow blocks name these teams; every one of them must resolve in a project with no team files.
+describe("the team names the preset flows use", () => {
+  it("resolves every flow's team name against the seeded presets and no project files", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const root = join(dir, "no-team-files");
+    await mkdir(root, { recursive: true });
+    for (const preset of FLOW_PRESETS) {
+      for (const name of preset.needs.teams) {
+        const resolved = await resolveNamedTeam(orca, root, name, "");
+        expect(resolved, `${preset.id} names ${name}`).not.toBeNull();
+        expect(resolved?.source, `${preset.id} names ${name}`).toMatchObject({ kind: "preset" });
+      }
+    }
+  });
+
+  it("validates Docs clean with seeded presets and reports pick a team when a team is missing or deleted", async () => {
+    const { orca } = fakeStorage();
+    await seedPresets(orca);
+    const root = join(dir, "no-team-files2");
+    await mkdir(root, { recursive: true });
+    const flow = FLOW_PRESETS.find((preset) => preset.id === "docs")!.flow;
+    const validate = async (candidate: typeof flow) => {
+      const names = new Set(candidate.blocks.flatMap((block) => (block.kind === "team" && block.team.trim() ? [block.team] : [])));
+      const known = new Set<string>();
+      await Promise.all([...names].map(async (name) => {
+        if (await resolveNamedTeam(orca, root, name, "")) known.add(name);
+      }));
+      return validateFlow(candidate, {
+        flows: { docs: candidate },
+        decisionPoints: new Set(DECISION_POINT_IDS),
+        gates: defaultFactorySettings().gates,
+        workstreamId: "docs",
+        hasTeam: (name) => known.has(name),
+        resolveCommand: () => undefined,
+      });
+    };
+    expect((await validate(flow)).filter(({ code }) => code === "PICK_TEAM")).toEqual([]);
+    const renamed = { ...flow, blocks: flow.blocks.map((block) => (block.kind === "team" && block.team === "docs-write" ? { ...block, team: "no-such-team" } : block)) };
+    expect(await validate(renamed)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]));
+    // Deleting the built-in also causes the validator to report "pick a team".
+    await mutatePresets(orca, (presets) => ({ result: undefined, presets: presets.filter((preset) => preset.id !== "docs-write") }));
+    expect(await validate(flow)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]));
   });
 });

@@ -4,10 +4,16 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DECISION_POINT_IDS, defaultFactorySettings } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
 import { checkTeam, KNOWN_AGENTS, serializeTeam, type Preset, type Team } from "../src/shared/team";
+import { validateFlow } from "../src/shared/workstream-validate";
+import type { OrcaWorker } from "../src/worker/adapter";
 import { importPlan, resolvePlanTeam } from "../src/worker/plan-import";
+import { mutatePresets, resolveNamedTeam, seedPresets } from "../src/worker/teams";
 
 /** The eight slugs the pack must ship, in the order the plan lists them. */
 const SLUGS = ["plan-review", "plan-build", "qa-live", "release", "bug-triage", "bug-fix", "ui-polish", "docs-write"];
@@ -486,5 +492,77 @@ describe("a preset as a team's source", () => {
     expect(team.roles.map((role) => role.name)).toEqual(["fixer", "reviewer", "tester"]);
     expect(team.roles[0]!.instructions).toContain("Write the failing test, then the fix.");
     expect(team.roles[2]!.folders).toEqual(["tests/"]);
+  });
+});
+
+// ----- Actual F5.6 flow block references against the pilot checkout's team files and a colliding preset title.
+
+const PILOT_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+describe("actual F5.6 flow block team references", () => {
+  function memoryOrca() {
+    const stored = new Map<string, unknown>();
+    return {
+      storage: {
+        get: async (key: string) => (stored.has(key) ? stored.get(key) : null),
+        set: async (key: string, value: unknown) => { stored.set(key, value); },
+      },
+    } as unknown as OrcaWorker;
+  }
+
+  it("resolves every Development, Support and Docs flow block with project-file precedence, exact slug before title, and the winning Build roles", async () => {
+    const orca = memoryOrca();
+    await seedPresets(orca);
+    // Add a preset whose title collides with another preset's slug, placed first in storage.
+    const colliding: Preset = { id: "p-title-collision", team: { ...bySlug.get("docs-write")!, name: "bug-fix" }, updatedAt: "" };
+    await mutatePresets(orca, (presets) => ({ result: undefined, presets: [colliding, ...presets] }));
+
+    const resolvedByFlow = new Map<string, Awaited<ReturnType<typeof resolveNamedTeam>>>();
+    for (const preset of FLOW_PRESETS) {
+      for (const block of preset.flow.blocks) {
+        if (block.kind !== "team") continue;
+        const resolved = await resolveNamedTeam(orca, PILOT_ROOT, block.team, "");
+        expect(resolved, `${preset.id}/${block.id} (${block.team})`).not.toBeNull();
+        resolvedByFlow.set(`${preset.id}:${block.id}:${block.team}`, resolved);
+      }
+    }
+
+    // Project file .conductor/teams/plan-build.team.json wins over the generic plan-build preset.
+    const build = resolvedByFlow.get("development:build:plan-build")!;
+    expect(build.source).toEqual({ kind: "file", file: ".conductor/teams/plan-build.team.json" });
+    expect(build.team.roles.map((role) => role.name)).toEqual(["builder-core", "builder-ui", "builder-tests-docs", "reviewer"]);
+
+    // Exact preset slug wins over another preset whose title equals that slug.
+    const bugFix = resolvedByFlow.get("support:fix:bug-fix")!;
+    expect(bugFix.source).toEqual({ kind: "preset", presetId: "bug-fix" });
+    expect(bugFix.team.name).toBe("Bug fix team");
+
+    // Docs flow resolves docs-write to the seeded built-in preset.
+    const docsWrite = resolvedByFlow.get("docs:write:docs-write")!;
+    expect(docsWrite.source).toEqual({ kind: "preset", presetId: "docs-write" });
+    expect(docsWrite.team.name).toBe("Docs team");
+  });
+
+  it("reports pick a team when a flow names a missing team", async () => {
+    const orca = memoryOrca();
+    await seedPresets(orca);
+    const docs = FLOW_PRESETS.find((preset) => preset.id === "docs")!.flow;
+    const broken = {
+      ...docs,
+      blocks: docs.blocks.map((block) => (block.kind === "team" ? { ...block, team: "missing-team" } : block)),
+    };
+    const known = new Set<string>();
+    for (const block of broken.blocks) {
+      if (block.kind === "team" && await resolveNamedTeam(orca, root, block.team, "")) known.add(block.team);
+    }
+    const problems = validateFlow(broken, {
+      flows: { docs: broken },
+      decisionPoints: new Set(DECISION_POINT_IDS),
+      gates: defaultFactorySettings().gates,
+      workstreamId: "docs",
+      hasTeam: (name) => known.has(name),
+      resolveCommand: () => undefined,
+    });
+    expect(problems).toEqual(expect.arrayContaining([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]));
   });
 });
