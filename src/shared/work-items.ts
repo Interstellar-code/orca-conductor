@@ -1,6 +1,10 @@
 // Work items and factory events: the shapes the worker, the CLI and the later board share, and the pure helpers
 // that read them. Nothing here touches a file, Orca or the clock.
 
+import { z } from "zod";
+import { isWorkItemId } from "./factory-ids";
+import { normalizeItemFlow, type ItemFlow } from "./item-flow";
+
 export type WorkItemKind = "feature" | "bug" | "chore";
 export type WorkItemSource = "manual" | "github" | "dart";
 export type WorkItemStatus = "open" | "working" | "waiting" | "needs" | "escalated" | "shipped" | "ended";
@@ -14,10 +18,40 @@ export type FactoryEventKind = "conductor" | "decision" | "command" | "automatio
 
 export const FACTORY_EVENT_KINDS: readonly FactoryEventKind[] = ["conductor", "decision", "command", "automation", "github", "team", "you"];
 
-/** The plugin's own id for an item: `W` and eight hex characters, the shape `newRunId` uses. */
-export const WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
-/** A month file's basename: `yyyy-mm`. */
-export const EVENT_MONTH = /^\d{4}-\d{2}$/;
+export const FACTORY_EVENT_ACTIONS = {
+  conductor: [
+    "routed", "needs-route", "stage-started", "stage-moved", "handed-off", "shipped",
+    "gate-waiting", "gate-skipped", "escalated", "held", "returned-to-inbox",
+    "approval-used", "approval-refused", "approval-expired",
+  ],
+  decision: ["decided", "sent-to-you"],
+  command: ["started", "finished", "timed-out", "warned"],
+  automation: ["sweep-ran", "handoff-fired", "archive-cleaned"],
+  github: ["labeled"],
+  team: ["finished", "plan-approved"],
+  you: [
+    "request-added", "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over",
+    "undone", "paused", "resumed", "settings-changed", "approval-requested", "approval-granted",
+    "approval-undone", "approval-revoked", "reopened", "follow-up-started", "returned-to-factory",
+    "workstream-saved", "workstream-renamed", "workstream-deleted",
+  ],
+} as const satisfies Record<FactoryEventKind, readonly string[]>;
+
+export type FactoryEventAction<K extends FactoryEventKind = FactoryEventKind> = (typeof FACTORY_EVENT_ACTIONS)[K][number];
+
+const eventDataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable().default(null);
+export type FactoryEventData = NonNullable<z.output<typeof eventDataSchema>>;
+
+const projectIdSchema = z.string().nullable().default(null);
+const workItemRoutingSchema = z.object({
+  projectId: projectIdSchema,
+  workspaceId: z.string().nullable().default(null),
+  labels: z.array(z.string()).default(() => []),
+  goesTo: z.strictObject({ workstream: z.string().regex(/^[^/]+$/), block: z.string().regex(/^[^/]+$/).nullable() }).nullable().default(null),
+});
+
+type WorkItemRouting = z.output<typeof workItemRoutingSchema> & { flow: ItemFlow | null };
+
 /** An event's id: the month it belongs to and its physical slot, padded to at least six digits. */
 export const EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 
@@ -32,15 +66,18 @@ export interface WorkItemSourceRef {
 /** One stage the item was in. `leftAt` is null while the item is still there. */
 export interface WorkItemVisit {
   workstream: string;
+  /** Stable block id, not its display title. */
   stage: string;
   at: string;
   leftAt: string | null;
   /** The run that served this stage, when one did. */
   runId: string | null;
   note: string;
+  /** Link id that led to this visit, when known. */
+  via?: string | null;
 }
 
-export interface WorkItem {
+export interface WorkItem extends WorkItemRouting {
   version: 1;
   id: string;
   title: string;
@@ -69,12 +106,14 @@ export interface FactoryEvent {
   meta: string;
   itemId: string | null;
   runId: string | null;
+  projectId: string | null;
+  data: FactoryEventData | null;
   /** Who did it: "conductor", "user", a role name, "automation". */
   actor: string;
 }
 
 /** What a caller gives the item store to make an item. */
-export interface CreateWorkItemInput {
+export interface CreateWorkItemInput extends Partial<WorkItemRouting> {
   title: string;
   details?: string;
   kind: WorkItemKind;
@@ -91,6 +130,7 @@ export interface SetWorkItemStageInput {
   runId?: string | null;
   note?: string;
   status?: WorkItemStatus;
+  via?: string | null;
 }
 
 /** What a caller gives the event log to append a line. The writer supplies `id` and `at`. */
@@ -106,12 +146,14 @@ export interface AppendFactoryEventInput {
   itemId?: string | null;
   /** Optional, default null. */
   runId?: string | null;
+  projectId?: string | null;
+  data?: FactoryEventData | null;
   /** Required and non-empty: "conductor", "user", a role name, "automation". */
   actor: string;
 }
 
 /** A create input with every default filled in. */
-export interface CreateWorkItemFields {
+export interface CreateWorkItemFields extends WorkItemRouting {
   title: string;
   details: string;
   kind: WorkItemKind;
@@ -128,6 +170,7 @@ export interface SetWorkItemStageFields {
   runId: string | null;
   note: string;
   status: WorkItemStatus;
+  via?: string | null;
 }
 
 /** An append input with every default filled in. */
@@ -138,6 +181,8 @@ export interface AppendFactoryEventFields {
   meta: string;
   itemId: string | null;
   runId: string | null;
+  projectId: string | null;
+  data: FactoryEventData | null;
   actor: string;
 }
 
@@ -232,16 +277,6 @@ export function newWorkItemId(random: () => number = Math.random): string {
   return `W${Math.floor(random() * 0x100000000).toString(16).padStart(8, "0").toUpperCase()}`;
 }
 
-/** Whether a value is an item id the plugin mints. */
-export function isWorkItemId(value: unknown): value is string {
-  return typeof value === "string" && WORK_ITEM_ID.test(value);
-}
-
-/** Whether a value is a month file's basename. */
-export function isEventMonth(value: unknown): value is string {
-  return typeof value === "string" && EVENT_MONTH.test(value);
-}
-
 function isKind(value: unknown): value is WorkItemKind {
   return typeof value === "string" && (WORK_ITEM_KINDS as readonly string[]).includes(value);
 }
@@ -286,6 +321,7 @@ function normalizeVisits(value: unknown): WorkItemVisit[] | null {
     if (entry.leftAt !== undefined && entry.leftAt !== null && typeof entry.leftAt !== "string") return null;
     if (entry.runId !== undefined && entry.runId !== null && typeof entry.runId !== "string") return null;
     if (entry.note !== undefined && typeof entry.note !== "string") return null;
+    if (entry.via != null && typeof entry.via !== "string") return null;
     visits.push({
       ...entry,
       workstream: entry.workstream,
@@ -297,6 +333,18 @@ function normalizeVisits(value: unknown): WorkItemVisit[] | null {
     } as WorkItemVisit);
   }
   return visits;
+}
+
+function normalizeWorkItemRouting(value: unknown, flowValue: unknown): InputResult<WorkItemRouting> {
+  const routing = workItemRoutingSchema.safeParse(value);
+  if (!routing.success) return { ok: false, error: `${routing.error.issues[0].path.join(".")} is invalid.` };
+  try {
+    const flow = normalizeItemFlow(flowValue);
+    return { ok: true, value: { ...routing.data, flow } };
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    return { ok: false, error: `Invalid flow: ${error.issues[0].path.join(".") || error.issues[0].message}.` };
+  }
 }
 
 /**
@@ -319,6 +367,8 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (sourceRef === undefined) return null;
   const visits = normalizeVisits(value.visits);
   if (visits === null) return null;
+  const routing = normalizeWorkItemRouting(value, value.flow);
+  if (!routing.ok) return null;
   return {
     ...value,
     version: 1,
@@ -331,6 +381,7 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
     status: value.status,
     projectPath: value.projectPath ?? null,
     projectName: value.projectName ?? null,
+    ...routing.value,
     visits,
     createdAt: value.createdAt as string,
     updatedAt: value.updatedAt as string,
@@ -355,6 +406,9 @@ export function parseEventLine(line: string): FactoryEvent | null {
   if (parsed.itemId !== undefined && parsed.itemId !== null && typeof parsed.itemId !== "string") return null;
   if (parsed.runId !== undefined && parsed.runId !== null && typeof parsed.runId !== "string") return null;
   if (typeof parsed.actor !== "string" || parsed.actor.trim() === "") return null;
+  const projectId = projectIdSchema.safeParse(parsed.projectId);
+  const data = eventDataSchema.safeParse(parsed.data);
+  if (!projectId.success || !data.success) return null;
   return {
     ...parsed,
     id: parsed.id,
@@ -365,6 +419,8 @@ export function parseEventLine(line: string): FactoryEvent | null {
     meta: typeof parsed.meta === "string" ? parsed.meta : "",
     itemId: (parsed.itemId as string | null | undefined) ?? null,
     runId: (parsed.runId as string | null | undefined) ?? null,
+    projectId: projectId.data,
+    data: data.data,
     actor: parsed.actor,
   } as unknown as FactoryEvent;
 }
@@ -379,6 +435,8 @@ export function normalizeCreateInput(input: CreateWorkItemInput): InputResult<Cr
   if (sourceRef === undefined) return { ok: false, error: "sourceRef must be null or an object with a kind, an id and optional url and label." };
   if (input.projectPath !== undefined && input.projectPath !== null && typeof input.projectPath !== "string") return { ok: false, error: "projectPath must be a string or null." };
   if (input.projectName !== undefined && input.projectName !== null && typeof input.projectName !== "string") return { ok: false, error: "projectName must be a string or null." };
+  const routing = normalizeWorkItemRouting(input, input.flow);
+  if (!routing.ok) return routing;
   return {
     ok: true,
     value: {
@@ -389,6 +447,7 @@ export function normalizeCreateInput(input: CreateWorkItemInput): InputResult<Cr
       sourceRef,
       projectPath: input.projectPath ?? null,
       projectName: input.projectName ?? null,
+      ...routing.value,
     },
   };
 }
@@ -400,6 +459,7 @@ export function normalizeStageInput(input: SetWorkItemStageInput): InputResult<S
   if (input.runId !== undefined && input.runId !== null && typeof input.runId !== "string") return { ok: false, error: "runId must be a string or null." };
   if (input.note !== undefined && typeof input.note !== "string") return { ok: false, error: "note must be a string." };
   if (input.status !== undefined && !isStatus(input.status)) return { ok: false, error: `status must be one of ${WORK_ITEM_STATUSES.join(", ")}.` };
+  if (input.via != null && typeof input.via !== "string") return { ok: false, error: "via must be a string or null." };
   return {
     ok: true,
     value: {
@@ -408,6 +468,7 @@ export function normalizeStageInput(input: SetWorkItemStageInput): InputResult<S
       runId: input.runId ?? null,
       note: input.note ?? "",
       status: input.status ?? "working",
+      ...(input.via === undefined ? {} : { via: input.via }),
     },
   };
 }
@@ -421,6 +482,10 @@ export function normalizeEventInput(input: AppendFactoryEventInput): InputResult
   if (input.itemId !== undefined && input.itemId !== null && typeof input.itemId !== "string") return { ok: false, error: "itemId must be a string or null." };
   if (input.runId !== undefined && input.runId !== null && typeof input.runId !== "string") return { ok: false, error: "runId must be a string or null." };
   if (typeof input.actor !== "string" || input.actor.trim() === "") return { ok: false, error: "actor must not be blank." };
+  const projectId = projectIdSchema.safeParse(input.projectId);
+  if (!projectId.success) return { ok: false, error: "projectId must be a string or null." };
+  const data = eventDataSchema.safeParse(input.data);
+  if (!data.success) return { ok: false, error: "data must be an object with scalar values or null." };
   return {
     ok: true,
     value: {
@@ -430,6 +495,8 @@ export function normalizeEventInput(input: AppendFactoryEventInput): InputResult
       meta: input.meta ?? "",
       itemId: input.itemId ?? null,
       runId: input.runId ?? null,
+      projectId: projectId.data,
+      data: data.data,
       actor: input.actor,
     },
   };

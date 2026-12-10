@@ -358,6 +358,7 @@ describe("factory read API", () => {
     expect((await api.items()).map((item) => item.title)).toEqual(["Excluded", "Higher id", "Earlier id"]);
     expect(await api.items({ kind: "feature", status: "working", projectPath: root, limit: 1 })).toEqual([{
       id: seeded.id, label: "#51", title: "Higher id", kind: "feature", status: "working", currentStage: "Build", projectName: null, runCount: 1, updatedAt: staged.updatedAt,
+      projectId: null, workspaceId: null, labels: [], goesTo: null, flow: null,
     }]);
     expect(await api.item({ id: seeded.id })).toEqual({ ...staged, runCount: 1, currentStage: "Build" });
     expect(await api.item({ id: "WFFFFFFFF" })).toBeNull();
@@ -365,6 +366,29 @@ describe("factory read API", () => {
     const next = await eventLog.append({ kind: "team", action: "stage-started", text: "Building", meta: "Ready", itemId: seeded.id, runId: "R11111111", actor: "lead" }, at);
     expect(await api.events({ limit: 1 })).toEqual({ events: [next], nextBefore: next.id });
     expect(await api.events({ before: next.id })).toEqual({ events: [first], nextBefore: null });
+  });
+
+  it("filters focused factory feeds before paging and includes legacy rows only in aggregate", async () => {
+    const { api, workItems, eventLog } = factoryApi();
+    const base = { kind: "conductor", action: "routed", text: "Queued", actor: "conductor" } as const;
+    const emit = (projectId: string | null, seconds: string) => eventLog.append({ ...base, projectId }, `2026-12-08T18:00:${seconds}Z`);
+    const old = await emit("project-a", "00");
+    const visible = await emit("project-a", "01");
+    const legacy = await emit(null, "02");
+    const hidden = await emit("project-b", "03");
+    const newest = await emit("project-a", "04");
+    const scope = { projectId: "project-a" };
+    const first = await api.events({ scope, limit: 1 });
+    expect(first).toEqual({ events: [newest], nextBefore: newest.id });
+    expect(await api.events({ scope, before: first.nextBefore!, since: visible.at })).toEqual({ events: [visible], nextBefore: null });
+    expect(await api.events({ scope: { allProjects: true } })).toEqual({ events: [newest, hidden, legacy, visible, old], nextBefore: null });
+    await expect(api.events({ scope: {} as never })).rejects.toThrow(/scope/);
+    await expect(api.events({ scope: { projectId: "project-a", allProjects: true } as never })).rejects.toThrow(/scope/);
+    const draft = { kind: "feature", source: "manual", projectPath: root } as const;
+    const item = await workItems.create({ ...draft, title: "Focus", projectId: "project-a" }, at);
+    await workItems.create({ ...draft, title: "Other", projectId: "project-b" }, at);
+    await workItems.create({ ...draft, title: "Legacy" }, at);
+    expect((await api.items({ projectId: "project-a" })).map((entry) => entry.id)).toEqual([item.id]);
   });
 
   it("loads a legacy run with a null item link and projects the live link both ways", async () => {

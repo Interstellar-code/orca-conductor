@@ -191,9 +191,22 @@ Conductor keeps a project's own files in `.conductor/`:
 | --- | --- | --- |
 | `.conductor/teams/<name>.team.json` | team definitions | yes, committed |
 | `.conductor/factory.json` | factory settings | yes, committed |
+| `.conductor/workstreams/<id>.flow.json` | workstream definitions | yes, committed |
 | `.conductor/runs/<run>.team-run.json` | local report links | no, ignored |
 
 There is one canonical layout. Conductor reads and writes `.conductor/` only and never falls back to `.agents/`: a checkout is either migrated or not. The new build against an unmigrated checkout finds no teams, and the old build against a migrated checkout finds none either.
+
+Factory settings and workstream definitions are read from the Orca project's root checkout, not from a stage worktree. `factory.json` uses `"version": 1` with optional `intake`, `routing`, `gates`, `decisions`, and `commands` sections. Omitted sections use defaults, and a missing file is not created on read. `paused` is per-project worker state in `~/.orca-conductor/factory-state.json`, not a key in `factory.json`.
+
+| `orca-conductor` command | What it does |
+| --- | --- |
+| `factory settings` | Show effective settings and whether the factory is Running or Paused. |
+| `workstreams list` | List project workstreams with block counts and problem totals. |
+| `workstreams check [<id>]` | Show validation problems for one workstream or all workstreams. |
+| `workstreams presets` | List Development, Support, and Docs with their required teams and commands. |
+| `workstreams install <preset> [--as <id>]` | Copy a preset into the project without overwriting an existing file. |
+
+Each command accepts `--project <id\|path>` to select the Orca project explicitly. The CLI does not edit factory settings or overwrite workstream definitions. Preset commands are not seeded; define the required commands in `factory.json` to clear missing-command problems.
 
 **Cutover (once per checkout, by hand).**
 

@@ -1,10 +1,77 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
+import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
+import type { FlowCounts, FlowNeeds } from "./flow-presets";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
-
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
+import type { Flow } from "./workstream-flow";
+import type { FlowProblem } from "./workstream-validate";
+
+/** Project-scoped factory reads never silently widen to all projects. */
+export interface ProjectSelector {
+  projectId?: string;
+  workspacePath?: string;
+}
+
+export type FactoryRootErrorCode = "no_project" | "remote_project" | "ambiguous" | "invalid_selector" | "host_failed";
+export type FactoryServiceError<Code extends string> = { code: Code; path: string; message: string };
+export type FactorySettingsViewErrorCode = FactoryRootErrorCode | "invalid_json" | "invalid_settings" | "unsupported_version"
+  | "read_failed" | "write_failed" | "invalid_routing_target" | "owner_unverified" | "event_failed";
+export type FactorySettingsView = {
+  ok: true;
+  projectId: string;
+  root: string;
+  path: string;
+  source: "file" | "defaults";
+  settings: FactorySettings;
+  paused: boolean;
+  pausedSince: string | null;
+  stateError?: FactoryServiceError<"state_unreadable">;
+  decisions: ResolvedDecisionPoint[];
+} | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };
+
+export type FlowFileErrorCode = "invalid_json" | "invalid_flow" | "read_failed";
+export type FlowServiceErrorCode = FactorySettingsViewErrorCode | FlowFileErrorCode | "exists" | "invalid_id" | "unknown_preset";
+
+export interface FlowFileView {
+  id: string;
+  path: string;
+  flow: Flow;
+  problems: FlowProblem[];
+  stageNumbers: Record<string, string>;
+  counts: FlowCounts;
+  digest: string;
+  modifiedAt: string;
+}
+
+export interface BadFlow extends FactoryServiceError<FlowFileErrorCode> {
+  id: string;
+  issuePath?: string;
+}
+
+export interface FlowPresetView {
+  id: string;
+  name: string;
+  color: string;
+  installed: boolean;
+  needs: FlowNeeds;
+  counts: FlowCounts;
+}
+
+export type FlowsView = {
+  ok: true;
+  projectId: string;
+  root: string;
+  flows: FlowFileView[];
+  bad: BadFlow[];
+  presets: FlowPresetView[];
+} | { ok: false; error: FactoryServiceError<FlowServiceErrorCode> };
+
+export type FlowWriteView = (FlowFileView & { ok: true; projectId: string; root: string })
+  | { ok: false; error: FactoryServiceError<FlowServiceErrorCode> };
+
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 
 export interface RunView extends RunEndFields {
@@ -29,7 +96,7 @@ export interface RunView extends RunEndFields {
 }
 
 /** A work item as the board lists it: the plugin's id, its label and its state. */
-export interface WorkItemSummary {
+export interface WorkItemSummary extends Pick<WorkItem, "projectId" | "workspaceId" | "labels" | "goesTo" | "flow"> {
   id: string;
   label: string;
   title: string;
@@ -55,6 +122,8 @@ export interface ItemsQuery {
   kind?: WorkItemKind;
   /** Exact match on the item's project path. */
   projectPath?: string;
+  /** Exact match on the Orca project id. */
+  projectId?: string;
   /** 1 to 200, default 50. */
   limit?: number;
 }
@@ -71,6 +140,10 @@ export interface EventsQuery {
   runId?: string;
   /** One or more of the seven kinds. An empty array matches nothing. */
   kind?: FactoryEventKind[];
+  /** Explicit factory-feed scope; omitted only for legacy unscoped reads. */
+  scope?: { projectId: string; allProjects?: never } | { allProjects: true; projectId?: never };
+  /** Inclusive lower timestamp bound. */
+  since?: string;
 }
 
 /** One page of factory events, newest first. */
