@@ -178,7 +178,7 @@ export class ApprovalService {
       const record = this.available(entry, tx.at);
       const plan = input.run.plan;
       if (record.kind !== "plan" || !plan || record.scope.repo !== input.repo || record.scope.planPath !== plan.path
-        || record.scope.phase !== plan.phase || !sameVisit(record.factoryGrant, input.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+        || record.scope.phase !== plan.phase || (record.scope.entry ?? null) !== (plan.entry ?? null) || !sameVisit(record.factoryGrant, input.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       if (record.factoryGrant) await this.requireVisit(input.repo, record.factoryGrant);
       if (record.planDigest !== plan.digest || record.planDigest !== await this.freshPlan(input.workspaceRoot, plan.path)) {
         throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
