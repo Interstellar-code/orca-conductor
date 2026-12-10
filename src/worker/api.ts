@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import { excerpt, taskOf, type Run } from "../shared/collab";
 import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-settings";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
@@ -10,12 +11,14 @@ import { plannerPrompt } from "../shared/planner";
 import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote } from "./adapter";
+import { approvalView, approvalWorkspace, pendingBriefRevision } from "./approval-grants";
+import type { ApprovalService } from "./approvals";
 import { advance, resolveModel } from "./collab";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
@@ -24,6 +27,7 @@ import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
+import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult } from "./factory-settings";
 import { FactoryState } from "./factory-state";
@@ -40,6 +44,7 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
+  approvals?: ApprovalService;
   intake: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
@@ -133,6 +138,8 @@ function pendingView(lead: LeadSession): PendingBriefView | null {
     planApproval: pending.planApproval,
     tasks: (pending.tasks ?? []).map((task) => ({ title: task.title, detail: task.detail ?? "", role: task.role ?? null, after: (task.after ?? []).map(String), files: task.files ?? [] })),
     at: pending.at,
+    revision: pendingBriefRevision(pending),
+    plan: pending.plan ?? null,
     confirmed: pending.confirmedBy === "panel",
   };
 }
@@ -451,8 +458,15 @@ export function createApi(deps: ApiDeps) {
 
   async function confirmBrief(input: { terminalId: string }): Promise<{ ok: boolean; notified: boolean }> {
     const lead = store.lead(input.terminalId);
-    if (!lead?.brief) return { ok: false, notified: false };
-    await store.setPendingBrief(input.terminalId, { ...lead.brief, confirmedBy: "panel" });
+    if (!lead?.brief || lead.factory) return { ok: false, notified: false };
+    let confirmed = false;
+    await store.updateIndex((index) => {
+      const current = index.leads[input.terminalId];
+      if (!current?.brief || current.factory) return;
+      index.leads[input.terminalId] = { ...current, brief: { ...current.brief, confirmedBy: "panel" } };
+      confirmed = true;
+    });
+    if (!confirmed) return { ok: false, notified: false };
     const text = `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief and task plan in the Conductor panel. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`;
     const notified = await adapter.send(input.terminalId, text);
     return { ok: true, notified };
@@ -513,6 +527,36 @@ export function createApi(deps: ApiDeps) {
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  async function approvalRecords(selector: ApprovalSelector = {}, matches?: (record: ApprovalRecord) => boolean): Promise<ApprovalView[]> {
+    const { allProjects, projectId, workspacePath } = selector;
+    if (allProjects !== undefined && typeof allProjects !== "boolean") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (allProjects && (projectId !== undefined || workspacePath !== undefined)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
+    const project = allProjects ? null : await approvalWorkspace(adapter, { projectId, workspacePath });
+    const records = (await deps.approvals.readApprovalRecords()).filter((record) =>
+      (!project || record.scope.repo === project.projectId) && (!matches || matches(record)),
+    );
+    const roots = new Map<string, Promise<string>>();
+    const now = Date.now();
+    return Promise.all(records.map(async (record) => {
+      const state = approvalState(record, now);
+      if (state !== "granted" || record.kind === "brief") return approvalView(record, state);
+      if (record.kind === "gate") {
+        const item = await workItems.get(record.scope.itemId);
+        const visit = item?.projectId === record.scope.repo && item.status !== "shipped" && item.status !== "ended" ? currentVisit(item) : null;
+        const openVisitAt = visit?.stage === record.scope.blockId ? visit.at : null;
+        return approvalView(record, approvalState(record, now, { openVisitAt }));
+      }
+      let root = project ? Promise.resolve(project.root) : roots.get(record.scope.repo);
+      if (!root) {
+        root = approvalWorkspace(adapter, { projectId: record.scope.repo }).then((resolved) => resolved.root);
+        roots.set(record.scope.repo, root);
+      }
+      const planDigest = await root.then((path) => readPlanDigest(path, record.scope.planPath)).catch(() => null);
+      return approvalView(record, approvalState(record, now, { planDigest }));
+    }));
   }
 
   return {
@@ -626,6 +670,14 @@ export function createApi(deps: ApiDeps) {
       if (!isWorkItemId(input?.id)) throw new Error("Invalid work item id.");
       const item = await workItems.get(input.id);
       return item ? { ...item, ...itemProgress(item) } : null;
+    },
+    approvalRecords: (selector: ApprovalSelector = {}) => approvalRecords(selector),
+    approvalFor: async (input: ApprovalLookup): Promise<ApprovalView | null> => {
+      if (!input || input.allProjects) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const records = await approvalRecords(input, (record) => "planPath" in input
+        ? record.kind === "plan" && record.scope.planPath === input.planPath && record.scope.phase === input.phase
+        : record.kind === "gate" && record.scope.itemId === input.itemId && record.scope.blockId === input.blockId && record.scope.visitAt === input.visitAt);
+      return records[0] ?? null;
     },
     events: async ({ limit = 50, before, itemId, runId, kind, scope, since }: EventsQuery = {}): Promise<FactoryEventPage> => {
       validateLimit(limit);

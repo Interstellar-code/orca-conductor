@@ -1,0 +1,638 @@
+// The boundary of F7.5: agents cannot grant, revoke, undo or read a grant code. Each layer of the design's
+// "Why agents cannot grant" has its own test here, plus the structural split that keeps the owner handlers off
+// every agent-reachable surface.
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build } from "esbuild";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
+import { checkTeam } from "../src/shared/team";
+import type { GrantRequestView, OwnerResult } from "../src/shared/views";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { createApi, type Api } from "../src/worker/api";
+import {
+  CONDUCTOR_PANEL_CONTRIBUTION_ID,
+  createOwnerRegistry,
+  OWNER_ACTION_NAMES,
+  OWNER_PANEL_NAMES,
+  pendingBriefRevision,
+  type OwnerActionName,
+  type OwnerApi,
+  type OwnerRegistry,
+} from "../src/worker/approval-grants";
+import { ApprovalService } from "../src/worker/approvals";
+import { handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/client";
+import { ownerTerminalAllowed } from "../src/cli/orca-conductor";
+import { handleShim, initCollaboration } from "../src/worker/collab";
+import { EventLog } from "../src/worker/event-log";
+import { Store, type LeadSession } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
+
+/** Names no agent-reachable command may carry, whatever a later plan adds to the registry. */
+const FORBIDDEN = ["approve", "grant", "revoke", "undo", "approval", "grantapproval", "revokeapproval", "undoapproval"];
+/** The owner actions that must exist in the registry, injected or not (F10's own effects). */
+const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
+  "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
+  "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
+];
+/** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
+type OwnerHandlerName = keyof OwnerApi;
+const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
+  ? true
+  : ["an owner action reached ClientDeps", Extract<keyof ClientDeps, OwnerHandlerName>] = true;
+const noOwnerActionInApi: Extract<keyof Api, OwnerHandlerName> extends never
+  ? true
+  : ["an owner action reached createApi", Extract<keyof Api, OwnerHandlerName>] = true;
+
+/** The pseudo-terminal helper needs python3; the rest of the boundary suite runs without it. */
+const hasPython3 = spawnSync("python3", ["-c", "import pty"], { timeout: 5_000 }).status === 0;
+
+/**
+ * Runs a command on a real pseudo-terminal, so its stdin is interactive (`process.stdin.isTTY` is true).
+ * The Python helper is the only portable way to do that in a test process without a native dependency.
+ */
+async function runInPty(command: string[], env: Record<string, string>): Promise<{ code: number | null; output: string }> {
+  const script = `
+import os, pty, sys
+argv = sys.argv[1:]
+pid, master = pty.fork()
+if pid == 0:
+    os.environ.update(${JSON.stringify(env)})
+    os.execvp(argv[0], argv)
+out = b""
+while True:
+    try:
+        chunk = os.read(master, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+_, status = os.waitpid(pid, 0)
+os.write(1, out)
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+  const helperDir = await mkdtemp(join(tmpdir(), "conductor-pty-"));
+  const helper = join(helperDir, "run-in-terminal.py");
+  await writeFile(helper, script);
+  const result = await new Promise<{ code: number | null; output: string }>((resolve) => {
+    execFile("python3", [helper, ...command], { timeout: 15_000, env: { PATH: process.env.PATH ?? "" } }, (error, stdout, stderr) =>
+      resolve({ code: error ? Number(error.code ?? 1) : 0, output: `${stdout}${stderr}` }));
+  });
+  await rm(helperDir, { force: true, recursive: true });
+  return result;
+}
+
+const planText = `# Checked plan
+Template: conductor-plan v1
+Status: approved
+Review: optional
+Mode: team
+Rounds: 1
+Plan approval: no
+Team: Plan Build
+## Goal
+G1: The owner confirms the board.
+## Requirements
+1. Record it before kickoff.
+## Decisions
+1. Keep confirmation.
+## Design
+Read the draft as-is.
+## Constraints
+1. No launch on failure.
+## Risks
+none
+## Open Questions
+Q1 — Keep a copy? — blocks: none — pick: yes
+## Tasks
+### 1. Save draft
+- Role: builder
+- After: none
+- Files: src/draft.ts
+- Done when: Draft tests pass.
+## Acceptance
+1. The owner sees it.
+## Gates
+1. Draft tests pass. (proves: G1)
+## Not in scope
+1. Live deployment.
+`;
+const planPath = "docs/plans/build.md";
+const startedAt = "2026-12-10T12:00:00.000Z";
+const digest = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+const panelCaller = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+const foreignCaller = { caller: { surface: "panel", contributionId: "another-plugin" } };
+const editorCaller = { caller: { surface: "customEditor", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+
+const checked = checkTeam({
+  version: 1, mode: "team", name: "Plan Build", lead: { agent: "the assistant" },
+  roles: [{ name: "builder", agent: "the assistant", folders: [], instructions: "Build" }],
+});
+if (!checked.ok) throw new Error(checked.errors.join("\n"));
+const team = checked.team;
+
+let root: string;
+let namespace: string;
+let workspace: string;
+let store: Store;
+let approvals: ApprovalService;
+let events: EventLog;
+let registry: OwnerRegistry;
+let handlers: Map<string, (input: unknown, context: unknown) => unknown>;
+let logs: string[];
+let sentMessages: Array<{ terminalId: string; text: string }>;
+type EffectSpy = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
+let effectSpies: Record<"sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard", EffectSpy>;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "conductor-boundary-"));
+  namespace = join(root, "state");
+  workspace = join(root, "repo");
+  await mkdir(join(workspace, "docs/plans"), { recursive: true });
+  await writeFile(join(workspace, planPath), planText);
+  logs = [];
+  sentMessages = [];
+  store = new Store(namespace, (message) => logs.push(message));
+  await store.load();
+  events = new EventLog(namespace, { stateRoot: root, log: (message) => logs.push(message) });
+  approvals = new ApprovalService(namespace, {
+    stateRoot: root, clock: () => startedAt, openVisit: async () => startedAt,
+    writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
+  });
+  handlers = new Map();
+  const shimAdapter = {
+    orca: { host: { call: async () => ({}) } },
+    learnProfile: () => undefined,
+    noteWorking: () => undefined,
+    listWorkspaces: async () => [],
+    focusedWorkspace: async () => null,
+    send: async () => true,
+    stateOf: () => null,
+  } as unknown as OrcaAdapter;
+  initCollaboration(shimAdapter, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+  effectSpies = {
+    sendBackCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ sentBack: true })),
+    undoLast: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ undone: true })),
+    retryCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ retried: true })),
+    takeOverCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ takenOver: true })),
+    answerDecision: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ answered: true })),
+    routeCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ routed: true })),
+  };
+  registry = createOwnerRegistry({
+    approvals,
+    store,
+    notify: async (terminalId, text) => {
+      sentMessages.push({ terminalId, text });
+      return true;
+    },
+    changed: () => undefined,
+    ownerUser: () => "owner",
+    workspace: async () => ({ ok: true, projectId: "repo", root: workspace }),
+    resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
+    actions: {
+      sendBackCard: { execute: effectSpies.sendBackCard },
+      undoLast: { execute: effectSpies.undoLast },
+      retryCard: { execute: effectSpies.retryCard },
+      takeOverCard: { execute: effectSpies.takeOverCard },
+      answerDecision: { execute: effectSpies.answerDecision },
+      routeCard: { execute: effectSpies.routeCard },
+    },
+  });
+  registry.registerPanels({
+    handle(name, handler) {
+      handlers.set(name, handler);
+      return { dispose() { handlers.delete(name); } };
+    },
+  });
+  vi.clearAllMocks();
+});
+
+afterEach(async () => {
+  registry.dispose();
+  handlers.clear();
+  vi.restoreAllMocks();
+  await rm(root, { force: true, recursive: true });
+});
+
+const panelCall = (name: string, input: unknown = {}, context: unknown = panelCaller): Promise<unknown> =>
+  Promise.resolve(handlers.get(`api.${name}`)!(input, context));
+const panel = (name: string, input: unknown = {}, context: unknown = panelCaller) =>
+  panelCall(name, input, context) as Promise<OwnerResult<Record<string, unknown>>>;
+const pending = () => panelCall("pendingGrants") as Promise<GrantRequestView[]>;
+
+/** Seed a pending non-factory brief for `confirmBriefCard` and return its expected revision. */
+async function seedPendingBrief(terminalId = "lead"): Promise<string> {
+  const pendingBrief = {
+    brief: { title: "Brief", goal: "Build", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
+    roles: [], tasks: [], rounds: 1, reason: "", planApproval: false, seq: 1, at: startedAt,
+  };
+  const lead: LeadSession = {
+    terminalId, workspaceId: null, path: workspace, projectId: "repo", projectName: "Repo",
+    source: { kind: "inline" }, team, mode: null, locked: null, roles: [], brief: pendingBrief,
+    agentSessionId: null, createdAt: startedAt, endedAt: null,
+  };
+  await store.setLead(lead);
+  return pendingBriefRevision(pendingBrief);
+}
+
+/** Every file the plugin wrote in its own state namespace. */
+async function stateFiles(): Promise<string[]> {
+  const contents: string[] = [];
+  const walk = async (path: string) => {
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) await walk(child);
+      else contents.push(await readFile(child, "utf8"));
+    }
+  };
+  await walk(namespace);
+  return contents;
+}
+
+/** Valid CLI request payloads for every registered owner mutation. */
+async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, unknown>>> {
+  const revision = await seedPendingBrief("lead");
+  const granted = await panel("grantApproval", { planPath, expectedDigest: digest(planText) });
+  if (!granted.ok) throw new Error(granted.error);
+  const approvalId = (granted.record as { id: string }).id;
+  return {
+    grantApproval: { planPath },
+    grantGateApproval: { itemId: "WI-0001", blockId: "release", visitAt: startedAt },
+    grantBriefApproval: { itemId: "WI-0002", brief: { title: "Stage", goal: "Ship" } },
+    undoApproval: { approvalId },
+    revokeApproval: { approvalId },
+    sendBackCard: { itemId: "WI-0001", blockId: "release", visitAt: startedAt, expectedRevision: "rev-1", note: "Needs test" },
+    undoLast: { actionId: "act-1" },
+    retryCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
+    takeOverCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
+    confirmBriefCard: { terminalId: "lead", expectedRevision: revision },
+    answerDecision: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Use SQLite" },
+    routeCard: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
+  };
+}
+
+describe("layer 1: no agent command", () => {
+  it("names no grant, revoke, undo or code command among the agent-team tools", async () => {
+    await seedPendingBrief("lead");
+    const toolNames = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)].map((tool) => tool.replace("agent-team ", "").toLowerCase());
+    for (const name of toolNames) {
+      expect(FORBIDDEN).not.toContain(name);
+    }
+    const help = await handleShim({ command: "help", input: {}, terminalId: "lead", workspaceId: null, userDataPath: null, cwd: workspace });
+    expect(help.isError).toBe(false);
+    for (const name of [...FORBIDDEN, ...OWNER_PANEL_NAMES]) {
+      expect(help.text.toLowerCase()).not.toContain(`  ${name.toLowerCase()}  `);
+    }
+    // The worker's own command list refuses approval-like and registered owner names outright.
+    for (const name of ["approve", "grant", "revoke", "undo", "approval", "grantApproval", "confirmBriefCard", "answerDecision", "routeCard", "pendingGrants"]) {
+      const answer = await handleShim({ command: name, input: {}, terminalId: "lead", workspaceId: null, userDataPath: null, cwd: workspace });
+      expect(answer.isError, `${name} must not be an agent-team command`).toBe(true);
+      expect(answer.text).toContain(`Unknown command "${name.toLowerCase()}"`);
+    }
+  });
+});
+
+describe("layer 2: no grant on the socket", () => {
+  it("keeps every registered owner action out of createApi, ClientDeps and handleShim", () => {
+    const adapter = {
+      orca: { host: { call: async () => ({ projects: [] }) } },
+      listWorkspaces: async () => [],
+      focusedWorkspace: async () => null,
+    } as unknown as OrcaAdapter;
+    const api = createApi({
+      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals, intake: {} as never,
+      settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
+    });
+    const apiKeys = Object.keys(api);
+    const depsKeys = Object.keys({ api: null, lastReply: null, send: null, state: null, workspaces: null } as unknown as ClientDeps);
+    // The compiler enforces the same rule on the real surfaces: no registered owner handler may be a ClientDeps or Api key.
+    expect(noOwnerActionInClientDeps).toBe(true);
+    expect(noOwnerActionInApi).toBe(true);
+    const shimNames = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)].map((tool) => tool.replace("agent-team ", ""));
+    for (const name of OWNER_ACTION_NAMES) {
+      expect(apiKeys, `${name} must not be in createApi`).not.toContain(name);
+      expect(depsKeys, `${name} must not be in ClientDeps`).not.toContain(name);
+      expect(shimNames, `${name} must not be an agent-team command`).not.toContain(name);
+    }
+    // The registry's own list, so an owner action F10 adds later is covered too.
+    for (const name of OWNER_PANEL_NAMES) {
+      expect(apiKeys).not.toContain(name);
+      expect(depsKeys).not.toContain(name);
+      expect(shimNames).not.toContain(name);
+    }
+    for (const name of FORBIDDEN) {
+      expect(apiKeys.map((key) => key.toLowerCase())).not.toContain(name);
+      expect(depsKeys.map((key) => key.toLowerCase())).not.toContain(name);
+    }
+    expect(apiKeys).toContain("approvalRecords");
+    expect(apiKeys).toContain("approvalFor");
+  });
+
+  it("refuses a raw socket request that claims to be the client, with a forged principal", async () => {
+    const forged = {
+      command: "approve", client: true, terminalId: "x",
+      input: { planPath, principal: { type: "owner", via: "panel" }, via: "cli" },
+      workspaceId: null, userDataPath: null, cwd: workspace,
+    };
+    const answer = await handleOwnerAction(forged, registry);
+    expect(answer).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+    // The refusal is audited, and the forged request body is not.
+    const rows = await events.list({ limit: 50 });
+    expect(rows.events.some((event) => event.action === "approval-refused")).toBe(true);
+    expect(JSON.stringify(rows.events)).not.toContain("principal");
+    expect(JSON.stringify(rows.events)).not.toContain(planPath);
+  });
+
+  it("refuses a forged request on every registered action, and names no code read", async () => {
+    for (const name of OWNER_ACTION_NAMES) {
+      const answer = await handleOwnerAction({
+        command: name, client: true, terminalId: "agent", input: {}, workspaceId: null, userDataPath: null, cwd: workspace,
+      }, registry);
+      expect(answer, `${name} must refuse a direct socket call`).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+    }
+    // A pending code is only readable through the verified panel.
+    await registry.request({ action: "grantApproval", input: { planPath } });
+    const answer = await handleOwnerAction({
+      command: "pendingGrants", client: true, terminalId: null, workspaceId: null, input: {}, userDataPath: null, cwd: workspace,
+    }, registry);
+    expect(answer).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+  });
+});
+
+describe("layer 3: the code comes from the verified panel only", () => {
+  it("shows a code only on the panel channel and never in disk files, logs, events, traces or adapter.send", async () => {
+    const revision = await seedPendingBrief("lead");
+    const openedPlan = await registry.request({ action: "grantApproval", input: { planPath } });
+    const openedBrief = await registry.request({ action: "confirmBriefCard", input: { terminalId: "lead", expectedRevision: revision } });
+    const requests = await pending();
+    expect(requests).toHaveLength(2);
+    const codes = requests.map((item) => item.code);
+    for (const code of codes) expect(code).toMatch(/^\d{6}$/);
+    expect(JSON.stringify([openedPlan, openedBrief])).not.toContain(codes[0]!);
+    expect(JSON.stringify([openedPlan, openedBrief])).not.toContain(codes[1]!);
+
+    // Redeem both: plan creates a record and audit events; confirmBriefCard sends a message via adapter.send (notify).
+    for (const request of requests) {
+      await expect(registry.redeem({ requestId: request.requestId, code: request.code })).resolves.toMatchObject({ ok: true });
+    }
+    expect(sentMessages.length).toBeGreaterThan(0);
+
+    const files = (await stateFiles()).join("\n");
+    const eventDump = JSON.stringify((await events.list({ limit: 100 })).events);
+    const logDump = logs.join("\n");
+    const sendDump = JSON.stringify(sentMessages);
+    const runTraceDump = JSON.stringify(store.allRuns());
+    for (const code of codes) {
+      expect(files).not.toContain(code);
+      expect(eventDump).not.toContain(code);
+      expect(logDump).not.toContain(code);
+      expect(sendDump).not.toContain(code);
+      expect(runTraceDump).not.toContain(code);
+    }
+  });
+
+  it("submits every CLI owner mutation without, with wrong, with mismatched code and with altered payload", async () => {
+    const inputs = await sampleInputs();
+    for (const action of OWNER_ACTION_NAMES) {
+      const opened = await registry.request({ action, input: inputs[action] });
+      expect(opened, `${action} should open a challenge`).toMatchObject({ ok: true });
+      const sibling = await registry.request({ action: "grantGateApproval", input: { itemId: "WI-SIB", blockId: "release", visitAt: startedAt } });
+      expect(sibling).toMatchObject({ ok: true });
+      const list = await pending();
+      const own = list.find((item) => item.requestId === (opened as { requestId: string }).requestId)!;
+      const other = list.find((item) => item.requestId === (sibling as { requestId: string }).requestId)!;
+      const wrong = own.code === "000000" ? "000001" : "000000";
+
+      // Without code: refused.
+      await expect(registry.redeem({ requestId: own.requestId })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      // Wrong code: refused.
+      await expect(registry.redeem({ requestId: own.requestId, code: wrong })).resolves.toMatchObject({ ok: false, code: "GRANT_CODE_INVALID" });
+      // Mismatched code (sibling request's code): refused.
+      await expect(registry.redeem({ requestId: own.requestId, code: other.code })).resolves.toMatchObject({ ok: false, code: "GRANT_CODE_INVALID" });
+      // Altered payload on redemption: refused, even with the valid code.
+      await expect(registry.redeem({
+        requestId: own.requestId, code: own.code, action: "revokeApproval", input: { approvalId: "APR-00000000" },
+      })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+
+      // Clean up pending requests before the next action.
+      await panel("denyGrantRequest", { requestId: own.requestId });
+      await panel("denyGrantRequest", { requestId: other.requestId });
+    }
+    for (const spy of Object.values(effectSpies)) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller whose contributionId is not Conductor's panel on every registered handler", async () => {
+    for (const name of OWNER_ACTION_NAMES) {
+      await expect(panel(name, { planPath }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await expect(panel(name, { planPath }, editorCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await expect(panel(name, { planPath }, {})).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    }
+    await expect(panelCall("pendingGrants", {}, foreignCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panelCall("pendingGrants", {}, editorCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panel("denyGrantRequest", { requestId: "req-1" }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panelCall("boardGrantStatus", { projectId: "repo" }, foreignCaller)).resolves.toBeNull();
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+  });
+});
+
+describe("layer 4: the agent environment is refused", () => {
+  let dir: string;
+  let binary: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "conductor-boundary-cli-"));
+    binary = join(dir, "orca-conductor.cjs");
+    await build({ entryPoints: ["src/cli/orca-conductor.ts"], bundle: true, platform: "node", format: "cjs", outfile: binary, logLevel: "silent" });
+  });
+  afterAll(() => rm(dir, { force: true, recursive: true }));
+
+  it("stops orca-conductor approve under piped stdin", async () => {
+    const run = (args: string[], env: Record<string, string>) =>
+      new Promise<{ code: number | string | null | undefined; stderr: string; stdout: string }>((resolve) => {
+        execFile(process.execPath, [binary, ...args], { timeout: 5_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
+          resolve({ code: error ? Number(error.code ?? 1) : 0, stderr, stdout }));
+      });
+    for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"]]) {
+      const piped = await run(args, {});
+      expect(piped, `${args[0]} must stop without a TTY`).toMatchObject({ code: 1 });
+      expect(piped.stderr).toContain("GRANT_FORBIDDEN");
+      expect(piped.stdout).not.toContain("APR-");
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || !hasPython3)("refuses every Orca agent marker under a real terminal, without contacting the worker", async () => {
+    // A real pseudo-terminal, so the CLI sees an interactive stdin and the marker check is what refuses it.
+    const home = join(dir, "home");
+    await mkdir(home, { recursive: true });
+    const socketPath = join(dir, "fake-worker.sock");
+    let connections = 0;
+    const server = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    try {
+      // Control: a terminal with no agent marker reaches the worker.
+      const control = await runInPty([process.execPath, binary, "approve", planPath], { HOME: home, PATH: process.env.PATH ?? "", ORCA_CONDUCTOR_SOCKET: socketPath });
+      expect(control.code).not.toBe(1);
+      expect(control.output).not.toContain("GRANT_FORBIDDEN");
+      expect(connections).toBeGreaterThan(0);
+
+      for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
+        const before = connections;
+        const marked = await runInPty([process.execPath, binary, "approve", planPath], {
+          HOME: home, PATH: process.env.PATH ?? "", ORCA_CONDUCTOR_SOCKET: socketPath, [marker]: "agent",
+        });
+        expect(marked.code, `${marker} must stop the owner verb under a terminal`).toBe(1);
+        expect(marked.output).toContain("GRANT_FORBIDDEN");
+        expect(connections, `${marker} must stop before contacting the worker`).toBe(before);
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("refuses every Orca agent marker on its own, with a terminal stdin", () => {
+    // The helper's own branches, checked directly as well.
+    expect(ownerTerminalAllowed(true, {})).toBe(true);
+    expect(ownerTerminalAllowed(false, {})).toBe(false);
+    for (const marker of ["ORCA_TERMINAL_HANDLE", "ORCA_AGENT_SESSION_ID", "AGENT_TEAM_SOCKET", "ORCA_SHARED_TOOL_PROCESS_PROVIDER", "ORCA_AGENT_SESSION_TOOL_TOKEN"]) {
+      expect(ownerTerminalAllowed(true, { [marker]: "agent" }), `${marker} must stop the owner verb`).toBe(false);
+    }
+  });
+});
+
+describe("layer 5: the records are out of reach of the work", () => {
+  it("keeps no approval file in the checkout or in .conductor", async () => {
+    await panel("grantApproval", { planPath, expectedDigest: digest(planText) });
+    const inWorkspace = await readdir(workspace);
+    expect(inWorkspace).not.toContain(".conductor");
+    expect(inWorkspace).not.toContain("approvals");
+    const plan = await readFile(join(workspace, planPath), "utf8");
+    expect(plan).not.toContain("APR-");
+    expect(await approvals.readApprovalRecords()).toHaveLength(1);
+  });
+
+  it("returns no secret fields from the read-only panel API", async () => {
+    await panel("grantApproval", { planPath, expectedDigest: digest(planText) });
+    const adapter = {
+      orca: { host: { call: async () => ({ projects: [{ id: "repo", path: workspace, hostId: "local" }] }) } },
+      listWorkspaces: async () => [],
+      focusedWorkspace: async () => ({ workspaceId: `repo::${workspace}` }),
+    } as unknown as OrcaAdapter;
+    const api = createApi({
+      adapter, store, workItems: new WorkItems(namespace), eventLog: events, approvals, intake: {} as never,
+      settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
+    });
+    const records = await api.approvalRecords({ projectId: "repo" });
+    expect(records).toHaveLength(1);
+    expect(JSON.stringify(records)).not.toMatch(/"(mac|code|osUser)"/);
+  });
+});
+
+describe("the registry holds the owner actions", () => {
+  it("names every owner action the plan requires, so F10's additions are covered", () => {
+    for (const name of EXPECTED_OWNER_ACTIONS) expect(OWNER_ACTION_NAMES).toContain(name);
+    expect(OWNER_PANEL_NAMES).toContain("pendingGrants");
+    expect(OWNER_PANEL_NAMES).toContain("denyGrantRequest");
+    expect(OWNER_PANEL_NAMES).toContain("boardGrantStatus");
+    expect(new Set(OWNER_ACTION_NAMES).size).toBe(OWNER_ACTION_NAMES.length);
+  });
+
+  it("exercises confirmBriefCard, answerDecision and routeCard through panel and CLI challenge, and rejects agent surfaces", async () => {
+    const panelRevision = await seedPendingBrief("lead");
+    const cliRevision = await seedPendingBrief("lead-cli");
+    const cases = [
+      {
+        action: "confirmBriefCard" as const,
+        panelInput: { terminalId: "lead", expectedRevision: panelRevision },
+        cliInput: { terminalId: "lead-cli", expectedRevision: cliRevision },
+      },
+      {
+        action: "answerDecision" as const,
+        panelInput: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Ship it" },
+        cliInput: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Ship it" },
+      },
+      {
+        action: "routeCard" as const,
+        panelInput: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
+        cliInput: { itemId: "WI-0001", expectedRevision: "rev-1", destination: { workstream: "dev", block: "build" } },
+      },
+    ];
+
+    for (const { action, panelInput, cliInput } of cases) {
+      // Agent-reachable surfaces reject every one.
+      await expect(panel(action, panelInput, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await expect(handleOwnerAction({
+        command: action, client: true, terminalId: "lead", input: panelInput, workspaceId: null, userDataPath: null, cwd: workspace,
+      }, registry)).resolves.toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+      const shim = await handleShim({ command: action, input: panelInput, terminalId: "lead", workspaceId: null, userDataPath: null, cwd: workspace });
+      expect(shim.isError).toBe(true);
+
+      // Verified panel channel succeeds.
+      await expect(panel(action, panelInput)).resolves.toMatchObject({ ok: true });
+
+      // CLI challenge succeeds only with the code shown on the verified panel channel.
+      const opened = await handleOwnerAction({
+        command: "owner-action-request", client: true, terminalId: null, workspaceId: null,
+        input: { action, input: cliInput }, userDataPath: null, cwd: workspace,
+      }, registry);
+      expect(opened).toMatchObject({ isError: false, data: { ok: true, requestId: expect.any(String) } });
+      expect(JSON.stringify(opened)).not.toMatch(/"code"/);
+      const [request] = await pending();
+      const redeemed = await handleOwnerAction({
+        command: "owner-action-redeem", client: true, terminalId: null, workspaceId: null,
+        input: { requestId: request!.requestId, code: request!.code }, userDataPath: null, cwd: workspace,
+      }, registry);
+      expect(redeemed).toMatchObject({ isError: false, data: { ok: true } });
+    }
+    expect(effectSpies.answerDecision).toHaveBeenCalledTimes(2);
+    expect(effectSpies.routeCard).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the named socket dispatcher", () => {
+  it("refuses a direct action and redeems a valid challenge without exposing a pending code", async () => {
+    const deps: ClientDeps = {
+      api: {} as unknown as ClientDeps["api"],
+      lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
+    };
+    // The generic client dispatch has no owner verb at all.
+    const direct = await handleClient({
+      command: "approve", input: { args: [planPath] }, client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+    }, deps);
+    expect(direct.isError).toBe(true);
+    // A challenge opened over the socket is redeemed with the request id and the code only.
+    const opened = await handleOwnerAction({
+      command: "owner-action-request", client: true, terminalId: null, workspaceId: null,
+      input: { action: "grantApproval", input: { planPath } }, userDataPath: null, cwd: workspace,
+    }, registry);
+    expect(opened).toMatchObject({ isError: false, data: { ok: true, requestId: expect.any(String) } });
+    expect(JSON.stringify(opened)).not.toMatch(/"code"/);
+    const [request] = await pending();
+    const redeemed = await handleOwnerAction({
+      command: "owner-action-redeem", client: true, terminalId: null, workspaceId: null,
+      input: { requestId: request!.requestId, code: request!.code }, userDataPath: null, cwd: workspace,
+    }, registry);
+    expect(redeemed).toMatchObject({ isError: false, data: { ok: true, record: { id: expect.stringMatching(/^APR-/) } } });
+    expect(await approvals.readApprovalRecords()).toHaveLength(1);
+  });
+
+  it("refuses a redemption that carries replacement arguments", async () => {
+    await registry.request({ action: "grantApproval", input: { planPath } });
+    const [request] = await pending();
+    const forged = await handleOwnerAction({
+      command: "owner-action-redeem", client: true, terminalId: null, workspaceId: null,
+      input: { requestId: request!.requestId, code: request!.code, action: "revokeApproval", input: { approvalId: "APR-00000000" } },
+      userDataPath: null, cwd: workspace,
+    }, registry);
+    expect(forged).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+  });
+});

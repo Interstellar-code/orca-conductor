@@ -2,6 +2,7 @@
 // commands, served here. This module holds the lead's context, starting and messaging members, moving a run along
 // (staffing, handing out tasks, review rounds, notices), and the commands themselves.
 import * as z from "zod";
+import { ApprovalError, digestBrief, type ApprovalErrorCode } from "../shared/approvals";
 import {
   addBatch, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
   DEFAULT_TEAM_ROUNDS, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
@@ -17,15 +18,17 @@ import type { RoleNote } from "../shared/prompt";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
 import { parseTeam, runtimeLabel, type Team } from "../shared/team";
+import { currentVisit, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
 import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
+import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } from "./approvals";
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
-import { asActor, newLaunchId, type LeadSession, type SessionRole, type Store } from "./store";
+import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
 import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
@@ -72,10 +75,19 @@ let readTeamRef: (lead: LeadSession) => Promise<{ team: Team; source: string }> 
 /** Orca's own orchestration: one Run per team run, every member a supervised dispatch of it. */
 let orchestra: Orchestra | null = null;
 
-export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team"): void {
+export interface ApprovalKickoffDeps {
+  approvals: ApprovalService;
+  item(id: string): Promise<WorkItem | undefined>;
+  refreshGate?(itemId: string, code: ApprovalErrorCode): void | Promise<void>;
+}
+let approvalKickoff: ApprovalKickoffDeps | undefined;
+const starting = new Set<string>();
+
+export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps): void {
   adapterRef = adapter;
   store = runs;
   readTeamRef = readTeam;
+  approvalKickoff = approvals;
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   // A probe belongs to the Orca it asked: a second init (another Orca, or a test) asks again.
   resetOrchestrationSupport();
@@ -475,10 +487,10 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
 const canEndRun = (run: Run) => run.members.length === 0 || roundComplete(run);
 
 /** Closes the lead's active run so a new one can start; refuses while its members still work. */
-async function closeActive(leadId: string): Promise<{ error: string | null; closedId: string | null }> {
-  const active = store.leadRun(leadId, true);
+async function closeActive(leadId: string, runs = store): Promise<{ error: string | null; closedId: string | null }> {
+  const active = runs.leadRun(leadId, true);
   if (!active) return { error: null, closedId: null };
-  const closed = await store.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
+  const closed = await runs.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
     const working = workingMembers(closed).map((member) => member.title).join(", ");
     return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
@@ -487,10 +499,90 @@ async function closeActive(leadId: string): Promise<{ error: string | null; clos
 }
 
 /** Records on a run that ended as "replaced" which run replaced it. */
-async function markSuperseded(oldId: string | null, newId: string): Promise<void> {
+async function markSuperseded(oldId: string | null, newId: string, runs = store): Promise<void> {
   if (!oldId) return;
   // The new run exists already: a failure here must not fail the tool (a retry would start a second run).
-  await store.mutate(oldId, (run) => (run.supersededBy === newId ? run : { ...run, supersededBy: newId })).catch((error) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error));
+  await runs.mutate(oldId, (run) => (run.supersededBy === newId ? run : { ...run, supersededBy: newId })).catch((error) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error));
+}
+
+async function activeFactoryVisit(deps: ApprovalKickoffDeps, repo: string, mark: Pick<FactoryLaunch, "itemId" | "blockId" | "visitAt">): Promise<{ item: WorkItem; visit: WorkItemVisit } | undefined> {
+  const item = await deps.item(mark.itemId);
+  if (!item || item.projectId !== repo || item.status === "ended" || item.status === "shipped" || item.flow?.takenOver) return undefined;
+  const visit = currentVisit(item);
+  if (visit?.stage !== mark.blockId || (mark.visitAt !== undefined && visit.at !== mark.visitAt)) return undefined;
+  return { item, visit };
+}
+
+async function refuseKickoff(code: ApprovalErrorCode, factory?: FactoryLaunch): Promise<never> {
+  await approvalKickoff?.approvals.recordRefusal(code);
+  if (factory) await approvalKickoff?.refreshGate?.(factory.itemId, code);
+  throw new ApprovalError(code);
+}
+
+async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mark: FactoryLaunch): Promise<ApprovalFactoryVisit> {
+  const deps = approvalKickoff;
+  if (!deps || !ctx.lead.projectId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  if (digestBrief(pending.brief) !== mark.briefDigest) return refuseKickoff("APPROVAL_DIGEST_MISMATCH", mark);
+  const current = await activeFactoryVisit(deps, ctx.lead.projectId, mark);
+  if (!current) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  const { authority } = mark;
+  if (pending.plan ? !authority || mark.visitAt === undefined : authority !== undefined) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  if (authority?.kind === "retry") {
+    const retry = current.item.flow?.retry;
+    const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
+    if (!retry?.authorized || retry.authorizationId !== authority.authorizationId || retry.continuation.kind !== "same-stage"
+      || retry.continuation.target.block !== mark.blockId || retry.continuation.target.workstream !== current.visit.workstream
+      || prior?.status !== "closed" || prior.outcome !== "done" || prior.itemId !== mark.itemId
+      || prior.factoryVisit?.blockId !== mark.blockId || prior.factoryVisit.visitAt !== current.visit.at || !isDeepStrictEqual(prior.plan, pending.plan)) {
+      return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+    }
+    if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) {
+      return refuseKickoff("APPROVAL_USED", mark);
+    }
+  }
+  return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
+}
+
+/** Adopt only the reserved durable run, otherwise recheck bytes before publishing its complete initial board. */
+export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKickoffIntent, deps: ApprovalKickoffDeps): Promise<Run | ApprovalError> {
+  const { run, approvalId, factoryGrant, workspaceRoot, repo } = intent;
+  const refuse = async (code: ApprovalErrorCode): Promise<ApprovalError> => {
+    await deps.approvals.recordRefusal(code);
+    if (factoryGrant) await deps.refreshGate?.(factoryGrant.itemId, code);
+    return new ApprovalError(code);
+  };
+  if (!run.plan || !run.brief || run.approvalId !== approvalId || (factoryGrant && (run.itemId !== factoryGrant.itemId
+    || run.factoryVisit?.blockId !== factoryGrant.blockId || run.factoryVisit.visitAt !== factoryGrant.visitAt))) {
+    return refuse("APPROVAL_SCOPE_MISMATCH");
+  }
+  let persisted: Run | undefined;
+  try { persisted = await runs.readReservedRun(run.id); } catch { return refuse("APPROVAL_UNREADABLE"); }
+  if (persisted) {
+    if (persisted.approvalId !== approvalId || persisted.leadAgentId !== run.leadAgentId || persisted.workspaceId !== run.workspaceId
+      || persisted.createdAt !== run.createdAt || (persisted.itemId ?? null) !== (run.itemId ?? null)
+      || !isDeepStrictEqual(persisted.factoryVisit, run.factoryVisit) || !isDeepStrictEqual(persisted.plan, run.plan)
+      || !isDeepStrictEqual(persisted.tasks, run.tasks) || !isDeepStrictEqual(persisted.brief, run.brief)) {
+      return refuse("APPROVAL_SCOPE_MISMATCH");
+    }
+  } else {
+    if (factoryGrant && !await activeFactoryVisit(deps, repo, factoryGrant)) return refuse("APPROVAL_SCOPE_MISMATCH");
+    let digest: string;
+    try { digest = await readPlanDigest(workspaceRoot, run.plan.path); } catch { return refuse("APPROVAL_PLAN_UNREADABLE"); }
+    if (digest !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH");
+    const closing = await closeActive(run.leadAgentId, runs);
+    if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH");
+    persisted = await runs.create(run);
+    await markSuperseded(closing.closedId, persisted.id, runs);
+  }
+  const pending = runs.pendingBrief(run.leadAgentId);
+  const { userConfirmation: _confirmation, ...brief } = run.brief;
+  if (pending && isDeepStrictEqual(pending.plan, run.plan) && isDeepStrictEqual(pending.brief, brief)) {
+    await runs.updateIndex((index) => {
+      const lead = index.leads[run.leadAgentId];
+      if (lead?.brief === pending) index.leads[run.leadAgentId] = { ...lead, brief: null };
+    });
+  }
+  return persisted;
 }
 
 /** End runs whose leads are gone, once their members stop working. Leave the members' terminals alone. */
@@ -1296,6 +1388,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute({ tasks, title, reason }, { agent }) {
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "delegation")) return fail(refusal(ctx));
       const resolved = jobRoles(ctx, tasks);
       if (typeof resolved === "string") return fail(resolved);
@@ -1391,6 +1484,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute({ brief, tasks, roles, rounds, planApproval, reason }, { agent }) {
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const plan: NewTask[] = (tasks ?? []).map((task) => ({ title: task.title, detail: task.detail, role: task.role?.trim() || null, after: (task.after ?? []).map(String), files: task.files }));
       // Every role the brief names is checked first; new job names are formed on their candidates when it is recorded.
@@ -1437,6 +1531,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (action === "template") return ok(TEMPLATE_V1);
       if (!path) return fail(`Give ${L.plan} a workspace-relative plan path, or use action "template".`);
       const ctx = await leadContext(agent);
+      if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const result = await importPlan({
         root: ctx.lead.path, path, phase, entry, source: "lead-draft",
@@ -1472,69 +1567,130 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
   const kickoffTool = defineTool({
     name: L.kickoff,
     title: "Start a team run",
-    description: `Team mode (${MODE_SPECS.team.pattern}): start the team on the brief and task plan recorded with ${L.brief}, once the user has confirmed them. Posts the brief, fills the task board and starts the roles together. Returns at once; then end your turn: the plugin messages you when the run needs you.`,
+    description: `Team mode (${MODE_SPECS.team.pattern}): start the recorded brief and task plan with the owner's confirming words, a plan approval ID, or authority already held for a factory stage. Posts the brief, fills the task board and starts the roles together. Then end your turn: the plugin messages you when the run needs you.`,
     input: z.object({
-      userConfirmation: z.string().min(1).describe("The user's words confirming the brief, quoted exactly from the message they sent after you showed it"),
+      userConfirmation: z.string().min(1).optional().describe("For an ordinary launch without approvalId: quote the user's confirmation of the brief exactly"),
+      approvalId: z.string().optional().describe("The owner's approval ID for this exact imported plan; factory authority is already held by the worker"),
     }),
-    async execute({ userConfirmation }, { agent }) {
+    async execute({ userConfirmation, approvalId }, { agent }) {
       const ctx = await leadContext(agent);
-      if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
-      const pending = store.pendingBrief(agent.id);
-      if (!pending) return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
-      if (!(await userConfirmed(agent.id, pending, userConfirmation))) {
-        return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
-      }
-      if (pending.plan) {
-        const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
-        if (digest !== pending.plan.digest) return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
-        const unknown = pending.roles.find((name) => !ctx.team.roles.some((role) => role.name === name));
-        if (unknown) return fail(`The plan's role "${unknown}" is no longer fixed on this team. Correct the plan and import it again.`);
-      }
-      const tasks = pending.tasks ?? [];
-      const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
-      if (typeof specs === "string") return fail(`${specs} Record the brief again with ${L.brief}.`);
-      const closing = await closeActive(agent.id);
-      if (closing.error) return fail(closing.error);
-      await lockIfAuto(ctx, agent.id, "team");
-      const full: Brief = { ...pending.brief, userConfirmation: userConfirmation.trim() };
-      let run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "team", title: full.title, reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, now: now() }));
-      await markSuperseded(closing.closedId, run.id);
-      await store.setPendingBrief(agent.id, null);
-      const plan = tasks.length ? tasks : specs.map((spec) => ({
-        title: `${spec.name}: its part of the brief`,
-        detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
-        role: spec.name,
-      }));
-      // Kickoff starts these roles itself; staffing (from a member's first tool call, or the sweep) must not race it.
-      const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
-      for (const lock of locks) staffing.add(lock);
-      const lines: string[] = [];
+      const mark = ctx.lead.factory;
+      const selectedId = mark ? (mark.authority?.kind === "approved" ? mark.authority.approvalId : undefined) : approvalId;
+      const authorized = mark !== undefined || approvalId !== undefined;
+      if (mark && approvalId !== undefined && approvalId !== selectedId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+      if (!allowsMode(ctx.effective, "team")) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(refusal(ctx));
+      if (authorized && starting.has(agent.id)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
+      if (authorized) starting.add(agent.id);
       try {
-        run = await store.mutate(run.id, (current) => addTasks(addPost(current, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, now()).run, plan, "lead", now()).run);
-        const roster = rosterOf(ctx, run, specs);
-        for (const spec of specs) {
-          try {
-            const started = await dispatch(ctx, agent.id, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
-            run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
-            lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
-            if (started.note) lines.push(`  ${started.note}`);
-            const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
-            if (attached) lines.push(`  ${attached}`);
-          } catch (error) {
-            lines.push(`- ${spec.name}: not started: ${error instanceof Error ? error.message : String(error)}`);
+        const pending = store.pendingBrief(agent.id);
+        const deps = approvalKickoff;
+        if (!pending) {
+          if (selectedId !== undefined && deps) {
+            const records = await deps.approvals.readApprovalRecords().catch(() => refuseKickoff("APPROVAL_UNREADABLE", mark));
+            const record = records.find((record) => record.id === selectedId);
+            return refuseKickoff(!record ? "APPROVAL_NOT_FOUND" : record.status === "used" ? "APPROVAL_USED"
+              : record.status === "revoked" ? "APPROVAL_REVOKED" : "APPROVAL_SCOPE_MISMATCH", mark);
           }
+          if (authorized) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+          return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
         }
+        let visit: ApprovalFactoryVisit | undefined;
+        if (mark) visit = await selectedFactoryVisit(ctx, pending, mark);
+        if (!authorized && (!userConfirmation || !(await userConfirmed(agent.id, pending, userConfirmation)))) {
+          return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
+        }
+        let repo = ctx.lead.projectId;
+        let workspaceId = ctx.lead.workspaceId;
+        if (selectedId !== undefined) {
+          if (!deps || !pending.plan) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+          if (!repo || !workspaceId) {
+            const workspace = (await orca().listWorkspaces().catch(() => [])).find((row) => row.path === ctx.lead.path && (!repo || repo === row.projectId));
+            repo = repo ?? workspace?.projectId ?? null;
+            workspaceId = workspaceId ?? workspace?.id ?? null;
+          }
+          if (!repo || !workspaceId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+        }
+        if (pending.plan) {
+          if (selectedId === undefined) {
+            const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+            if (digest !== pending.plan.digest) {
+              if (authorized) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
+              return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
+            }
+          }
+          const unknown = pending.roles.find((name) => !ctx.team.roles.some((role) => role.name === name));
+          if (unknown) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark)
+            : fail(`The plan's role "${unknown}" is no longer fixed on this team. Correct the plan and import it again.`);
+        }
+        const tasks = pending.tasks ?? [];
+        const specs = teamSpecs(pending.plan ? { ...ctx, sessionRoles: [] } : ctx, pending.roles, tasks);
+        if (typeof specs === "string") return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(`${specs} Record the brief again with ${L.brief}.`);
+        const prior = selectedId !== undefined ? store.leadRun(agent.id, true) : undefined;
+        if (prior && !canEndRun(prior)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+        const closing = selectedId === undefined ? await closeActive(agent.id) : null;
+        if (closing?.error) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(closing.error);
+        if (closing) await lockIfAuto(ctx, agent.id, "team");
+        const full: Brief = { ...pending.brief, userConfirmation: selectedId !== undefined ? `Conductor approval ${selectedId}`
+          : mark ? "Worker-held factory brief" : userConfirmation!.trim() };
+        const plan = tasks.length ? tasks : specs.map((spec) => ({
+          title: `${spec.name}: its part of the brief`,
+          detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
+          role: spec.name,
+        }));
+        const stamp = now();
+        let run = createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
+          reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, now: stamp });
+        if (visit) {
+          run.itemId = visit.itemId;
+          run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
+          if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
+        }
+        run = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp).run;
+        // Put the staffing lock in place before the first durable publication can wake the sweep.
+        const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
+        for (const lock of locks) staffing.add(lock);
+        const lines: string[] = [];
+        try {
+          if (selectedId !== undefined && deps && repo) {
+            const intent = { approvalId: selectedId, repo, workspaceRoot: ctx.lead.path, factoryGrant: visit, run };
+            try { await deps.approvals.consumePlanApproval(intent); } catch (error) {
+              if (mark && error instanceof ApprovalError) await deps.refreshGate?.(mark.itemId, error.code);
+              throw error;
+            }
+            await lockIfAuto(ctx, agent.id, "team");
+            const materialized = await materializeApprovalKickoff(store, intent, deps);
+            await deps.approvals.finishKickoff(selectedId, run.id, materialized instanceof ApprovalError ? materialized.code : undefined);
+            if (materialized instanceof ApprovalError) throw materialized;
+            run = materialized;
+          } else {
+            run = await store.create(run);
+            await store.setPendingBrief(agent.id, null);
+          }
+          if (closing) await markSuperseded(closing.closedId, run.id);
+          const roster = rosterOf(ctx, run, specs);
+          for (const spec of specs) {
+            try {
+              const started = await dispatch(ctx, agent.id, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
+              run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
+              if (started.note) lines.push(`  ${started.note}`);
+              const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
+              if (attached) lines.push(`  ${attached}`);
+            } catch (error) {
+              lines.push(`- ${spec.name}: not started: ${error instanceof Error ? error.message : String(error)}`);
+            }
+          }
+        } finally {
+          for (const lock of locks) staffing.delete(lock);
+        }
+        return ok([
+          `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
+          ...lines, "", taskBoardText(run, leadReadsOne), "",
+          "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished.",
+        ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title }) => ({ role, agentId, title })) });
       } finally {
-        for (const lock of locks) staffing.delete(lock);
+        if (authorized) starting.delete(agent.id);
       }
-      return ok([
-        `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
-        ...lines,
-        "",
-        taskBoardText(run, leadReadsOne),
-        "",
-        "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished.",
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role, agentId, title }) => ({ role, agentId, title })) });
     },
   });
 
@@ -2158,6 +2314,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
     }
     return { isError: result.isError === true, text };
   } catch (error) {
+    if (error instanceof ApprovalError) return { isError: true, text: `${error.code}: ${error.message}`, data: { code: error.code } };
     return { isError: true, text: error instanceof Error ? error.message : String(error) };
   }
 }

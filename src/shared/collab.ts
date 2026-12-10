@@ -195,6 +195,10 @@ export interface Run {
   /** The Orca Run this team run rides on (Orca's orchestration), when it has one. */
   orcaRunId?: string | null;
   itemId?: string | null;
+  /** The consumed approval and exact factory visit, absent on legacy runs. */
+  approvalId?: string | null;
+  factoryVisit?: { blockId: string; visitAt: string };
+  factoryRetryId?: string;
   /** Team: the round in progress. Delegation: the batch of tasks in progress. */
   round: number;
   /** Team: rounds to run before the lead integrates. Delegation: always equal to `round`. */
@@ -263,7 +267,7 @@ export function memberTitle(role: string, taken: readonly string[] = []): string
   return `${name} ${n}`;
 }
 
-export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; now: string }): Run {
+export function createRun(input: { id: string; leadAgentId: string; workspaceId: string; mode: CollabMode; title: string; reason?: string; rounds?: number; brief?: Brief | null; planApproval?: boolean; plan?: PlanProvenance; approvalId?: string; now: string }): Run {
   const rounds = input.mode === "team" ? Math.min(MAX_ROUNDS, Math.max(1, input.rounds ?? DEFAULT_TEAM_ROUNDS)) : 1;
   return {
     version: 1,
@@ -286,6 +290,7 @@ export function createRun(input: { id: string; leadAgentId: string; workspaceId:
     rounds,
     brief: input.brief ?? null,
     ...(input.plan ? { plan: input.plan } : {}),
+    ...(input.approvalId ? { approvalId: input.approvalId } : {}),
     members: [],
     posts: [],
     claims: [],
@@ -306,6 +311,7 @@ export function normalizeRun(run: Run): Run {
   return {
     ...run,
     itemId: run.itemId ?? null,
+    approvalId: run.approvalId ?? null,
     endedAt: run.endedAt ?? null,
     endReason: run.endReason ?? null,
     outcome: run.outcome ?? null,

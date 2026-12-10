@@ -69,6 +69,41 @@
 
   // Session tab scenarios: ?session=none (no leads) or ?session=all-ended (ended leads in other worktrees only).
   const session = params.get("session");
+  const approval = params.get("approval");
+  const approvalFixtures = window.__APPROVAL_FIXTURES;
+  let phase = approval === "unphased" ? null : approvalFixtures?.pendingBrief.plan.phase;
+  // Change the worker's pending scope without delivering the panel's refresh yet.
+  window.__advanceApprovalPhase = () => { phase = 2; };
+  const changeListeners = new Set();
+  const changed = () => { for (const listener of changeListeners) listener({ runs: [] }); };
+  let grant = approval ? ({
+    granted: approvalFixtures.grant,
+    expired: { ...approvalFixtures.grant, expiresAt: "2026-12-08T14:01:00Z", state: "expired" },
+    stale: { ...approvalFixtures.grant, planDigest: `sha256:${"2".repeat(64)}`, state: "stale" },
+    used: { ...approvalFixtures.grant, status: "used", state: "used", usedBy: { kind: "kickoff", runId: "R8B9E410", at: "2026-12-08T14:01:00Z" } },
+    undone: { ...approvalFixtures.grant, status: "revoked", state: "revoked" },
+  })[approval] ?? null : null;
+  let pendingGrant;
+  let expiry;
+  const closeGrant = () => {
+    clearTimeout(expiry);
+    pendingGrant = undefined;
+    changed();
+  };
+  // An external terminal opens a request; it lives in this fake worker, never in the panel tab or on disk.
+  window.__requestApproval = () => {
+    const now = Date.now();
+    pendingGrant = { ...approvalFixtures.terminalRequest, openedAt: new Date(now).toISOString(), expiresAt: new Date(now + 120_000).toISOString() };
+    if (approval === "long") {
+      pendingGrant.action = "sendBackCard";
+      pendingGrant.target = `docs/plans/${"long-path-".repeat(14)}X.md`;
+      pendingGrant.detail = `Project project\nNote: Recheck  the board.\n  Compare against ${"long-unbroken-note".repeat(14)} before submission.`;
+    }
+    clearTimeout(expiry);
+    expiry = setTimeout(closeGrant, 120_000);
+    changed();
+  };
+  const refusal = (code, error) => ({ ok: false, code, error });
   const sessionState = () => {
     const focusedPath = "/project/settings";
     const team = { version: 1, name: "Settings team", goal: "", mode: "team", lead: { agent: "claude" }, roles: [], candidates: [] };
@@ -91,6 +126,14 @@
       workspaceName: ["main", "feature", "other"][index - 1],
       projectId: index === 3 ? "other-project" : "project",
     }));
+    if (approval) {
+      const { pendingBrief } = approvalFixtures;
+      return {
+        focused, leads: approval === "long" ? [] : [{ ...scopedLeads[0], pendingBrief: { ...pendingBrief, plan: { ...pendingBrief.plan, phase } } }],
+        planners: [], projects: [{ id: "project", name: "Settings", path: focusedPath, kind: "git" }], presets: [],
+        settings: { directive: false, defaultTeam: "" }, pluginReady: { cli: true, problems: [] },
+      };
+    }
     return {
       focused,
       leads: session === "all-ended" ? [ended(1), ended(2)] : session === "scope" || session === "scope-paged" ? scopedLeads : session === "sibling" ? [scopedLeads[1]] : [],
@@ -143,7 +186,38 @@
           return localStorage.getItem("fake.panelScope") === "true";
         }
         if (name === "api.runs") return archivePage(input);
-        if (name === "api.state" && session) return sessionState();
+        if (name === "api.state" && (session || approval)) return sessionState();
+        if (name === "api.pendingGrants") return pendingGrant ? [pendingGrant] : [];
+        if (name === "api.denyGrantRequest") {
+          if (input.requestId !== pendingGrant?.requestId) return refusal("GRANT_REQUEST_EXPIRED", "This request expired.");
+          closeGrant();
+          return { ok: true };
+        }
+        if (approval) {
+          const { plan } = approvalFixtures.pendingBrief;
+          if (name === "api.approvalFor") {
+            if (!grant || input.planPath !== grant.scope.planPath || input.phase !== grant.scope.phase || input.projectId !== grant.scope.repo) return null;
+            return grant?.state === "granted" && Date.parse(grant.expiresAt) <= Date.now() ? { ...grant, state: "expired" } : grant;
+          }
+          if (name === "api.grantApproval") {
+            if ((input.projectId !== undefined && input.projectId !== "project") || (input.planPath !== undefined && input.planPath !== plan.path)
+              || (input.phase !== undefined && input.phase !== phase)) {
+              return refusal("APPROVAL_SCOPE_MISMATCH", "The approval is for a different target. Review the current target and approve again.");
+            }
+            if (input.terminalId !== "lead-1" || input.expectedDigest !== plan.digest || approval === "error") {
+              return refusal("GRANT_DIGEST_STALE", "The plan changed. Review the current plan and approve again.");
+            }
+            grant = { ...approvalFixtures.grant, scope: { repo: "project", planPath: plan.path, phase }, grantedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
+            changed();
+            return { ok: true, record: grant };
+          }
+          if (name === "api.undoApproval" || name === "api.revokeApproval") {
+            if (grant?.id !== input.approvalId || grant.state !== "granted") return refusal("APPROVAL_NOT_FOUND", "This approval cannot be withdrawn.");
+            grant = { ...grant, state: "revoked", status: "revoked" };
+            changed();
+            return { ok: true, record: grant };
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, 60));
         if (name === "api.state" && stateOf) {
           const state = stateOf(fixtures[runId]);
@@ -165,7 +239,10 @@
         if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
         throw new Error(`fake orca: no handler for ${name}`);
       },
-      on: () => ({ dispose() {} }),
+      on: (event, listener) => {
+        if (event === "changed") changeListeners.add(listener);
+        return { dispose() { changeListeners.delete(listener); } };
+      },
     },
     on: (event, callback) => {
       if (event === "workspace.changed") focusChanged = callback;

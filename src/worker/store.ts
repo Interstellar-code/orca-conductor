@@ -30,6 +30,16 @@ export interface SessionRole {
   createdAt: string;
 }
 
+/** Set by worker launches, never by an agent's brief, plan or kickoff input. */
+export interface FactoryLaunch {
+  itemId: string;
+  blockId: string;
+  briefDigest: string;
+  visitAt?: string;
+  authority?: { kind: "approved"; approvalId: string } | { kind: "skip" }
+    | { kind: "retry"; authorizationId: string; priorRunId: string };
+}
+
 /** A lead's session: the terminal it runs in, its team and its mode. */
 export interface LeadSession {
   terminalId: string;
@@ -44,6 +54,7 @@ export interface LeadSession {
   locked: CollabMode | null;
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
+  factory?: FactoryLaunch;
   agentSessionId: string | null;
   createdAt: string;
   endedAt: string | null;
@@ -95,6 +106,7 @@ export interface PendingLaunch {
   /** The model and effort to put on the agent's own command line when Orca's launch couldn't take them (see agents.ts). */
   model?: string;
   effort?: string;
+  factory?: FactoryLaunch;
   createdAt: string;
 }
 
@@ -125,9 +137,16 @@ const archiveRowSchema = z.object({
   tasks: z.object({ done: z.number(), total: z.number() }),
   members: z.object({ total: z.number(), working: z.number(), attention: z.number(), failed: z.number() }),
 });
+const archiveRetryReceiptSchema = z.object({
+  runId: z.string().regex(ARCHIVED_RUN_ID),
+  itemId: z.string(),
+  authorizationId: z.string(),
+});
+const archiveRetryReceiptsSchema = z.array(archiveRetryReceiptSchema);
 const archiveIndexSchema = z.object({
   version: z.literal(2),
   rows: z.array(archiveRowSchema),
+  retryReceipts: z.unknown().optional(),
 });
 type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
 
@@ -160,9 +179,12 @@ export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T>
 export class Store {
   private readonly runs = new Map<string, Run>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly takingLaunches = new Set<string>();
   private readonly archiveDir: string;
   /** A damaged archived file still reserves its id. */
   private readonly archiveIndex = new Map<string, ArchivedRunRow | undefined>();
+  /** Private replay evidence derived from archived runs, never included in the public archive rows. */
+  private readonly archivedRetryReceipts: z.infer<typeof archiveRetryReceiptSchema>[] = [];
   private archiveIndexQueue: Promise<void> = Promise.resolve();
   private index: Index = { leads: {}, members: {}, launches: {}, planners: {} };
   private indexQueue: Promise<unknown> = Promise.resolve();
@@ -205,6 +227,16 @@ export class Store {
     return this.runs.get(id);
   }
 
+  /** Recovery checks the actual reserved file, not just the store's in-memory index. */
+  async readReservedRun(id: string): Promise<Run | undefined> {
+    if (!ARCHIVED_RUN_ID.test(id)) throw new Error("Invalid reserved run id.");
+    const path = join(this.dir, "runs", `${id}.json`);
+    if (!validateStateFile(path)) return (await this.readArchived(id)) ?? undefined;
+    const run = normalizeRun(JSON.parse(await readFile(path, "utf8")) as Run);
+    if (run.id !== id) throw new Error("The reserved run file has a different identity.");
+    return run;
+  }
+
   allRuns(): Run[] {
     return [...this.runs.values()];
   }
@@ -230,13 +262,16 @@ export class Store {
     return [...this.runs.values()].filter((run) => run.status === "active" && memberOf(run, terminalId) !== undefined).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
 
-  async create(created: Run): Promise<Run> {
-    if (this.runs.has(created.id) || this.archiveIndex.has(created.id)) throw new Error(`Run ${created.id} already exists.`);
-    const actor = actors.getStore() ?? "plugin";
-    const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
-    this.runs.set(run.id, run);
-    await this.save(run.id);
-    return run;
+  create(created: Run): Promise<Run> {
+    return this.queueRun(created.id, async () => {
+      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join(this.dir, "runs", `${created.id}.json`))) {
+        throw new Error(`Run ${created.id} already exists.`);
+      }
+      const actor = actors.getStore() ?? "plugin";
+      const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
+      await this.save(run);
+      return run;
+    });
   }
 
   /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
@@ -257,8 +292,7 @@ export class Store {
       const signals = diffSignals(before, after, actor);
       const recorded = after.signals === signals ? after : { ...after, signals };
       const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
-      this.runs.set(id, run);
-      await this.save(id);
+      await this.save(run);
       return run;
     });
   }
@@ -279,11 +313,10 @@ export class Store {
     return this.mutate(id, (run) => logEvents({ ...run }, events, new Date().toISOString()));
   }
 
-  private async save(id: string): Promise<void> {
-    const run = this.runs.get(id);
-    if (!run) return;
-    await writeAtomic(join(this.dir, "runs", `${id}.json`), JSON.stringify(run, null, 2) + "\n");
-    this.onChange(id);
+  private async save(run: Run): Promise<void> {
+    await writeAtomic(join(this.dir, "runs", `${run.id}.json`), JSON.stringify(run, null, 2) + "\n");
+    this.runs.set(run.id, run);
+    this.onChange(run.id);
   }
 
   /** Move closed runs past the newest 80, regardless of how long ago they ended. */
@@ -303,10 +336,24 @@ export class Store {
       const row = archiveRow(run, this.lead(run.leadAgentId));
       await rename(join(this.dir, "runs", `${id}.json`), path);
       this.archiveIndex.set(id, row);
+      this.rememberArchivedRetry(run);
       this.runs.delete(id);
       await this.saveArchiveIndex();
       this.onChange(id);
     });
+  }
+
+  hasFactoryRetry(itemId: string, authorizationId: string): boolean {
+    for (const run of this.runs.values()) {
+      if (run.itemId === itemId && run.factoryRetryId === authorizationId) return true;
+    }
+    return this.archivedRetryReceipts.some((receipt) => receipt.itemId === itemId && receipt.authorizationId === authorizationId);
+  }
+
+  private rememberArchivedRetry(run: Run): void {
+    if (run.itemId && run.factoryRetryId) {
+      this.archivedRetryReceipts.push({ runId: run.id, itemId: run.itemId, authorizationId: run.factoryRetryId });
+    }
   }
 
   archivedRuns(projectPath?: string): ArchivedRunRow[] {
@@ -330,27 +377,37 @@ export class Store {
     const path = join(this.archiveDir, "index.json");
     const ids = new Set((await readdir(this.archiveDir)).filter((name) => name.endsWith(".json"))
       .map((name) => name.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
+    let keepRows = false;
     if (validateStateFile(path)) {
       const parsed = await readFile(path, "utf8")
         .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
-      const rows = parsed?.rows;
+      const { rows } = parsed ?? {};
       if (rows?.length === ids.size && new Set(rows.map((row) => row.id)).size === ids.size && rows.every((row) => ids.has(row.id))) {
+        keepRows = true;
         for (const row of rows) this.archiveIndex.set(row.id, row);
-        return;
+        const receipts = archiveRetryReceiptsSchema.safeParse(parsed?.retryReceipts);
+        if (receipts.success && receipts.data.every((receipt) => ids.has(receipt.runId))) {
+          for (const receipt of receipts.data) this.archivedRetryReceipts.push(receipt);
+          return;
+        }
       }
     }
+    // Older v2 indexes have valid display rows but no private retry receipts.
     for (const id of ids) {
       const run = await this.readArchived(id).catch((error) => {
         this.report(`[conductor] Could not read archived run ${id}: ${String(error)}`);
         return undefined;
       });
-      this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (!keepRows) this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
+      if (run) this.rememberArchivedRetry(run);
     }
     await this.saveArchiveIndex();
   }
 
   private saveArchiveIndex(): Promise<void> {
-    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify({ version: 2, rows: [...this.archiveIndex.values()].filter(Boolean) }, null, 2) + "\n");
+    const save = () => writeAtomic(join(this.archiveDir, "index.json"), JSON.stringify({
+      version: 2, rows: [...this.archiveIndex.values()].filter(Boolean), retryReceipts: this.archivedRetryReceipts,
+    }, null, 2) + "\n");
     const next = this.archiveIndexQueue.then(save, save);
     this.archiveIndexQueue = next;
     return next;
@@ -381,8 +438,10 @@ export class Store {
   /** Changes the index, one change at a time, and saves it. */
   updateIndex(change: (index: Index) => void): Promise<void> {
     const next = this.indexQueue.catch(() => undefined).then(async () => {
-      change(this.index);
-      await writeAtomic(join(this.dir, "index.json"), JSON.stringify(this.index, null, 2) + "\n");
+      const draft = { leads: { ...this.index.leads }, members: { ...this.index.members }, launches: { ...this.index.launches }, planners: { ...this.index.planners } };
+      change(draft);
+      await writeAtomic(join(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n");
+      this.index = draft;
       this.onChange(null);
     });
     this.indexQueue = next;
@@ -424,7 +483,8 @@ export class Store {
 
   addLaunch(launch: PendingLaunch): Promise<void> {
     return this.updateIndex((index) => {
-      index.launches[launch.id] = launch;
+      index.launches[launch.id] = launch.factory && launch.lead
+        ? { ...launch, lead: { ...launch.lead, factory: launch.factory } } : launch;
       // Launches that never reached the hook (Orca refused them) are dropped after a day.
       const old = Date.now() - 24 * 3600_000;
       for (const [id, entry] of Object.entries(index.launches)) if (Date.parse(entry.createdAt) < old) delete index.launches[id];
@@ -433,7 +493,11 @@ export class Store {
 
   takeLaunch(id: string): PendingLaunch | undefined {
     const launch = this.index.launches[id];
-    if (launch) void this.updateIndex((index) => void delete index.launches[id]);
+    if (!launch || this.takingLaunches.has(id)) return undefined;
+    this.takingLaunches.add(id);
+    void this.updateIndex((index) => void delete index.launches[id])
+      .catch(() => this.report("Could not save the consumed launch marker."))
+      .finally(() => this.takingLaunches.delete(id));
     return launch;
   }
 
