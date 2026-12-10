@@ -116,6 +116,39 @@ it("binds before remote create, gives overlapping callers no second grant, and r
   expect(await recorded("request-added")).toHaveLength(1);
 });
 
+it("keeps a killed GitHub create uncertain even when the echoed title names an HTTP error", async () => {
+  const markerLookups: string[][] = [];
+  let posts = 0;
+  const runner: GhRunner = async (_binary, args) => {
+    if (args.includes("POST")) {
+      posts++;
+      throw Object.assign(new Error(`Command failed: fake-gh ${args.join(" ")}`), {
+        killed: true, signal: "SIGTERM", stderr: "", code: null,
+      });
+    }
+    if (args.includes("state=all")) {
+      markerLookups.push(args);
+      return "[]";
+    }
+    return "{}"; // Factory label already exists.
+  };
+  const github = () => createGithubClient({ repository, runner, binary: "fake-gh", cwd: projectPath });
+  const service = new IntakeService({ ...deps, github });
+  const failed = await service.add({ ...addInput, title: "HTTP 404", details: "Other HTTP 422 text", openIssue: true });
+  expect(failed).toMatchObject({ ok: false });
+  if (failed.ok) throw new Error("Missing interrupted create");
+  expect(failed.message).not.toContain("HTTP");
+  const restarted = new IntakeService({ ...deps, github, store: new IntakeStore(storage) });
+  expect(await restarted.resume({ ...selection, requestId: failed.requestId })).toMatchObject({
+    ok: false, code: "uncertain-create", requestId: failed.requestId,
+  });
+  expect(await restarted.addOutcome({ ...selection, attemptId: addInput.attemptId })).toMatchObject({
+    state: "incomplete", requestId: failed.requestId,
+  });
+  expect(posts).toBe(1);
+  expect(markerLookups).toHaveLength(1);
+});
+
 it.each(["before", "after"])("replays request-added exactly once after a crash %s append", async (boundary) => {
   const failing = new IntakeService({ ...deps, writer: { recordOnce: async (...args) => {
     if (boundary === "after") await writer.recordOnce(...args);
