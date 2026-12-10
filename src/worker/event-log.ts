@@ -1,9 +1,10 @@
 import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { isEventMonth } from "../shared/factory-ids";
 import { eventMonthFile, validateFactoryPaths } from "../shared/paths";
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
-import { compareTimestamps, EVENT_ID, eventFileName, isEventMonth, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
+import { compareTimestamps, EVENT_ID, eventFileName, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 
 const slotId = (month: string, slot: number) => `${month}-${String(slot).padStart(6, "0")}`;

@@ -2,13 +2,12 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isEventMonth, isWorkItemId, WORK_ITEM_ID } from "../src/shared/factory-ids";
 import {
   compareTimestamps,
   currentVisit,
   eventFileName,
-  isEventMonth,
   isTimestamp,
-  isWorkItemId,
   itemLabel,
   newWorkItemId,
   normalizeCreateInput,
@@ -17,7 +16,6 @@ import {
   normalizeWorkItem,
   parseEventLine,
   timestampOf,
-  WORK_ITEM_ID,
   type WorkItem,
 } from "../src/shared/work-items";
 import { WorkItems } from "../src/worker/work-items";

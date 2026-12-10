@@ -1,9 +1,10 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { isWorkItemId } from "../shared/factory-ids";
 import { normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
-import { compareTimestamps, currentVisit, isTimestamp, isWorkItemId, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus } from "../shared/work-items";
+import { compareTimestamps, currentVisit, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 

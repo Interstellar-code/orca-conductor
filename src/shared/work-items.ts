@@ -2,6 +2,7 @@
 // that read them. Nothing here touches a file, Orca or the clock.
 
 import { z } from "zod";
+import { isWorkItemId } from "./factory-ids";
 import { normalizeItemFlow, type ItemFlow } from "./item-flow";
 
 export type WorkItemKind = "feature" | "bug" | "chore";
@@ -51,10 +52,6 @@ const workItemRoutingSchema = z.object({
 
 type WorkItemRouting = z.output<typeof workItemRoutingSchema> & { flow: ItemFlow | null };
 
-/** The plugin's own id for an item: `W` and eight hex characters, the shape `newRunId` uses. */
-export const WORK_ITEM_ID = /^W[0-9A-F]{8}$/;
-/** A month file's basename: `yyyy-mm`. */
-export const EVENT_MONTH = /^\d{4}-\d{2}$/;
 /** An event's id: the month it belongs to and its physical slot, padded to at least six digits. */
 export const EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 
@@ -278,16 +275,6 @@ export function itemLabel(item: WorkItem): string {
 /** An item id such as `W3F2A90C1`; `random` returns 0..1. Uniqueness is checked against the files on disk. */
 export function newWorkItemId(random: () => number = Math.random): string {
   return `W${Math.floor(random() * 0x100000000).toString(16).padStart(8, "0").toUpperCase()}`;
-}
-
-/** Whether a value is an item id the plugin mints. */
-export function isWorkItemId(value: unknown): value is string {
-  return typeof value === "string" && WORK_ITEM_ID.test(value);
-}
-
-/** Whether a value is a month file's basename. */
-export function isEventMonth(value: unknown): value is string {
-  return typeof value === "string" && EVENT_MONTH.test(value);
 }
 
 function isKind(value: unknown): value is WorkItemKind {

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, posix, relative, sep, win32 } from "node:path";
-import { isEventMonth, isWorkItemId } from "./work-items";
+import { isEventMonth, isWorkItemId } from "./factory-ids";
 
 /** A short stable id for a plugin folder: its socket's name, and its state folder's (see dataDir). */
 export function rootKey(pluginRoot: string): string {
