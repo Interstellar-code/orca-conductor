@@ -142,7 +142,7 @@ Pause state is stored separately per project in `~/.orca-conductor/factory-state
 
 ### Routing rules
 
-Routing decides where an item enters the factory. Three paths, in order: a target you picked yourself, then the first matching rule in the rule table, then the configured fallback when no rule matches. The table lives in `routing.rules` in `.conductor/factory.json` and is read from the project's root checkout on every routing call, so an edit applies at once.
+Routing decides where an item enters the factory. Three paths, in order: a target you picked yourself or that is already stored on the item, then the first matching rule in the rule table, then the configured fallback when no rule matches. The table lives in `routing.rules` in `.conductor/factory.json` and is read from the project's root checkout on every routing call, so an edit applies at once.
 
 **How a rule matches.** A rule pairs a `when` condition with a `goesTo` target. Inside one field the values are alternatives: `labels: ["bug", "crash"]` matches an item carrying either label. Across fields all of them must hold: `labels: ["ui"]` and `kinds: ["bug"]` matches only a bug carrying the `ui` label. Labels match on the whole label, trimmed and case-insensitive, so `Bug ` matches `bug` and `debug` does not. `filesUnder` matches a path the item's text mentions when it sits under that directory, so `src/ui/` matches `src/ui/panel/a.tsx` but not `src/uix/a.ts`.
 
