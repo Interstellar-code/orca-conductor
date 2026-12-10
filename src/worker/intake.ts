@@ -1,0 +1,563 @@
+import { z } from "zod";
+import type { FactorySettings } from "../shared/factory-settings";
+import {
+  intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, kindFromLabels, sourceKeyOf,
+  type IntakeAddFields, type IntakeAddOutcome, type IntakeAddResult, type IntakeIssueFilters, type IntakeIssuesResult,
+  type IntakeRequest, type IntakeSendOutcome, type IntakeSendResult, type IntakeSendRow, type IntakeSource,
+} from "../shared/intake";
+import type {
+  AggregateIntakePendingView, BlockedIntakeRow, FactoryPendingView, IntakeAddInput, IntakeAddOutcomeInput,
+  IntakeIssuesInput, IntakePendingView, IntakeReadSelector, IntakeResumeInput, IntakeSendInput,
+  IntakeSendOutcomeInput, IntakeStatus, ProjectIntakeStatus, ProjectSelector,
+} from "../shared/views";
+import { currentVisit, type WorkItem } from "../shared/work-items";
+import { readFactorySettings } from "./factory-settings";
+import type { FactoryState } from "./factory-state";
+import type { FactoryWriter } from "./factory-writer";
+import { createGithubClient, GithubError, type GithubClient, type GithubIssue } from "./github";
+import { IntakeStoreError, requestResult, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
+import { WorkLockBusyError } from "./work-lock";
+import type { WorkItems } from "./work-items";
+
+type AuditWriter = Pick<FactoryWriter, "recordOnce">;
+type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarker" | "addLabel" | "ensureLabel" | "createIssue">;
+
+type SendAudit = { chunk: IntakeSendChunk; number: number; operationId: string; at: string; confirmed: boolean };
+export interface SendLabelEvidence {
+  operationId: string;
+  actor: "user";
+  repository: string;
+  number: number;
+  label: string;
+}
+
+export interface IntakeServiceDeps {
+  store: IntakeStore;
+  writer: AuditWriter;
+  items: Pick<WorkItems, "all">;
+  resolveProject(selector: ProjectSelector): Promise<IntakeProject>;
+  listProjects?(): Promise<IntakeProject[]>;
+  readSettings?: typeof readFactorySettings;
+  isPaused: FactoryState["isPaused"];
+  github?(repository: string, root: string): IntakeGithub;
+  validateTarget?(root: string, target: NonNullable<IntakeAddFields["goesTo"]>): Promise<boolean>;
+  stageName?(project: IntakeProject, workstream: string, stage: string): Promise<string | null>;
+  sendEvidence?(input: SendLabelEvidence): Promise<SendLabelEvidence | null>;
+  clock?(): string;
+}
+
+export type IntakeContext = { project: IntakeProject; settings: FactorySettings; paused: boolean };
+export type IntakeCandidate = IntakeClaim & { marker?: string };
+export type IntakeInspection = {
+  view: IntakePendingView;
+  requestAudits: IntakeRequest[];
+  sendAudits: SendAudit[];
+  claimAudits: IntakeClaim[];
+  candidates: IntakeCandidate[];
+  discoveryError: { code: string; message: string } | null;
+};
+
+const selectorSchema = z.strictObject({ projectId: z.string().min(1).optional(), workspacePath: z.string().min(1).optional() })
+  .refine(({ projectId, workspacePath }) => !projectId || !workspacePath, "Select a project ID or workspace path, not both.");
+const readSelectorSchema = z.union([selectorSchema.safeExtend({ allProjects: z.literal(false).optional() }), z.strictObject({ allProjects: z.literal(true) })]);
+const markerPrefix = "<!-- conductor-intake:";
+const labelMatches = (labels: readonly string[], label: string) => labels.some((value) => value.toLowerCase() === label.toLowerCase());
+export const sweepIntervalMinutes = (settings: FactorySettings): number => settings.intake.sweepMinutes;
+export const nextSweepAt = (at: string, settings: FactorySettings): string => new Date(Date.parse(at) + sweepIntervalMinutes(settings) * 60_000).toISOString();
+const linkOf = ({ number, url }: GithubIssue) => ({ number, url });
+
+export function intakeError(error: unknown): { code: string; message: string } {
+  if (error instanceof GithubError || error instanceof IntakeStoreError) return { code: error.code, message: error.message };
+  if (error instanceof WorkLockBusyError) return { code: "state-lock-busy", message: error.message };
+  if (error instanceof z.ZodError) return { code: "invalid-input", message: error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ") };
+  return { code: "intake-failed", message: error instanceof Error ? error.message : String(error) };
+}
+
+/** Pause gates everything; durable evidence can finish an audit for a disabled source, never admission. */
+export function intakeEligibility(context: IntakeContext, source: IntakeSource, phase: "admission" | "committed-audit"): boolean {
+  return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled);
+}
+
+/** Compare the repository as well as the issue number: repositories can reuse numbers. */
+export function issueKeyForItem(item: WorkItem): string | null {
+  const { projectId, sourceRef } = item;
+  if (!projectId || sourceRef?.kind !== "github" || !sourceRef.url) return null;
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/(\d+)\/?$/i.exec(sourceRef.url);
+  return match && match[2] === sourceRef.id ? sourceKeyOf(projectId, { kind: "github", repository: match[1], number: Number(match[2]) }) : null;
+}
+
+export class IntakeService {
+  readonly store: IntakeStore;
+  readonly now: () => string;
+  onChange?: () => void;
+  private readonly readiness = new Map<string, NonNullable<IntakeStatus["github"]["error"]> | null>();
+
+  constructor(private readonly deps: IntakeServiceDeps) {
+    this.store = deps.store;
+    this.now = deps.clock ?? (() => new Date().toISOString());
+  }
+
+  async contextFor(project: IntakeProject): Promise<IntakeContext> {
+    const [settings, state] = await Promise.all([
+      (this.deps.readSettings ?? readFactorySettings)(project.projectPath), this.deps.isPaused(project.projectId),
+    ]);
+    if (!state.ok) throw new IntakeStoreError(state.error.code, state.error.message);
+    if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
+    return { project, settings: settings.settings, paused: state.paused };
+  }
+
+  resolveProject(selector: ProjectSelector = {}): Promise<IntakeProject> {
+    return this.deps.resolveProject(selectorSchema.parse(selector));
+  }
+
+  async context(selector: ProjectSelector = {}): Promise<IntakeContext> {
+    return this.contextFor(await this.resolveProject(selector));
+  }
+
+  private async contexts(scope: IntakeReadSelector): Promise<IntakeContext[]> {
+    const input = readSelectorSchema.parse(scope);
+    if (input.allProjects) {
+      if (!this.deps.listProjects) throw new IntakeStoreError("invalid-selector", "All-project reads are unavailable.");
+      return Promise.all((await this.deps.listProjects()).map((project) => this.contextFor(project)));
+    }
+    const { allProjects: _, ...selector } = input;
+    return [await this.context(selector)];
+  }
+
+  private github(context: IntakeContext, repository = context.settings.intake.github.repository): IntakeGithub {
+    if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
+    const root = context.project.projectPath;
+    return this.deps.github ? this.deps.github(repository, root) : createGithubClient({ repository, cwd: root });
+  }
+
+  private setReadiness(context: IntakeContext, error: IntakeStatus["github"]["error"]): void {
+    const key = JSON.stringify([context.project.projectId, context.settings.intake.github.repository]);
+    const old = this.readiness.get(key);
+    if (old === error || (old && error && old.code === error.code && old.message === error.message)) return;
+    this.readiness.set(key, error);
+    this.onChange?.();
+  }
+
+  private async statusFor(context: IntakeContext): Promise<ProjectIntakeStatus> {
+    const { project, settings, paused } = context;
+    const sweep = await this.store.sweepState(project.projectId);
+    const { manual, github } = settings.intake;
+    const readiness = github.enabled ? this.readiness.get(JSON.stringify([project.projectId, github.repository])) : undefined;
+    return {
+      projectId: project.projectId, projectName: project.projectName,
+      manual: { enabled: manual.enabled }, github: {
+        enabled: github.enabled, readiness: readiness === undefined ? "unknown" : readiness === null ? "ready" : "failed",
+        error: readiness ?? null,
+      },
+      paused, pausedReason: paused ? "paused" : !manual.enabled && !github.enabled ? "intake-off" : null,
+      sweepMinutes: sweepIntervalMinutes(settings), lastSweepAt: sweep?.at ?? null,
+      nextSweepAt: sweep ? nextSweepAt(sweep.at, settings) : null, sweepResult: sweep?.result ?? null, sweepReason: sweep?.reason ?? null,
+    };
+  }
+
+  async status(scope: IntakeReadSelector = {}): Promise<IntakeStatus | ProjectIntakeStatus[]> {
+    const rows = await Promise.all((await this.contexts(scope)).map((context) => this.statusFor(context)));
+    if (scope.allProjects) return rows;
+    const { projectId: _id, projectName: _name, ...status } = rows[0];
+    return status;
+  }
+
+  async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput): Promise<IntakeAddResult> {
+    const input = intakeAddFieldsSchema.parse(fields);
+    const context = await this.context({ projectId, workspacePath });
+    const { project, settings } = context;
+    // A replay of already-persisted fields uses the original binding even if routing changed.
+    const prior = await this.store.addOutcome(project.projectId, attemptId);
+    if (prior.state === "not-seen" && input.goesTo && this.deps.validateTarget && !await this.deps.validateTarget(project.projectPath, input.goesTo)) {
+      throw new IntakeStoreError("invalid-routing-target", "The selected workstream or block was not found.");
+    }
+    const request = await this.store.bindRequest(project, attemptId, input, settings.intake.github.repository, this.now());
+    return this.finishAdd(context, request);
+  }
+
+  async resume({ requestId, ...scope }: IntakeResumeInput): Promise<IntakeAddResult> {
+    const id = intakeRequestIdSchema.parse(requestId);
+    const context = await this.context(scope);
+    const request = await this.store.getRequest(context.project.projectId, id);
+    if (!request?.openIssue) throw new IntakeStoreError("request-not-found", `Open-issue request ${id} was not found in this project.`);
+    return this.finishAdd(context, request);
+  }
+
+  async addOutcome({ attemptId, ...scope }: IntakeAddOutcomeInput): Promise<IntakeAddOutcome> {
+    const project = await this.deps.resolveProject(selectorSchema.parse(scope));
+    return this.store.addOutcome(project.projectId, attemptId);
+  }
+
+  private async finishAdd(context: IntakeContext, request: IntakeInspection["requestAudits"][number]): Promise<IntakeAddResult> {
+    const { project, settings } = context;
+    const { projectId } = project;
+    try {
+      await this.auditRequest(request);
+      if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
+      const grant = await this.store.reserveCreate(projectId, request.id);
+      const original = grant.request;
+      if (original.issue) return { ok: true, request: requestResult(original) };
+      const { repository, marker } = original.openIssue!;
+      const gh = this.github(context, repository);
+      if (!grant.granted) {
+        const matches = await gh.findIssuesByMarker(marker);
+        if (matches.length !== 1) return {
+          ok: false, code: "uncertain-create", message: "The original GitHub issue is not verified; no second create was sent.", requestId: request.id,
+        };
+        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(matches[0]))) };
+      }
+      let issue: GithubIssue;
+      let createStarted = false;
+      try {
+        await gh.ensureLabel(settings.intake.github.label);
+        createStarted = true;
+        issue = await gh.createIssue(original.title, `${original.details}\n\n${marker}`, settings.intake.github.label);
+      } catch (error) {
+        const { code, message } = intakeError(error);
+        const saved = await this.store.recordCreateFailure(projectId, original.id, code, message,
+          !createStarted || (error instanceof GithubError && !error.uncertain));
+        if (saved.issue) return { ok: true, request: requestResult(saved) };
+        this.setReadiness(context, { code, message });
+        return { ok: false, code, message, requestId: request.id };
+      }
+      this.setReadiness(context, null);
+      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue))) };
+    } catch (error) {
+      return { ok: false, ...intakeError(error), requestId: request.id };
+    }
+  }
+
+  async auditRequest(request: IntakeInspection["requestAudits"][number]): Promise<void> {
+    const { operationId, event, acknowledged, at } = request.outbox;
+    if (acknowledged) return;
+    await this.deps.writer.recordOnce(operationId, event, at);
+    await this.store.acknowledgeRequest(request.projectId, request.id, operationId);
+  }
+
+  async sendOutcome({ sendId, ...scope }: IntakeSendOutcomeInput): Promise<IntakeSendOutcome> {
+    const project = await this.deps.resolveProject(selectorSchema.parse(scope));
+    return this.store.sendOutcome(project.projectId, sendId);
+  }
+
+  async send({ sendId, numbers, ...scope }: IntakeSendInput): Promise<IntakeSendResult> {
+    const context = await this.context(scope);
+    const { projectId } = context.project;
+    const { repository, label } = context.settings.intake.github;
+    if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
+    const chunk = await this.store.bindSend(projectId, sendId, repository, label, numbers);
+    const gh = this.github(context, chunk.repository);
+    const transient = new Map<number, string>();
+    for (const { outcome, intent } of chunk.rows) {
+      const { number } = outcome;
+      if (outcome.result === "uncertain" && intent) {
+        if (await this.hasSendEvidence(chunk, number, intent.operationId)) {
+          await this.auditSend({ chunk, number, operationId: intent.operationId, at: intent.at, confirmed: false });
+        }
+        continue;
+      }
+      if (outcome.result === "labelled" && intent && !intent.acknowledged) {
+        await this.auditSend({ chunk, number, operationId: intent.operationId, at: intent.at, confirmed: true });
+        continue;
+      }
+      if (outcome.result !== "unattempted") continue;
+      let reservation: IntakeSendIntent | null = null;
+      let labelStarted = false;
+      try {
+        const issue = await gh.getIssue(number);
+        this.setReadiness(context, null);
+        if (!issue || issue.state !== "open") {
+          await this.store.recordSendResult(chunk, { number, result: issue ? "not-open" : "not-found" });
+          continue;
+        }
+        reservation = await this.store.reserveSend(chunk, number, labelMatches(issue.labels, chunk.label), this.now());
+        if (!reservation) continue;
+        await gh.ensureLabel(chunk.label);
+        labelStarted = true;
+        await gh.addLabel(number, chunk.label);
+      } catch (error) {
+        const { code, message } = intakeError(error);
+        if (error instanceof GithubError) this.setReadiness(context, { code, message });
+        transient.set(number, message);
+        if (!labelStarted || (error instanceof GithubError && !error.uncertain)) {
+          await this.store.recordSendResult(chunk, { number, result: "error", error: message }, reservation?.operationId);
+        }
+        continue;
+      }
+      await this.store.recordSendResult(chunk, { number, result: "labelled" }, reservation.operationId);
+      await this.auditSend({ chunk, number, operationId: reservation.operationId, at: reservation.at, confirmed: true });
+    }
+    const outcome = await this.store.sendOutcome(projectId, sendId);
+    if (outcome.state === "not-seen") throw new IntakeStoreError("send-not-found", "The durable Send disappeared.");
+    const results = outcome.results.map((row): IntakeSendRow => {
+      const { number, result } = row;
+      if (result === "error") return row;
+      if (result !== "uncertain" && result !== "unattempted") return { number, result };
+      return { number, result: "error", error: transient.get(number) ?? (result === "uncertain"
+        ? "Label attribution is uncertain; this Send was not retried." : "This issue was not attempted; another Send may be unresolved.") };
+    });
+    return { results, labelled: results.filter(({ result }) => result === "labelled").length };
+  }
+
+  private async hasSendEvidence(chunk: IntakeSendChunk, number: number, operationId: string): Promise<boolean> {
+    if (!this.deps.sendEvidence) return false;
+    const expected = { operationId, actor: "user" as const, repository: chunk.repository, number, label: chunk.label };
+    const evidence = await this.deps.sendEvidence(expected);
+    return evidence !== null && evidence.operationId === operationId && evidence.actor === "user"
+      && evidence.repository === chunk.repository && evidence.number === number && evidence.label === chunk.label;
+  }
+
+  async auditSend({ chunk, number, operationId, at, confirmed }: SendAudit): Promise<void> {
+    if (!confirmed) await this.store.recordSendResult(chunk, { number, result: "labelled" }, operationId);
+    await this.deps.writer.recordOnce(operationId, {
+      kind: "github", action: "labeled", text: `#${number} labeled ${chunk.label}`,
+      projectId: chunk.projectId, actor: "user", meta: "by you, from the Inbox · the next sweep routes it",
+    }, at);
+    await this.store.acknowledgeSend(chunk, number, operationId);
+  }
+
+  private async issuesFor(context: IntakeContext, query: Required<IntakeIssueFilters>): Promise<IntakeIssuesResult> {
+    const { project, settings } = context;
+    const { repository, label } = settings.intake.github;
+    let issues: GithubIssue[];
+    try {
+      issues = await this.github(context).listIssues({ state: "open" });
+      this.setReadiness(context, null);
+    } catch (error) {
+      this.setReadiness(context, intakeError(error));
+      throw error;
+    }
+    const [items, sends] = await Promise.all([this.deps.items.all(), this.store.listSends(project.projectId)]);
+    const itemByKey = new Map<string, WorkItem>();
+    for (const item of items) {
+      if (item.projectId !== project.projectId) continue;
+      const key = issueKeyForItem(item);
+      if (key && !itemByKey.has(key)) itemByKey.set(key, item);
+    }
+    const labeledAt = new Map<number, string>();
+    for (const send of sends) if (send.repository === repository!.toLowerCase() && labelMatches([send.label], label)) {
+      for (const { outcome, intent } of send.rows) if (outcome.result === "labelled" && intent) {
+        const previous = labeledAt.get(outcome.number);
+        if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
+      }
+    }
+    const result: IntakeIssuesResult = { repository: repository!, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
+    const search = query.search.toLowerCase();
+    for (const issue of issues) {
+      const item = itemByKey.get(sourceKeyOf(project.projectId, { kind: "github", repository: repository!, number: issue.number }));
+      const state = item ? "in-factory" : labelMatches(issue.labels, label) ? "next-sweep" : "not-in-factory";
+      const inFactory = state !== "not-in-factory";
+      result.counts[inFactory ? "in" : "notIn"]++;
+      if (result.issues.length >= query.limit || (query.filter === "in" && !inFactory) || (query.filter === "not-in" && inFactory)
+        || (search && !issue.title.toLowerCase().includes(search))) continue;
+      const visit = item && currentVisit(item);
+      result.issues.push({
+        number: issue.number, title: issue.title, labels: issue.labels, author: issue.author, createdAt: issue.createdAt,
+        url: issue.url, labeledAt: labelMatches(issue.labels, label) ? labeledAt.get(issue.number) ?? null : null, state,
+        item: item ? { id: item.id, status: item.status, stage: visit ? await this.deps.stageName?.(project, visit.workstream, visit.stage) ?? null : null } : null,
+      });
+    }
+    return result;
+  }
+
+  async issues({ filter, search, limit, ...scope }: IntakeIssuesInput): Promise<IntakeIssuesResult | (IntakeIssuesResult & Pick<IntakeProject, "projectId" | "projectName">)[]> {
+    const query = intakeIssueFiltersSchema.parse({ filter, search, limit });
+    const contexts = await this.contexts(scope);
+    if (!scope.allProjects) return this.issuesFor(contexts[0], query);
+    return Promise.all(contexts.map(async ({ project, ...rest }) => ({
+      ...await this.issuesFor({ project, ...rest }, query), projectId: project.projectId, projectName: project.projectName,
+    })));
+  }
+
+  async confirmMarkedIssue(context: IntakeContext, candidate: IntakeCandidate): Promise<void> {
+    if (!candidate.marker || !candidate.requestId || !candidate.issue || !candidate.repository) return;
+    const gh = this.github(context, candidate.repository);
+    const matches = await gh.findIssuesByMarker(candidate.marker);
+    if (matches.length !== 1 || matches[0].number !== candidate.issue.number) {
+      throw new IntakeStoreError("unverified-claim", "The discovered issue marker is not uniquely bound to this request.");
+    }
+    await this.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue);
+  }
+
+  async inspect(context: IntakeContext, { discover = true }: { discover?: boolean } = {}): Promise<IntakeInspection> {
+    const { project, settings, paused } = context;
+    const { projectId } = project;
+    const { manual, github } = settings.intake;
+    const [requests, sends, claims, items] = await Promise.all([
+      this.store.listRequests(projectId), this.store.listSends(projectId), this.store.listClaims(projectId), this.deps.items.all(),
+    ]);
+    const view: IntakePendingView = { work: false, count: 0, paused, pausedReason: paused ? "paused" : null, manual: [], github: [], blocked: [], githubError: null };
+    const state: IntakeInspection = { view, candidates: [], requestAudits: [], sendAudits: [], claimAudits: [], discoveryError: null };
+    const stage = new Set<string>();
+    const blocked = new Map<string, BlockedIntakeRow>();
+    const manualRows = new Set<string>();
+    const itemKeys = new Set<string>();
+    for (const item of items) if (item.projectId === projectId) {
+      const key = issueKeyForItem(item) ?? (item.sourceRef?.kind === "manual" ? sourceKeyOf(projectId, { kind: "manual", requestId: item.sourceRef.id }) : null);
+      if (key) itemKeys.add(key);
+    }
+    const addManual = (request: IntakeInspection["requestAudits"][number], key: string, issue = request.issue) => {
+      if (manualRows.has(key)) return;
+      manualRows.add(key);
+      view.manual.push({ source: "manual", requestId: request.id, title: request.title, kind: request.kind, goesTo: request.goesTo, issue, createdAt: request.createdAt });
+    };
+    const knownLabels = new Map<string, string>();
+    for (const chunk of sends) for (const { outcome, intent } of chunk.rows) {
+      if (!intent || (outcome.result !== "labelled" && outcome.result !== "uncertain")) continue;
+      const number = outcome.number;
+      const key = sourceKeyOf(projectId, { kind: "github", repository: chunk.repository, number });
+      const confirmed = outcome.result === "labelled";
+      if (confirmed && labelMatches([chunk.label], github.label) && (!knownLabels.has(key) || knownLabels.get(key)! < intent.at)) knownLabels.set(key, intent.at);
+      if (intent.acknowledged) continue;
+      if (intakeEligibility(context, "github", "committed-audit") && (confirmed || await this.hasSendEvidence(chunk, number, intent.operationId))) {
+        stage.add(key);
+        state.sendAudits.push({ chunk, number, operationId: intent.operationId, at: intent.at, confirmed });
+      } else {
+        blocked.set(key, { source: "github", key, title: `#${number}`, reason: confirmed ? "paused" : "uncertain-send", since: intent.at });
+      }
+    }
+    for (const claim of claims) {
+      if (intakeEligibility(context, claim.source, "committed-audit") && !claim.auditAcknowledged && itemKeys.has(claim.key)) {
+        stage.add(claim.key);
+        state.claimAudits.push(claim);
+      }
+      if (intakeEligibility(context, claim.source, "admission")) {
+        stage.add(claim.key);
+        state.candidates.push(claim);
+      } else if (!blocked.has(claim.key)) {
+        blocked.set(claim.key, { source: claim.source, key: claim.key, title: claim.title, reason: paused ? "paused" : "source-off", since: claim.at });
+      }
+    }
+    const claimKeys = new Set(claims.map(({ key }) => key));
+    const manualCandidate = (request: IntakeInspection["requestAudits"][number], key: string, issue = request.issue, labels: string[] = []): IntakeCandidate => ({
+      key, projectId, source: "manual", requestId: request.id, repository: request.openIssue?.repository ?? null, issue,
+      title: request.title, details: request.details, kind: request.kind, goesTo: request.goesTo, labels, at: request.createdAt,
+      itemId: null, auditAcknowledged: false, routeAcknowledged: false,
+    });
+    for (const request of requests) {
+      const key = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: request.openIssue.repository, number: request.issue.number })
+        : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+      if (!request.outbox.acknowledged && intakeEligibility(context, "manual", "committed-audit")) {
+        stage.add(key);
+        state.requestAudits.push(request);
+      }
+      if (request.openIssue && !request.issue) {
+        blocked.set(key, { source: "manual", key, title: request.title, reason: "uncertain-create", since: request.createdAt, resumeRequestId: request.id });
+      } else if (intakeEligibility(context, "manual", "admission")) {
+        stage.add(key);
+        addManual(request, key);
+        if (!claimKeys.has(key)) state.candidates.push(manualCandidate(request, key));
+      } else if (!blocked.has(key)) {
+        blocked.set(key, { source: "manual", key, title: request.title, reason: paused ? "paused" : "source-off", since: request.createdAt });
+      }
+    }
+    if (discover && intakeEligibility(context, "github", "admission")) {
+      try {
+        const gh = this.github(context);
+        const repository = github.repository!.toLowerCase();
+        const labelIssues = await gh.listIssues({ state: "open", label: github.label });
+        this.setReadiness(context, null);
+        const discovered = new Set<string>();
+        for (const issue of labelIssues) {
+          if (issue.state !== "open" || !labelMatches(issue.labels, github.label)) continue;
+          const key = sourceKeyOf(projectId, { kind: "github", repository, number: issue.number });
+          if (itemKeys.has(key) || claimKeys.has(key) || manualRows.has(key) || discovered.has(key)) continue;
+          discovered.add(key);
+          const markers = issue.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
+          if (markers.length) {
+            const marker = markers[0];
+            const request = markers.length === 1 ? await this.store.findRequestByMarker(projectId, repository, marker) : null;
+            if (!request || request.openIssue?.state === "unattempted" || (request.issue && request.issue.number !== issue.number)) {
+              if (!blocked.has(key)) blocked.set(key, { source: "manual", key, title: issue.title, reason: "unverified-claim", since: issue.createdAt });
+              continue;
+            }
+            const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+            blocked.delete(requestKey);
+            if (!intakeEligibility(context, "manual", "admission")) {
+              const auditPending = stage.delete(requestKey);
+              if (auditPending) stage.add(key);
+              blocked.set(key, { source: "manual", key, title: request.title, reason: "source-off", since: request.createdAt, resumeRequestId: request.id });
+              continue;
+            }
+            // Never signal actionable marker reconciliation when a copied or ambiguous marker cannot be verified.
+            const matches = await gh.findIssuesByMarker(marker);
+            if (matches.length !== 1 || matches[0].number !== issue.number) {
+              blocked.set(key, { source: "manual", key, title: request.title, reason: "unverified-claim", since: request.createdAt, resumeRequestId: request.id });
+              continue;
+            }
+            stage.delete(requestKey);
+            stage.add(key);
+            addManual(request, key, linkOf(issue));
+            state.candidates.push({ ...manualCandidate(request, key, linkOf(issue), issue.labels), marker });
+          } else {
+            stage.add(key);
+            view.github.push({ ...linkOf(issue), source: "github", title: issue.title, labels: issue.labels, labeledAt: knownLabels.get(key) ?? null });
+            state.candidates.push({
+              key, projectId, source: "github", requestId: null, repository, issue: linkOf(issue), title: issue.title,
+              details: issue.body, kind: kindFromLabels(issue.labels), goesTo: null, labels: issue.labels, at: issue.createdAt,
+              itemId: null, auditAcknowledged: false, routeAcknowledged: false,
+            });
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof GithubError)) throw error;
+        state.discoveryError = intakeError(error);
+        view.githubError = state.discoveryError.message;
+        this.setReadiness(context, state.discoveryError);
+      }
+    }
+    view.count = stage.size;
+    view.work = view.count > 0;
+    view.blocked = [...blocked.values()];
+    if (!paused && !manual.enabled && !github.enabled && !view.work) view.pausedReason = "intake-off";
+    return state;
+  }
+
+  async recordPrecheckError(projectId: string, error: { code: string; message: string }): Promise<void> {
+    const at = this.now();
+    const hour = at.slice(0, 13);
+    await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error.code, error.message, hour]), {
+      kind: "automation", action: "sweep-ran", text: "Intake sweep ran", meta: error.message, projectId, actor: "automation",
+      data: { result: "error", reason: error.code, claimed: 0, automation: "Intake sweep" },
+    }, at);
+  }
+
+  private async pendingFor(project: IntakeProject): Promise<IntakePendingView> {
+    let inspection: IntakeInspection;
+    try {
+      inspection = await this.inspect(await this.contextFor(project));
+    } catch (error) {
+      await this.recordPrecheckError(project.projectId, intakeError(error));
+      throw error;
+    }
+    if (inspection.discoveryError) await this.recordPrecheckError(project.projectId, inspection.discoveryError);
+    return inspection.view;
+  }
+
+  async pending(scope: IntakeReadSelector = {}): Promise<IntakePendingView | AggregateIntakePendingView> {
+    const input = readSelectorSchema.parse(scope);
+    if (!input.allProjects) {
+      const { allProjects: _, ...selector } = input;
+      return this.pendingFor(await this.deps.resolveProject(selector));
+    }
+    if (!this.deps.listProjects) throw new IntakeStoreError("invalid-selector", "All-project reads are unavailable.");
+    const projects = await this.deps.listProjects();
+    const aggregate: AggregateIntakePendingView = { work: false, count: 0, paused: projects.length > 0, pausedReason: null, manual: [], github: [], blocked: [], githubError: null };
+    for (const { projectId, projectName, projectPath } of projects) {
+      const view = await this.pendingFor({ projectId, projectName, projectPath });
+      aggregate.count += view.count;
+      aggregate.paused &&= view.paused;
+      aggregate.githubError ??= view.githubError;
+      for (const row of view.manual) aggregate.manual.push({ ...row, projectId, projectName });
+      for (const row of view.github) aggregate.github.push({ ...row, projectId, projectName });
+      for (const row of view.blocked) aggregate.blocked.push({ ...row, projectId, projectName });
+    }
+    aggregate.work = aggregate.count > 0;
+    aggregate.pausedReason = aggregate.paused ? "paused" : null;
+    return aggregate;
+  }
+
+  async factoryPending(scope: ProjectSelector = {}): Promise<FactoryPendingView> {
+    const { manual: _manual, github: _github, ...view } = await this.pending(selectorSchema.parse(scope));
+    return view;
+  }
+}
