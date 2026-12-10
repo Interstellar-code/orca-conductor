@@ -59,7 +59,7 @@ M7 builds no factory feature. It needs each earlier milestone's exit met by Dec 
 
 **Gaps for M7 in the earlier plans** (each is small; M7 does not edit those plans, so Rohit's next EGM round on them picks it up):
 
-1.  **This repo's own factory setup.** No plan writes this repo's `.conductor/factory.json`, workstreams and teams for the real run (presets installed, the `factory` label, commands `unit`, `typecheck`, `e2e`). F23.1 owns it as setup, not as a feature.
+1.  **This repo's own factory setup.** No plan writes this repo's `.conductor/factory.json`, workstreams and teams for the real run (presets installed, the `factory` label, commands `unit`, `typecheck`, `links`, `harness`; `e2e` added live). F23.1 owns it as setup, not as a feature.
 2.  **The release version on "shipped".** The design's "shipped #34 in v0.5.16" was left out by M4 F12.2 Q7 ("a later feature can add `data.version`"). v1.0 must either draw it or excuse it (A1). Decided: it becomes a backlog item (section 7, decision 3).
 3.  **The Language switch** in the run report has no owner (M5 5.3 flag 9). Decided: `boardHidden` "dropped" for v1.0, candidate for v2.
 4.  **Playwright coverage.** AGENTS.md "Covered so far" lists the sidebar, Session and Start tabs, Teams tab and team editor as not covered. The M3 and M4 feature plans add tests as they touch each screen; F23.1 checks none is left uncovered, and any gap is a `v1.0-blocker` (A6).
@@ -122,7 +122,7 @@ Output: the checklist, the audit table, the seeded issues. No code.
 
 The run that proves A2 to A5.
 
-1.  **Protocol.** Day 1 (Dec 27): Support items via the `factory` label, Development items via manual requests, at the settings set up in F23.1. Day 2 to 3: the rest of the backlog, the M4 exit steps (canvas edit, wizard team, Settings change) done on real items, two nights unattended. Day 4 (Dec 30): only items already in flight; nothing new enters after 12:00 (the code freeze, decision 4).
+1.  **Protocol.** Day 1 (Dec 27): Support items via the `factory` label, Development items via manual requests, at the settings set up in F23.1. Day 2 to 3: the rest of the backlog, the M4 exit steps (canvas edit, wizard team, Settings change) done on real items, two nights unattended. Day 4 (Dec 30): only items already in flight; nothing new enters at or after 12:00 (the code freeze, decision 4).
 2.  **Run log** `docs/plans/M7-run-log.md`: one row per item (issue, preset, stages, rounds, run ids, time to Release gate, merged or not), one row per exit step replayed (1.2), one row per owner intervention (A5), one row per night (what moved, what waited, what the board said in the morning).
 3.  **Exit criteria:** A2 to A5 met. If the factory cannot run at all for half a day, the run pauses, the cause becomes a `v1.0-blocker`, and the days after it shift; the bar does not shrink (decision 2).
 
@@ -131,9 +131,9 @@ The run that proves A2 to A5.
 1.  Every defect from the run, the audit or the docs walk becomes a GitHub issue with a severity: **blocker** (`v1.0-blocker`: an A-bar line fails, data is lost or wrong, the factory acts without the owner at a gate, a crash or stuck item without an escalation), **fix if cheap** (a wrong label, layout, copy), or **after v1** (`after-v1`: a new idea or an improvement).
 2.  **Who fixes:** a blocker that leaves the factory able to run goes through the factory itself, as a Bug item routed to Support (dogfood). A blocker that stops the factory is fixed by hand on a branch, with a PR merged by Rohit, and logged as an intervention (decision 2).
 3.  Every fix adds a test beside the matching suite (AGENTS.md "Testing & QA"), and for UI fixes a harness state and Playwright test.
-4.  Daily at 18:00 the digest plus the open-blocker count is the triage view. F23.3 governs the inclusive freeze cutoff and merge eligibility; ordinary work must merge before it. Only explicitly owner-approved version/notes and roadmap publication PRs may additionally merge after it, each restricted to its exact F23.5 or F23.4 manifest and containing no product changes.
+4.  Daily at 18:00 the digest plus the open-blocker count is the triage view. From the inclusive 12:00 freeze, merge eligibility is F23.3's freeze mode; ordinary work must merge before it. Only explicitly owner-approved version/notes and roadmap publication PRs may additionally merge after it, each restricted to its exact F23.5 or F23.4 manifest and containing no product changes.
 
-No feature plan for F23.3: this section is the plan; the run log carries its records.
+F23.3's detailed plan is `M7F23.3-FixTriage.md` (defect issue form, blockers script, freeze check); this section is its summary and the run log carries its records.
 
 ### F23.4 Docs and design canvas for v1.0 (Dec 28 to 30)
 
