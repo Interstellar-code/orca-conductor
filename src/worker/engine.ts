@@ -1,14 +1,25 @@
 import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, type StepResult } from "../shared/engine";
+import type { Run } from "../shared/collab";
+import { evaluateStageExit } from "../shared/exit-checks";
 import type { PendingEngineEffect } from "../shared/item-flow";
-import { compareTimestamps, type WorkItem } from "../shared/work-items";
-import { CommandRefused } from "./commands";
+import { compareTimestamps, currentVisit, type WorkItem } from "../shared/work-items";
+import { CommandRefused, type CommandRunner } from "./commands";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
+import { StageRefused } from "./stage-runner";
+import type { Store } from "./store";
 import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowSave, WorkItems } from "./work-items";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
-type LaunchEffect = Extract<Effect, { type: "start-stage" | "run-command" }>;
+type LaunchEffect = Extract<Effect, { type: "start-stage" | "run-command" }> | (Extract<Effect, { type: "evaluate-exit" }> & { how: "command" });
+type EffectIdentity = { effectId: string; visit: string; at?: string };
+type EngineObservation = EngineInput
+  | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
+  | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
+  | ({ type: "orphaned-stage"; detail: string } & EffectIdentity)
+  | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
+  | { type: "rejected-plan"; effectId: string; detail: string; at?: string };
 export type EngineProject = Pick<FlowSet, "flows" | "settings"> & { root: string };
 export interface LaunchRequest {
   item: WorkItem;
@@ -27,11 +38,76 @@ export interface EngineDeps {
   routing?: { drain(): Promise<void> };
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
-  observe?: (item: WorkItem, project: EngineProject, launch: FlowLaunch | undefined) => Promise<EngineInput | null>;
+  observe?: (item: WorkItem, project: EngineProject, launch: FlowLaunch | undefined) => Promise<EngineObservation | null>;
 }
 
 function launchEffect(effect: PendingEngineEffect | null | undefined): effect is LaunchEffect {
-  return effect?.type === "start-stage" || effect?.type === "run-command";
+  return effect?.type === "start-stage" || effect?.type === "run-command" || (effect?.type === "evaluate-exit" && effect.how === "command");
+}
+
+export function createStageObserver({ runs, terminalAlive, commands, decide, pollChecks }: {
+  runs: Pick<Store, "allRuns" | "get" | "lead">;
+  terminalAlive: (id: string) => Promise<boolean>;
+  commands?: Pick<CommandRunner, "poll">;
+  decide?: (item: WorkItem, project: EngineProject) => Promise<EngineInput | null>;
+  pollChecks?: (item: WorkItem) => Promise<EngineInput | null>;
+}): NonNullable<EngineDeps["observe"]> {
+  return async (item, project, launch) => {
+    const flow = item.flow;
+    const effect = flow?.pendingEffect;
+    if (!effect || !flow || flow.takenOver || flow.visit !== effect.visit) return null;
+    const key = { effectId: effect.id, visit: effect.visit };
+    const receipt = launch?.effectId === effect.id && launch.visit === effect.visit ? launch.receipt : undefined;
+    if (effect.type === "start-stage" && effect.started && receipt?.kind === "stage") {
+      const current = currentVisit(item);
+      const linked = (run: Run) => run.itemId === item.id && run.projectId === item.projectId && run.workstream === effect.workstream
+        && run.block === effect.block && run.reworkRound === effect.round && (!run.factoryVisit || run.factoryVisit.visitAt === current?.at);
+      const previous = flow.awaiting?.runId ?? undefined;
+      const known = previous ?? receipt.runId;
+      const first = known ? runs.get(known) : runs.allRuns().find((entry) => entry.leadAgentId === receipt.leadId && linked(entry));
+      if (!first) {
+        if (known || (!runs.lead(receipt.leadId)?.endedAt && await terminalAlive(receipt.leadId))) return null;
+        return { ...key, type: "orphaned-stage", detail: "The factory lead ended before starting its stage run." };
+      }
+      if (!linked(first)) return null;
+      let run: Run = first;
+      const seen = new Set([run.id]);
+      while (run.endReason === "replaced" || run.supersededBy) {
+        const nextRun: Run | undefined = run.supersededBy ? runs.get(run.supersededBy) : undefined;
+        if (!nextRun || !linked(nextRun) || seen.has(nextRun.id)) return null;
+        seen.add(nextRun.id);
+        run = nextRun;
+      }
+      return run.status === "closed" ? { ...key, type: "stage-closed", runId: run.id, previous, outcome: run.outcome,
+        by: run.outcomeBy, endReason: run.endReason, tasks: run.tasks, note: run.outcomeNote ?? "", planPath: run.plan?.path ?? null,
+        files: [...new Set(run.tasks.flatMap(({ files }) => files))], at: run.endedAt ?? run.updatedAt }
+        : previous === run.id ? null : { ...key, type: "stage-attached", runId: run.id, previous };
+    }
+    if (effect.type === "decide") return await decide?.(item, project) ?? null;
+    if (effect.type === "evaluate-exit") {
+      if (effect.how === "pr-checks") return await pollChecks?.(item) ?? null;
+      if (effect.how !== "command") {
+        const run = runs.get(effect.runId);
+        return run ? { ...key, type: "exit-result", ...evaluateStageExit(run, effect.how, project.settings, (id) => runs.get(id)) } : null;
+      }
+    }
+    if (effect.started && receipt?.kind === "command" && commands) {
+      const result = await commands.poll(receipt.handle);
+      if (!result) return null;
+      if (effect.type === "run-command") return { ...key, ...result, type: "command-result" };
+      const command = stageExitCommand(flow, project);
+      if (effect.type === "evaluate-exit" && command) {
+        return { ...key, ...result, type: "exit-command-result", command };
+      }
+    }
+    return null;
+  };
+}
+
+export function stageExitCommand(flow: WorkItem["flow"], project: EngineProject): string | undefined {
+  const loaded = flow?.workstream && project.flows[flow.workstream];
+  const block = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id }) => id === flow.block) : undefined;
+  return block?.kind === "team" ? block.exit.command : undefined;
 }
 
 function entryBlock(project: EngineProject, entry: EngineRouteEntry): string | null {
@@ -60,7 +136,7 @@ export function createEngine({ items, state, writer, project, routing, start, lo
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
   }
 
-  async function transition(id: string, selected: EngineProject, input: EngineInput, resumeId?: string): Promise<WorkItem | undefined> {
+  async function transition(id: string, selected: EngineProject, input: EngineObservation, resumeId?: string): Promise<WorkItem | undefined> {
     return items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(id);
       if (!snapshot?.item.projectId) return;
@@ -73,6 +149,46 @@ export function createEngine({ items, state, writer, project, routing, start, lo
       const admission = input.type === "enter" || input.type === "handoff-admitted" || input.type === "returned";
       if ((admission && pause.paused) || (input.type === "resume" && pause.paused && !resumeId)) return item;
       const at = input.at ?? clock();
+      const flow = item.flow;
+      const effect = flow?.pendingEffect;
+      if (input.type === "rejected-plan") {
+        if (!flow || flow.takenOver || flow.awaiting?.runId || effect?.type !== "start-stage" || effect.id !== input.effectId) return item;
+        const loaded = selected.flows[effect.workstream];
+        const graph = loaded && "flow" in loaded ? loaded.flow : null;
+        const gate = graph?.blocks.find((block) => block.kind === "gate" && block.purpose === "plan"
+          && graph.links.some((link) => link.from === block.id && link.on === "approved" && link.to === effect.block));
+        const check = gate && graph?.blocks.find((block) => block.kind === "decision" && block.point === "plancheck"
+          && graph.links.some((link) => link.from === block.id && link.on === "yes" && link.to === gate.id));
+        if (!check) return item;
+        const seq = flow.seq + 1;
+        const visit = `${id}:visit:${seq}:${effect.workstream}/${check.id}`;
+        const { gateOutcome: _gate, planImport: _plan, ...rest } = flow;
+        return save(id, { ...rest, seq, visit, block: check.id, clockFrom: at,
+          lastResult: { ...(flow.lastResult ?? { outcome: null, note: "", planPath: null, files: [] }), failure: input.detail },
+          pendingEffect: { id: `${id}:${seq}:0`, type: "decide", visit },
+          awaiting: { kind: "decision", code: "decision-held", point: "plancheck", reason: input.detail, at } }, "working", at,
+        { expectedRevision: revision, openVisit: { workstream: effect.workstream, stage: check.id, note: input.detail, runId: null },
+          events: [{ operationId: `engine:${id}:${seq}:0`, at, event: {
+            kind: "conductor", action: "stage-moved", actor: "conductor", text: input.detail,
+            data: { from: `${effect.workstream}/${effect.block}`, to: `${effect.workstream}/${check.id}`, link: null },
+          } }] });
+      }
+      if (input.type === "stage-attached" || input.type === "orphaned-stage") {
+        if (!flow?.awaiting || flow.takenOver || effect?.type !== "start-stage" || !effect.started
+          || effect.id !== input.effectId || flow.visit !== input.visit) return item;
+        if (input.type === "stage-attached") {
+          if ((flow.awaiting.runId ?? undefined) !== input.previous || flow.awaiting.runId === input.runId) return item;
+          return save(id, { ...flow, awaiting: { ...flow.awaiting, runId: input.runId } }, item.status, at,
+            { expectedRevision: revision, attachRunId: input.runId });
+        }
+        if (flow.awaiting.runId) return item;
+        return save(id, { ...flow, seq: flow.seq + 1, pendingEffect: null,
+          awaiting: { kind: "escalation", code: "lead-never-started", reason: input.detail, at } }, "escalated", at,
+        { expectedRevision: revision, events: [{ operationId: `engine:${id}:${flow.seq + 1}:0`, at, event: {
+          kind: "conductor", action: "escalated", text: input.detail, actor: "conductor",
+          data: { code: "lead-never-started", reason: input.detail, blockId: flow.block },
+        } }] });
+      }
       const related = admission || input.type === "resume" ? await items.all() : undefined;
       const queued: { workstream: string; itemId: string; at: string }[] = [];
       if (admission || resumeId) {
@@ -91,7 +207,22 @@ export function createEngine({ items, state, writer, project, routing, start, lo
       // Their new held target/clock is prepared at the same floor as the explicit reconciliation.
       const context: FlowSet = { ...selected, itemId: id, projectId, at, paused: pause.paused && !pause.resume,
         previousSeq: revision, workspacePath: item.workspacePath, items: related, queued };
-      const result = step(context, item.flow, input);
+      const previous = input.type === "stage-closed" && "previous" in input ? input.previous : undefined;
+      const observed = input.type === "stage-closed" && previous && flow?.awaiting?.runId === previous
+        ? { ...flow, awaiting: { ...flow.awaiting, runId: input.runId } } : flow;
+      const command = input.type === "exit-command-result" ? input : undefined;
+      if (command && (!effect?.started || effect.type !== "evaluate-exit" || effect.how !== "command"
+        || effect.id !== command.effectId || effect.visit !== command.visit || flow?.visit !== command.visit || flow.takenOver)) return item;
+      const signal: EngineInput = input.type === "exit-command-result" ? {
+        ...input, type: "exit-result", result: input.timedOut || input.exitCode === null ? "unclear" : input.exitCode === 0 ? "pass" : "fail",
+        detail: input.exitCode === null ? `${input.command} did not return an exit code` : `${input.command} exited ${input.exitCode}`,
+      } : input;
+      const result = step(context, observed, signal);
+      if (command && result.state !== observed) result.events.unshift({ operationId: `${command.effectId}:exit-command:finished`, at,
+        kind: "command", action: command.timedOut ? "timed-out" : "finished", actor: "conductor",
+        text: signal.type === "exit-result" ? signal.detail : command.command, runId: flow?.awaiting?.runId,
+        data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs } });
+      if (result.state === observed && !result.events.length && !result.visit) return item;
       const floor = pause.resume?.startedAt;
       if (floor && result.state && !result.state.takenOver && (resumeId || result.state !== item.flow)
         && (!result.state.clockFrom || compareTimestamps(result.state.clockFrom, floor) < 0)) {
@@ -102,7 +233,7 @@ export function createEngine({ items, state, writer, project, routing, start, lo
     });
   }
 
-  async function handle(id: string, input: EngineInput) {
+  async function handle(id: string, input: EngineObservation) {
     if (input.type === "stage-started" || input.type === "command-started") throw new Error("Launch acknowledgments must come from an engine reservation.");
     await mirror();
     const item = await items.get(id);
@@ -145,7 +276,7 @@ export function createEngine({ items, state, writer, project, routing, start, lo
         try {
           receipt = await start(reservation);
         } catch (error) {
-          if (!(error instanceof CommandRefused)) throw error; // may already have reached the host
+          if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
           refusal = error.message;
         }
       }
@@ -158,7 +289,11 @@ export function createEngine({ items, state, writer, project, routing, start, lo
         const at = clock();
         if (receipt && (receipt.kind === "stage") === (effect.type === "start-stage")) {
           const input = receipt.kind === "stage" ? { type: "stage-started" as const, runId: receipt.runId } : { type: "command-started" as const };
-          const result = step({ ...selected, itemId: id, projectId: item.projectId, at }, current, { ...input, effectId: effect.id, visit: effect.visit });
+          const result: StepResult = effect.type === "evaluate-exit" && receipt.kind === "command"
+            ? { state: { ...current, pendingEffect: { ...effect, started: true } }, status: item.status, effects: [], visit: null,
+              events: [{ operationId: `${effect.id}:exit-command:started`, at, kind: "command", action: "started", actor: "conductor",
+                text: "Stage exit command started", runId: effect.runId, data: { command: stageExitCommand(current, selected) ?? null, line: receipt.handle.line } }] }
+            : step({ ...selected, itemId: id, projectId: item.projectId, at }, current, { ...input, effectId: effect.id, visit: effect.visit });
           if (!result.state || result.state === current) return;
           if (receipt.kind === "stage") result.state.workspacePath = receipt.workspacePath;
           else for (const event of result.events) if (event.kind === "command" && event.action === "started") {
@@ -181,6 +316,21 @@ export function createEngine({ items, state, writer, project, routing, start, lo
     }
   }
 
+  async function observeItem(id: string) {
+    if (!observe) return;
+    const snapshot = await items.routeSnapshot(id);
+    if (snapshot?.item.flow?.pendingEffect?.type !== "start-stage" || !snapshot.item.projectId) return;
+    const selected = await project(snapshot.item.projectId);
+    if (!selected) return;
+    const signal = await observe(snapshot.item, selected, snapshot.launch);
+    if (signal) await handle(id, signal);
+  }
+
+  async function recover() {
+    await mirror();
+    await routing?.drain();
+  }
+
   async function resume(projectId: string, operationId: string) {
     await mirror();
     const begun = await state.beginResume(projectId, operationId, clock());
@@ -195,8 +345,7 @@ export function createEngine({ items, state, writer, project, routing, start, lo
   }
 
   async function sweep() {
-    await mirror();
-    await routing?.drain();
+    await recover();
     const all = await items.all();
     const projects = new Map<string, EngineProject | null>();
     for (const { projectId } of all) if (projectId && !projects.has(projectId)) projects.set(projectId, await project(projectId));
@@ -267,7 +416,7 @@ export function createEngine({ items, state, writer, project, routing, start, lo
   }
 
   return {
-    handle, resume,
+    handle, resume, recover, observeItem,
     tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);

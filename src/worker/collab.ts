@@ -81,6 +81,8 @@ export interface ApprovalKickoffDeps {
   approvals: ApprovalService;
   item(id: string): Promise<WorkItem | undefined>;
   refreshGate?(itemId: string, code: ApprovalErrorCode): void | Promise<void>;
+  consumeFactoryPlan?(intent: ApprovalKickoffIntent): Promise<unknown>;
+  rejectContinuation?(itemId: string, effectId: string, code: ApprovalErrorCode): Promise<void>;
 }
 let approvalKickoff: ApprovalKickoffDeps | undefined;
 const starting = new Set<string>();
@@ -532,7 +534,12 @@ async function activeFactoryVisit(deps: ApprovalKickoffDeps, repo: string, mark:
 
 async function refuseKickoff(code: ApprovalErrorCode, factory?: FactoryLaunch): Promise<never> {
   await approvalKickoff?.approvals.recordRefusal(code);
-  if (factory) await approvalKickoff?.refreshGate?.(factory.itemId, code);
+  if (factory) {
+    await approvalKickoff?.refreshGate?.(factory.itemId, code);
+    if ("effectId" in factory && typeof factory.effectId === "string") {
+      await approvalKickoff?.rejectContinuation?.(factory.itemId, factory.effectId, code);
+    }
+  }
   throw new ApprovalError(code);
 }
 
@@ -578,6 +585,7 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
   const refuse = async (code: ApprovalErrorCode): Promise<ApprovalError> => {
     await deps.approvals.recordRefusal(code);
     if (factoryGrant) await deps.refreshGate?.(factoryGrant.itemId, code);
+    if (binding) await deps.rejectContinuation?.(binding.itemId, binding.effectId, code);
     return new ApprovalError(code);
   };
   const lead = factoryGrant && runs.lead(run.leadAgentId);
@@ -1082,13 +1090,14 @@ async function trySummarize(leadId: string): Promise<boolean> {
   return true;
 }
 
-/** Moves every active run along every minute, so a notice the lead was too busy for, or a missed event, is caught up. */
+/** Reconciles runs and registered factory duties on the same interval. */
 let sweeping: ReturnType<typeof setInterval> | null = null;
-export function startSweep(): () => void {
+export function startSweep(onTick?: () => void | Promise<void>): () => void {
   if (!sweeping) {
-    sweeping = setInterval(() => {
+    sweeping = setInterval(async () => {
       for (const run of store.activeRuns()) void reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`));
       for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) void trySummarize(lead.terminalId).catch(() => undefined);
+      try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
     }, 30_000);
     sweeping.unref?.();
   }
@@ -1726,8 +1735,14 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
               });
               if (!materialized) return refuseKickoff("APPROVAL_USED");
             } else {
-              try { await deps.approvals.consumePlanApproval(intent); } catch (error) {
-                if (mark && error instanceof ApprovalError && error.code !== "APPROVAL_USED") await deps.refreshGate?.(mark.itemId, error.code);
+              try {
+                if (mark && deps.consumeFactoryPlan) await deps.consumeFactoryPlan(intent);
+                else await deps.approvals.consumePlanApproval(intent);
+              } catch (error) {
+                if (mark && error instanceof ApprovalError && error.code !== "APPROVAL_USED") {
+                  await deps.refreshGate?.(mark.itemId, error.code);
+                  await deps.rejectContinuation?.(mark.itemId, mark.effectId, error.code);
+                }
                 throw error;
               }
             }
