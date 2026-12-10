@@ -4,9 +4,12 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
-### Security
-- Terminal owner requests now lock out after five wrong codes across all requests (30 seconds, doubling to 15 minutes, dropping every open request), cap open requests at four and requests at ten per five minutes, and write no audit row for refused requests while limited. Plan approvals now record the `--entry` reference and refuse a start with a different one (follow-up to #91).
+## [0.9.4] - 2026-12-10
+### Fixed
+- Terminal owner requests now lock out after five wrong codes across all requests (including unknown request IDs) for 30 s, doubling per lockout up to 15 min, dropping every open request, and decaying failures spaced more than 15 min apart; open requests are capped at 4 and requests at 10 per 5 min, rate-limited refusals write no audit row while the lockout itself writes one (`GRANT_RATE_LIMITED`). Plan approval scopes now record `entry` and refuse a start with a different entry; legacy records without `entry` match only plans without one (M2 F7.5 follow-up, [#95](https://github.com/Interstellar-code/orca-conductor/pull/95)).
+### Changed
+- Trimmed `.conductor/teams/` definitions (`plan-build`, `plan-build-omp`, `plan-draft`, `ui-build`) to open fewer tabs, add a `"Tabs this run opens:"` summary line to briefs, assign chained test/docs rows to `builder-core`, switch `reviewer` to a single diff-based review (`ownTab: true` on `plan-build-omp`), and streamline `plan-draft` to two roles ([#92](https://github.com/Interstellar-code/orca-conductor/pull/92)).
+See the [0.9.4 release notes](docs/releases/0.9.4.md).
 
 ## [0.9.3] - 2026-12-10
 ### Added
