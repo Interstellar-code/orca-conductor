@@ -19,6 +19,22 @@ import { Store } from "../src/worker/store";
 import type { ConversationMessage } from "../src/worker/transcripts";
 import { WorkItems } from "../src/worker/work-items";
 
+const unexpectedIntakeCall = async (): Promise<never> => {
+  throw new Error("Unexpected intake API call in test");
+};
+const intake = {
+  intakeStatus: unexpectedIntakeCall,
+  intakeAdd: unexpectedIntakeCall,
+  intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall,
+  intakeIssues: unexpectedIntakeCall,
+  intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall,
+  intakePending: unexpectedIntakeCall,
+  intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall,
+  factoryPending: unexpectedIntakeCall,
+};
 const PLAN = `# Make the checked change
 Template: conductor-plan v1
 Status: approved
@@ -191,7 +207,7 @@ beforeEach(async () => {
   store = new Store(join(root, ".state"));
   orca = new FakeOrca(fakeWorker([{ id: "w-parity", path: root, projectId: PROJECT }], [{ id: PROJECT, name: "app", path: root }]));
   await store.load();
-  api = createApi({ adapter: orca, store, workItems: new WorkItems(root), eventLog: new EventLog(root), settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
+  api = createApi({ adapter: orca, store, workItems: new WorkItems(root), eventLog: new EventLog(root), intake, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
   const start = api.start.bind(api);
   starts = [];
   api.start = (input) => {

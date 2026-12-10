@@ -13,6 +13,14 @@ import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
 
+const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
+const intake = {
+  intakeStatus: unexpectedIntakeCall, intakeAdd: unexpectedIntakeCall, intakeResume: unexpectedIntakeCall,
+  intakeAddOutcome: unexpectedIntakeCall, intakeIssues: unexpectedIntakeCall, intakeSend: unexpectedIntakeCall,
+  intakeSendOutcome: unexpectedIntakeCall, intakePending: unexpectedIntakeCall, intakeSweep: unexpectedIntakeCall,
+  intakeAutomations: unexpectedIntakeCall, factoryPending: unexpectedIntakeCall,
+};
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return {
@@ -299,7 +307,7 @@ describe("factory settings API", () => {
       orca: { host: { call: async () => ({ projects: [{ id: projectId, path: root, hostId: "local" }] }) } },
     } as unknown as OrcaAdapter;
     const api = createApi({
-      adapter, store: new Store(dir), workItems, eventLog,
+      adapter, store: new Store(dir), workItems, eventLog, intake,
       factoryState, factoryWriter: new FactoryWriter(workItems, eventLog, () => at),
       authorizeFactoryWrite: async ({ action, projectId: target }, context) => action === "saveFactorySettings" && target === projectId && context === owner,
       validateFactoryRoutingTarget: async (_root, target) => validate.includes(target.workstream),

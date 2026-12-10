@@ -3,7 +3,10 @@ import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
-import type { IntakeAddFields, IntakeIssueFilters, IntakeIssueLink, IntakeSource, IntakeSweepOutcome, IntakeSweepSkip } from "./intake";
+import type {
+  IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
+  IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
+} from "./intake";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
@@ -102,6 +105,23 @@ export interface AggregateIntakePendingView extends IntakePendingView {
 }
 
 export type ProjectIntakeStatus = IntakeStatus & IntakeProjectScope;
+
+export type ProjectIntakeIssues = IntakeIssuesResult & IntakeProjectScope;
+
+/** Project-scoped worker contract shared by the panel and public command client. */
+export interface IntakeApi {
+  intakeStatus(input?: IntakeReadSelector): Promise<IntakeStatus | ProjectIntakeStatus[]>;
+  intakeAdd(input: IntakeAddInput): Promise<IntakeAddResult>;
+  intakeResume(input: IntakeResumeInput): Promise<IntakeAddResult>;
+  intakeAddOutcome(input: IntakeAddOutcomeInput): Promise<IntakeAddOutcome>;
+  intakeIssues(input?: IntakeIssuesInput): Promise<IntakeIssuesResult | ProjectIntakeIssues[]>;
+  intakeSend(input: IntakeSendInput): Promise<IntakeSendResult>;
+  intakeSendOutcome(input: IntakeSendOutcomeInput): Promise<IntakeSendOutcome>;
+  intakePending(input?: IntakeReadSelector): Promise<IntakePendingView | AggregateIntakePendingView>;
+  intakeSweep(input?: ProjectSelector): Promise<IntakeSweepResult>;
+  intakeAutomations(input?: IntakeAutomationsInput): Promise<IntakeAutomationsResult>;
+  factoryPending(input?: ProjectSelector): Promise<FactoryPendingView>;
+}
 
 export type FactoryRootErrorCode = "no_project" | "remote_project" | "ambiguous" | "invalid_selector" | "host_failed";
 export type FactoryServiceError<Code extends string> = { code: Code; path: string; message: string };
