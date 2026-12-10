@@ -85,7 +85,8 @@ beforeEach(async () => {
     writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
   });
   registry = createOwnerRegistry({
-    approvals, store, notify, changed, ownerUser: () => "owner", workspace: async () => ({ ok: true, projectId: "repo", root: workspace }),
+    approvals, store, notify, changed, ownerUser: () => "owner",
+    workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
     actions: { sendBackCard: { execute: sendBackCard } },
     verifyBoard: (context, projectId) => context === board && projectId === "repo",
@@ -155,6 +156,35 @@ describe("owner panel boundary", () => {
     await writeFile(join(workspace, planPath), text + "\n");
     await expect(api.approvalFor({ planPath, phase: null, projectId: "repo" })).resolves.toMatchObject({ state: "stale" });
     await expect(api.approvalRecords({ allProjects: true })).resolves.toHaveLength(1);
+  });
+
+  it("distinguishes identical plan requests by resolved project and only redeems the selected one", async () => {
+    await askPlan();
+    await registry.request({ action: "grantApproval", input: { planPath, projectId: "other-project" } });
+    const [first, second] = await pending();
+    expect(first?.target).toBe(second?.target);
+    expect(first?.detail).toContain("Project repo\n");
+    expect(second?.detail).toContain("Project other-project\n");
+    await expect(registry.redeem({ requestId: second!.requestId, code: second!.code })).resolves.toMatchObject({
+      ok: true, record: { scope: { repo: "other-project", planPath }, planDigest: digest(text) },
+    });
+    expect((await approvals.readApprovalRecords()).map((record) => record.scope.repo)).toEqual(["other-project"]);
+  });
+
+  it("refuses a stale or omitted displayed phase even when the pending plan digest still matches", async () => {
+    const plan = { template: "conductor-plan v1", path: planPath, digest: digest(text), phase: 2, phases: 2, source: "start-plan",
+      labels: [1], entry: null, review: "not-required" } as const;
+    const brief = { brief: { title: "Plan", goal: "Build", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
+      roles: [], tasks: [], rounds: 1, reason: "", planApproval: false, seq: 1, at: startedAt, plan: { ...plan, labels: [1] } };
+    await store.setLead({ terminalId: "lead", workspaceId: null, path: workspace, projectId: "repo", projectName: "Repo",
+      source: { kind: "inline" }, team, mode: null, locked: null, roles: [], brief, agentSessionId: null, createdAt: startedAt, endedAt: null });
+    const input = { terminalId: "lead", planPath, projectId: "repo", expectedDigest: plan.digest };
+    await expect(panel("grantApproval", { ...input, phase: 1 })).resolves.toMatchObject({ ok: false, code: "APPROVAL_SCOPE_MISMATCH" });
+    await expect(panel("grantApproval", input)).resolves.toMatchObject({ ok: false, code: "GRANT_DIGEST_STALE" });
+    await expect(panel("grantApproval", { ...input, phase: null })).resolves.toMatchObject({ ok: false, code: "APPROVAL_SCOPE_MISMATCH" });
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+    await store.setPendingBrief("lead", { ...brief, plan: { ...brief.plan, phase: null, phases: null } });
+    await expect(panel("grantApproval", { ...input, phase: null })).resolves.toMatchObject({ ok: true, record: { scope: { phase: null } } });
   });
 
   it("shows a code only through the verified panel and creates at most one effect", async () => {

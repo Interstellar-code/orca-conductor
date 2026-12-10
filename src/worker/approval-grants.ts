@@ -162,7 +162,7 @@ export class OwnerRegistry {
       }
       this.expire();
       return [...this.pending].map(([requestId, { prepared, code, openedAt }]): GrantRequestView => ({
-        requestId, action: prepared.action, target: prepared.target, detail: prepared.detail, code,
+        requestId, action: prepared.action, target: prepared.target, detail: `Project ${prepared.projectId}\n${prepared.detail}`, code,
         openedAt: new Date(openedAt).toISOString(), expiresAt: new Date(openedAt + REQUEST_MS).toISOString(),
       }));
     });
@@ -301,7 +301,7 @@ export class OwnerRegistry {
     }
     if (action === "undoApproval" || action === "revokeApproval") {
       const { approvalId } = input as OwnerInput<"undoApproval">;
-      return { ...base, target: approvalId, detail: `Project ${projectId}`, auditedByService: true,
+      return { ...base, target: approvalId, detail: action === "undoApproval" ? "Undo the last approval" : "Revoke this approval", auditedByService: true,
         perform: async (principal) => {
           const args = [approvalId, principal, projectId, operationId] as const;
           const record = await (action === "undoApproval" ? this.deps.approvals.undoApproval(...args) : this.deps.approvals.revokeApproval(...args));
@@ -320,7 +320,7 @@ export class OwnerRegistry {
     if (!handler || (via === "cli" && handler.panelOnly)) throw new ApprovalError("GRANT_FORBIDDEN");
     const effect = input as OwnerInput<EffectName>;
     const target = "itemId" in effect ? effect.itemId : effect.actionId;
-    const details: string[] = [`Project ${projectId}`];
+    const details: string[] = [];
     if ("visitAt" in effect) details.push(`Block ${effect.blockId} · visit ${effect.visitAt}`);
     if ("expectedRevision" in effect) details.push(`Revision ${effect.expectedRevision}`);
     if ("note" in effect) details.push(`Note: ${effect.note}`);
@@ -335,6 +335,9 @@ export class OwnerRegistry {
     const plan = lead?.brief?.plan;
     if (input.terminalId && (!lead || lead.endedAt || !plan)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (via === "panel" && !input.expectedDigest) throw new ApprovalError("GRANT_DIGEST_STALE");
+    if (via === "panel" && input.terminalId && (input.planPath === undefined || input.phase === undefined)) {
+      throw new ApprovalError("GRANT_DIGEST_STALE", "Refresh the card to review the plan path and phase before approving.");
+    }
     if (plan && ((input.planPath !== undefined && input.planPath !== plan.path) || (input.phase !== undefined && input.phase !== plan.phase)
       || (input.entry !== undefined && input.entry !== plan.entry))) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     const path = plan?.path ?? input.planPath;
