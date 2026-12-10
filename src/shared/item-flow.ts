@@ -36,6 +36,7 @@ export const ITEM_AWAITING_CODES = [
   "no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block", "gate-waiting",
   "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
+  "decision-held",
 ] as const;
 
 export const itemAwaitingSchema = z.strictObject({
@@ -62,6 +63,22 @@ export const stageResultSchema = z.strictObject({
 });
 export type StageResult = z.infer<typeof stageResultSchema>;
 
+const effectIdentity = { id, visit: id, started: z.literal(true).optional() };
+const pendingEffectSchema = z.discriminatedUnion("type", [
+  z.strictObject({ ...effectIdentity, type: z.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: z.string() }),
+  z.strictObject({ ...effectIdentity, type: z.literal("evaluate-exit"), runId: id,
+    how: z.enum(["checks", "checks-then-jev", "lead", "command", "pr-checks"]) }),
+  z.strictObject({ ...effectIdentity, type: z.literal("run-command"), command: id, line: id, source: z.enum(["named", "inline"]),
+    mode: z.enum(["check", "run"]), timeoutMin: z.int().positive() }),
+  z.strictObject({ ...effectIdentity, type: z.literal("decide") }),
+  z.strictObject({ ...effectIdentity, type: z.literal("park") }),
+]);
+export type PendingEngineEffect = z.infer<typeof pendingEffectSchema>;
+
+const gateOutcomeSchema = z.strictObject({
+  decision: z.enum(["approved", "changes", "skipped"]), operationId: id, visit: id, note: z.string(), approvalId: id.optional(),
+});
+
 export const itemFlowSchema = z.strictObject({
   workstream: blockId.nullable(),
   block: blockId.nullable(),
@@ -72,12 +89,20 @@ export const itemFlowSchema = z.strictObject({
   appliedRetryAuthorizationIds: z.array(id),
   sendBackBypass: z.strictObject({ operationId: id, gateVisitId: id }).nullable(),
   awaiting: itemAwaitingSchema.nullable(),
-  held: z.strictObject({ reason: z.literal("paused"), since: z.string(), next: qualifiedBlockSchema }).nullable(),
+  held: z.strictObject({ reason: z.literal("paused"), since: z.string(), next: qualifiedBlockSchema,
+    move: z.strictObject({ ...qualifiedEdge, linkId: id.nullable(), rework: z.enum(["owner", "machine"]).optional(),
+      note: z.string() }).optional(),
+  }).nullable(),
   pendingHandoff: z.strictObject({ ...qualifiedEdge, at: z.string() }).nullable(),
   takenOver: z.strictObject({ at: z.string(), worktreePath: z.string().nullable() }).nullable(),
   clockFrom: z.string().nullable(),
   lastResult: stageResultSchema.nullable(),
   workspacePath: z.string().nullable(),
+  entryReceiptId: id.optional(),
+  visit: id.optional(),
+  pendingEffect: pendingEffectSchema.nullable().optional(),
+  gateOutcome: gateOutcomeSchema.optional(),
+  terminal: z.literal("shipped").optional(),
 });
 export type ItemFlow = z.infer<typeof itemFlowSchema>;
 
