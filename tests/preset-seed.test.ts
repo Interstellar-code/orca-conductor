@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DECISION_POINT_IDS, defaultFactorySettings } from "../src/shared/factory-settings";
+import { DECISION_POINT_IDS, defaultFactorySettings, type FactoryCommand } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
 import { checkTeam, parseTeam, serializeTeam, type Preset, type Team } from "../src/shared/team";
@@ -246,12 +246,16 @@ describe("what the user changed", () => {
   });
 
   it("does not resurrect a deleted built-in after a failed seed", async () => {
-    // The first seed fails: the storage holds a value the strict read rejects.
-    const { orca, stored } = fakeStorage({ version: 9, presets: [], seeded: [] });
-    await expect(seedPresets(orca)).rejects.toThrow();
-    // The user then deletes the built-in that a legacy array still holds.
-    stored.set(PRESETS_KEY, [{ id: "docs-write", team: draft("My docs"), updatedAt: "2026-01-01T00:00:00.000Z" }]);
-    await mutatePresets(orca, (presets) => ({ result: undefined, presets: presets.filter((preset) => preset.id !== "docs-write") }));
+    // A legacy storage that already holds the built-in the user wants gone.
+    const legacy = [{ id: "docs-write", team: draft("My docs"), updatedAt: "2026-01-01T00:00:00.000Z" }];
+    const { orca, stored } = fakeStorage(legacy);
+    // The first seed's write fails, so the legacy value stays exactly as it was.
+    vi.spyOn(orca.storage, "set").mockRejectedValueOnce(new Error("storage is gone"));
+    await expect(seedPresets(orca)).rejects.toThrow("storage is gone");
+    expect(stored.get(PRESETS_KEY)).toEqual(legacy);
+    // The public delete handler must tombstone the built-in even though no seed ever succeeded.
+    const { api } = apiFor(orca, "legacy-delete");
+    expect(await api.deletePreset({ id: "docs-write" })).toEqual({ ok: true });
     // A restart seeds the seven others and leaves the deleted one out.
     await seedPresets(orca);
     const ids = (await readPresets(orca)).map((preset) => preset.id);
@@ -543,6 +547,8 @@ describe("the team names the preset flows use", () => {
     const root = join(dir, "no-team-files2");
     await mkdir(root, { recursive: true });
     const flow = FLOW_PRESETS.find((preset) => preset.id === "docs")!.flow;
+    // The Docs flow's link check is a factory command; the fixture defines it.
+    const links: FactoryCommand = { id: "links", name: "Link check", line: "npm run docs:links", timeoutMinutes: 10, scope: null };
     const validate = async (candidate: typeof flow) => {
       const names = new Set(candidate.blocks.flatMap((block) => (block.kind === "team" && block.team.trim() ? [block.team] : [])));
       const known = new Set<string>();
@@ -555,10 +561,11 @@ describe("the team names the preset flows use", () => {
         gates: defaultFactorySettings().gates,
         workstreamId: "docs",
         hasTeam: (name) => known.has(name),
-        resolveCommand: () => undefined,
+        resolveCommand: (id) => (id === links.id ? links : undefined),
       });
     };
-    expect((await validate(flow)).filter(({ code }) => code === "PICK_TEAM")).toEqual([]);
+    // The seeded presets satisfy every team the flow names, so the flow has no problems at all.
+    expect(await validate(flow)).toEqual([]);
     const renamed = { ...flow, blocks: flow.blocks.map((block) => (block.kind === "team" && block.team === "docs-write" ? { ...block, team: "no-such-team" } : block)) };
     expect(await validate(renamed)).toEqual(expect.arrayContaining([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]));
     // Deleting the built-in also causes the validator to report "pick a team".

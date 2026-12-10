@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DECISION_POINT_IDS, defaultFactorySettings } from "../src/shared/factory-settings";
+import { DECISION_POINT_IDS, defaultFactorySettings, type FactoryCommand } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
 import { checkTeam, KNOWN_AGENTS, serializeTeam, type Preset, type Team } from "../src/shared/team";
@@ -555,14 +555,16 @@ describe("actual F5.6 flow block team references", () => {
     for (const block of broken.blocks) {
       if (block.kind === "team" && await resolveNamedTeam(orca, root, block.team, "")) known.add(block.team);
     }
+    // The flow's link check resolves, so the only problem left is the missing team.
+    const links: FactoryCommand = { id: "links", name: "Link check", line: "npm run docs:links", timeoutMinutes: 10, scope: null };
     const problems = validateFlow(broken, {
       flows: { docs: broken },
       decisionPoints: new Set(DECISION_POINT_IDS),
       gates: defaultFactorySettings().gates,
       workstreamId: "docs",
       hasTeam: (name) => known.has(name),
-      resolveCommand: () => undefined,
+      resolveCommand: (id) => (id === links.id ? links : undefined),
     });
-    expect(problems).toEqual(expect.arrayContaining([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]));
+    expect(problems).toEqual([expect.objectContaining({ code: "PICK_TEAM", text: expect.stringMatching(/pick a team/i) })]);
   });
 });
