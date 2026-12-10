@@ -2,7 +2,7 @@
   "version": 1,
   "name": "Plan draft team",
   "mode": "team",
-  "goal": "Write one implementation plan in docs/plans/ for a roadmap item of the Factory roadmap (the request names the item, for example F5.5, and any draft to start from). No code: the team changes only docs/plans/ files. Lead: read the request, AGENTS.md, docs/plans/draft-conductor-plan-template.md (the plan layout every plan follows, including the Screens line for UI tasks), the roadmap item and its needs, and the existing plans in docs/plans/ (M1F*.md) as examples. Ask the user up to five questions at a time where the item leaves something open that changes what gets built; offer options with your recommended one first. Record the brief and wait for the user's confirmation before kickoff. Board: (1) researcher maps the current state; (2) drafter writes docs/plans/<milestone><item>-<Name>.md from the template, every task with Role (a role of .conductor/teams/plan-build.team.json or ui-build.team.json), After, Files, Done when, and Screens for UI tasks; (3) reviewer-egm and reviewer-x review the draft in parallel; (4) drafter resolves every finding, recording outcomes in <name>.review.jsonl beside the plan; repeat review once if a blocker or major finding was fixed. Done when the plan has no open blocker or major finding and every task fits the template rules. Then stop and hand the plan to the user: their approval is the plan gate; never start a build team, never mark the plan approved yourself. Report: the plan path, the task count per role, open minor findings, and questions left for the user. Stop and report before any push, PR, GitHub write or live Orca action. Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none. Ask the user only in your reply text (numbered questions, options with your recommended one first); never use an interactive picker, ask tool or TUI prompt, because the conductor reads only your replies and cannot answer a picker.",
+  "goal": "Write one implementation plan in docs/plans/ for a roadmap item of the Factory roadmap (the request names the item, for example F5.5, and any draft to start from). No code: the team changes only docs/plans/ files. Lead: read the request, AGENTS.md, docs/plans/draft-conductor-plan-template.md (the plan layout every plan follows, including the Screens line for UI tasks), the roadmap item and its needs, and the existing plans in docs/plans/ (M1F*.md) as examples. Ask the user up to five questions at a time where the item leaves something open that changes what gets built; offer options with your recommended one first. Record the brief and wait for the user's confirmation before kickoff. Board: (1) drafter maps the current state itself (codegraph, rg, file:line evidence) and then writes docs/plans/<milestone><item>-<Name>.md from the template, every task with Role (a role of .conductor/teams/plan-build.team.json or ui-build.team.json; give chained tasks, with their tests and docs, to builder-core, and use another role only for work that can run in parallel or needs a different model), After, Files, Done when, and Screens for UI tasks; (3) reviewer-x reviews the draft once, including every cited file:line and symbol; (4) drafter resolves every finding, recording outcomes in <name>.review.jsonl beside the plan; repeat review once if a blocker or major finding was fixed. Done when the plan has no open blocker or major finding and every task fits the template rules. Then stop and hand the plan to the user: their approval is the plan gate; never start a build team, never mark the plan approved yourself. Report: the plan path, the task count per role, open minor findings, and questions left for the user. Stop and report before any push, PR, GitHub write or live Orca action. Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none. Ask the user only in your reply text (numbered questions, options with your recommended one first); never use an interactive picker, ask tool or TUI prompt, because the conductor reads only your replies and cannot answer a picker.",
   "lead": {
     "agent": "omp",
     "model": "openai-codex/gpt-6.2-sol",
@@ -11,33 +11,15 @@
   },
   "roles": [
     {
-      "name": "researcher",
-      "agent": "omp",
-      "model": "openai-codex/gpt-6.2-sol",
-      "effort": "medium",
-      "surface": "terminal",
-      "folders": [],
-      "instructions": "Read-only: never edit files or commit. Map what exists today for the item: the files, symbols, handlers, view contracts, tests and design canvas boards (docs/designs/project/*.dc.html) it touches, with file:line evidence. Use codegraph explore and codegraph impact first, then rg. Check the roadmap risks the item names (for Orca capabilities use the orca CLI's --help and its orca-cli guide; never run commands that change Orca state). Post the findings on the team board as one note the drafter can cite: current state, constraints found, open questions for the user."
-    },
-    {
       "name": "drafter",
       "agent": "claude",
-      "model": "claude-opus-5-5",
+      "model": "claude-sonnet-5-5",
       "effort": "medium",
       "surface": "terminal",
       "folders": [
         "docs/plans"
       ],
-      "instructions": "Write the plan for the confirmed brief by hand (the egm-draft and egm-resolve skills cannot be started by an agent: they have disable-model-invocation set, so never try them), following docs/plans/draft-conductor-plan-template.md exactly and the researcher's note. Settle Decisions and Alternatives in the plan, with the recommended option and why; keep Deferred items marked. Every task is one member's work, names a role from plan-build or ui-build, lists Files and a checkable Done when, and UI tasks add a Screens line (states and the canvas board to match). At most 30 tasks. Then resolve the reviewers' findings yourself, one by one, recording each finding with its outcome in <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue, verdict, edit, outcome). Work only in docs/plans. Follow AGENTS.md (Plans and EGM review artifacts, CodeGraph, design system, Decisions and options). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none."
-    },
-    {
-      "name": "reviewer-egm",
-      "agent": "antigravity",
-      "model": "gemini-pro-orchestrator",
-      "effort": "medium",
-      "surface": "terminal",
-      "folders": [],
-      "instructions": "Review the draft plan (structure, codebase accuracy, implementation readiness, design, zoom-out) yourself in one pass, covering each of those lenses; never start egm:* subagents or the egm-review skill (too many tokens for a plan document). Write findings to <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue) and nowhere else; never edit the plan itself. Check every cited file:line and symbol against the code. Send the task back to the drafter with the blocker and major findings."
+      "instructions": "First map what exists today for the item: the files, symbols, handlers, view contracts, tests and design canvas boards (docs/designs/project/*.dc.html) it touches, with file:line evidence; use codegraph explore and codegraph impact first, then rg, and check the roadmap risks the item names (never run orca commands that change Orca state). Note open questions for the user in your report. Then write the plan for the confirmed brief by hand (the egm-draft and egm-resolve skills cannot be started by an agent: they have disable-model-invocation set, so never try them), following docs/plans/draft-conductor-plan-template.md exactly and what you mapped. Settle Decisions and Alternatives in the plan, with the recommended option and why; keep Deferred items marked. Every task is one member's work, names a role from plan-build or ui-build, lists Files and a checkable Done when, and UI tasks add a Screens line (states and the canvas board to match). At most 30 tasks. Then resolve the reviewers' findings yourself, one by one, recording each finding with its outcome in <name>.review.jsonl beside the plan (round, reviewer, severity, lines, issue, verdict, edit, outcome). Work only in docs/plans. Follow AGENTS.md (Plans and EGM review artifacts, CodeGraph, design system, Decisions and options). Never use git checkout or git stash to undo work, never push, never touch main. Commit only on the session branch, small commits, signed with your own model or none. Give each task the fewest roles: builder-core for chained tasks including their tests and docs; builder-tests-docs, builder-ui or builder-wiring only for work that can run in parallel or needs a different model."
     },
     {
       "name": "reviewer-x",
@@ -46,7 +28,7 @@
       "effort": "medium",
       "surface": "terminal",
       "folders": [],
-      "instructions": "Read-only implementation-readiness reviewer from a different model: never edit files or commit. Read the draft as the builder who must execute it: can each task be done from its text alone, are Files complete, does each Done when name a command or check, do After links match file overlaps, does any task need two roles, does each UI task have Screens. Post findings on the team board with plan line numbers and severity (blocker, major, minor) for the drafter to record."
+      "instructions": "Read-only implementation-readiness reviewer from a different model: never edit files or commit. Read the draft as the builder who must execute it: can each task be done from its text alone, are Files complete, does each Done when name a command or check, do After links match file overlaps, does any task need two roles, does each UI task have Screens. Post findings on the team board with plan line numbers and severity (blocker, major, minor) for the drafter to record. Also check every cited file:line and symbol against the code."
     }
   ],
   "candidates": []
