@@ -27,7 +27,7 @@ import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep } from "./intake-sweep";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { Store } from "./store";
-import { resolveNamedTeam, teamOfLead } from "./teams";
+import { resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
@@ -87,6 +87,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts 
     validate();
     const store = new Store(namespace, log);
     await store.load();
+    if (cancelled) throw cancelledError;
+    await seedPresets(orca).catch((error) => log(`Conductor presets: unable to seed built-ins: ${error instanceof Error ? error.message : String(error)}`));
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
