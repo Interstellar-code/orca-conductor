@@ -230,7 +230,7 @@ M5's dates (Dec 18 to 23) overlap M4 (Dec 16 to 22). M5 is mostly worker code, s
 
 ### 5.3 What M2 to M4 plans should add when next edited
 
-M5 does not edit them. Rohit's EGM rounds on those plans pick these up (decision 9); each line is the smallest change.
+M5 does not edit them. Rohit's EGM rounds on those plans pick these up (decision 9); each line is the smallest change. F5.6 shipped in v0.9.1 without items 3, 5, 13 and 16 (no M5 actions, awaiting codes or settings sections in `src/shared/factory-settings.ts`), so F16.2 carries them if the F5.6 plan stays unedited.
 
 1.  **F8:** start failures are recorded per member and model, not only for the lead (Gap 1).
 2.  **F8:** `StageRunner` accepts an optional model for the lead, recorded on the run (Gap 2).
@@ -243,7 +243,7 @@ M5 does not edit them. Rohit's EGM rounds on those plans pick these up (decision
 9.  **F9:** one `startHold(projectId, now)` read by the engine and by `factory pending`; M2 returns pause only (Gap 9). And **M4 F12.3** non-goal 2 gives "the Language switch and host choice" to F16 and F17: host is dropped (Mac only), and Language has no owner; list it as a later candidate.
 10. **F6:** the GitHub client exposes issue comments, even if only F18 calls it (Gap 10).
 11. **M2 umbrella 3.8 and S0:** Stall watch and Daily digest run in the worker (decision 2 here), so S0 rows 3 and 5 need no Orca automation.
-12. **F8 (M2-36):** `StageRunner.start(effect, { model?, cause? })`; a run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). Replaces the wording of item 2.
+12. **F8 (M2-36):** `StageRunner.start(effect, { model?, cause?, successorRunId? }), with a pending replacement intent persisted before launch (F16.2 Req 12)`; a run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). Replaces the wording of item 2.
 13. **F5.6 (M2-40):** a reserved "Actions M5 writes" table: kind `conductor` (`limit-hit`, `limit-cleared`, `member-swapped`, `stage-restarted`, `limit-wait`, `limit-resumed`, `slot-wait`, `quiet-started`, `quiet-ended`, `notify-failed`), `automation` (`stall-nudged`, `digest-built`), `github` (`comment-failed`).
 14. **F6, F9 (M2-43):** the `pausedReason` unions add `"quiet-hours"`; M2 never emits it.
 15. **F10 (M2-46):** `AutomationName` adds "Stall watch" and "Daily digest", worker-owned rows enabled from `factory.json`.
@@ -274,8 +274,8 @@ Without 1 to 4 and 8 to 9, the M5 feature plans have to reopen merged M2 code, w
 5.  **M4 UI and integration files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states and their necessary post-merge integration edits after the owning M4 feature merges. F18 task 9 owns digest route, decoding, key and Activity mounting; F17.2 task 7 owns the Overview worker projection and shell tile integration; F19 task 10 joins warning data to the read-only inspector and, if editing ships, the edit inspector after F13.2 task 7. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
 6.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
 7.  **M5 canvas row (V10):** D5 reserves y 6200, below D4's maximum occupied bottom y 6100 (Settings safety); x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4. Each feature registers its own entry after D5 task 6; the merged layout must not overlap.
-8. **M5 canvas exit:** after all five feature boards merge, the owner patch-publishes every changed canvas file including the final `canvas.json` manifest, then opens all five new references on the live canvas and checks the full merged layout. This is separate from D5's early restore check.
-9. **Later M6 seam:** F22.2 edits F16.2's `onMemberLimit` before policy only after F16.2 and F19 merge; it is separate from F21.2's task-done hook. M5 adds no Jev behavior.
+8.  **M5 canvas exit:** after all five feature boards merge, the owner patch-publishes the changed canvas files with the final `canvas.json` and checks the merged layout live. Separate from D5's restore check.
+9.  **M6 seam:** F22.2 hooks F16.2's `onMemberLimit` ahead of the Agents policy after F16.2 and F19 merge, apart from F21.2's task-done hook. M5 adds no Jev behavior.
 
 ### 5.5 Order
 

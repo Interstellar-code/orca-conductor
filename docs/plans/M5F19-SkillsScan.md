@@ -88,7 +88,7 @@ Board Settings, Teams and Workstreams scenarios use `dev/board-fixtures.ts` and 
 
 ## Constraints
 1. Follow AGENTS.md: two-space indentation, double quotes, named exports, `Store.mutate` for run changes, typed `call` in frames, explicit error handling at async boundaries, strings in `src/ui/strings.ts`, distinct transport, worker and host failures, and the design system (`src/ui/styles.css`, `kit.tsx`).
-2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `src/worker/collab.ts` (the second M5 edit there, task 6: the `dispatch` record and note lines only, after F16.2's swap merges; umbrella 5.4 item 2 and F16.2 Constraint 3 name it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
+2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `src/worker/collab.ts` (the second M5 edit there, task 6: the `dispatch` and initial stage-lead record and note lines only, after F16.2's swap merges; umbrella 5.4 item 2 and F16.2 Constraint 3 name it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
 3. M4 UI files get states only after their owner merges. D5 owns `Factory.dc.html` and `app.tsx`; F19 adds `FactorySkillsStates.dc.html` and its own `canvas.json` slot 4 entry (x 5920, y 6200) after D5 task 6, with no other design edits.
 4. Builders do not run Orca or touch GitHub: the scan is tested against recorded and invented outputs; the live scan is the owner's gate.
 5. Generated harness files are not committed; `dist/` is rebuilt, not hand-edited. `.conductor/` paths only.
@@ -157,7 +157,7 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 - Role: builder-tests-docs
 - After: 3
 - Files: `dev/board-fixtures.ts`, `dev/fake-board-orca.js`, `dev/make-fixtures.ts`, `dev/fake-orca.js`, `dev/fake-team-orca.js`, `docs/designs/project/FactorySkillsStates.dc.html`, `docs/designs/project/canvas.json`
-- Done when: board Settings, Teams and Workstreams scenarios load through the board fixture and fake dispatcher; report scenarios use the report harness and editor scenarios use its own fake. Fixed-clock fixtures contain no real paths or tokens. Register slot 4 (x 5920, y 6200) after D5 task 6.
+- Done when: `node dev/build-board-harness.mjs` opens every scenario with no "fake orca: no handler" console error; board Settings, Teams and Workstreams scenarios load through the board fixture and fake dispatcher; report scenarios use the report harness and editor scenarios use its own fake. Fixed-clock fixtures contain no real paths or tokens. Register slot 4 (x 5920, y 6200) after D5 task 6.
 - Screens: states board, never-scanned, scanning, rescan-failed-after-good, cli-missing, agent-unreadable, mcp-off, filtered-claude, empty-given-to, long-given-to, on-missing-warn; board Factory.dc.html Settings › Skills
 - Detail: Fixture rows are the design's ten (codegraph to orca-conductor) without Ubuntu flags. Use `openBoardPage`; add no opener.
 

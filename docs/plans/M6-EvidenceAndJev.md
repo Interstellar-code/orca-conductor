@@ -299,7 +299,7 @@ Without 1, 2, 5 and 6, the M6 feature plans have to reopen merged M2 code.
 4.  **`src/shared/team.ts`:** F21.1 adds `Role.ui` after F16.3.
 5.  **`src/shared/ipc.ts`:** F21.2 adds `agent-team evidence`; F20.1 and F22.3 add `orca-conductor commands` and `decisions` as `case` lines in `client.ts`, with no `ipc.ts` edit. Run `codegraph impact` first (AGENTS.md).
 6.  **M4 and M5 UI files:** M6 adds states only, after the owning feature merges. D6 is the only M6 edit of `Factory.dc.html` and `app.tsx`.
-7.  **M6 canvas row:** D6 reserves a row at y 5600 in `canvas.json`, below M5's row (y 4000), with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html` with three sections, F22.4b and c extend it).
+7.  **M6 canvas row:** D6 reserves a row at y 5600 in `canvas.json`, below M5's row (y 6200), with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html` with three sections, F22.4b and c extend it).
 8.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
 
 ### 5.5 Order

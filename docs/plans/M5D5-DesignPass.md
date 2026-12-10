@@ -233,7 +233,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 4. After tasks 6 and 7: `canvas.json` parses, `DesignSystem.dc.html` is unchanged, and the verifier lists only intended differences. (proves: G4, G5)
 5. Before the PR: the lead runs the scans, `node build.mjs` once more and `npm run typecheck` to show `src/` is untouched. No push, PR or canvas publish by the team. (proves: G4)
 6. Owner check on the canvas, not run by the team: Rohit publishes (`publish_files`, mode "patch", `project/Factory.dc.html`, `project/WorkstreamFlow.js`, `project/canvas.json`) and walks header, Approvals, Runs, Activity and every Settings section: the M5 elements are drawn, nothing from M6 or v2 is. (proves: G1, G2, G3, G5)
-7. M5 exit, owner only: after all five feature boards merge, patch-publish every changed canvas file with the final manifest, open each of the five feature references on the live canvas, and verify the full merged layout has no overlap. The earlier restore check remains separate. (proves: G5)
+7. M5 exit, owner only: after all five feature boards merge, patch-publish the changed canvas files with the final manifest and check the merged layout for overlap; separate from check 6. (proves: G5)
 
 ## Not in scope
 
