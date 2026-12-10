@@ -43,6 +43,11 @@ function sampleItem(overrides: Partial<WorkItem> = {}): WorkItem {
     status: "open",
     projectPath: "/repo/app",
     projectName: "app",
+    projectId: null,
+    workspaceId: null,
+    labels: [],
+    goesTo: null,
+    flow: null,
     visits: [],
     createdAt: T1,
     updatedAt: T1,
@@ -146,6 +151,9 @@ describe("work item pure helpers", () => {
     expect(normalizeWorkItem({ ...base, kind: "epic" })).toBeNull();
     expect(normalizeWorkItem({ ...base, details: 42 })).toBeNull();
     expect(normalizeWorkItem({ ...base, projectPath: 123 })).toBeNull();
+    expect(normalizeWorkItem({ ...base, projectId: 123 })).toBeNull();
+    expect(normalizeWorkItem({ ...base, workspaceId: false })).toBeNull();
+    expect(normalizeWorkItem({ ...base, flow: { seq: "1" } })).toBeNull();
     expect(normalizeWorkItem({ ...base, visits: null })).toBeNull();
     expect(normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "", at: T1 }] })).toBeNull();
     expect(normalizeWorkItem({ ...base, visits: [{ workstream: "w", stage: "build", at: "2026-02-30T00:00:00Z" }] })).toBeNull();
@@ -165,6 +173,11 @@ describe("work item pure helpers", () => {
       sourceRef: { kind: "github", id: "51", url: null, label: null },
       projectPath: null,
       projectName: null,
+      projectId: null,
+      workspaceId: null,
+      labels: [],
+      goesTo: null,
+      flow: null,
       visits: [],
       futureField: "keep-me",
     });
@@ -195,6 +208,8 @@ describe("work item pure helpers", () => {
       meta: "",
       itemId: null,
       runId: null,
+      projectId: null,
+      data: null,
       actor: "conductor",
     });
     expect(parseEventLine("{truncated")).toBeNull();
@@ -214,6 +229,11 @@ describe("work item pure helpers", () => {
         sourceRef: null,
         projectPath: null,
         projectName: null,
+        projectId: null,
+        workspaceId: null,
+        labels: [],
+        goesTo: null,
+        flow: null,
       },
     });
     expect(normalizeCreateInput({ title: " ", kind: "feature", source: "manual" })).toEqual({
@@ -245,6 +265,8 @@ describe("work item pure helpers", () => {
         meta: "",
         itemId: null,
         runId: null,
+        projectId: null,
+        data: null,
         actor: "lead",
       },
     });
@@ -270,6 +292,41 @@ describe("work item storage", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("loads a legacy item file without project or engine state", async () => {
+    const { projectId, workspaceId, labels, goesTo, flow, ...legacy } = sampleItem();
+    await fs.mkdir(join(dir, "items"));
+    await fs.writeFile(workItemFile(dir, legacy.id), JSON.stringify(legacy));
+    expect(await items.get(legacy.id)).toEqual({ ...legacy, projectId, workspaceId, labels, goesTo, flow });
+  });
+
+  it("persists project, routing and full flow state and retains a visit link", async () => {
+    const target = { workstream: "development", block: "build" };
+    const continuation = { kind: "same-stage", target } as const;
+    const item = await items.create({
+      ...input, projectId: "project-a", workspaceId: "project-a::/repo/stage",
+      labels: ["bug", "factory"], goesTo: target,
+      flow: {
+        ...target, seq: 3, tries: { "development/build": 2 }, extraRounds: { "development/build": 1 },
+        retry: { authorizationId: "retry-id", continuation, authorized: true },
+        appliedRetryAuthorizationIds: ["retry-id"],
+        sendBackBypass: { operationId: "send-back-id", gateVisitId: "gate-id" },
+        awaiting: { kind: "escalation", code: "rework-limit", reason: "Build reached its limit", at: T1, continuation, round: 2, limit: 2 },
+        held: { reason: "paused", since: T1, next: target },
+        pendingHandoff: { source: target, linkId: "docs-next", target: { workstream: "docs", block: "write" }, at: T2 },
+        takenOver: { at: T2, worktreePath: "/repo/stage" }, clockFrom: T1,
+        lastResult: { outcome: "failed", note: "Fix test", planPath: null, files: ["src/index.ts"], failure: null },
+        workspacePath: "/repo/stage",
+      },
+    }, T1);
+    await items.setStage(item.id, { workstream: "development", stage: "build", via: "start-build" }, T2);
+    const reloaded = await new WorkItems(dir).get(item.id);
+    expect(reloaded).toMatchObject({
+      projectId: "project-a", workspaceId: "project-a::/repo/stage", labels: ["bug", "factory"], goesTo: target, flow: item.flow,
+      visits: [{ workstream: "development", stage: "build", via: "start-build" }],
+    });
+    expect(reloaded?.flow?.pendingHandoff?.target).toEqual({ workstream: "docs", block: "write" });
   });
 
   it("creates an open record and closes the previous visit when staging", async () => {

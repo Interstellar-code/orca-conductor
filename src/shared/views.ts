@@ -29,7 +29,7 @@ export interface RunView extends RunEndFields {
 }
 
 /** A work item as the board lists it: the plugin's id, its label and its state. */
-export interface WorkItemSummary {
+export interface WorkItemSummary extends Pick<WorkItem, "projectId" | "workspaceId" | "labels" | "goesTo" | "flow"> {
   id: string;
   label: string;
   title: string;
@@ -55,6 +55,8 @@ export interface ItemsQuery {
   kind?: WorkItemKind;
   /** Exact match on the item's project path. */
   projectPath?: string;
+  /** Exact match on the Orca project id. */
+  projectId?: string;
   /** 1 to 200, default 50. */
   limit?: number;
 }
@@ -71,6 +73,10 @@ export interface EventsQuery {
   runId?: string;
   /** One or more of the seven kinds. An empty array matches nothing. */
   kind?: FactoryEventKind[];
+  /** Explicit factory-feed scope; omitted only for legacy unscoped reads. */
+  scope?: { projectId: string; allProjects?: never } | { allProjects: true; projectId?: never };
+  /** Inclusive lower timestamp bound. */
+  since?: string;
 }
 
 /** One page of factory events, newest first. */

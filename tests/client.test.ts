@@ -601,8 +601,8 @@ describe.skipIf(process.platform === "win32")("the installed Unix command", () =
 });
 
 describe("the factory read commands", () => {
-  const item = (over: Partial<WorkItemSummary> = {}): WorkItemSummary => ({ id: "W00000001", label: "W00000001", title: "Ship F5", kind: "feature", status: "open", currentStage: null, projectName: null, runCount: 0, updatedAt: "2026-12-08T18:00:00Z", ...over });
-  const event = (over: Partial<FactoryEvent> = {}): FactoryEvent => ({ id: "2026-12-000001", at: "2026-12-08T18:00:00Z", kind: "conductor", action: "routed", text: "Routed it", meta: "", itemId: null, runId: null, actor: "conductor", ...over });
+  const item = (over: Partial<WorkItemSummary> = {}): WorkItemSummary => ({ id: "W00000001", label: "W00000001", title: "Ship F5", kind: "feature", status: "open", currentStage: null, projectName: null, projectId: null, workspaceId: null, labels: [], goesTo: null, flow: null, runCount: 0, updatedAt: "2026-12-08T18:00:00Z", ...over });
+  const event = (over: Partial<FactoryEvent> = {}): FactoryEvent => ({ id: "2026-12-000001", at: "2026-12-08T18:00:00Z", kind: "conductor", action: "routed", text: "Routed it", meta: "", itemId: null, runId: null, projectId: null, data: null, actor: "conductor", ...over });
   const line = (text: string) => text.split("\n");
 
   it("prints items in the documented shape and sends only the filters given", async () => {

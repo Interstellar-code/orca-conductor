@@ -528,8 +528,8 @@ export function createApi(deps: ApiDeps) {
         if (status !== undefined && item.status !== status) continue;
         if (kind !== undefined && item.kind !== kind) continue;
         if (projectPath !== undefined && item.projectPath !== projectPath) continue;
-        const { id, title, projectName, updatedAt } = item;
-        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, updatedAt });
+        const { id, title, projectName, projectId, workspaceId, labels, goesTo, flow, updatedAt } = item;
+        matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId, workspaceId, labels, goesTo, flow, updatedAt });
         if (matches.length === limit) break;
       }
       return matches;

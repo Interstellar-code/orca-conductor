@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eventMonthFile } from "../src/shared/paths";
-import type { AppendFactoryEventInput } from "../src/shared/work-items";
+import { FACTORY_EVENT_ACTIONS, parseEventLine, type AppendFactoryEventInput } from "../src/shared/work-items";
 import { EventLog } from "../src/worker/event-log";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -28,6 +28,16 @@ function eventInput(overrides: Partial<AppendFactoryEventInput> = {}): AppendFac
   };
 }
 
+it("keeps the typed action vocabulary identical to the accepted design", async () => {
+  const design = await actual.readFile(new URL("../docs/plans/M2F5.6-FactoryContracts.md", import.meta.url), "utf8");
+  const table = design.slice(design.indexOf("### Event actions"), design.indexOf("### The writer facade"));
+  const actions: Record<string, string[]> = {};
+  for (const [, kind, cells] of table.matchAll(/^\| `([\w-]+)` \| ((?:`[\w-]+`(?:, )?)+) \|/gm)) {
+    (actions[kind] ??= []).push(...[...cells.matchAll(/`([\w-]+)`/g)].map(([, action]) => action));
+  }
+  expect(FACTORY_EVENT_ACTIONS).toEqual(actions);
+});
+
 describe("factory event log", () => {
   let dir: string;
   const log = vi.fn();
@@ -43,6 +53,18 @@ describe("factory event log", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await actual.rm(dir, { recursive: true, force: true });
+  });
+
+  it("loads old action slugs with null project/data and retains new typed facts", async () => {
+    const legacy = { ...eventInput({ action: "legacy-slug" }), id: "2026-12-000001", at: T1 };
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    await actual.writeFile(eventMonthFile(dir, "2026-12"), `${JSON.stringify(legacy)}\n`);
+    const data = { exitCode: 1, durationMs: 42, allowed: false, note: null };
+    const current = await events.append(eventInput({ projectId: "project-a", data }), T2);
+    expect((await events.list()).events).toEqual([current, { ...legacy, meta: "", itemId: null, runId: null, projectId: null, data: null }]);
+    expect(current).toMatchObject({ projectId: "project-a", data });
+    expect(parseEventLine(JSON.stringify({ ...legacy, projectId: 2 }))).toBeNull();
+    expect(parseEventLine(JSON.stringify({ ...legacy, data: { nested: [] } }))).toBeNull();
   });
 
   it("appends sequential ids in one month file, separates months, and reads newest first", async () => {
@@ -240,7 +262,7 @@ describe("factory event log", () => {
     await expect(events.append(eventInput({ text: "Slot 5 written" }), T3)).rejects.toBe(closeError);
     vi.mocked(fs.open).mockImplementation(actual.open);
     const afterCloseRaw = await actual.readFile(file, "utf8");
-    const slot5 = `${JSON.stringify({ id: "2026-12-000005", at: T3, kind: "conductor", action: "routed", text: "Slot 5 written", meta: "", itemId: null, runId: null, actor: "conductor" })}\n`;
+    const slot5 = `${JSON.stringify({ id: "2026-12-000005", at: T3, kind: "conductor", action: "routed", text: "Slot 5 written", meta: "", itemId: null, runId: null, projectId: null, data: null, actor: "conductor" })}\n`;
     expect(afterCloseRaw).toBe(`${beforeCloseFail}${slot5}`);
     expect((await events.list()).events[0].id).toBe("2026-12-000005");
     const afterClose = await events.append(eventInput({ text: "Slot 6" }), T3);

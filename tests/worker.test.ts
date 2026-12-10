@@ -358,6 +358,7 @@ describe("factory read API", () => {
     expect((await api.items()).map((item) => item.title)).toEqual(["Excluded", "Higher id", "Earlier id"]);
     expect(await api.items({ kind: "feature", status: "working", projectPath: root, limit: 1 })).toEqual([{
       id: seeded.id, label: "#51", title: "Higher id", kind: "feature", status: "working", currentStage: "Build", projectName: null, runCount: 1, updatedAt: staged.updatedAt,
+      projectId: null, workspaceId: null, labels: [], goesTo: null, flow: null,
     }]);
     expect(await api.item({ id: seeded.id })).toEqual({ ...staged, runCount: 1, currentStage: "Build" });
     expect(await api.item({ id: "WFFFFFFFF" })).toBeNull();
