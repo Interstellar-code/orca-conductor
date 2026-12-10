@@ -2,8 +2,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam, serializeTeam } from "../src/shared/team";
 import type { Api } from "../src/worker/api";
 import { handleClient, parseArgs, type ClientDeps } from "../src/worker/client";
@@ -670,5 +673,65 @@ describe("the factory read commands", () => {
     expect((await talk.run("say", "term_abc123", "--kind", "draft")).isError).toBe(false);
     expect(talk.sent).toEqual([["term_abc123", "draft"]]);
     expect((await run("nothing-like-this")).text).toContain("Unknown command");
+  });
+});
+
+describe("factory settings and workstreams CLI", () => {
+  const development = FLOW_PRESETS[0];
+  const root = resolve("/code/app");
+  const cwd = resolve("/wt/stage");
+  const file = { id: development.id, path: join(root, ".conductor", "workstreams", "development.flow.json"), flow: development.flow,
+    counts: development.counts, problems: [{ blockId: "xcheck", code: "PICK_COMMAND", text: "Tests pass?: pick a command" }], stageNumbers: {}, digest: "fixture", modifiedAt: "" };
+
+  function commands() {
+    const calls: [string, unknown][] = [];
+    const settings = defaultFactorySettings();
+    const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
+      paused: true, pausedSince: null, settings, decisions: resolveDecisionPoints(settings) } as const;
+    const list = { ok: true, projectId: "p1", root, flows: [file], bad: [],
+      presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed: preset.id === "development" })) } as const;
+    const api = {
+      factorySettings: async (input: unknown) => (calls.push(["factorySettings", input]), settingsView),
+      flows: async (input: unknown) => (calls.push(["flows", input]), list),
+      installFlowPreset: async (input: unknown) => (calls.push(["installFlowPreset", input]), { ...file, ok: true, projectId: "p1", root }),
+      saveFactorySettings: async (input: unknown) => (calls.push(["saveFactorySettings", input]), { ok: true }),
+      saveFlow: async (input: unknown) => (calls.push(["saveFlow", input]), { ok: true }),
+    } as unknown as Api;
+    function run(command: string, ...args: string[]) {
+      return handleClient({ command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd, client: true },
+        { api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] });
+    }
+    return { run, calls, settingsView };
+  }
+
+  it("uses the same project selector for all commands and serves JSON and named problems", async () => {
+    const { run, calls, settingsView } = commands();
+    expect(await run("factory", "settings", "--project", "p1", "--json")).toMatchObject({
+      isError: false, text: expect.stringContaining("Paused"), data: settingsView,
+    });
+    expect(await run("workstreams", "list", "--project", cwd)).toMatchObject({
+      isError: false, text: expect.stringContaining("Development · 4 stages · 1 decision · 1 command · 2 gates · 1 problem"),
+    });
+    expect(await run("workstreams", "check", "development")).toMatchObject({ isError: true, text: expect.stringContaining("Tests pass?: pick a command") });
+    expect(await run("workstreams", "presets", "--project", "p1")).toMatchObject({ isError: false, text: expect.stringContaining("Development") });
+    expect(await run("workstreams", "install", "development", "--as", "renamed", "--project", "p1")).toMatchObject({ isError: false });
+    expect(calls).toEqual([
+      ["factorySettings", { projectId: "p1" }], ["flows", { workspacePath: join(cwd) }], ["flows", { workspacePath: join(cwd) }],
+      ["flows", { projectId: "p1" }], ["installFlowPreset", { projectId: "p1", preset: "development", id: "renamed" }],
+    ]);
+  });
+
+  it("enforces the read-only shell boundary; the only state-write exception is F9 factory pause", async () => {
+    const { run, calls } = commands();
+    for (const [command, ...args] of [
+      ["factory", "set"], ["factory", "save"], ["factory", "resume"], ["factory", "pause"],
+      ["factory", "settings", "--all-projects"], ["factory", "settings", "--settings", "{}"],
+      ["workstreams", "save", "development"], ["workstreams", "show", "development"],
+      ["workstreams", "install", "development", "--overwrite"], ["workstreams", "check", "--all-projects"],
+    ]) expect((await run(command, ...args)).isError).toBe(true);
+    expect(calls).toEqual([]);
+    const agentCommands = [...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS)];
+    expect(agentCommands).not.toContain("agent-team save-factory-settings");
+    expect(agentCommands).not.toContain("agent-team save-flow");
   });
 });

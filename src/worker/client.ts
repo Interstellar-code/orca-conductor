@@ -4,11 +4,12 @@
 // do the work, so a session started here is the same as one started in the panel.
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { formatFlowCounts } from "../shared/flow-presets";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
-import type { EventsQuery, ItemsQuery } from "../shared/views";
+import type { EventsQuery, ItemsQuery, ProjectSelector } from "../shared/views";
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
 import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
@@ -32,6 +33,7 @@ type Args = { words: string[]; flags: Record<string, string | true> };
 /** Flags that take a value: `--team web`. The rest (`--open`, `--all`, `--wait`) are switches. */
 const VALUED: ReadonlySet<string> = new Set(["team", "preset", "mode", "language", "worktree", "plan", "phase", "entry", "timeout", "scope", "status", "outcome", "lead", "project", "limit", "cursor"]);
 const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project", "limit", "item", "run", "before"]);
+const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
@@ -95,6 +97,9 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
+  ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
+  ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]
+                                                 List, check or install project flows without overwriting existing files
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
   ${CLIENT_BIN} end <lead>                       End the session (its agents keep running in Orca)
 
@@ -146,6 +151,18 @@ const realOr = (path: string) => {
 };
 const home = () => process.env.HOME ?? "";
 const expand = (path: string) => (path.startsWith("~/") ? `${home()}${path.slice(1)}` : path);
+
+function factorySelector(cwd: string, given: string | undefined): ProjectSelector {
+  if (!given) return { workspacePath: realOr(resolve(cwd)) };
+  if (given === "." || given === ".." || /[/\\]|^[a-z]:/i.test(given)) {
+    return { workspacePath: realOr(resolve(cwd, expand(given))) };
+  }
+  return { projectId: given };
+}
+
+function factoryFailure(result: { error: { message: string } }): ShimResponse {
+  return { isError: true, text: result.error.message, data: result };
+}
 
 function age(at: string, now: number): string {
   const s = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
@@ -228,7 +245,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
-  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : undefined);
+  const { words, flags } = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS : command === "workstreams" ? WORKSTREAM_FLAGS : undefined);
 
   const leads = async () => (await api.state()).leads;
   const lead = async (given: string | undefined) => pickLead(await leads(), given);
@@ -526,6 +543,61 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       if (flags.open) await api.openReport({ runId: run.id });
       return ok(reportLines(run), { run });
     }
+    case "factory": {
+      if (words.length !== 1 || words[0] !== "settings") return fail(`Usage: ${CLIENT_BIN} factory settings [--project <id|path>]`);
+      if (isBlankFlag(flags.project)) return fail("--project needs a value.");
+      const unknown = Object.keys(flags).find((key) => key !== "project" && key !== "json");
+      if (unknown) return fail(`--${unknown} is not valid for factory settings.`);
+      const result = await api.factorySettings(factorySelector(request.cwd, text(flags.project)));
+      if (!result.ok) return factoryFailure(result);
+      const { intake, routing, gates, commands } = result.settings;
+      return ok([
+        `Factory settings · ${result.source} · ${result.paused ? "Paused" : "Running"}`,
+        result.path, result.stateError?.message,
+        `Intake: GitHub ${intake.github.enabled ? `label ${intake.github.label}, every ${intake.sweepMinutes} min` : "off"} · Manual ${intake.manual.enabled ? "on" : "off"}`,
+        `Routing: ${routing.rules.length} rules`,
+        `Gates: Plan approval ${gates.planApproval ? "on" : "off"} · rework limit ${gates.reworkLimit} · escalate after ${gates.escalateAfterHours} h · Release stage ${gates.runReleaseStage ? "on" : "off"}`,
+        `Decisions: ${result.decisions.map(({ name, fallback }) => `${name}: ${fallback ?? "advisory"}`).join(" · ")}`,
+        `Commands: ${commands.length ? commands.map(({ name }) => name).join(", ") : "none"}`,
+      ], result);
+    }
+
+    case "workstreams": {
+      const [action, target] = words;
+      if (action === "show") return fail("workstreams show is reserved for the live workstream view.");
+      if (!["list", "check", "presets", "install"].includes(action) || words.length > 2
+        || ((action === "list" || action === "presets") && target !== undefined)
+        || (action === "install" && !target)) {
+        return fail(`Usage: ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]`);
+      }
+      if (isBlankFlag(flags.project)) return fail("--project needs a value.");
+      if (action === "install" && isBlankFlag(flags.as)) return fail("--as needs a value.");
+      const unknown = Object.keys(flags).find((key) => key !== "project" && key !== "json" && !(key === "as" && action === "install"));
+      if (unknown) return fail(`--${unknown} is not valid for workstreams ${action}.`);
+      const selector = factorySelector(request.cwd, text(flags.project));
+      if (action === "install") {
+        const id = text(flags.as);
+        const result = await api.installFlowPreset({ ...selector, preset: target, ...(id !== undefined && { id }) });
+        return result.ok ? ok([`Installed ${result.id} · ${result.path}`], result) : factoryFailure(result);
+      }
+      const result = await api.flows(selector);
+      if (!result.ok) return factoryFailure(result);
+      if (action === "presets") {
+        return ok(result.presets.map((preset) => `${preset.id} · ${preset.name} · ${preset.installed ? "installed" : "not installed"} · teams: ${preset.needs.teams.join(", ") || "none"} · commands: ${preset.needs.commands.join(", ") || "none"}`), result);
+      }
+      const flows = target === undefined ? result.flows : result.flows.filter(({ id }) => id === target);
+      const bad = target === undefined ? result.bad : result.bad.filter(({ id }) => id === target);
+      if (target !== undefined && !flows.length && !bad.length) return fail(`No workstream "${target}".`);
+      const badLines = bad.map(({ id, code, message }) => `${id}: ${message} (${code})`);
+      if (action === "check") {
+        const lines = [...flows.flatMap(({ id, problems }) => problems.length ? problems.map(({ text }) => `${id} · ${text}`) : [`${id} · no problems`]), ...badLines];
+        const answer = ok(lines.length ? lines : ["No workstreams found."], { ...result, flows, bad });
+        return { ...answer, isError: bad.length > 0 || flows.some(({ problems }) => problems.length > 0) };
+      }
+      const lines = [...flows.map(({ flow, counts, problems }) => `${flow.name} · ${formatFlowCounts(counts)} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`), ...badLines];
+      return ok(lines.length ? lines : ["No workstreams found."], result);
+    }
+
     case "items": {
       for (const flag of ["status", "kind", "project", "limit"] as const) if (isBlankFlag(flags[flag])) return fail(`--${flag} needs a value.`);
       const query: ItemsQuery = {};

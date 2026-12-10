@@ -1,0 +1,252 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { DECISION_POINT_IDS, resolveCommand, workstreamIdSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { countFlowBlocks, FLOW_PRESETS } from "../shared/flow-presets";
+import { PROJECT_DIR } from "../shared/team";
+import type { BadFlow, FactoryServiceError, FlowFileErrorCode, FlowFileView, FlowServiceErrorCode, FlowsView, FlowWriteView } from "../shared/views";
+import { MAX_FLOW_BYTES, parseFlow, type Flow } from "../shared/workstream-flow";
+import { validateFlow, type FlowContext } from "../shared/workstream-validate";
+import { writeAtomic } from "./atomic-write";
+import type { FactoryProject } from "./factory-root";
+import { readFactorySettings } from "./factory-settings";
+
+const SUFFIX = ".flow.json";
+const WORKSTREAMS_DIR = "workstreams";
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const decisionPoints = new Set<string>(DECISION_POINT_IDS);
+const writes = new Map<string, Promise<FlowWriteView>>();
+
+type StoredFlow = Pick<FlowFileView, "id" | "path" | "flow" | "digest" | "modifiedAt">;
+type Directory = { path: string; present: boolean };
+type Catalog = { files: StoredFlow[]; bad: BadFlow[] };
+type ResolveTeam = (name: string) => Promise<boolean>;
+
+function failure<C extends FlowServiceErrorCode>(code: C, path: string, message: string): { ok: false; error: FactoryServiceError<C> } {
+  return { ok: false, error: { code, path, message } };
+}
+
+async function lstatIfPresent(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function flowDirectory(root: string, create = false): Promise<Directory> {
+  const parent = join(await realpath(root), PROJECT_DIR);
+  const path = join(parent, WORKSTREAMS_DIR);
+  for (const dir of [parent, path]) {
+    let stat = await lstatIfPresent(dir);
+    if (!stat && create) {
+      try {
+        await mkdir(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      stat = await lstat(dir);
+    }
+    if (!stat) return { path, present: false };
+    if (!stat.isDirectory()) throw new Error("Unsafe workstream directory.");
+  }
+  return { path, present: true };
+}
+
+function unreadable(id: string, path: string, code: FlowFileErrorCode = "read_failed", message = "Cannot read this workstream file."): BadFlow {
+  return { id, path, code, message };
+}
+
+async function readFlow(path: string, id: string): Promise<StoredFlow | BadFlow | null> {
+  try {
+    const stat = await lstatIfPresent(path);
+    if (!stat) return null;
+    if (!stat.isFile()) return unreadable(id, path);
+    if (stat.size > MAX_FLOW_BYTES) return unreadable(id, path, "invalid_flow", "Flow exceeds 256 KB.");
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let bytes: Buffer;
+    try {
+      const checked = await file.stat();
+      if (!checked.isFile() || checked.dev !== stat.dev || checked.ino !== stat.ino || checked.size !== stat.size) return unreadable(id, path);
+      const buffer = Buffer.allocUnsafe(stat.size + 1);
+      let size = 0;
+      while (size < buffer.length) {
+        const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
+        if (bytesRead === 0) break;
+        size += bytesRead;
+      }
+      if (size !== stat.size) return unreadable(id, path);
+      bytes = buffer.subarray(0, size);
+    } finally {
+      await file.close();
+    }
+    let text: string;
+    try {
+      text = decoder.decode(bytes);
+    } catch {
+      return unreadable(id, path, "invalid_json", "Flow is not valid UTF-8 JSON.");
+    }
+    const result = parseFlow(text);
+    if (!result.ok) return { id, path, code: result.code, message: result.message, ...(result.path && { issuePath: result.path }) };
+    return { id, path, flow: result.flow, digest: createHash("sha256").update(bytes).digest("hex"), modifiedAt: stat.mtime.toISOString() };
+  } catch {
+    return unreadable(id, path);
+  }
+}
+
+async function readCatalog(root: string): Promise<Catalog> {
+  const directory = await flowDirectory(root);
+  const files: StoredFlow[] = [];
+  const bad: BadFlow[] = [];
+  if (directory.present) {
+    for (const name of (await readdir(directory.path)).sort()) {
+      if (!name.endsWith(SUFFIX)) continue;
+      const id = name.slice(0, -SUFFIX.length);
+      const path = join(directory.path, name);
+      const item = workstreamIdSchema.safeParse(id).success
+        ? await readFlow(path, id) : unreadable(id, path, "invalid_flow", "Invalid workstream file name.");
+      if (!item) continue;
+      if ("code" in item) bad.push(item);
+      else files.push(item);
+    }
+  }
+  return { files, bad };
+}
+
+async function flowContext(flows: Record<string, Flow>, settings: FactorySettings, resolveTeam: ResolveTeam): Promise<Omit<FlowContext, "workstreamId">> {
+  const names = new Set<string>();
+  for (const flow of Object.values(flows)) {
+    for (const block of flow.blocks) if (block.kind === "team" && block.team.trim()) names.add(block.team);
+  }
+  const known = new Set<string>();
+  await Promise.all([...names].map(async (name) => { if (await resolveTeam(name)) known.add(name); }));
+  return {
+    flows, decisionPoints, gates: settings.gates, hasTeam: (name) => known.has(name),
+    resolveCommand: (id, workstream) => resolveCommand(settings.commands, id, workstream),
+  };
+}
+
+function flowView(record: StoredFlow, context: Omit<FlowContext, "workstreamId">): FlowFileView {
+  const { id, flow } = record;
+  const stageNumbers: Record<string, string> = {};
+  for (const block of flow.blocks) if (block.kind === "team" && block.stage !== undefined) stageNumbers[block.id] = block.stage;
+  return { ...record, stageNumbers, counts: countFlowBlocks(flow.blocks), problems: validateFlow(flow, { ...context, workstreamId: id }) };
+}
+
+export async function listWorkstreamFlows(project: FactoryProject, resolveTeam: ResolveTeam): Promise<FlowsView> {
+  const { root } = project;
+  const settings = await readFactorySettings(root);
+  if (!settings.ok) return settings;
+  try {
+    const { files, bad } = await readCatalog(root);
+    const flows = Object.fromEntries(files.map(({ id, flow }) => [id, flow]));
+    const context = await flowContext(flows, settings.settings, resolveTeam);
+    const present = new Set([...Object.keys(flows), ...bad.map(({ id }) => id)]);
+    const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed: present.has(preset.id) }));
+    return { ...project, flows: files.map((file) => flowView(file, context)), bad, presets };
+  } catch {
+    return failure("read_failed", join(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
+  }
+}
+
+export async function hasRoutingTarget(root: string, { workstream, block }: RoutingRule["goesTo"]): Promise<boolean> {
+  if (!workstreamIdSchema.safeParse(workstream).success) return false;
+  try {
+    const { path, present } = await flowDirectory(root);
+    if (!present) return false;
+    const loaded = await readFlow(join(path, `${workstream}${SUFFIX}`), workstream);
+    return !!loaded && "flow" in loaded && (block === null || loaded.flow.blocks.some(({ id }) => id === block));
+  } catch {
+    return false;
+  }
+}
+
+export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam): Promise<FlowWriteView> {
+  return writeFlow(project, id, input, resolveTeam, false);
+}
+
+export async function installFlowPreset(project: FactoryProject, name: string, id: string | undefined, resolveTeam: ResolveTeam): Promise<FlowWriteView> {
+  const preset = typeof name === "string" && FLOW_PRESETS.find((entry) => entry.id === name.trim().toLowerCase());
+  if (!preset) return failure("unknown_preset", join(project.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
+  return writeFlow(project, id ?? preset.id, preset.flow, resolveTeam, true);
+}
+
+async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean): Promise<FlowWriteView> {
+  const { root } = project;
+  const folder = join(root, PROJECT_DIR, WORKSTREAMS_DIR);
+  if (!workstreamIdSchema.safeParse(id).success) return failure("invalid_id", folder, "Invalid workstream id.");
+  let parsed;
+  try {
+    parsed = parseFlow(JSON.stringify(input) ?? "");
+  } catch {
+    return failure("invalid_flow", folder, "Flow must be JSON serializable.");
+  }
+  if (!parsed.ok) return failure(parsed.code, join(folder, `${id}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  const flow = parsed.flow;
+  const body = `${JSON.stringify(flow, null, 2)}\n`;
+  if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure("invalid_flow", folder, "Flow exceeds 256 KB.");
+  let path: string;
+  try {
+    path = join((await flowDirectory(root)).path, `${id}${SUFFIX}`);
+  } catch {
+    return failure("read_failed", folder, "Could not read the workstream directory.");
+  }
+  const work = async (): Promise<FlowWriteView> => {
+    const exists = () => failure("exists", path, "A workstream with this id already exists.");
+    let context: Omit<FlowContext, "workstreamId">;
+    try {
+      if (createOnly && await lstatIfPresent(path)) return exists();
+      const catalog = await readCatalog(root);
+      const corrupt = catalog.bad.find((row) => row.id === id);
+      if (corrupt) return createOnly ? exists() : { ok: false, error: corrupt };
+      const settings = await readFactorySettings(root);
+      if (!settings.ok) return settings;
+      const flows = Object.fromEntries(catalog.files.map(({ id, flow }) => [id, flow]));
+      flows[id] = flow;
+      context = await flowContext(flows, settings.settings, resolveTeam);
+    } catch {
+      return failure("read_failed", path, "Could not read the project's workstreams or teams.");
+    }
+    try {
+      await flowDirectory(root, true);
+      if (createOnly) {
+        let file;
+        try {
+          file = await open(path, "wx", 0o600);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") return exists();
+          throw error;
+        }
+        try {
+          try {
+            await file.writeFile(body, "utf8");
+          } finally {
+            await file.close();
+          }
+        } catch (error) {
+          await unlink(path).catch(() => undefined);
+          throw error;
+        }
+      } else {
+        // The owner may have edited the file while sibling dependencies were loading.
+        const latest = await readFlow(path, id);
+        if (latest && "code" in latest) return { ok: false, error: latest };
+        await writeAtomic(path, body);
+      }
+      const modifiedAt = (await lstat(path)).mtime.toISOString();
+      const digest = createHash("sha256").update(body).digest("hex");
+      return { ...project, ...flowView({ id, path, flow, modifiedAt, digest }, context) };
+    } catch {
+      return failure("write_failed", path, "Could not write this workstream file.");
+    }
+  };
+  const previous = writes.get(path);
+  const next = previous ? previous.then(work, work) : work();
+  writes.set(path, next);
+  try {
+    return await next;
+  } finally {
+    if (writes.get(path) === next) writes.delete(path);
+  }
+}

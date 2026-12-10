@@ -9,7 +9,7 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
-import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
+import type { AppState, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, isWorkItemId, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf, type Surface } from "../shared/agents";
@@ -17,7 +17,7 @@ import { LaunchRefused, type LaunchNote } from "./adapter";
 import { advance, resolveModel } from "./collab";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { readPresets, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
+import { readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead, writePresets } from "./teams";
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
@@ -27,6 +27,7 @@ import { readFactorySettings, saveFactorySettings, type FactorySettingsSaveResul
 import { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import type { WorkItems } from "./work-items";
+import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 
 export interface ApiDeps {
   /** An agent's state, events first, then a probe of its terminal. */
@@ -215,6 +216,21 @@ export function createApi(deps: ApiDeps) {
       ...(!state.ok && { stateError: state.error }),
       decisions: resolveDecisionPoints(result.settings),
     };
+  }
+
+  function flowTeamResolver(root: string) {
+    return async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
+  }
+
+  function changedFlow(result: FlowWriteView): FlowWriteView {
+    if (result.ok) {
+      try {
+        orca.panels.post("changed", { runs: [] });
+      } catch {
+        // No panel open.
+      }
+    }
+    return result;
   }
 
   async function projects(): Promise<ProjectView[]> {
@@ -555,12 +571,30 @@ export function createApi(deps: ApiDeps) {
         return { ok: false, error: { code: "event_failed", path, message: "The factory activity writer is unavailable. Settings were not saved." } };
       }
       const saved = await saveFactorySettings(project.root, input.settings, {
-        validateTarget: validateFactoryRoutingTarget && ((target) => validateFactoryRoutingTarget(project.root, target)),
+        validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
         onChange: async () => {
           await factoryWriter.record({ kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId: project.projectId });
         },
       });
       return settingsView(project, saved);
+    },
+    flows: async (selector: ProjectSelector = {}): Promise<FlowsView> => {
+      const project = await factoryRoot(adapter, selector);
+      return project.ok ? listWorkstreamFlows(project, flowTeamResolver(project.root)) : project;
+    },
+    saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {
+      const project = await factoryRoot(adapter, input);
+      if (!project.ok) return project;
+      const { id, flow } = input;
+      if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFlow", payload: { id, flow } }, ownerContext)) {
+        return { ok: false, error: { code: "owner_unverified", path: project.root, message: "Only the verified owner can save a workstream." } };
+      }
+      return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
+    },
+    installFlowPreset: async (input: ProjectSelector & { preset: string; id?: string }): Promise<FlowWriteView> => {
+      const project = await factoryRoot(adapter, input);
+      if (!project.ok) return project;
+      return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
     },
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
       validateLimit(limit);

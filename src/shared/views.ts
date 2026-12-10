@@ -2,9 +2,12 @@
 import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
 import type { RunEvent } from "./flow";
 import type { FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
+import type { FlowCounts, FlowNeeds } from "./flow-presets";
 import type { CollabMode, TeamMode } from "./modes";
 import type { Preset, Team } from "./team";
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus } from "./work-items";
+import type { Flow } from "./workstream-flow";
+import type { FlowProblem } from "./workstream-validate";
 
 /** Project-scoped factory reads never silently widen to all projects. */
 export interface ProjectSelector {
@@ -28,6 +31,46 @@ export type FactorySettingsView = {
   stateError?: FactoryServiceError<"state_unreadable">;
   decisions: ResolvedDecisionPoint[];
 } | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };
+
+export type FlowFileErrorCode = "invalid_json" | "invalid_flow" | "read_failed";
+export type FlowServiceErrorCode = FactorySettingsViewErrorCode | FlowFileErrorCode | "exists" | "invalid_id" | "unknown_preset";
+
+export interface FlowFileView {
+  id: string;
+  path: string;
+  flow: Flow;
+  problems: FlowProblem[];
+  stageNumbers: Record<string, string>;
+  counts: FlowCounts;
+  digest: string;
+  modifiedAt: string;
+}
+
+export interface BadFlow extends FactoryServiceError<FlowFileErrorCode> {
+  id: string;
+  issuePath?: string;
+}
+
+export interface FlowPresetView {
+  id: string;
+  name: string;
+  color: string;
+  installed: boolean;
+  needs: FlowNeeds;
+  counts: FlowCounts;
+}
+
+export type FlowsView = {
+  ok: true;
+  projectId: string;
+  root: string;
+  flows: FlowFileView[];
+  bad: BadFlow[];
+  presets: FlowPresetView[];
+} | { ok: false; error: FactoryServiceError<FlowServiceErrorCode> };
+
+export type FlowWriteView = (FlowFileView & { ok: true; projectId: string; root: string })
+  | { ok: false; error: FactoryServiceError<FlowServiceErrorCode> };
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 
