@@ -5,7 +5,7 @@ import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { FactoryServiceError } from "../shared/views";
 import { isTimestamp } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
-import { acquireWorkLock } from "./work-lock";
+import { acquireWorkLock, type WorkLock } from "./work-lock";
 
 const timestamp = z.string().refine(isTimestamp);
 const operation = z.string().min(1);
@@ -90,8 +90,12 @@ export class FactoryState {
 
   private async update(projectId: string, now: string, mutate: (project: ProjectState | null) => ProjectState | Failure | undefined): Promise<Change> {
     if (!projectId || !isTimestamp(now)) throw new Error("Project id and a valid state timestamp are required.");
-    const lock = await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    // Always take the namespace admission lock before the root lock. Different
+    // namespaces share one state file and must serialize its read/modify/write.
+    const admissionLock = await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    let rootLock: WorkLock | undefined;
     try {
+      rootLock = await acquireWorkLock(this.root);
       const current = await this.readFactoryState();
       if (!current.ok) return current;
       const { state } = current;
@@ -107,7 +111,11 @@ export class FactoryState {
       }
       return { ok: true, changed: true, state: next };
     } finally {
-      await lock.release();
+      try {
+        await rootLock?.release();
+      } finally {
+        await admissionLock.release();
+      }
     }
   }
 }

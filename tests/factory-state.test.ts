@@ -1,12 +1,19 @@
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FactoryState } from "../src/worker/factory-state";
+import * as locks from "../src/worker/work-lock";
 import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
 const at = "2026-03-01T10:00:00Z";
 const later = "2026-03-01T11:00:00Z";
+
+function barrier() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { wait, release };
+}
 
 describe("project pause state", () => {
   let dir: string;
@@ -22,6 +29,7 @@ describe("project pause state", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -68,5 +76,67 @@ describe("project pause state", () => {
       await lock.release();
     }
     expect(await state.setPaused("project-a", true, at)).toMatchObject({ ok: true, changed: true });
+  });
+
+  it("preserves both pauses when checkout namespaces update the same state file", async () => {
+    await state.setPaused("unrelated", true, at);
+    const rival = new FactoryState(dir, join(dir, "rival"));
+    const loadedFirst = barrier();
+    const releaseFirst = barrier();
+    const secondProgress = barrier();
+    const readFirst = state.readFactoryState.bind(state);
+    vi.spyOn(state, "readFactoryState").mockImplementationOnce(async () => {
+      const snapshot = await readFirst();
+      loadedFirst.release();
+      await releaseFirst.wait;
+      return snapshot;
+    });
+    const first = state.setPaused("project-a", true, at);
+    await Promise.race([loadedFirst.wait, first]);
+
+    // Let the first write finish once the rival has either taken a stale snapshot
+    // (without root serialization) or requested the root lock.
+    const readRival = rival.readFactoryState.bind(rival);
+    vi.spyOn(rival, "readFactoryState").mockImplementationOnce(async () => {
+      const snapshot = await readRival();
+      secondProgress.release();
+      await first;
+      return snapshot;
+    });
+    const acquire = locks.acquireWorkLock;
+    vi.spyOn(locks, "acquireWorkLock").mockImplementation((target, options) => {
+      if (target === dir) secondProgress.release();
+      return acquire(target, options);
+    });
+    const second = rival.setPaused("project-b", true, later);
+    try {
+      await Promise.race([secondProgress.wait, second]);
+    } finally {
+      releaseFirst.release();
+    }
+    expect(await Promise.all([first, second])).toEqual([
+      expect.objectContaining({ ok: true, changed: true }),
+      expect.objectContaining({ ok: true, changed: true }),
+    ]);
+    expect(await rival.readFactoryState()).toMatchObject({ ok: true, state: { projects: {
+      "project-a": { paused: true, since: at },
+      "project-b": { paused: true, since: later },
+      unrelated: { paused: true, since: at },
+    } } });
+  });
+
+  it("reports root-state lock contention and releases the namespace admission lock", async () => {
+    const lock = await acquireWorkLock(dir);
+    try {
+      await expect(state.setPaused("project-a", true, at)).rejects.toMatchObject({
+        name: WorkLockBusyError.name,
+        path: join(dir, "work.lock"),
+      });
+      await expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+      const namespaceLock = await acquireWorkLock(namespace, { stateRoot: dir });
+      await namespaceLock.release();
+    } finally {
+      await lock.release();
+    }
   });
 });
