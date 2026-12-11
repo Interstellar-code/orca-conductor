@@ -8,6 +8,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import type { OrcaAdapter, WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
+import { ProjectProblems } from "../src/worker/project-problems";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
-function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>) {
+function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>, projectProblems?: Parameters<typeof createApi>[0]["projectProblems"]) {
   const projects = ["a", "b"].map((id) => ({ id, name: id, path: join(root, id), hostId: "local", kind: "folder" }));
   const workspaces: WorkspaceRow[] = projects.map(({ id, name, path }) => ({ id: `workspace-${id}`, name, path,
     kind: "folder", projectId: id, project: name, hostId: "local", branch: null }));
@@ -41,7 +42,7 @@ function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>) {
     orca: { host: { call: async () => ({ projects }) }, storage: { get: async () => false } } } as unknown as OrcaAdapter;
   const deps = { adapter, store, workItems: items, eventLog: events };
   const approvalReads = createApprovalReads(deps, { clock: () => now, project: async (id) => ({ root: join(root, id), flows, settings }) });
-  return createApi({ ...deps, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [], approvalReads, installedHandoffs });
+  return createApi({ ...deps, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [], approvalReads, installedHandoffs, projectProblems });
 }
 
 async function item(projectId: string, title: string) {
@@ -114,5 +115,17 @@ describe("factory summary", () => {
     const healthy = await api.factorySummary({ projectId: "a" });
     expect(healthy.problems).toBeUndefined();
     expect((await api.factorySummary({ projectId: "b" })).problems).toEqual([expect.stringContaining("Project b:")]);
+  });
+
+  it("lists a project the engine skips, once, and leaves out one that has its own problem line", async () => {
+    const problems = new ProjectProblems();
+    problems.set("a", "root-missing", "The checkout moved.", now);
+    problems.set("b", "settings-unreadable", "Factory settings are not valid JSON.", now);
+    await mkdir(join(root, "b", ".conductor"), { recursive: true });
+    await writeFile(join(root, "b", ".conductor", "factory.json"), "{ not json");
+    const api = apiFor(undefined, problems);
+    const all = await api.factorySummary({ allProjects: true });
+    expect(all.problems).toEqual([expect.stringContaining("Project a: the engine skips it (root-missing)"), expect.stringMatching(/^Project b: (?!the engine)/)]);
+    expect((await api.factorySummary({ projectId: "b" })).problems).toHaveLength(1);
   });
 });
