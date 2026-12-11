@@ -218,3 +218,13 @@ it("escalates an overdue team without stopping it or advancing it on a later res
   expect(start).toHaveBeenCalledTimes(1);
   expect(await escalations(item.id)).toHaveLength(1);
 });
+
+it("still escalates an overdue gate on a tick whose approval recovery fails, and reports the failure", async () => {
+  const item = await enter();
+  const recover = vi.fn(async () => { throw new Error("The approval store is unreadable."); });
+  const engine = driver({}, { gateRecovery: { recover, rejectedBuild: async () => undefined } });
+  now = later;
+  await expect(engine.tick()).rejects.toThrow("The approval store is unreadable.");
+  expect(recover).toHaveBeenCalled();
+  expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "gate-timeout" } } });
+});

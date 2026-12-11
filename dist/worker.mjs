@@ -25743,6 +25743,13 @@ function freshlyParked(item, flow, workstream, gate2, at3) {
     visit: { openVisit: { workstream, stage: gate2.id, note: "", via: null } }
   };
 }
+function refundSpentTry(result, flow, prior) {
+  const { next } = prior;
+  if (!next || flow.held || flow.pendingHandoff || !result.state) return;
+  const key2 = qualifiedBlockKey(next);
+  const spent = result.state.tries[key2] ?? 0;
+  if (spent > 0) result.state = { ...result.state, tries: { ...result.state.tries, [key2]: spent - 1 } };
+}
 function grantInput(item, action2, principal, workspaceRoot) {
   const scope = { repo: action2.projectId, itemId: item.id, blockId: action2.block, visitAt: action2.visitAt };
   const input2 = { principal, scope, operationId: action2.operationId, at: action2.at, approvalId: action2.requestedApprovalId };
@@ -25956,6 +25963,7 @@ function createGateService({ items, state, writer, approvals, project: project3,
       const { gate: gate2 } = gateIn(current, request2);
       const newAt = compareTimestamps(at3, visitAt) > 0 ? at3 : new Date(Date.parse(visitAt) + 1).toISOString();
       const result = freshlyParked(item, flow, workstream, gate2, newAt);
+      refundSpentTry(result, flow, prior);
       result.events.push({
         kind: "conductor",
         action: "gate-waiting",
@@ -27185,7 +27193,7 @@ function createApprovalActions({ journal, gates, items }) {
         const snapshot = await items.routeSnapshot(input2.gate.itemId);
         const receipt2 = snapshot && exactReceipt(snapshot, input2, operationId);
         if (!snapshot || !receipt2) {
-          if (!snapshot?.gateIntent && (failure6 instanceof ApprovalError || failure6 instanceof ApprovalActionRefused)) await tx.abort(operationId);
+          if (!snapshot?.gateIntent) await tx.abort(operationId);
           throw failure6 ?? new Error("The gate action did not return a committed receipt.");
         }
         const entry2 = await tx.commit(operationId, committedGate(input2, receipt2, snapshot));
@@ -28090,7 +28098,8 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         }
         const accepted = await committed(input2, operationId, at3);
         if (!accepted) {
-          if (failure5 instanceof ApprovalActionRefused || failure5 instanceof RouteMutationError || approvalFailure(failure5).error === "stale") await tx.abort(operationId);
+          const definite = failure5 instanceof ApprovalActionRefused || failure5 instanceof RouteMutationError || approvalFailure(failure5).error === "stale";
+          if (definite || input2.name !== "route") await tx.abort(operationId);
           throw failure5 ?? new Error("The owner action has no committed transition.");
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure5 };
@@ -39656,15 +39665,19 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
       recoverFactoryAudit
     ));
-    await engine.recover();
+    const recovering = (what) => (error62) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error62 instanceof Error ? error62.message : String(error62)}`);
+    await engine.recover().catch(recovering("Factory recovery"));
     const controls = await factoryState.readFactoryState();
     if (controls.ok) {
       for (const [projectId, { resume }] of Object.entries(controls.state.projects)) {
         if (!resume) continue;
-        const result = await engine.resume(projectId, resume.operationId, false);
-        if (!result.ok) throw new Error(result.error.message);
+        await engine.resume(projectId, resume.operationId, false).then(
+          (result) => {
+            if (!result.ok) throw new Error(result.error.message);
+          }
+        ).catch(recovering(`Resume of ${projectId}`));
       }
-      await recoverFactoryAudit();
+      await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
     const changed = () => {
@@ -39694,7 +39707,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     await approvals.recover(async (intent) => {
       const restored = await materializeApprovalKickoff(store2, intent, kickoff);
       if ("code" in restored) return restored.code;
-    });
+    }).catch(recovering("Approval start recovery"));
     if (cancelled) throw cancelledError;
     const journal = new ApprovalJournal(namespace, root);
     const gateActions = createApprovalActions({ journal, gates, items: workItems });
@@ -39715,8 +39728,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         }
       }
     });
-    await gateActions.recover();
-    await itemActions.recover();
+    await gateActions.recover().catch(recovering("Gate action recovery"));
+    await itemActions.recover().catch(recovering("Owner action recovery"));
     const approvalReads = createApprovalReads({ adapter, store: store2, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store2.leads(), clock };
     if (cancelled) throw cancelledError;

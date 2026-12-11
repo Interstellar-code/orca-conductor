@@ -166,7 +166,8 @@ export function createApprovalActions({ journal, gates, items }: ApprovalActions
         const snapshot = await items.routeSnapshot(input.gate.itemId);
         const receipt = snapshot && exactReceipt(snapshot, input, operationId);
         if (!snapshot || !receipt) {
-          if (!snapshot?.gateIntent && (failure instanceof ApprovalError || failure instanceof ApprovalActionRefused)) await tx.abort(operationId);
+          // Nothing committed and no open intent to finish: release the journal, whatever the error was.
+          if (!snapshot?.gateIntent) await tx.abort(operationId);
           throw failure ?? new Error("The gate action did not return a committed receipt.");
         }
         const entry = await tx.commit(operationId, committedGate(input, receipt, snapshot));
