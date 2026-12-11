@@ -44,10 +44,17 @@ export async function buildFactorySummary(
   }
 
   const config = new Map<string, FactorySettings>();
+  const problems: string[] = [];
+  // One unreadable factory.json must not blank the header for every other project (#139).
   await Promise.all([...ids].map(async (projectId) => {
-    const settings = await deps.settings(projectId);
-    if (settings) config.set(projectId, settings);
+    try {
+      const settings = await deps.settings(projectId);
+      if (settings) config.set(projectId, settings);
+    } catch (error) {
+      problems.push(`Project ${projectId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }));
+  if (problems.length) result.problems = problems.sort();
   const installed = await deps.installedHandoffs?.();
   const handoffVisible = installed && [...ids].some((id) => installed.has(id));
   const now = new Date(at);
