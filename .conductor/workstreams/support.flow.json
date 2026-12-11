@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "name": "Support",
+  "color": "#f472b6",
+  "blocks": [
+    {
+      "id": "in",
+      "title": "Intake",
+      "x": 0,
+      "y": 112,
+      "kind": "start",
+      "sub": "GitHub issues · bug"
+    },
+    {
+      "id": "route",
+      "title": "Route",
+      "x": 215,
+      "y": 30,
+      "kind": "decision",
+      "question": "Which kind of bug is it?",
+      "by": "rules-then-jev",
+      "point": "route",
+      "rule": {
+        "when": [
+          {
+            "labels": [
+              "ui"
+            ]
+          },
+          {
+            "filesUnder": [
+              "src/ui/"
+            ]
+          }
+        ],
+        "answer": "no",
+        "otherwise": "yes"
+      }
+    },
+    {
+      "id": "tri",
+      "title": "Triage",
+      "x": 450,
+      "y": 40,
+      "kind": "team",
+      "team": "bug-triage",
+      "skills": [
+        "codegraph"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "1a"
+    },
+    {
+      "id": "fix",
+      "title": "Fix",
+      "x": 760,
+      "y": 40,
+      "kind": "team",
+      "team": "bug-fix",
+      "skills": [
+        "codegraph"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "2"
+    },
+    {
+      "id": "xcheck",
+      "title": "e2e passes?",
+      "x": 1085,
+      "y": 16,
+      "kind": "command",
+      "mode": "check",
+      "command": "e2e",
+      "onFail": "stop"
+    },
+    {
+      "id": "ui",
+      "title": "UI fix",
+      "x": 450,
+      "y": 330,
+      "kind": "team",
+      "team": "ui-polish",
+      "skills": [
+        "impeccable"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "1b"
+    },
+    {
+      "id": "qa",
+      "title": "QA",
+      "x": 760,
+      "y": 330,
+      "kind": "team",
+      "team": "qa-live",
+      "skills": [
+        "orca-cli"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "3"
+    },
+    {
+      "id": "rgate",
+      "title": "Release gate",
+      "x": 1100,
+      "y": 310,
+      "kind": "gate",
+      "who": "owner",
+      "timeoutHours": 24,
+      "purpose": "release"
+    },
+    {
+      "id": "done",
+      "title": "Patch released",
+      "x": 1330,
+      "y": 362,
+      "kind": "end",
+      "sub": "patch release"
+    }
+  ],
+  "links": [
+    {
+      "id": "e1",
+      "from": "in",
+      "to": "route",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "route",
+      "to": "tri",
+      "on": "yes",
+      "label": "code"
+    },
+    {
+      "id": "e3",
+      "from": "route",
+      "to": "ui",
+      "on": "no",
+      "label": "UI"
+    },
+    {
+      "id": "e4",
+      "from": "tri",
+      "to": "fix",
+      "on": "next"
+    },
+    {
+      "id": "e5",
+      "from": "ui",
+      "to": "qa",
+      "on": "next"
+    },
+    {
+      "id": "e6",
+      "from": "fix",
+      "to": "xcheck",
+      "on": "next"
+    },
+    {
+      "id": "e7",
+      "from": "xcheck",
+      "to": "qa",
+      "on": "yes",
+      "label": "passed"
+    },
+    {
+      "id": "e8",
+      "from": "xcheck",
+      "to": "fix",
+      "on": "no",
+      "label": "rework",
+      "max": 2
+    },
+    {
+      "id": "e9",
+      "from": "qa",
+      "to": "rgate",
+      "on": "next"
+    },
+    {
+      "id": "e10",
+      "from": "rgate",
+      "to": "done",
+      "on": "approved",
+      "label": "approved"
+    },
+    {
+      "id": "e10b",
+      "from": "rgate",
+      "to": "qa",
+      "on": "changes",
+      "label": "changes"
+    }
+  ]
+}

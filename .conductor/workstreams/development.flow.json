@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "name": "Development",
+  "color": "#60a5fa",
+  "blocks": [
+    {
+      "id": "in",
+      "title": "Intake",
+      "x": 0,
+      "y": 92,
+      "kind": "start",
+      "sub": "features and ideas"
+    },
+    {
+      "id": "plan",
+      "title": "Planning",
+      "x": 170,
+      "y": 40,
+      "kind": "team",
+      "team": "plan-review",
+      "skills": [
+        "egm-draft",
+        "egm-review"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "1"
+    },
+    {
+      "id": "pcheck",
+      "title": "Plan check",
+      "x": 495,
+      "y": 16,
+      "kind": "decision",
+      "question": "Is the plan complete?",
+      "by": "rules-then-jev",
+      "point": "plancheck"
+    },
+    {
+      "id": "pgate",
+      "title": "Plan approval",
+      "x": 765,
+      "y": 30,
+      "kind": "gate",
+      "who": "owner",
+      "timeoutHours": 24,
+      "purpose": "plan"
+    },
+    {
+      "id": "build",
+      "title": "Build",
+      "x": 1030,
+      "y": 40,
+      "kind": "team",
+      "team": "plan-build",
+      "skills": [
+        "codegraph"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "2"
+    },
+    {
+      "id": "xcheck",
+      "title": "Tests pass?",
+      "x": 1345,
+      "y": 16,
+      "kind": "command",
+      "mode": "check",
+      "command": "unit",
+      "onFail": "stop"
+    },
+    {
+      "id": "qa",
+      "title": "QA",
+      "x": 1100,
+      "y": 330,
+      "kind": "team",
+      "team": "qa-live",
+      "skills": [
+        "orca-cli"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      },
+      "stage": "3"
+    },
+    {
+      "id": "rgate",
+      "title": "Release gate",
+      "x": 800,
+      "y": 320,
+      "kind": "gate",
+      "who": "owner",
+      "timeoutHours": 24,
+      "purpose": "release"
+    },
+    {
+      "id": "rel",
+      "title": "Release",
+      "x": 470,
+      "y": 330,
+      "kind": "team",
+      "team": "release",
+      "skills": [],
+      "exit": {
+        "by": "command",
+        "command": "release"
+      },
+      "stage": "4"
+    },
+    {
+      "id": "done",
+      "title": "Shipped",
+      "x": 520,
+      "y": 540,
+      "kind": "end",
+      "sub": "tag and release"
+    }
+  ],
+  "links": [
+    {
+      "id": "e1",
+      "from": "in",
+      "to": "plan",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "plan",
+      "to": "pcheck",
+      "on": "next"
+    },
+    {
+      "id": "e3",
+      "from": "pcheck",
+      "to": "pgate",
+      "on": "yes",
+      "label": "complete"
+    },
+    {
+      "id": "e4",
+      "from": "pcheck",
+      "to": "plan",
+      "on": "no",
+      "label": "gaps · rework"
+    },
+    {
+      "id": "e5",
+      "from": "pgate",
+      "to": "build",
+      "on": "approved",
+      "label": "approved"
+    },
+    {
+      "id": "e5b",
+      "from": "pgate",
+      "to": "plan",
+      "on": "changes",
+      "label": "changes"
+    },
+    {
+      "id": "e6",
+      "from": "build",
+      "to": "xcheck",
+      "on": "next"
+    },
+    {
+      "id": "e7",
+      "from": "xcheck",
+      "to": "qa",
+      "on": "yes",
+      "label": "passed"
+    },
+    {
+      "id": "e8",
+      "from": "xcheck",
+      "to": "build",
+      "on": "no",
+      "label": "rework",
+      "max": 2
+    },
+    {
+      "id": "e9",
+      "from": "qa",
+      "to": "rgate",
+      "on": "next"
+    },
+    {
+      "id": "e10",
+      "from": "rgate",
+      "to": "rel",
+      "on": "approved",
+      "label": "approved"
+    },
+    {
+      "id": "e10b",
+      "from": "rgate",
+      "to": "qa",
+      "on": "changes",
+      "label": "changes"
+    },
+    {
+      "id": "e11",
+      "from": "rel",
+      "to": "done",
+      "on": "next"
+    }
+  ]
+}
