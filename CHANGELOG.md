@@ -4,6 +4,14 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.1] - 2026-12-11
+### Fixed
+- Approvals: a failed owner action releases its hold instead of blocking later approvals, a stuck approvals journal no longer stops the queue, one bad approval file no longer stops the engine or plugin start, and Undo of a try now refunds the rework try ([#155](https://github.com/Interstellar-code/orca-conductor/pull/155)).
+- Engine: tick hooks run after a failed sweep, a brief read error no longer closes a running command, and recovery failures no longer halt the factory ([#156](https://github.com/Interstellar-code/orca-conductor/pull/156)).
+### Changed
+- Roadmap: M2 F5.7 to F10 marked done in 0.9.3 and 0.10.0; S0 results noted; M2 awaits its exit walk ([#134](https://github.com/Interstellar-code/orca-conductor/pull/134)).
+See the [0.10.1 release notes](docs/releases/0.10.1.md).
+
 ## [0.10.0] - 2026-12-11
 ### Added
 - **Routing rules and scheduled intake (M2 F7):** Pure routing matcher, default rule table, target resolution, and decision-rule evaluation; shared revision-guarded `.conductor/factory.json` rule validation; atomic item routing receipts, visit identities, and audit replay before admission; scoped `routing list|test|targets` reads, frame-only revisioned rule edits, and verified panel/CLI `intake route` actions; and scheduled intake sweep wired to the verified routing receipt port ([#126](https://github.com/Interstellar-code/orca-conductor/pull/126)).

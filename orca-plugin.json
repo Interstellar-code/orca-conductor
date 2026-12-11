@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "conductor",
   "name": "Conductor",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Run a request with a team of agents: a lead that does intake, a shared task board, plan approval, messages and file claims (team mode), or splits the work across isolated members (delegation mode). Each role runs on its own agent CLI and model. Live data-flow dashboard, visual team editor, presets, and @team in any new agent.",
   "author": {
     "name": "DueGin"
