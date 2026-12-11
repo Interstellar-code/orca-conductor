@@ -280,8 +280,12 @@ export class ApprovalService {
     const entry = await this.exact(tx, id);
     const { grant } = entry;
     const visit = grant.kind === "plan" ? grant.factoryGrant : grant.kind === "gate" ? grant.scope : undefined;
-    if (entry.boundOperation !== operationId || grant.scope.repo !== scope.repo || !sameVisit(visit, scope)) {
+    if (grant.scope.repo !== scope.repo || !sameVisit(visit, scope)) {
       throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    }
+    if (entry.boundOperation !== operationId) {
+      throw new ApprovalError(entry.terminal?.kind === "gate" && entry.terminal.status === "used"
+        ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
     }
     const replay = entry.terminal?.kind === "gate" && entry.terminal.usedBy?.operationId === operationId;
     return { entry, replay, record: replay ? entry.terminal! : this.available(entry, tx.at) };
