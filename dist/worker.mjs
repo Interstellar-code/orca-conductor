@@ -33714,6 +33714,9 @@ async function buildFactorySummary(context, items, queue, deps) {
       problems.push(`Project ${projectId}: ${error62 instanceof Error ? error62.message : String(error62)}`);
     }
   }));
+  for (const { projectId, cause, message } of deps.engineProblems?.(ids) ?? []) {
+    if (!problems.some((line) => line.startsWith(`Project ${projectId}:`))) problems.push(`Project ${projectId}: the engine skips it (${cause}): ${message}`);
+  }
   if (problems.length) result.problems = problems.sort();
   const installed = await deps.installedHandoffs?.();
   const handoffVisible = installed && [...ids].some((id8) => installed.has(id8));
@@ -35181,6 +35184,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       return buildFactorySummary(context, context.scope.projectId || context.scope.allProjects ? await workItems.all() : [], queue, {
         events: eventLog,
         installedHandoffs: deps.installedHandoffs,
+        engineProblems: (ids) => deps.projectProblems?.list(ids) ?? [],
         settings: async (id8) => {
           const project3 = context.projects.find((project4) => project4.id === id8);
           if (!project3) return null;
@@ -39046,6 +39050,28 @@ async function gatePass({ items, writer, project: project3, state, clock, log })
   if (errors.length) throw new AggregateError(errors, "Factory timeout pass had failures.");
 }
 
+// src/worker/project-problems.ts
+var ProjectProblems = class {
+  constructor(log) {
+    this.log = log;
+  }
+  rows = /* @__PURE__ */ new Map();
+  /** Records the cause once; a repeat of the same cause is silent and keeps its first time. */
+  set(projectId, cause, message, at3) {
+    const known = this.rows.get(projectId);
+    if (known?.cause === cause && known.message === message) return;
+    this.rows.set(projectId, { projectId, cause, message, since: known?.cause === cause ? known.since : at3 });
+    this.log?.(`Factory engine skips project ${projectId} (${cause}): ${message}`);
+  }
+  /** The project loaded again. */
+  clear(projectId) {
+    if (this.rows.delete(projectId)) this.log?.(`Factory engine loads project ${projectId} again.`);
+  }
+  list(projectIds) {
+    return [...this.rows.values()].filter(({ projectId }) => !projectIds || projectIds.has(projectId)).sort((a, b) => a.projectId.localeCompare(b.projectId));
+  }
+};
+
 // src/worker/intake-sweep.ts
 import { randomUUID as randomUUID10 } from "node:crypto";
 function intakeRoutingReceipt(routing) {
@@ -39551,6 +39577,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
   const problem = privateSocketFolder(ownSocket);
   if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
   const log = (message) => orca2.log(message);
+  const projectProblems = new ProjectProblems(log);
   let serve;
   const server = createShim(ownSocket, () => serve);
   const closers = [];
@@ -39624,7 +39651,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         return item.visits.findLast((visit5) => visit5.workstream === open8.workstream && visit5.stage === blockId2)?.at ?? null;
       }
     });
-    const projects = engineProjects(adapter, workItems, factoryState, clock);
+    const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
@@ -39756,7 +39783,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, intakePorts);
+    const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -39784,18 +39811,28 @@ function registerGatePass(engine, deps, recoverAudit) {
     await gatePass(deps);
   });
 }
-function engineProjects(adapter, items, state, clock) {
+function engineProjects(adapter, items, state, clock, problems) {
   const cache = /* @__PURE__ */ new Map();
   async function prepare(projectId) {
     const selected = await factoryRoot(adapter, { projectId });
-    if (!selected.ok) return null;
+    if (!selected.ok) {
+      problems?.set(projectId, "root-missing", selected.error.message, clock());
+      return null;
+    }
     const { root } = selected;
     const presets = await readPresets(adapter.orca);
     const reload = async () => {
       const config2 = await readFactorySettings(root);
-      if (!config2.ok) return null;
+      if (!config2.ok) {
+        problems?.set(projectId, "settings-unreadable", config2.error.message, clock());
+        return null;
+      }
       const rows = await listWorkstreamFlows(selected, async (name2) => !!await resolvePlanTeam(root, name2, presets));
-      if (!rows.ok) return null;
+      if (!rows.ok) {
+        problems?.set(projectId, "flows-unreadable", rows.error.message, clock());
+        return null;
+      }
+      problems?.clear(projectId);
       const retained = cache.get(projectId);
       return {
         root,
@@ -39804,7 +39841,7 @@ function engineProjects(adapter, items, state, clock) {
         ...retained && { retainedFlows: Object.fromEntries(retained) },
         flows: Object.fromEntries([
           ...rows.bad.map(({ id: id8, message }) => [id8, { error: message }]),
-          ...rows.flows.map(({ id: id8, flow, problems }) => [id8, { flow, problems }])
+          ...rows.flows.map(({ id: id8, flow, problems: problems2 }) => [id8, { flow, problems: problems2 }])
         ])
       };
     };
@@ -39854,7 +39891,7 @@ async function archiveFactoryRuns(store2, items, now2) {
   for (const { id: id8, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id8);
   await store2.archiveEnded(now2, (run) => !!run.itemId && openItems.has(run.itemId));
 }
-async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, intakePorts) {
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id: id8, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute7(path) ? [{ projectId: id8, projectPath: path, projectName: name2 || baseName(path) }] : []);
@@ -39955,6 +39992,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     approvalReads: approvalQueue.reads,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems,
+    projectProblems,
     authorizeFactoryWrite: async ({ action: action2 }, context) => action2 !== "saveFlow" && fromPanel(context)
   });
   for (const [name2, handler] of Object.entries(api)) {
