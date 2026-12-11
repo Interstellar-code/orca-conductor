@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type {
+  ApprovalAction, ApprovalCard, ApprovalCounts, ApprovalFilter, ApprovalLink, ApprovalsQuery, EscalationReason, MemberPlanRun,
+} from "./views";
 import type { FactoryEventAction } from "./work-items";
 
 const id = z.string().min(1);
@@ -130,4 +133,121 @@ export class ApprovalError extends Error {
     super(message);
     this.name = "ApprovalError";
   }
+}
+
+const KIND_FILTER = {
+  brief: "plans",
+  "plan-gate": "plans",
+  "release-gate": "plans",
+  "generic-gate": "plans",
+  "ui-check": "ui",
+  escalation: "escalations",
+  decision: "plans",
+  route: "plans",
+} as const satisfies Record<ApprovalCard["kind"], Exclude<ApprovalFilter, "all">>;
+
+export function isActionable(card: ApprovalCard): boolean {
+  return card.actions.some(({ enabled }) => enabled);
+}
+
+function compareAge(a: ApprovalCard, b: ApprovalCard): number {
+  return Date.parse(a.since) - Date.parse(b.since) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Callers supply cards from the resolved project scope, before display filtering. */
+export function selectApprovalCards(
+  cards: readonly ApprovalCard[],
+  { filter = "all", limit = 50, actionableOnly = false, cardId }: ApprovalsQuery = {},
+): ApprovalCard[] {
+  const selected = cards.filter((card) =>
+    (cardId === undefined || card.id === cardId) &&
+    (filter === "all" || KIND_FILTER[card.kind] === filter) &&
+    (!actionableOnly || isActionable(card)));
+  return selected.sort(compareAge).slice(0, Math.min(200, Math.max(1, limit)));
+}
+
+export function summarize(
+  cards: readonly ApprovalCard[],
+  memberPlans: readonly MemberPlanRun[],
+  approvedToday: ApprovalCounts["approvedToday"],
+): ApprovalCounts {
+  const byKind: ApprovalCounts["byKind"] = {
+    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0,
+  };
+  const byFilter = { all: 0, plans: 0, ui: 0, escalations: 0 };
+  const actionableByKind = { ...byKind };
+  const actionableByFilter = { ...byFilter };
+  let oldest: ApprovalCard | undefined;
+  for (const card of cards) {
+    const filter = KIND_FILTER[card.kind];
+    byKind[card.kind]++;
+    byFilter[filter]++;
+    byFilter.all++;
+    if (!isActionable(card)) continue;
+    actionableByKind[card.kind]++;
+    actionableByFilter[filter]++;
+    actionableByFilter.all++;
+    if (!oldest || compareAge(card, oldest) < 0) oldest = card;
+  }
+  return {
+    waitingOnYou: actionableByFilter.all, byKind, byFilter, actionableByKind, actionableByFilter,
+    escalated: byKind.escalation, oldestSince: oldest?.since ?? null,
+    waitingOnLeads: memberPlans.reduce((total, run) => total + run.counts.waiting, 0), approvedToday,
+  };
+}
+
+const ACTION_LABELS: Record<ApprovalAction["name"], string> = {
+  "confirm-brief": "Confirm and start",
+  approve: "Approve",
+  "send-back": "Send back",
+  retry: "Retry",
+  "take-over": "Take over",
+  "answer-yes": "Answer yes",
+  "answer-no": "Answer no",
+  route: "Pick a route",
+};
+
+const LINK_LABELS: Record<ApprovalLink["kind"], string> = {
+  plan: "Open plan", run: "Open run", "run-report": "Open run report", lead: "Open lead", item: "Open item",
+};
+
+type CardControls = {
+  actions: readonly ApprovalAction["name"][];
+  links: readonly ApprovalLink["kind"][];
+};
+const gate = { actions: ["approve", "send-back"], links: ["plan", "run", "run-report", "item"] } as const;
+const retry = { actions: ["retry", "take-over"], links: ["run", "run-report", "item"] } as const;
+const takeOver = { actions: ["take-over"], links: retry.links } as const;
+
+export const CARD_ACTIONS: Record<Exclude<ApprovalCard["kind"], "escalation" | "ui-check"> | EscalationReason, CardControls> = {
+  brief: { actions: ["confirm-brief"], links: ["lead"] },
+  "plan-gate": gate,
+  "release-gate": gate,
+  "generic-gate": gate,
+  "gate-timeout": gate,
+  "rework-limit": retry,
+  "command-stopped": retry,
+  "stage-time": takeOver,
+  "lead-never-started": takeOver,
+  "handoff-capacity-cycle": takeOver,
+  "flow-problems": { actions: [], links: ["item"] },
+  decision: { actions: ["answer-yes", "answer-no"], links: ["run", "run-report", "item"] },
+  route: { actions: ["route"], links: ["item"] },
+};
+
+export function approvalControls(
+  kind: ApprovalCard["kind"],
+  reason: EscalationReason | null,
+  source: { links: readonly ApprovalLink["kind"][]; changes?: boolean },
+): Pick<ApprovalCard, "actions" | "links"> {
+  const key = kind === "escalation" ? reason : kind;
+  if (!key || key === "ui-check") return { actions: [], links: [] };
+  const { actions, links } = CARD_ACTIONS[key];
+  return {
+    actions: actions.flatMap((name) => {
+      const needsNote = name === "send-back";
+      return needsNote && !source.changes ? [] : [{ name, label: ACTION_LABELS[name], enabled: true, why: null, needsNote }];
+    }),
+    links: links.flatMap((kind) => source.links.includes(kind) ? [{ kind, label: LINK_LABELS[kind] }] : []),
+  };
 }
