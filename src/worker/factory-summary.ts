@@ -12,6 +12,8 @@ export interface FactorySummaryDeps {
   settings(projectId: string): Promise<FactorySettings | null>;
   /** F8's positively verified and installed projects. An absent provider does not imply support. */
   installedHandoffs?: () => Promise<ReadonlySet<string>>;
+  /** Projects the engine could not load, with the cause; added when the summary has no line for the project yet. */
+  engineProblems?: (projectIds: ReadonlySet<string>) => readonly { projectId: string; cause: string; message: string }[];
 }
 
 function row(name: Automation["name"], enabled: boolean, event: FactoryEvent | undefined, nextAt: string | null = null): Automation {
@@ -54,6 +56,9 @@ export async function buildFactorySummary(
       problems.push(`Project ${projectId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }));
+  for (const { projectId, cause, message } of deps.engineProblems?.(ids) ?? []) {
+    if (!problems.some((line) => line.startsWith(`Project ${projectId}:`))) problems.push(`Project ${projectId}: the engine skips it (${cause}): ${message}`);
+  }
   if (problems.length) result.problems = problems.sort();
   const installed = await deps.installedHandoffs?.();
   const handoffVisible = installed && [...ids].some((id) => installed.has(id));
