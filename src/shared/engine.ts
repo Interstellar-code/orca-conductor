@@ -164,15 +164,18 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   function escalate(code: ItemAwaiting["code"], reason: string, facts: Pick<ItemAwaiting, "continuation" | "round" | "limit"> = {},
     recovery?: FlowRecovery): void {
     const current = edit();
-    event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor",
-      data: { code, reason, blockId: facts.continuation?.target.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null,
+    const awaiting = { kind: "escalation" as const, code, reason, ...facts, ...(recovery && { recovery }) };
+    const target = facts.continuation?.target;
+    const meta = code === "rework-limit" ? escalationWhy({ ...awaiting, at }, target && findBlock(target)?.title) : undefined;
+    event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor", ...(meta && { meta }),
+      data: { code, reason, blockId: target?.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null,
         ...(recovery ? encodeRecovery(recovery) : {}) } });
     current.pendingEffect = null;
     current.held = null;
     if (code !== "handoff-capacity-cycle") current.pendingHandoff = null;
     if (current.retry?.startBypass) current.retry = { ...current.retry, startBypass: false };
     // The recovery is persisted with the awaiting state, so a repaired flow replays the exact transition.
-    wait({ kind: "escalation", code, reason, ...facts, ...(recovery && { recovery }) });
+    wait(awaiting);
   }
 
   /** The validator's text for a block, or undefined when the block is usable. */
@@ -291,8 +294,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       const blockMax = block.kind === "team" ? block.reworkMax : undefined;
       if (!canFollow(current, attempt, settings.gates, blockMax, link?.max)) {
         const { used: round, limit } = reworkState(current, target, settings.gates, blockMax, link?.max);
-        const why = escalationWhy({ kind: "escalation", code: "rework-limit", reason: note, at, round, limit }, block.title);
-        escalate("rework-limit", why, { continuation: attempt, round, limit });
+        escalate("rework-limit", note, { continuation: attempt, round, limit });
         return;
       }
     }
