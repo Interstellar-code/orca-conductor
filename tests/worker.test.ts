@@ -1500,16 +1500,18 @@ describe("run outcomes, end paths and archived views", () => {
     });
   });
 
-  it("ends orphaned runs through main.ts's registered workspace.removed handler and liveness timer", async () => {
+  it("ends orphaned runs through main.ts's workspace.removed handler and shared sweep", async () => {
     const fakeHome = mkdtempSync(join(tmpdir(), "o-"));
     const prevHome = process.env.HOME;
     const prevUserProfile = process.env.USERPROFILE;
     const events = new Map<string, (payload: unknown) => void>();
-    let livenessTick: (() => void) | undefined;
+    let sweepTick: (() => Promise<void>) | undefined;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     const realSetInterval = globalThis.setInterval;
     const intervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
-      if (ms === 120_000 && typeof fn === "function") {
-        livenessTick = fn as () => void;
+      if (ms === 30_000 && typeof fn === "function") {
+        sweepTick = fn as () => Promise<void>;
         const dummy = { unref() { return this; } } as unknown as ReturnType<typeof setInterval>;
         return dummy;
       }
@@ -1561,24 +1563,36 @@ describe("run outcomes, end paths and archived views", () => {
 
       await activateWorker(fakeHost);
       expect(events.has("workspace.removed")).toBe(true);
-      expect(livenessTick).toBeTypeOf("function");
+      expect(sweepTick).toBeTypeOf("function");
+      expect(intervalSpy.mock.calls.filter(([, ms]) => ms === 30_000)).toHaveLength(1);
+      expect(intervalSpy.mock.calls.some(([, ms]) => ms === 120_000)).toBe(false);
+      const advanceSweep = async (count: number) => {
+        for (let i = 0; i < count; i++) {
+          now += 30_000;
+          await sweepTick!();
+        }
+      };
 
-      // 1. Trigger the real workspace.removed handler for lead_ws.
+      // Wait for the workspace removal to persist before driving the shared sweep.
       events.get("workspace.removed")!({ workspaceId: "w", path: removedPath });
-      // Wait for its async patchLead to persist, then run the real liveness timer callback.
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      livenessTick!();
-      await new Promise((resolve) => setTimeout(resolve, 150));
-
+      await vi.waitFor(() => {
+        const index = JSON.parse(readFileSync(join(namespace, "index.json"), "utf8"));
+        expect(index.leads.lead_ws.endedAt).toBeTruthy();
+      });
       const readDisk = (id: string): Run => JSON.parse(readFileSync(join(namespace, "runs", `${id}.json`), "utf8")) as Run;
-      // One miss is not enough to end lead_timer: only the removed workspace's run has closed.
-      expect([readDisk("R00000401").status, readDisk("R00000402").status].filter((status) => status === "closed")).toHaveLength(1);
-      livenessTick!();
-      const deadline = Date.now() + 2_000;
-      while (Date.now() < deadline) {
-        if (readDisk("R00000401").status === "closed" && readDisk("R00000402").status === "closed") break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
+      await advanceSweep(3);
+      expect(readDisk("R00000402").status).toBe("active");
+      expect(aliveSpy).not.toHaveBeenCalledWith("lead_timer");
+
+      await advanceSweep(1);
+      expect(readDisk("R00000402").status).toBe("closed");
+      expect(readDisk("R00000401").status).toBe("active"); // One missed liveness pass is not enough.
+      expect(aliveSpy.mock.calls.filter(([id]) => id === "lead_timer")).toHaveLength(1);
+
+      await advanceSweep(3);
+      expect(readDisk("R00000401").status).toBe("active");
+      await advanceSweep(1);
+      expect(aliveSpy.mock.calls.filter(([id]) => id === "lead_timer")).toHaveLength(2);
 
       for (const id of ["R00000401", "R00000402"]) {
         const saved = readDisk(id);
@@ -1596,6 +1610,7 @@ describe("run outcomes, end paths and archived views", () => {
     } finally {
       deactivateWorker();
       intervalSpy.mockRestore();
+      clock.mockRestore();
       aliveSpy.mockRestore();
       rawCliSpy.mockRestore();
       runCliSpy.mockRestore();

@@ -9,6 +9,7 @@ import { baseName, ENV, isWslPath } from "../shared/paths";
 import { blankTeam, teamTitle, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, Store, TeamSource } from "./store";
+import { verifyStageBinding } from "./stage-runner";
 import { resolveNamedTeam } from "./teams";
 
 /** A word of a shell command: its value, and the text it was written as when it comes from the command as given. */
@@ -172,7 +173,21 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
   let cliArgs: string[] = [];
   let member = false;
   if (marker) {
-    const launch = deps.store.takeLaunch(marker[1]!);
+    const pending = deps.store.launch(marker[1]!);
+    const launch = pending?.factory ? pending : deps.store.takeLaunch(marker[1]!);
+    if (pending?.factory) {
+      if (!pending.lead || pending.kind !== "lead" || !await verifyStageBinding(deps.store.dir, pending.lead)
+        || pending.lead.team.lead.agent !== event.agent || (event.workspaceId && pending.lead.workspaceId !== event.workspaceId)) {
+        throw new Error("The worker-held factory launch binding could not be verified.");
+      }
+      const { terminalId } = event;
+      const session = { ...pending.lead, terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null };
+      await deps.store.updateIndex((index) => {
+        if (!index.launches[pending.id]) throw new Error("The worker-held factory launch binding was already used.");
+        index.leads[terminalId] = session;
+        delete index.launches[pending.id];
+      });
+    }
     prompt = word.replace(LAUNCH_MARKER, "");
     // Orca passes most agents their model; for one whose CLI flags are known (pi), the model goes on its command line
     // here when a launch couldn't take it there.
@@ -182,7 +197,7 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
       systemPrompt = launch.systemPrompt;
       if (launch.kind === "member" && launch.member) await deps.store.setMember({ terminalId: event.terminalId, ...launch.member, createdAt: new Date().toISOString() });
       // Preserve a preloaded brief's confirmation cutoff; it was set when the plan was imported.
-      if (launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
+      if (!launch.factory && launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
       if (launch.kind === "planner" && launch.planner) await deps.store.setPlanner({ terminalId: event.terminalId, ...launch.planner, status: "planning", errors: [], startedAt: new Date().toISOString(), endedAt: null });
     }
   } else {

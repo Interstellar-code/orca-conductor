@@ -292,6 +292,17 @@ describe("the runs list", () => {
     expect(second.entries.map((entry) => entry.id)).toEqual(runs.slice(0, 5).map((run) => run.id).reverse());
   });
 
+  it("counts and pages only closed runs waiting on checks before slicing away newer unrelated rows", () => {
+    const runs = manyRuns(80, { status: "closed" });
+    const waits = ({ id }: Run) => id === runId(3) || id === runId(7);
+    const query = { scope: "live", status: "closed", waitingOn: "checks", limit: 1 } as const;
+    const first = listRuns(runs, [], [leadSession()], query, [], waits);
+    expect(first).toMatchObject({ entries: [{ id: runId(7) }], total: 2, nextCursor: expect.any(String) });
+    expect(listRuns(runs, [], [leadSession()], { ...query, cursor: first.nextCursor! }, [], waits))
+      .toMatchObject({ entries: [{ id: runId(3) }], total: 2, nextCursor: null });
+    expect(() => listRuns(runs, [], [], { waitingOn: "gate" } as never)).toThrow('waitingOn must be "checks".');
+  });
+
   it("gives the last page no cursor when the entries run out", () => {
     const runs = manyRuns(100);
     const first = listRuns(runs, [], [leadSession()], { limit: 50 });

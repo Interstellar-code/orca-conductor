@@ -1,4 +1,6 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
+import { AsyncLocalStorage } from "node:async_hooks";
+import { ApprovalError } from "../shared/approvals";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
@@ -15,22 +17,29 @@ import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
 import { approvalWorkspace, createOwnerRegistry, fromPanel } from "./approval-grants";
-import { ApprovalService } from "./approvals";
+import { ApprovalService, type ApprovalKickoffIntent } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
+import { CommandRefused, CommandRunner } from "./commands";
+import { Decider } from "./decisions";
+import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
 import { EventLog } from "./event-log";
 import { factoryRoot } from "./factory-root";
+import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
+import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
+import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
+import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
@@ -107,19 +116,72 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       project: (projectId) => factoryRoot(adapter, { projectId }),
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
-    await routing.drain().catch((error) => log(`Routing recovery: ${String(error)}`));
+    const clock = () => new Date().toISOString();
+    const factoryState = new FactoryState(root, namespace);
+    const stages = new StageRunner({ adapter, store, clock });
+    const commands = new CommandRunner(adapter);
+    const prChecks = createPrChecks();
+    const decider = new Decider({
+      dir: namespace, resolveTeam: async (projectRoot, name) => resolvePlanTeam(projectRoot, name, await readPresets(orca)),
+      baselineFor: async (item, path) => {
+        for (const lead of store.leads()) if (lead.factory?.itemId === item.id && lead.path === path) {
+          const mark = await verifyStageBinding(namespace, lead);
+          if (mark) return mark.baseline;
+        }
+        return null;
+      },
+    });
+    const engine = createEngine({
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
+      ...engineProjects(adapter, workItems, factoryState, clock),
+      start: async (request) => {
+        const { item, effect, project } = request;
+        if (effect.type === "start-stage") return stages.start(request);
+        const path = item.flow?.workspacePath ?? item.workspacePath;
+        const workstream = item.flow?.workstream ?? undefined;
+        const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
+        if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
+        const scope = { path, projectRoot: project.root };
+        const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
+        return { kind: "command", handle };
+      },
+      lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
+      observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
+        decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
+    });
+    await engine.recover();
+    const continuation = new AsyncLocalStorage<ApprovalKickoffIntent>();
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
       stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(),
       openVisit: async (repo, itemId, blockId) => {
         const item = await workItems.get(itemId);
-        if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended") return null;
+        if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return null;
         const open = currentVisit(item);
-        return open?.stage === blockId ? open.at : null;
+        if (open?.stage === blockId) return open.at;
+        // A closed Plan gate may be recognized only while consuming the exact already-admitted Build grant.
+        const intent = continuation.getStore();
+        const flow = item.flow;
+        const grant = intent?.factoryGrant;
+        if (!intent || intent.repo !== repo || grant?.itemId !== itemId || grant.blockId !== blockId || !open
+          || flow?.pendingEffect?.type !== "start-stage" || flow.block !== open.stage
+          || flow.gateOutcome?.decision !== "approved" || flow.gateOutcome.approvalId !== intent.approvalId
+          || !flow.gateOutcome.visit.endsWith(`:${open.workstream}/${blockId}`)) return null;
+        return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
-    const kickoff: ApprovalKickoffDeps = { approvals, item: (id) => workItems.get(id), refreshGate: changed };
+    const kickoff: ApprovalKickoffDeps = {
+      approvals, item: (id) => workItems.get(id), refreshGate: changed,
+      consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
+      rejectContinuation: async (id, effectId, code) => {
+        if (["APPROVAL_DIGEST_MISMATCH", "APPROVAL_PLAN_UNREADABLE", "APPROVAL_UNREADABLE", "APPROVAL_EXPIRED",
+          "APPROVAL_REVOKED", "APPROVAL_NOT_FOUND"].includes(code)) {
+          await engine.handle(id, { type: "rejected-plan", effectId, detail: new ApprovalError(code).message });
+        }
+      },
+    };
     await approvals.recover(async (intent) => {
       const restored = await materializeApprovalKickoff(store, intent, kickoff);
       if ("code" in restored) return restored.code;
@@ -127,12 +189,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
 
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
-    const factoryState = new FactoryState(root, namespace);
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, scheduledIntake, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, scheduledIntake, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
+    void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
     const bridges = new Set(otherVersions(pluginRoot).map((version) => socketPath(version, process.platform, home)));
@@ -153,11 +215,86 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   }
 }
 
+export function engineProjects(adapter: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">,
+  items: WorkItems, state: FactoryState, clock: () => string): Pick<EngineDeps, "project" | "prepareReconcile"> {
+  const cache = new Map<string, Map<string, ValidFlowEntry>>();
+  async function prepare(projectId: string) {
+    const selected = await factoryRoot(adapter, { projectId });
+    if (!selected.ok) return null;
+    const { root } = selected;
+    const presets = await readPresets(adapter.orca);
+    const reload = async (): Promise<EngineProject | null> => {
+      const config = await readFactorySettings(root);
+      if (!config.ok) return null;
+      const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(root, name, presets));
+      if (!rows.ok) return null;
+      const retained = cache.get(projectId);
+      return { root, settings: config.settings, reload,
+        ...(retained && { retainedFlows: Object.fromEntries(retained) }),
+        flows: Object.fromEntries([
+          ...rows.bad.map(({ id, message }) => [id, { error: message }]),
+          ...rows.flows.map(({ id, flow, problems }) => [id, { flow, problems }]),
+        ]) };
+    };
+    return reload;
+  }
+  return {
+    project: async (projectId) => await (await prepare(projectId))?.() ?? null,
+    prepareReconcile: async (projectId) => {
+      const reload = await prepare(projectId);
+      if (!reload) return null;
+      return async (save) => {
+        const selected = await reload();
+        if (!selected) return null;
+        const { flows: retainedFlows } = await reconcileFlows(projectId, save, { items, clock, state, cache, load: async () => selected });
+        return { ...selected, retainedFlows };
+      };
+    },
+  };
+}
+
+/** Empty runs means a global refresh; a later run-specific change cannot narrow that batch. */
+export function publishRunChanges(
+  store: Pick<Store, "onChange">, items: Pick<WorkItems, "onChange">, publish: (runs: string[]) => void,
+  observeRun: (id: string) => void,
+) {
+  const changed = new Set<string>();
+  let global = false;
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const schedule = (runId?: string | null) => {
+    if (!runId) {
+      global = true;
+      changed.clear();
+    } else if (!global) changed.add(runId);
+    if (pending) return;
+    pending = setTimeout(() => {
+      pending = null;
+      const runs = [...changed];
+      changed.clear();
+      global = false;
+      publish(runs);
+    }, 400);
+  };
+  items.onChange = schedule;
+  store.onChange = (runId) => {
+    schedule(runId);
+    if (runId) observeRun(runId);
+  };
+  return { schedule, stop: () => clearTimeout(pending ?? undefined) };
+}
+
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
+
+export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
+  const openItems = new Set<string>();
+  for (const { id, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id);
+  await store.archiveEnded(now, (run) => !!run.itemId && openItems.has(run.itemId));
+}
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
-  routing: RoutingService, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
+  routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
+  scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -267,28 +404,20 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     changed: postChanged,
   });
   owner.registerPanels(orca.panels);
-  let pending: ReturnType<typeof setTimeout> | null = null;
-  const changed = new Set<string>();
-  const scheduleChange = (runId?: string | null) => {
-    if (runId) changed.add(runId);
-    if (pending) return;
-    pending = setTimeout(() => {
-      pending = null;
-      const runs = [...changed];
-      changed.clear();
-      try {
-        orca.panels.post("changed", { runs });
-      } catch {
-        // No panel open.
-      }
-      void updateStatusBar();
-    }, 400);
-  };
-  store.onChange = scheduleChange;
-  workItems.onChange = scheduleChange;
-  eventLog.onChange = scheduleChange;
-  intakeStore.onChange = scheduleChange;
-  intake.onChange = scheduleChange;
+  const runChanges = publishRunChanges(store, workItems, (runs) => {
+    try {
+      orca.panels.post("changed", { runs });
+    } catch {
+      // No panel open.
+    }
+    void updateStatusBar();
+  }, (runId) => {
+    const itemId = store.get(runId)?.itemId;
+    if (itemId) void engine.observeItem(itemId).catch((error) => orca.log(`Factory run observation: ${String(error)}`));
+  });
+  eventLog.onChange = runChanges.schedule;
+  intakeStore.onChange = runChanges.schedule;
+  intake.onChange = runChanges.schedule;
 
   // ----- Status bar: what the teams are doing.
   async function updateStatusBar(): Promise<void> {
@@ -376,37 +505,36 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
-  const stopSweep = startSweep();
+  const stopSweep = startSweep(() => engine.tick());
   const stopIntakeSweep = intakeSweep.startScheduled(listProjects, (message) => orca.log(message));
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
   // A lead ends after two sweeps in a row that find its terminal gone (it may be starting or reattaching).
   const misses = new Map<string, number>();
-  const liveness = setInterval(() => {
-    void (async () => {
-      await routing.drain().catch((error) => orca.log(`Routing recovery: ${String(error)}`));
-      for (const lead of store.leads().filter((entry) => !entry.endedAt)) {
-        const seen = adapter.agents.get(lead.terminalId);
-        if (seen && Date.now() - seen.at < 120_000) {
-          misses.delete(lead.terminalId);
-          continue;
-        }
-        if (await adapter.terminalAlive(lead.terminalId)) {
-          misses.delete(lead.terminalId);
-          continue;
-        }
-        const count = (misses.get(lead.terminalId) ?? 0) + 1;
-        if (count < 2) misses.set(lead.terminalId, count);
-        else {
-          misses.delete(lead.terminalId);
-          await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
-        }
+  let lastLiveness = Date.now();
+  const stopLiveness = engine.onTick("liveness", async () => {
+    if (Date.now() - lastLiveness < 120_000) return;
+    lastLiveness = Date.now();
+    for (const lead of store.leads().filter((entry) => !entry.endedAt)) {
+      const seen = adapter.agents.get(lead.terminalId);
+      if (seen && Date.now() - seen.at < 120_000) {
+        misses.delete(lead.terminalId);
+        continue;
       }
-      await endOrphanedRuns();
-      await store.archiveEnded(new Date().toISOString());
-    })().catch((error) => orca.log(`liveness: ${String(error)}`));
-  }, 120_000);
-  liveness.unref?.();
+      if (await adapter.terminalAlive(lead.terminalId)) {
+        misses.delete(lead.terminalId);
+        continue;
+      }
+      const count = (misses.get(lead.terminalId) ?? 0) + 1;
+      if (count < 2) misses.set(lead.terminalId, count);
+      else {
+        misses.delete(lead.terminalId);
+        await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
+      }
+    }
+    await endOrphanedRuns();
+    await archiveFactoryRuns(store, workItems, new Date().toISOString());
+  });
 
   return {
     serve,
@@ -414,8 +542,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       owner.dispose();
       stopIntakeSweep();
       stopSweep();
-      clearInterval(liveness);
-      clearTimeout(pending ?? undefined);
+      stopLiveness();
+      runChanges.stop();
     },
   };
 }

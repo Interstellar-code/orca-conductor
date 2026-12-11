@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRun, endRun, type Run, type RunMember } from "../src/shared/collab";
 import { checkTeam } from "../src/shared/team";
+import { archiveFactoryRuns } from "../src/worker/main";
 import { Store, type LeadSession } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 
 const T = "2026-12-01T00:00:00.000Z";
 
@@ -113,6 +115,27 @@ describe("archiving ended runs", () => {
     expect(persistedIndex.rows.find((row) => row.id === runId(0))).toMatchObject({ id: runId(0), endedAt: T, outcome: "cancelled" });
     expect(persistedIndex.rows.find((row) => row.id === runId(900))).toMatchObject({ id: runId(900), endedAt: null, outcome: null });
     expect(store.archivedRuns().map((row) => row.id)).toEqual([runId(1), runId(0), runId(900)]);
+  });
+
+  it("counts the 80 without closed runs of open items, then archives the linked run after shipping", async () => {
+    const items = new WorkItems(store.dir);
+    const item = await items.create({ title: "Keep my evidence", kind: "bug", source: "manual", projectId: "repo" }, T);
+    const linked = { ...closedRun(runId(0), T), itemId: item.id };
+    await store.create(linked);
+    for (let index = 1; index < 82; index++) {
+      await store.create(closedRun(runId(index), new Date(Date.parse(T) + index * 1_000).toISOString()));
+    }
+
+    await archiveFactoryRuns(store, items, T);
+    expect(store.get(linked.id)).toBeDefined();
+    expect(store.allRuns()).toHaveLength(81);
+    expect(store.archivedRuns().map(({ id }) => id)).toEqual([runId(1)]);
+
+    await items.setStatus(item.id, "shipped", T);
+    await archiveFactoryRuns(store, items, T);
+    expect(store.get(linked.id)).toBeUndefined();
+    expect(store.archivedRuns().map(({ id }) => id)).toEqual([runId(1), linked.id]);
+    expect(store.allRuns()).toHaveLength(80);
   });
 
   it("lists the archived runs newest first, and filters them by project", async () => {

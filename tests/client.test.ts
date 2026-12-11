@@ -16,6 +16,7 @@ import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } fro
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, IntakeApi, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 import { intakeIssuesFixture, intakePendingFixture, partialIntakeSweepFixture } from "./fixtures/intake-view";
+import { factoryWorkstreamsView } from "./fixtures/factory-run-view";
 
 const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const, lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [] };
 
@@ -684,7 +685,7 @@ describe("factory settings and workstreams CLI", () => {
   const file = { id: development.id, path: join(root, ".conductor", "workstreams", "development.flow.json"), flow: development.flow,
     counts: development.counts, problems: [{ blockId: "xcheck", code: "PICK_COMMAND", text: "Tests pass?: pick a command" }], stageNumbers: {}, digest: "fixture", modifiedAt: "" };
 
-  function commands() {
+  function commands(liveView = factoryWorkstreamsView) {
     const calls: [string, unknown][] = [];
     const settings = defaultFactorySettings();
     const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
@@ -694,6 +695,7 @@ describe("factory settings and workstreams CLI", () => {
     const api = {
       factorySettings: async (input: unknown) => (calls.push(["factorySettings", input]), settingsView),
       flows: async (input: unknown) => (calls.push(["flows", input]), list),
+      workstreams: async (input: unknown) => (calls.push(["workstreams", input]), liveView),
       installFlowPreset: async (input: unknown) => (calls.push(["installFlowPreset", input]), { ...file, ok: true, projectId: "p1", root }),
       saveFactorySettings: async (input: unknown) => (calls.push(["saveFactorySettings", input]), { ok: true }),
       saveFlow: async (input: unknown) => (calls.push(["saveFlow", input]), { ok: true }),
@@ -732,12 +734,34 @@ describe("factory settings and workstreams CLI", () => {
     ]);
   });
 
+  it("shows each workstream as a readable table and preserves the exact JSON view", async () => {
+    const { run, calls } = commands();
+    const reply = await run("workstreams", "show", "support", "--project", "p1");
+    expect(reply).toMatchObject({ isError: false, text: expect.stringMatching(/Stage\s+Title\s+Kind\s+Team\s+Exit\s+Items\s+State/) });
+    expect(reply.text).toMatch(/3a\s+QA\s+team\s+preset:qa\s+pr-checks\s+1\s+waiting/);
+    expect(await run("workstreams", "show", "--all-projects", "--json")).toMatchObject({ isError: false, data: factoryWorkstreamsView });
+    expect(calls).toEqual([["workstreams", { projectId: "p1" }], ["workstreams", { allProjects: true }]]);
+    expect(await run("workstreams", "show", "missing")).toMatchObject({ isError: true, text: 'No workstream "missing".' });
+    expect(await run("help")).toMatchObject({ text: expect.stringContaining("workstreams show [<id>]") });
+  });
+
+  it("reports selected flow problems without inventing counts on the path selector", async () => {
+    const [valid] = factoryWorkstreamsView.workstreams;
+    const invalid = { ...valid, id: "broken", problems: file.problems, summary: { ...valid.summary, inFlight: null },
+      blocks: valid.blocks.map((block) => ({ ...block, live: null })), running: [] };
+    const { run, calls } = commands({ ...factoryWorkstreamsView, workstreams: [valid, invalid] });
+    const reply = await run("workstreams", "show", "broken", "--project", cwd);
+    expect(reply).toMatchObject({ isError: false, text: expect.stringContaining("Problems:\n- Tests pass?: pick a command") });
+    expect(reply.text).not.toContain("(support)");
+    expect(calls).toEqual([["workstreams", { workspacePath: cwd }]]);
+  });
+
   it("enforces the read-only shell boundary; the only state-write exception is F9 factory pause", async () => {
     const { run, calls } = commands();
     for (const [command, ...args] of [
       ["factory", "set"], ["factory", "save"], ["factory", "resume"], ["factory", "pause"],
       ["factory", "settings", "--all-projects"], ["factory", "settings", "--settings", "{}"],
-      ["workstreams", "save", "development"], ["workstreams", "show", "development"],
+      ["workstreams", "save", "development"], ["workstreams", "show", "development", "--all-projects", "--project", "p1"],
       ["workstreams", "install", "development", "--overwrite"], ["workstreams", "check", "--all-projects"],
     ]) expect((await run(command, ...args)).isError).toBe(true);
     expect(calls).toEqual([]);

@@ -103,9 +103,11 @@ export function decodeCursor(text: string): { createdAt: string; id: string } {
  * The runs of every lead, newest first: the live runs and the archived ones, joined under one row shape.
  * A live run without a lead has no project; an orphaned archive can resolve its checkout from workspaces.
  */
-export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads: LeadLike[], query: RunListQuery = {}, workspaces: { path: string; projectId?: string | null }[] = []): RunListPage {
+export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads: LeadLike[], query: RunListQuery = {},
+  workspaces: { path: string; projectId?: string | null }[] = [], waitsForChecks?: (run: Run) => boolean): RunListPage {
   const scope = readScope(query.scope);
   const status = readStatus(query.status);
+  if (query.waitingOn !== undefined && query.waitingOn !== "checks") throw new Error('waitingOn must be "checks".');
   const outcomes = readOutcomes(query.outcome);
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
@@ -118,11 +120,12 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   const entries: RunListEntry[] = [];
   if (scope === "live" || scope === "all") {
     for (const run of liveRuns) {
+      if (query.waitingOn && (run.status !== "closed" || !waitsForChecks?.(run))) continue;
       const lead = leadMap.get(run.leadAgentId);
       if (!projectId || lead?.projectId === projectId) entries.push(runEntry(run, lead));
     }
   }
-  if (scope === "archived" || scope === "all") {
+  if (!query.waitingOn && (scope === "archived" || scope === "all")) {
     // A run being archived is briefly in both places: the live one wins, whatever the scope.
     const liveIds = new Set(liveRuns.map((run) => run.id));
     const pathProjects = projectsByPath(workspaces);

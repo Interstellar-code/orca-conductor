@@ -15,6 +15,7 @@ import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
 import type { RoutingView } from "../shared/views";
+import type { WorkstreamsView } from "../shared/views";
 import { shellQuote } from "./hooks";
 import type { Api } from "./api";
 import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
@@ -130,6 +131,8 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                                  Intake exits 4 for no work, paused, off or busy
   ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]
                                                  List, check or install project flows without overwriting existing files
+  ${CLIENT_BIN} workstreams show [<id>] [--project <id|path> | --all-projects] [--json]
+                                                 Show stages, live item counts and flow problems
   ${CLIENT_BIN} report <lead|run> [--open]       The run: brief, tasks, members and their results; --open shows it in Orca
   ${CLIENT_BIN} end <lead>                       End the session (its agents keep running in Orca)
 
@@ -879,17 +882,25 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
 
     case "workstreams": {
       const [action, target] = words;
-      if (action === "show") return fail("workstreams show is reserved for the live workstream view.");
-      if (!["list", "check", "presets", "install"].includes(action) || words.length > 2
+      if (!["list", "check", "presets", "install", "show"].includes(action) || words.length > 2
         || ((action === "list" || action === "presets") && target !== undefined)
         || (action === "install" && !target)) {
-        return fail(`Usage: ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset> [--as <id>] [--project <id|path>]`);
+        return fail(`Usage: ${CLIENT_BIN} workstreams list|check [<id>]|presets|install <preset>|show [<id>] [--project <id|path>]`);
       }
       if (isBlankFlag(flags.project)) return fail("--project needs a value.");
       if (action === "install" && isBlankFlag(flags.as)) return fail("--as needs a value.");
-      const unknown = Object.keys(flags).find((key) => key !== "project" && key !== "json" && !(key === "as" && action === "install"));
+      const unknown = Object.keys(flags).find((key) => key !== "project" && key !== "json"
+        && !(key === "as" && action === "install") && !(key === "all-projects" && action === "show"));
       if (unknown) return fail(`--${unknown} is not valid for workstreams ${action}.`);
       const selector = factorySelector(request.cwd, text(flags.project));
+      if (action === "show") {
+        const allProjects = flags["all-projects"];
+        if (allProjects !== undefined && (allProjects !== true || flags.project !== undefined)) return fail("Use --project or --all-projects, not both.");
+        const result = await api.workstreams(allProjects ? { allProjects: true } : selector);
+        const workstreams = target === undefined ? result.workstreams : result.workstreams.filter(({ id }) => id === target);
+        if (target !== undefined && !workstreams.length) return fail(`No workstream "${target}".`);
+        return ok(flags.json === true ? [] : workstreamTables(workstreams), { ...result, workstreams });
+      }
       if (action === "install") {
         const id = text(flags.as);
         const result = await api.installFlowPreset({ ...selector, preset: target, ...(id !== undefined && { id }) });
@@ -963,4 +974,26 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     default:
       return fail(`Unknown command "${request.command}".\n\n${CLIENT_HELP}`);
   }
+}
+
+function workstreamTables(workstreams: WorkstreamsView["workstreams"]): string[] {
+  const lines: string[] = [];
+  for (const flow of workstreams) {
+    if (lines.length) lines.push("");
+    lines.push(`${flow.projectName} · ${flow.name} (${flow.id})`);
+    if (flow.blocks.length) {
+      const headers = ["Stage", "Title", "Kind", "Team", "Exit", "Items", "State"];
+      const rows = flow.blocks.map(({ stage, title, kind, team, exit, live }) => [
+        stage ?? "-", title, kind, team ?? "-", exit ? exit.command ? `${exit.by}: ${exit.command}` : exit.by : "-",
+        live ? String(live.items) : "-", live?.state ?? "-",
+      ]);
+      const widths = headers.map((header, i) => rows.reduce((width, row) => Math.max(width, row[i].length), header.length));
+      for (const row of [headers, ...rows]) lines.push(row.map((cell, i) => i === widths.length - 1 ? cell : cell.padEnd(widths[i])).join("  "));
+    }
+    if (flow.problems.length) {
+      lines.push("Problems:");
+      for (const problem of flow.problems) lines.push(`- ${problem.text}`);
+    }
+  }
+  return lines.length ? lines : ["No workstreams found."];
 }

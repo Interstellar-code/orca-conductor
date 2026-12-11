@@ -55,6 +55,8 @@ export interface LeadSession {
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
   factory?: FactoryLaunch;
+  /** Durable first-save payload, written before any grant can be consumed. */
+  factoryKickoff?: { effectId: string; run: Run };
   /** Worker-held display snapshot carried through PendingLaunch.lead to kickoff. */
   runLink?: FactoryRunLink;
   agentSessionId: string | null;
@@ -246,7 +248,8 @@ export class Store {
   newId(): string {
     for (;;) {
       const id = newRunId();
-      if (!this.runs.has(id) && !this.archiveIndex.has(id)) return id;
+      if (!this.runs.has(id) && !this.archiveIndex.has(id)
+        && !Object.values(this.index.leads).some((lead) => lead.factoryKickoff?.run.id === id)) return id;
     }
   }
 
@@ -323,9 +326,9 @@ export class Store {
     this.onChange(run.id);
   }
 
-  /** Move closed runs past the newest 80, regardless of how long ago they ended. */
-  async archiveEnded(_now: string): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed")
+  /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
+  async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }
@@ -536,6 +539,14 @@ export class Store {
 
   pendingBrief(leadTerminalId: string): LeadSession["brief"] {
     return this.lead(leadTerminalId)?.brief ?? null;
+  }
+
+  reserveFactoryKickoff(terminalId: string, mark: FactoryLaunch, effectId: string, run: Run): Promise<void> {
+    return this.updateIndex((index) => {
+      const lead = index.leads[terminalId];
+      if (!lead || lead.factory !== mark || lead.factoryKickoff) throw new Error("Factory kickoff authority changed before reservation.");
+      index.leads[terminalId] = { ...lead, factoryKickoff: { effectId, run } };
+    });
   }
 
   setPendingBrief(leadTerminalId: string, brief: LeadSession["brief"]): Promise<void> {

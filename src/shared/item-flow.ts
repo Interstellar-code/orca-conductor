@@ -32,6 +32,20 @@ export const reworkContinuationSchema = z.discriminatedUnion("kind", [
 ]);
 export type ReworkContinuation = z.infer<typeof reworkContinuationSchema>;
 
+/**
+ * The exact transition that could not be taken. It is persisted with the escalation, so a repaired flow
+ * replays that transition once instead of guessing which step failed.
+ */
+export const flowRecoverySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("entry"), target: qualifiedBlockSchema }),
+  z.strictObject({ kind: z.literal("command"), target: qualifiedBlockSchema, note: z.string() }),
+  z.strictObject({ kind: z.literal("move"), source: qualifiedBlockSchema, target: qualifiedBlockSchema, linkId: id.nullable(),
+    rework: z.enum(["owner", "machine"]).optional(), spendTry: z.boolean().optional(), note: z.string() }),
+  z.strictObject({ kind: z.literal("link"), source: qualifiedBlockSchema,
+    on: z.enum(["next", "yes", "no", "approved", "changes"]), note: z.string() }),
+]);
+export type FlowRecovery = z.infer<typeof flowRecoverySchema>;
+
 export const ITEM_AWAITING_CODES = [
   "no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block", "gate-waiting",
   "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
@@ -50,6 +64,7 @@ export const itemAwaitingSchema = z.strictObject({
   point: z.string().nullable().optional(),
   pr: z.string().nullable().optional(),
   continuation: reworkContinuationSchema.optional(),
+  recovery: flowRecoverySchema.optional(),
   round: count.optional(),
   limit: reworkLimitSchema.optional(),
 });

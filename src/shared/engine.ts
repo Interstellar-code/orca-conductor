@@ -2,7 +2,7 @@ import type { BoardTask, EndReason, RunOutcome } from "./collab";
 import { commandOutcome } from "./command-block";
 import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
-import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type ItemAwaiting, type ItemFlow,
+import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type FlowRecovery, type ItemAwaiting, type ItemFlow,
   type PendingEngineEffect, type PlanImportProof, type QualifiedBlock } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
@@ -29,7 +29,40 @@ export type EngineInput = (
   | { type: "handoff-admitted"; visit: string; linkId: string }
   | { type: "resume" }
   | { type: "returned"; at: string }
+  | { type: "flow-resolved"; recovery: FlowRecovery }
 ) & { at?: string };
+
+/**
+ * A recoverable flow-validation failure: the exact transition that could not be taken, so a repaired flow can
+ * replay it once. `entry` is the item's first block; `move` is a failed movement with its link and rework facts;
+ * `link` is a branch the source block does not have.
+ */
+export type { FlowRecovery } from "./item-flow";
+
+/** Mirrors the recovery payload into the escalated event's data for observability. */
+export function encodeRecovery(recovery: FlowRecovery): Record<string, string> {
+  const data: Record<string, string> = { recovery: recovery.kind };
+  if (recovery.kind === "entry") {
+    data.recoveryTarget = qualifiedBlockKey(recovery.target);
+    return data;
+  }
+  if (recovery.kind === "command") {
+    data.recoveryTarget = qualifiedBlockKey(recovery.target);
+    data.recoveryNote = recovery.note;
+    return data;
+  }
+  data.recoverySource = qualifiedBlockKey(recovery.source);
+  data.recoveryNote = recovery.note;
+  if (recovery.kind === "link") {
+    data.recoveryOn = recovery.on;
+    return data;
+  }
+  data.recoveryTarget = qualifiedBlockKey(recovery.target);
+  data.recoveryLink = recovery.linkId ?? "";
+  data.recoverySpendTry = recovery.spendTry === false ? "false" : "true";
+  if (recovery.rework) data.recoveryRework = recovery.rework;
+  return data;
+}
 
 export type Effect = Exclude<PendingEngineEffect, { type: "decide" | "park" }>
   | { id: string; visit: string; type: "decide"; point: string | null; question: string; rule: DecisionRule | null }
@@ -124,16 +157,28 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     issue({ type: "park", awaiting });
   }
 
-  function escalate(code: ItemAwaiting["code"], reason: string, facts: Pick<ItemAwaiting, "continuation" | "round" | "limit"> = {}): void {
+  function escalate(code: ItemAwaiting["code"], reason: string, facts: Pick<ItemAwaiting, "continuation" | "round" | "limit"> = {},
+    recovery?: FlowRecovery): void {
     const current = edit();
     event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor",
-      data: { code, reason, blockId: facts.continuation?.target.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null } });
+      data: { code, reason, blockId: facts.continuation?.target.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null,
+        ...(recovery ? encodeRecovery(recovery) : {}) } });
     current.pendingEffect = null;
     current.held = null;
     if (code !== "handoff-capacity-cycle") current.pendingHandoff = null;
     if (current.retry?.startBypass) current.retry = { ...current.retry, startBypass: false };
-    wait({ kind: "escalation", code, reason, ...facts });
+    // The recovery is persisted with the awaiting state, so a repaired flow replays the exact transition.
+    wait({ kind: "escalation", code, reason, ...facts, ...(recovery && { recovery }) });
   }
+
+  /** The validator's text for a block, or undefined when the block is usable. */
+  function targetProblem(target: QualifiedBlock): string | undefined {
+    const loaded = context.flows[target.workstream];
+    if (!loaded) return `Workstream "${target.workstream}" is missing.`;
+    if ("error" in loaded) return loaded.error;
+    return loaded.problems?.find(({ blockId, code }) => blockId === target.block || (blockId === null && code === "NO_PATH_TO_END"))?.text;
+  }
+
 
   function findBlock(target: QualifiedBlock): FlowBlock | undefined {
     const loaded = context.flows[target.workstream];
@@ -141,10 +186,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function visitProblem(target: QualifiedBlock): string | undefined {
-    const loaded = context.flows[target.workstream];
-    if (!loaded) return `Workstream "${target.workstream}" is missing.`;
-    if ("error" in loaded) return loaded.error;
-    return loaded.problems?.find(({ blockId, code }) => blockId === target.block || (blockId === null && code === "NO_PATH_TO_END"))?.text;
+    return targetProblem(target);
   }
 
   function ship(title: string, team: string | null = null): void {
@@ -199,7 +241,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       case "command": {
         const source = resolveBlockCommand(block, target.workstream, (id, workstream) => resolveCommand(settings.commands, id, workstream));
         if (!source) {
-          escalate("flow-problems", `${block.title}: pick a command`);
+          escalate("flow-problems", `${block.title}: pick a command`, {}, { kind: "command", target, note });
           return;
         }
         wait({ kind: "command", code: "command", reason: block.title });
@@ -218,7 +260,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const block = findBlock(target);
     const problem = visitProblem(target);
     if (!block || problem) {
-      escalate("flow-problems", problem ?? `Block "${qualifiedBlockKey(target)}" is missing.`);
+      escalate("flow-problems", problem ?? `Block "${qualifiedBlockKey(target)}" is missing.`, {},
+        { kind: "move", source, target, linkId, ...(rework && { rework }), spendTry: change.spendTry !== false, note });
       return;
     }
     const from = qualifiedBlockKey(source);
@@ -229,7 +272,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         && qualifiedBlockKey(qualifyFlowTarget(source.workstream, link.to)) === to)
       : undefined;
     if (linkId !== null && !link) {
-      escalate("flow-problems", `Link "${linkId}" no longer connects "${from}" to "${to}".`);
+      escalate("flow-problems", `Link "${linkId}" no longer connects "${from}" to "${to}".`, {},
+        { kind: "move", source, target, linkId, ...(rework && { rework }), spendTry: change.spendTry !== false, note });
       return;
     }
     const continuation = current.retry?.continuation;
@@ -345,7 +389,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const loaded = context.flows[source.workstream];
     const link = loaded && "flow" in loaded && loaded.flow.links.find(({ from, on: branch }) => from === source.block && branch === on);
     if (!link) {
-      escalate("flow-problems", `No ${on} link leaves "${qualifiedBlockKey(source)}".`);
+      escalate("flow-problems", `No ${on} link leaves "${qualifiedBlockKey(source)}".`, {}, { kind: "link", source, on, note });
       return;
     }
     move({ source, target: qualifyFlowTarget(source.workstream, link.to), linkId: link.id, note,
@@ -375,7 +419,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const block = findBlock(target);
     const problem = visitProblem(target);
     if (!block || problem) {
-      escalate("flow-problems", problem ?? `Block "${qualifiedBlockKey(target)}" is missing.`);
+      escalate("flow-problems", problem ?? `Block "${qualifiedBlockKey(target)}" is missing.`, {}, { kind: "entry", target });
       return;
     }
     openBlock(target, block, "", null, false);
@@ -503,6 +547,74 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         return;
       }
       case "retry": applyRetry(current, source, input.authorizationId); return;
+      case "flow-resolved": {
+        if (current.awaiting?.kind !== "escalation" || current.awaiting.code !== "flow-problems") return;
+        const recovery = input.recovery;
+        const commandReady = (target: QualifiedBlock, candidate: FlowBlock) => candidate.kind !== "command"
+          || !!resolveBlockCommand(candidate, target.workstream, (id, ws) => resolveCommand(settings.commands, id, ws));
+        if (recovery.kind === "entry") {
+          // The item was admitted before it escalated, so it already holds this workstream's capacity
+          // and a queued entry for the same workstream can never be admitted while it waits. Comparing
+          // queued entries against the reconcile time would deadlock the two, so only occupancy counts.
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source)
+            || context.paused || occupant(recovery.target.workstream, context.itemId)) return;
+          const targetBlock = findBlock(recovery.target);
+          if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
+          const next = edit();
+          next.awaiting = null;
+          next.pendingEffect = null;
+          next.held = null;
+          openBlock(recovery.target, targetBlock, "", null, false, true);
+          return;
+        }
+        if (recovery.kind === "command") {
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
+          const targetBlock = findBlock(recovery.target);
+          if (!targetBlock || targetBlock.kind !== "command" || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
+          const next = edit();
+          next.awaiting = null;
+          next.pendingEffect = null;
+          next.held = null;
+          openBlock(recovery.target, targetBlock, recovery.note, null, false, false);
+          return;
+        }
+        if (recovery.kind === "link") {
+          if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+          const loaded = context.flows[recovery.source.workstream];
+          const branch = loaded && "flow" in loaded ? loaded.flow.links.find(({ from, on }) => from === recovery.source.block && on === recovery.on) : undefined;
+          if (!branch) return;
+          const target = qualifyFlowTarget(recovery.source.workstream, branch.to);
+          const targetBlock = findBlock(target);
+          if (!targetBlock || targetProblem(target) || !commandReady(target, targetBlock)) return;
+          const next = edit();
+          next.awaiting = null;
+          next.pendingEffect = null;
+          next.held = null;
+          move({ source: recovery.source, target, linkId: branch.id, note: recovery.note,
+            ...(recovery.on === "changes" ? { rework: "owner" as const } : recovery.on === "no" ? { rework: "machine" as const } : {}) });
+          return;
+        }
+        if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+        const targetBlock = findBlock(recovery.target);
+        if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
+        if (recovery.linkId !== null) {
+          const loaded = context.flows[recovery.source.workstream];
+          const to = qualifiedBlockKey(recovery.target);
+          const link = loaded && "flow" in loaded
+            ? loaded.flow.links.find((candidate) => candidate.id === recovery.linkId && candidate.from === recovery.source.block
+              && qualifiedBlockKey(qualifyFlowTarget(recovery.source.workstream, candidate.to)) === to)
+            : undefined;
+          if (!link) return;
+        }
+        const next = edit();
+        next.awaiting = null;
+        next.pendingEffect = null;
+        next.held = null;
+        move({ source: recovery.source, target: recovery.target, linkId: recovery.linkId, note: recovery.note,
+          ...(recovery.rework && { rework: recovery.rework }),
+          ...(recovery.spendTry === false && { spendTry: false as const }) });
+        return;
+      }
     }
   }
 

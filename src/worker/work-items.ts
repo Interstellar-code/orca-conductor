@@ -61,13 +61,28 @@ const flowEventSchema = z.strictObject({
 });
 type PendingFlowEvent = z.infer<typeof flowEventSchema>;
 
-interface FlowCommit {
+const flowLaunchSchema = z.strictObject({
+  effectId: id, visit: id, at: z.string().refine(isTimestamp),
+  receipt: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional() }),
+    z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
+      terminalId: id, token: id, line: id, startedAt: ordinal, timeoutMinutes: z.int().positive(),
+    }) }),
+  ]).optional(),
+});
+export type FlowLaunch = z.infer<typeof flowLaunchSchema>;
+
+export interface FlowCommit {
   /** Revision read before stepping; fences stale effect/visit results under the write lock. */
   expectedRevision: number;
   closeNote?: string;
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
+  launch?: FlowLaunch;
+  attachRunId?: string;
 }
+
+export type FlowSave = (id: string, flow: ItemFlow | null, status: WorkItemStatus, at: string, commit?: FlowCommit) => Promise<WorkItem>;
 
 export class FlowRevisionMismatchError extends Error {
   constructor() {
@@ -79,6 +94,7 @@ const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
+  flowLaunch: flowLaunchSchema.optional(),
 });
 type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
 export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
@@ -90,12 +106,17 @@ export interface RouteSnapshot {
   item: WorkItem;
   revision: number;
   visit: WorkItemVisitIdentity | null;
+  launch?: FlowLaunch;
 }
 
 export interface QueuedRouteEntry {
   item: WorkItem;
   identity: WorkItemVisitIdentity;
   operationId: string;
+}
+
+export interface EngineRouteEntry extends QueuedRouteEntry {
+  target: z.infer<typeof target>;
 }
 
 export class RouteMutationError extends Error {
@@ -196,9 +217,26 @@ export class WorkItems {
     return record ? queuedEntry(record) : undefined;
   }
 
+  /** Only a current, acknowledged F7 routing receipt can grant entry admission. */
+  async engineRouteEntries(projectId: string): Promise<EngineRouteEntry[]> {
+    const entries: EngineRouteEntry[] = [];
+    for await (const record of this.records()) {
+      if (record.item.projectId !== projectId) continue;
+      const entry = queuedEntry(record);
+      if (!entry) continue;
+      const route = record.receipts[entry.operationId].route;
+      if (route?.outcome.outcome !== "routed" || route.operation.operationId !== entry.operationId
+        || route.operation.projectId !== projectId || route.event.itemId !== entry.item.id
+        || route.at !== entry.item.visits[entry.identity.ordinal].at) continue;
+      entries.push({ ...entry, target: route.outcome.target });
+    }
+    return entries;
+  }
+
   async routeSnapshot(id: string): Promise<RouteSnapshot | undefined> {
     const record = isWorkItemId(id) ? await this.read(id) : undefined;
-    if (record) return { item: record.item, revision: record.revision, visit: visitIdentity(record.item) };
+    if (record) return { item: record.item, revision: record.revision, visit: visitIdentity(record.item),
+      ...(record.flowLaunch && { launch: record.flowLaunch }) };
   }
 
   async routeReceipt(id: string, operation: RouteOperation): Promise<RouteReceipt | undefined> {
@@ -439,15 +477,51 @@ export class WorkItems {
     });
   }
 
-  async setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string, commit?: FlowCommit): Promise<WorkItem> {
+  setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string, commit?: FlowCommit): Promise<WorkItem> {
+    return this.withFlowLock((save) => save(id, flow, status, now, commit));
+  }
+
+  /** Read pause, routing, capacity and the current visit under the same lock as the conditional save. */
+  async withFlowLock<T>(task: (save: FlowSave) => Promise<T>): Promise<T> {
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let active = true;
+    let changed = false;
+    try {
+      return await task(async (id, flow, status, now, commit) => {
+        if (!active) throw new Error("The flow lock is no longer held.");
+        const result = await this.saveFlowLocked(id, flow, status, now, commit);
+        changed ||= result.changed;
+        return result.item;
+      });
+    } finally {
+      active = false;
+      await lock.release();
+      if (changed) this.onChange?.();
+    }
+  }
+
+  private async saveFlowLocked(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string, commit?: FlowCommit) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
     const normalized = normalizeItemFlow(flow);
     const open = commit?.openVisit ? normalizeStageInput(commit.openVisit) : undefined;
     if (open && !open.ok) throw new Error(open.error);
-    return this.update(id, now, (item, record) => {
+    return this.updateLocked(id, now, (item, record) => {
       if (commit && record.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
-      if (commit && !open && (commit.closeNote === undefined || !currentVisit(item)) && !commit.events?.length
-        && status === item.status && isDeepStrictEqual(normalized, item.flow)) return false;
+      const visit = currentVisit(item);
+      const attach = commit?.attachRunId !== undefined && commit.attachRunId !== visit?.runId;
+      if (attach) {
+        if (!visit || !commit.attachRunId!.trim()) throw new Error("An open visit and nonblank run id are required.");
+        visit.runId = commit.attachRunId!;
+      }
+      const pending = normalized?.pendingEffect;
+      const launch = commit?.launch ?? record.flowLaunch;
+      const matches = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
+      if (commit?.launch && !matches) throw new Error("The launch does not belong to the current effect and visit.");
+      const nextLaunch = matches ? flowLaunchSchema.parse(launch) : undefined;
+      if (commit && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
+        && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
+      if (nextLaunch) record.flowLaunch = nextLaunch;
+      else delete record.flowLaunch;
       if (open || commit?.closeNote !== undefined) closeVisit(item, now, commit?.closeNote);
       if (open) {
         const { status: _status, ...stage } = open.value;
@@ -509,21 +583,26 @@ export class WorkItems {
   }
 
   private async update(id: string, now: string, patch: (item: WorkItem, record: ItemRecord) => boolean): Promise<WorkItem> {
-    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
-    if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
-    let item: WorkItem;
+    let result: Awaited<ReturnType<WorkItems["updateLocked"]>>;
     try {
-      const existing = await this.requireRecord(id);
-      item = existing.item;
-      if (!patch(item, existing)) return item;
-      item.updatedAt = now;
-      existing.revision++;
-      await this.write(existing);
+      result = await this.updateLocked(id, now, patch);
     } finally {
       await lock.release();
     }
-    this.onChange?.();
-    return item;
+    if (result.changed) this.onChange?.();
+    return result.item;
+  }
+
+  private async updateLocked(id: string, now: string, patch: (item: WorkItem, record: ItemRecord) => boolean): Promise<{ item: WorkItem; changed: boolean }> {
+    if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
+    if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
+    const existing = await this.requireRecord(id);
+    const { item } = existing;
+    if (!patch(item, existing)) return { item, changed: false };
+    item.updatedAt = now;
+    existing.revision++;
+    await this.write(existing);
+    return { item, changed: true };
   }
 }

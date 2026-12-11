@@ -14,14 +14,17 @@ import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/te
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
+import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
+import type { RunFactory } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
-import { surfaceOf, type Surface } from "../shared/agents";
-import { LaunchRefused, type LaunchNote } from "./adapter";
+import { surfaceOf } from "../shared/agents";
+import { LaunchRefused } from "./adapter";
 import { approvalView, approvalWorkspace, pendingBriefRevision } from "./approval-grants";
 import type { ApprovalService } from "./approvals";
 import { advance, resolveModel } from "./collab";
+import { describeRun, waitsForChecks } from "./run-factory";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { mutatePresets, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
@@ -33,9 +36,11 @@ import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState } from "./factory-state";
+import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import type { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
+import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 
 export interface ApiDeps {
@@ -72,10 +77,11 @@ function routingFailure(code: string, message: string, path = ""): RoutingFailur
   return { ok: false, error: { code, path, message } };
 }
 
-export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined): RunView {
+export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined, factory?: RunFactory | null): RunView {
   return {
     id: run.id,
     itemId: run.itemId ?? null,
+    ...(factory && { factory }),
     mode: run.mode,
     title: run.title,
     status: run.status,
@@ -105,10 +111,11 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
   };
 }
 
-function detailView(run: Run, deps: ApiDeps, archived: boolean): RunDetail {
+function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFactory | null): RunDetail {
   return {
     id: run.id,
     itemId: run.itemId ?? null,
+    ...(factory && { factory }),
     archived,
     leadAgentId: run.leadAgentId,
     mode: run.mode,
@@ -166,7 +173,7 @@ function workspaceProjectId(workspaceId: string | null): string | null {
   return workspaceId && at > 0 ? workspaceId.slice(0, at) : null;
 }
 
-async function leadView(deps: ApiDeps & { live: (terminalId: string) => string | null }, lead: LeadSession): Promise<LeadView> {
+async function leadView(deps: ApiDeps & { live: (terminalId: string) => string | null }, lead: LeadSession, describe: (run: Run) => Promise<RunFactory | null>): Promise<LeadView> {
   const { team, source } = await teamOfLead(deps.adapter.orca, lead);
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = (lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown") as LeadView["state"];
@@ -190,7 +197,7 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
     roles: lead.roles.map((role) => ({ name: role.name, candidate: role.candidate, agent: role.agent, model: role.model })),
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: (deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown")) as LeadView["state"] })),
     pendingBrief: pendingView(lead),
-    run: run ? runView(run, (agentId) => deps.store.member(agentId)) : null,
+    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe(run)) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length,
   };
 }
@@ -239,6 +246,27 @@ export function createApi(deps: ApiDeps) {
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir);
+
+  function runDescriptions(existingItems?: ReadonlyMap<string, WorkItem>) {
+    const loadProject = async (id: string) => {
+      const selected = await factoryRoot(adapter, { projectId: id });
+      if (!selected.ok) return null;
+      const [catalog, config] = await Promise.all([
+        listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root),
+      ]);
+      if (!catalog.ok || !config.ok) return null;
+      return { flows: new Map(catalog.flows.map(({ id, flow }) => [id, flow])), reworkLimit: config.settings.gates.reworkLimit };
+    };
+    const projects = new Map<string, ReturnType<typeof loadProject>>();
+    return (run: Run) => describeRun(run, {
+      item: async (id) => (existingItems ? existingItems.get(id) : await workItems.get(id)) ?? null,
+      project: (id) => {
+        let project = projects.get(id);
+        if (!project) projects.set(id, project = loadProject(id));
+        return project;
+      },
+    });
+  }
 
   async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
     if (!result.ok) return result;
@@ -375,7 +403,8 @@ export function createApi(deps: ApiDeps) {
     const recent = resolved.slice(0, 40);
     const recentIds = new Set(recent.map((lead) => lead.terminalId));
     const focusedLeads = focusedProjectId ? resolved.filter((lead) => lead.projectId === focusedProjectId && !recentIds.has(lead.terminalId)).slice(0, 40) : [];
-    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead)));
+    const describe = runDescriptions();
+    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead, describe)));
     const inFocus = (lead: LeadView) => (focusedPath ? lead.path === focusedPath : false);
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
     return {
@@ -397,37 +426,6 @@ export function createApi(deps: ApiDeps) {
       settings,
       pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() },
     };
-  }
-
-  /**
-   * Starts the lead in a terminal or a chat, as its team says; a chat Orca refuses here falls back to a terminal. Orca's
-   * launch takes the model; where it refuses one for an agent, the terminal launch's hook adds the CLI's own flags.
-   */
-  async function startLead(input: { path: string; team: Team; prompt: string; chatPrompt?: string; terminalFallbackPrompt?: string }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
-    const lead = input.team.lead;
-    const wanted = surfaceOf(lead);
-    const model = lead.model && lead.agent === "pi" ? await resolveModel(lead.model) : lead.model;
-    const prompt = input.prompt;
-    let started: { terminalId: string; surface: Surface; note: LaunchNote };
-    try {
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt, chatPrompt: input.chatPrompt, focus: true, surface: wanted });
-    } catch (error) {
-      if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
-      started = await adapter.launch({ path: input.path, agent: lead.agent, model, effort: lead.effort, prompt: input.terminalFallbackPrompt ?? prompt, focus: true, surface: "terminal" });
-    }
-    await noteLaunchAdjustment(lead.agent, started.note);
-    return started;
-  }
-
-  /** Tells the user when a launch had to give up its model (or its terminal) so the lead's model was not ignored silently. */
-  async function noteLaunchAdjustment(agent: string, note: LaunchNote): Promise<void> {
-    if (!note) return;
-    const text = note === "chat"
-      ? `${agent} takes a model only as a chat; it was started as one.`
-      : note === "effort"
-      ? `${agent} doesn't take that effort at launch; it runs its own default effort.`
-      : `${agent} doesn't take a model at launch; it runs its configured model.`;
-    await adapter.notify("Conductor", text).catch(() => undefined);
   }
 
   /** Refuses a workspace in WSL: the plugin leaves its agents' launches alone, so they have no `agent-team`. */
@@ -466,7 +464,7 @@ export function createApi(deps: ApiDeps) {
         if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
         return adapter.createWorkspace({ projectPath: input.projectPath!, name: input.newWorkspace!.name, baseBranch: input.newWorkspace!.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]\n${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
-      await noteLaunchAdjustment(team.lead.agent, made.note);
+      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
       await store.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
         index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!) } as LeadSession;
@@ -476,7 +474,8 @@ export function createApi(deps: ApiDeps) {
     const path = input.workspacePath ?? input.projectPath;
     if (!path) throw new Error("Pick a workspace or a project.");
     await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path }, createdAt: new Date().toISOString() });
-    const { terminalId } = await startLead({ path, team, prompt: marked, chatPrompt: chatMarked, ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
+    const { terminalId } = await launchLead(adapter, { path, team, model, focus: true, prompt: marked, chatPrompt: chatMarked,
+      ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
     await store.updateIndex((index) => {
       const lead = index.leads[terminalId];
       index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path) } as LeadSession;
@@ -662,16 +661,20 @@ export function createApi(deps: ApiDeps) {
       const lead = store.lead(terminalId);
       if (!lead) return null;
       const workspaces = lead.projectId == null ? await adapter.listWorkspaces().catch(() => []) : [];
-      return leadView({ ...deps, live: liveState }, resolveProjects([lead], workspaces)[0]);
+      return leadView({ ...deps, live: liveState }, resolveProjects([lead], workspaces)[0], runDescriptions());
     },
     runDetail: async ({ runId }: { runId: string }) => {
       await store.load();
       const run = store.get(runId);
-      if (run) return detailView(run, deps, false);
+      if (run) return detailView(run, deps, false, await runDescriptions()(run));
       const archived = await store.readArchived(runId);
-      return archived ? detailView(archived, deps, true) : null;
+      return archived ? detailView(archived, deps, true, await runDescriptions()(archived)) : null;
     },
-    leadRuns: async ({ terminalId }: { terminalId: string }) => store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((run) => runView(run, (agentId) => store.member(agentId))),
+    leadRuns: async ({ terminalId }: { terminalId: string }) => {
+      const describe = runDescriptions();
+      const runs = store.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return Promise.all(runs.map(async (run) => runView(run, (agentId) => store.member(agentId), await describe(run))));
+    },
     archivedRuns: async ({ projectPath }: { projectPath?: string } = {}): Promise<ArchivedRunView[]> => store.archivedRuns(projectPath),
     factorySettings: async (selector: ProjectSelector = {}): Promise<FactorySettingsView> => {
       const project = await factoryRoot(adapter, selector);
@@ -725,6 +728,23 @@ export function createApi(deps: ApiDeps) {
     flows: async (selector: ProjectSelector = {}): Promise<FlowsView> => {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? listWorkstreamFlows(project, flowTeamResolver(project.root)) : project;
+    },
+    workstreams: async ({ allProjects, ...selector }: WorkstreamsSelector = {}): Promise<WorkstreamsView> => {
+      if ((allProjects !== undefined && typeof allProjects !== "boolean") || (allProjects && (selector.projectId !== undefined || selector.workspacePath !== undefined))) {
+        throw new Error("Select one project or all projects.");
+      }
+      const selected = allProjects ? null : await factoryRoot(adapter, selector);
+      if (selected && !selected.ok) throw new Error(selected.error.message);
+      const { projects } = await orca.host.call<{ projects: { id: string; path: string | null; name?: string; hostId: string; hidden?: boolean }[] }>("project.list", {});
+      const readers = selected?.ok ? [{ ...selected, projectName: projects.find(({ id }) => id === selected.projectId)?.name || baseName(selected.root) }]
+        : projects.flatMap(({ id, path, hostId, name, hidden }) => hostId === "local" && !hidden && path && isAbsolute(path)
+          ? [{ ok: true as const, projectId: id, root: path, projectName: name || baseName(path) }] : []);
+      if (!readers.length) return { workstreams: [], teams: [] };
+      await store.load();
+      const [items, presets] = await Promise.all([workItems.all(), readPresets(orca)]);
+      const runs = store.allRuns();
+      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, presets, eventLog })));
+      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
     },
     saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
@@ -785,7 +805,17 @@ export function createApi(deps: ApiDeps) {
       const leads = store.leads();
       const workspaces = query.scope === "archived" || query.scope === "all" || leads.some((lead) => lead.projectId == null)
         ? await adapter.listWorkspaces().catch(() => []) : [];
-      return listRuns(store.allRuns(), store.archivedRuns(), resolveProjects(leads, workspaces), query, workspaces);
+      const items = query.waitingOn === "checks" ? new Map((await workItems.all()).map((item) => [item.id, item])) : undefined;
+      const page = listRuns(store.allRuns(), store.archivedRuns(), resolveProjects(leads, workspaces), query, workspaces,
+        items && ((run) => waitsForChecks(run, items.get(run.itemId ?? ""))));
+      const describe = runDescriptions(items);
+      await Promise.all(page.entries.map(async (entry) => {
+        const run = entry.archived ? await store.readArchived(entry.id) : store.get(entry.id);
+        if (!run?.itemId) return;
+        const factory = await describe(run);
+        if (factory) entry.factory = factory;
+      }));
+      return page;
     },
     setMode,
     confirmBrief,

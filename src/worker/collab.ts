@@ -11,6 +11,7 @@ import {
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, workingMembers, mayTake,
   boardPage, homeRole, servesRole, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
 } from "../shared/collab";
+import { checksPass } from "../shared/exit-checks";
 import { logEvents, type FlowParty, type NewEvent } from "../shared/flow";
 import { allowsMode, effectiveMode, LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type CollabMode, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
@@ -28,6 +29,7 @@ import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } fro
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
+import { verifyStageBinding, type StageBinding } from "./stage-runner";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
 import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
@@ -79,6 +81,8 @@ export interface ApprovalKickoffDeps {
   approvals: ApprovalService;
   item(id: string): Promise<WorkItem | undefined>;
   refreshGate?(itemId: string, code: ApprovalErrorCode): void | Promise<void>;
+  consumeFactoryPlan?(intent: ApprovalKickoffIntent): Promise<unknown>;
+  rejectContinuation?(itemId: string, effectId: string, code: ApprovalErrorCode): Promise<void>;
 }
 let approvalKickoff: ApprovalKickoffDeps | undefined;
 const starting = new Set<string>();
@@ -530,29 +534,46 @@ async function activeFactoryVisit(deps: ApprovalKickoffDeps, repo: string, mark:
 
 async function refuseKickoff(code: ApprovalErrorCode, factory?: FactoryLaunch): Promise<never> {
   await approvalKickoff?.approvals.recordRefusal(code);
-  if (factory) await approvalKickoff?.refreshGate?.(factory.itemId, code);
+  if (factory) {
+    await approvalKickoff?.refreshGate?.(factory.itemId, code);
+    if ("effectId" in factory && typeof factory.effectId === "string") {
+      await approvalKickoff?.rejectContinuation?.(factory.itemId, factory.effectId, code);
+    }
+  }
   throw new ApprovalError(code);
 }
 
-async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mark: FactoryLaunch): Promise<ApprovalFactoryVisit> {
+async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mark: StageBinding): Promise<ApprovalFactoryVisit> {
   const deps = approvalKickoff;
   if (!deps || !ctx.lead.projectId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
-  if (digestBrief(pending.brief) !== mark.briefDigest) return refuseKickoff("APPROVAL_DIGEST_MISMATCH", mark);
   const current = await activeFactoryVisit(deps, ctx.lead.projectId, mark);
-  if (!current) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  const flow = current?.item.flow;
+  if (!current || !flow || flow.visit !== mark.visit || flow.pendingEffect?.id !== mark.effectId || current.visit.workstream !== mark.workstream) {
+    return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  }
   const { authority } = mark;
-  if (pending.plan ? !authority || mark.visitAt === undefined : authority !== undefined) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
-  if (authority?.kind === "retry") {
-    const retry = current.item.flow?.retry;
-    const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
-    if (!retry?.authorized || retry.authorizationId !== authority.authorizationId || retry.continuation.kind !== "same-stage"
-      || retry.continuation.target.block !== mark.blockId || retry.continuation.target.workstream !== current.visit.workstream
-      || prior?.status !== "closed" || prior.outcome !== "done" || prior.itemId !== mark.itemId
-      || prior.factoryVisit?.blockId !== mark.blockId || prior.factoryVisit.visitAt !== current.visit.at || !isDeepStrictEqual(prior.plan, pending.plan)) {
+  if (!!pending.plan !== !!authority) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+  if (authority) {
+    const gate = flow.gateOutcome;
+    const plan = flow.planImport;
+    if (!pending.plan || !mark.planGate || !mark.planVisit || gate?.visit !== mark.planVisit
+      || plan?.repo !== ctx.lead.projectId || plan.canonicalPath !== pending.plan.path || plan.digest !== pending.plan.digest
+      || plan.phase !== pending.plan.phase || !isDeepStrictEqual(plan.tasks, pending.tasks)
+      || !isDeepStrictEqual(plan.labels, pending.plan.labels)
+      || (authority.kind === "skip" ? gate.decision !== "skipped" : gate.decision !== "approved")
+      || (authority.kind === "approved" && gate.approvalId !== authority.approvalId)) {
       return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
     }
-    if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) {
-      return refuseKickoff("APPROVAL_USED", mark);
+    if (authority.kind === "retry") {
+      const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
+      const priorLead = prior && store.lead(prior.leadAgentId);
+      if (authority.authorizationId !== mark.effectId || !prior || !priorLead
+        || prior.itemId !== mark.itemId || prior.projectId !== ctx.lead.projectId || prior.workstream !== mark.workstream
+        || prior.block !== mark.blockId || checksPass(prior).result !== "pass" || !isDeepStrictEqual(prior.plan, pending.plan)
+        || (await verifyStageBinding(store.dir, priorLead))?.planVisit !== mark.planVisit) {
+        return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+      }
+      if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) return refuseKickoff("APPROVAL_USED");
     }
   }
   return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
@@ -564,10 +585,18 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
   const refuse = async (code: ApprovalErrorCode): Promise<ApprovalError> => {
     await deps.approvals.recordRefusal(code);
     if (factoryGrant) await deps.refreshGate?.(factoryGrant.itemId, code);
+    if (binding) await deps.rejectContinuation?.(binding.itemId, binding.effectId, code);
     return new ApprovalError(code);
   };
-  if (!run.plan || !run.brief || run.approvalId !== approvalId || (factoryGrant && (run.itemId !== factoryGrant.itemId
-    || run.factoryVisit?.blockId !== factoryGrant.blockId || run.factoryVisit.visitAt !== factoryGrant.visitAt))) {
+  const lead = factoryGrant && runs.lead(run.leadAgentId);
+  const binding = lead ? await verifyStageBinding(runs.dir, lead) : null;
+  const originalScope = run.itemId === factoryGrant?.itemId && run.factoryVisit?.blockId === factoryGrant?.blockId
+    && run.factoryVisit?.visitAt === factoryGrant?.visitAt;
+  const signedScope = factoryGrant && binding?.authority?.kind === "approved" && binding.authority.approvalId === approvalId
+    && binding.itemId === run.itemId && binding.itemId === factoryGrant.itemId && binding.planGate?.blockId === factoryGrant.blockId
+    && binding.planGate.visitAt === factoryGrant.visitAt && run.factoryVisit?.blockId === binding.blockId
+    && run.factoryVisit?.visitAt === binding.visitAt && lead?.factoryKickoff?.run.id === run.id;
+  if (!run.plan || !run.brief || run.approvalId !== approvalId || (factoryGrant && !originalScope && !signedScope)) {
     return refuse("APPROVAL_SCOPE_MISMATCH");
   }
   let persisted: Run | undefined;
@@ -580,7 +609,12 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
       return refuse("APPROVAL_SCOPE_MISMATCH");
     }
   } else {
-    if (factoryGrant && !await activeFactoryVisit(deps, repo, factoryGrant)) return refuse("APPROVAL_SCOPE_MISMATCH");
+    if (factoryGrant) {
+      const active = await activeFactoryVisit(deps, repo, signedScope ? binding! : factoryGrant);
+      if (!active || (signedScope && (active.item.flow?.visit !== binding!.visit || active.item.flow.gateOutcome?.visit !== binding!.planVisit))) {
+        return refuse("APPROVAL_SCOPE_MISMATCH");
+      }
+    }
     let digest: string;
     try { digest = await readPlanDigest(workspaceRoot, run.plan.path); } catch { return refuse("APPROVAL_PLAN_UNREADABLE"); }
     if (digest !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH");
@@ -591,7 +625,7 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
   }
   const pending = runs.pendingBrief(run.leadAgentId);
   const { userConfirmation: _confirmation, ...brief } = run.brief;
-  if (pending && isDeepStrictEqual(pending.plan, run.plan) && isDeepStrictEqual(pending.brief, brief)) {
+  if (!binding && pending && isDeepStrictEqual(pending.plan, run.plan) && isDeepStrictEqual(pending.brief, brief)) {
     await runs.updateIndex((index) => {
       const lead = index.leads[run.leadAgentId];
       if (lead?.brief === pending) index.leads[run.leadAgentId] = { ...lead, brief: null };
@@ -1056,13 +1090,14 @@ async function trySummarize(leadId: string): Promise<boolean> {
   return true;
 }
 
-/** Moves every active run along every minute, so a notice the lead was too busy for, or a missed event, is caught up. */
+/** Reconciles runs and registered factory duties on the same interval. */
 let sweeping: ReturnType<typeof setInterval> | null = null;
-export function startSweep(): () => void {
+export function startSweep(onTick?: () => void | Promise<void>): () => void {
   if (!sweeping) {
-    sweeping = setInterval(() => {
+    sweeping = setInterval(async () => {
       for (const run of store.activeRuns()) void reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`));
       for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) void trySummarize(lead.terminalId).catch(() => undefined);
+      try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
     }, 30_000);
     sweeping.unref?.();
   }
@@ -1591,9 +1626,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute({ userConfirmation, approvalId }, { agent }) {
       const ctx = await leadContext(agent);
-      const mark = ctx.lead.factory;
+      const candidate = ctx.lead.factory;
+      const mark = (candidate ? await verifyStageBinding(store.dir, ctx.lead).catch(() => null) : null) ?? undefined;
+      if (candidate && !mark) return refuseKickoff(ctx.lead.brief && digestBrief(ctx.lead.brief.brief) !== candidate.briefDigest
+        ? "APPROVAL_DIGEST_MISMATCH" : "APPROVAL_SCOPE_MISMATCH");
       const selectedId = mark ? (mark.authority?.kind === "approved" ? mark.authority.approvalId : undefined) : approvalId;
-      const authorized = mark !== undefined || approvalId !== undefined;
+      const authorized = !!mark || approvalId !== undefined;
       if (mark && approvalId !== undefined && approvalId !== selectedId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
       if (!allowsMode(ctx.effective, "team")) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(refusal(ctx));
       if (authorized && starting.has(agent.id)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
@@ -1612,6 +1650,16 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
         }
         let visit: ApprovalFactoryVisit | undefined;
+        const reservation = mark ? ctx.lead.factoryKickoff : undefined;
+        if (reservation && (reservation.effectId !== mark!.effectId || reservation.run.approvalId !== selectedId)) {
+          return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
+        }
+        if (reservation) {
+          const persisted = await store.readReservedRun(reservation.run.id);
+          if (persisted) return refuseKickoff(persisted.itemId === mark!.itemId && persisted.leadAgentId === agent.id
+            && (persisted.approvalId ?? undefined) === selectedId && persisted.createdAt === reservation.run.createdAt
+            && isDeepStrictEqual(persisted.plan, reservation.run.plan) ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
+        }
         if (mark) visit = await selectedFactoryVisit(ctx, pending, mark);
         if (!authorized && (!userConfirmation || !(await userConfirmed(agent.id, pending, userConfirmation)))) {
           return fail(`userConfirmation must quote the user's reply to the brief recorded with ${L.brief}: a message they sent after you showed it. It does not match one. Show the user the brief, end your turn, and call this tool once they confirm. A request, or anything said before the brief, cannot confirm it.`);
@@ -1628,7 +1676,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           if (!repo || !workspaceId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
         }
         if (pending.plan) {
-          if (selectedId === undefined) {
+          if (selectedId === undefined && !mark) {
             const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
             if (digest !== pending.plan.digest) {
               if (authorized) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
@@ -1644,7 +1692,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (typeof specs === "string") return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(`${specs} Record the brief again with ${L.brief}.`);
         const prior = selectedId !== undefined ? store.leadRun(agent.id, true) : undefined;
         if (prior && !canEndRun(prior)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
-        const closing = selectedId === undefined ? await closeActive(agent.id) : null;
+        const closing = selectedId === undefined && !mark ? await closeActive(agent.id) : null;
         if (closing?.error) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(closing.error);
         if (closing) await lockIfAuto(ctx, agent.id, "team");
         const full: Brief = { ...pending.brief, userConfirmation: selectedId !== undefined ? `Conductor approval ${selectedId}`
@@ -1654,34 +1702,65 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           detail: `Do the part of the brief that falls to the ${spec.name} role. Split it into further tasks (${MEMBER_TOOLS.task}, action "add") when it is large.`,
           role: spec.name,
         }));
-        const stamp = now();
-        let run = createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
+        const stamp = reservation?.run.createdAt ?? now();
+        let run = createRun({ id: reservation?.run.id ?? store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
           reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team),
           factoryLink: visit ? { ...ctx.lead.runLink, itemId: visit.itemId } : undefined, now: stamp });
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
         }
-        run = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp).run;
+        const board = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp);
+        if (board.errors.length) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(board.errors.join("\n"));
+        if (reservation && !isDeepStrictEqual(reservation.run, board.run)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
+        run = reservation?.run ?? board.run;
+        if (mark && !reservation) await store.reserveFactoryKickoff(agent.id, candidate!, mark.effectId, run);
         // Put the staffing lock in place before the first durable publication can wake the sweep.
         const locks = specs.map((spec) => `${run.id}:${key(spec.name)}`);
         for (const lock of locks) staffing.add(lock);
         const lines: string[] = [];
         try {
           if (selectedId !== undefined && deps && repo) {
-            const intent = { approvalId: selectedId, repo, workspaceRoot: ctx.lead.path, factoryGrant: visit, run };
-            try { await deps.approvals.consumePlanApproval(intent); } catch (error) {
-              if (mark && error instanceof ApprovalError) await deps.refreshGate?.(mark.itemId, error.code);
-              throw error;
+            const factoryGrant = mark?.planGate ? { itemId: mark.itemId, ...mark.planGate } : visit;
+            const intent = { approvalId: selectedId, repo, workspaceRoot: ctx.lead.path, factoryGrant, run };
+            let materialized: Run | ApprovalError | undefined;
+            const record = reservation ? (await deps.approvals.readApprovalRecords()).find(({ id }) => id === selectedId) : undefined;
+            if (record?.status === "used") {
+              if (record.usedBy?.kind !== "kickoff" || record.usedBy.runId !== run.id) return refuseKickoff("APPROVAL_USED");
+              // The exact terminal grant already owns this ID. Recover its stored payload, never consume again.
+              await deps.approvals.recover(async (saved) => {
+                const recovered = await materializeApprovalKickoff(store, saved, deps);
+                if (saved.approvalId === selectedId && saved.run.id === run.id) materialized = recovered;
+                if (recovered instanceof ApprovalError) return recovered.code;
+              });
+              if (!materialized) return refuseKickoff("APPROVAL_USED");
+            } else {
+              try {
+                if (mark && deps.consumeFactoryPlan) await deps.consumeFactoryPlan(intent);
+                else await deps.approvals.consumePlanApproval(intent);
+              } catch (error) {
+                if (mark && error instanceof ApprovalError && error.code !== "APPROVAL_USED") {
+                  await deps.refreshGate?.(mark.itemId, error.code);
+                  await deps.rejectContinuation?.(mark.itemId, mark.effectId, error.code);
+                }
+                throw error;
+              }
             }
             await lockIfAuto(ctx, agent.id, "team");
-            const materialized = await materializeApprovalKickoff(store, intent, deps);
-            await deps.approvals.finishKickoff(selectedId, run.id, materialized instanceof ApprovalError ? materialized.code : undefined);
+            if (!materialized) {
+              materialized = await materializeApprovalKickoff(store, intent, deps);
+              await deps.approvals.finishKickoff(selectedId, run.id, materialized instanceof ApprovalError ? materialized.code : undefined);
+            }
             if (materialized instanceof ApprovalError) throw materialized;
             run = materialized;
           } else {
+            if (mark && pending.plan) {
+              const digest = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+              if (digest !== pending.plan.digest) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
+            }
+            if (mark) await lockIfAuto(ctx, agent.id, "team");
             run = await store.create(run);
-            await store.setPendingBrief(agent.id, null);
+            if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
           const roster = rosterOf(ctx, run, specs);
