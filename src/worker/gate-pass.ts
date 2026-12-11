@@ -1,0 +1,80 @@
+import { gateRequiresApproval, gateTimedOut, stageTimedOut } from "../shared/gates";
+import type { ItemAwaiting, ItemFlow } from "../shared/item-flow";
+import { currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
+import type { EngineDeps, EngineProject } from "./engine";
+import type { FactoryState } from "./factory-state";
+import { startAllowed } from "./gates-settings";
+
+export type GatePassDeps = Pick<EngineDeps, "items" | "writer" | "project" | "clock"> & { state: Pick<FactoryState, "isPaused"> };
+
+interface TimedVisit {
+  projectId: string;
+  flow: ItemFlow;
+  visit: WorkItem["visits"][number];
+  awaiting: ItemAwaiting;
+  waitingGate: boolean;
+}
+
+function timedVisit(item: WorkItem): TimedVisit | undefined {
+  const { projectId, flow, status } = item;
+  const awaiting = flow?.awaiting;
+  if (!projectId || !flow?.visit || !flow.block || !flow.workstream || !awaiting || flow.takenOver || flow.held || flow.pendingHandoff || flow.terminal) return;
+  const visit = currentVisit(item);
+  if (!visit || visit.workstream !== flow.workstream || visit.stage !== flow.block) return;
+  const waitingGate = status === "needs" && awaiting.kind === "gate" && awaiting.code === "gate-waiting"
+    && awaiting.at === visit.at && flow.gateOutcome?.visit !== flow.visit;
+  if (!waitingGate && (awaiting.kind === "gate" || awaiting.kind === "escalation" || (status !== "working" && status !== "waiting"))) return;
+  return { projectId, flow, visit, awaiting, waitingGate };
+}
+
+function overdueBlock(project: EngineProject, { visit, flow, waitingGate }: TimedVisit, now: number) {
+  const loaded = project.flows[visit.workstream];
+  const block = loaded && "flow" in loaded && loaded.flow.blocks.find(({ id }) => id === visit.stage);
+  if (!block) return;
+  const settings = project.settings.gates;
+  const overdue = block.kind === "gate"
+    ? waitingGate && gateRequiresApproval(block, settings) && gateTimedOut(block, visit.at, flow.clockFrom, now)
+    : !waitingGate && stageTimedOut(settings, visit.at, flow.clockFrom, now);
+  if (overdue) return block;
+}
+
+/** Runs only after the engine has recovered prepared gate decisions and Resume clock floors. */
+export async function gatePass({ items, writer, project, state, clock }: GatePassDeps): Promise<void> {
+  const at = clock();
+  const now = Date.parse(at);
+  const projects = new Map<string, EngineProject | null>();
+  let changed = false;
+  for (const item of await items.all()) {
+    const before = timedVisit(item);
+    if (!before) continue;
+    const { projectId } = before;
+    if (!projects.has(projectId)) {
+      projects.set(projectId, await startAllowed(state, projectId, at) ? await project(projectId) : null);
+    }
+    const selected = projects.get(projectId);
+    if (!selected || !overdueBlock(selected, before, now)) continue;
+    await items.withFlowLock(async (save) => {
+      if (!await startAllowed(state, projectId, at)) return;
+      const snapshot = await items.routeSnapshot(item.id);
+      if (!snapshot || snapshot.gateIntent) return;
+      const fresh = timedVisit(snapshot.item);
+      if (!fresh || fresh.projectId !== projectId || fresh.flow.visit !== before.flow.visit || fresh.visit.at !== before.visit.at) return;
+      const { flow, visit, awaiting } = fresh;
+      const current = selected.reload ? await selected.reload() : selected;
+      const block = current && overdueBlock(current, fresh, now);
+      if (!current || !block) return;
+      const gate = block.kind === "gate";
+      const code = gate ? "gate-timeout" : "stage-time";
+      const reason = gate ? `${block.title} has waited ${block.timeoutHours} hours for approval.`
+        : `${block.title} has been open for more than ${current.settings.gates.escalateAfterHours} hours.`;
+      const runId = awaiting.runId ?? visit.runId;
+      await save(item.id, { ...flow, seq: flow.seq + 1, awaiting: { kind: "escalation", code, reason, at, runId } }, "escalated", at,
+        { expectedRevision: snapshot.revision, events: [{ operationId: `timeout:${flow.visit}:${code}`, at, event: {
+          kind: "conductor", action: "escalated", actor: "conductor", text: `Escalated ${itemLabel(snapshot.item)} to you`, meta: reason,
+          runId, data: { code, reason, workstream: visit.workstream, blockId: visit.stage },
+        } }] });
+      changed = true;
+    });
+  }
+  if (changed) await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
+}

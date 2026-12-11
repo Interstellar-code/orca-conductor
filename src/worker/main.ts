@@ -31,6 +31,8 @@ import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
+import { gatePass, type GatePassDeps } from "./gate-pass";
+import { createGateService } from "./gates";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
@@ -131,26 +133,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return null;
       },
     });
-    const engine = createEngine({
-      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
-      ...engineProjects(adapter, workItems, factoryState, clock),
-      start: async (request) => {
-        const { item, effect, project } = request;
-        if (effect.type === "start-stage") return stages.start(request);
-        const path = item.flow?.workspacePath ?? item.workspacePath;
-        const workstream = item.flow?.workstream ?? undefined;
-        const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
-        if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
-        const scope = { path, projectRoot: project.root };
-        const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
-          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
-        return { kind: "command", handle };
-      },
-      lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
-      observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
-        decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
-    });
-    await engine.recover();
     const continuation = new AsyncLocalStorage<ApprovalKickoffIntent>();
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
@@ -171,6 +153,40 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
+    const projects = engineProjects(adapter, workItems, factoryState, clock);
+    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
+    const engine = createEngine({
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
+      ...projects,
+      gateRecovery: {
+        recover: gates.recover,
+        rejectedBuild: (request) => gates.recoverRejectedBuild(request, async (item, project) => {
+          const review = await decider.decide(item, project);
+          if (review?.type !== "decision" || review.by !== "plan-check") {
+            return { proof: null, detail: "The Plan check could not re-review the rejected Build grant." };
+          }
+          return { proof: review.answer === "yes" ? review.importedPlan ?? null : null, detail: review.detail };
+        }),
+      },
+      start: async (request) => {
+        const { item, effect, project } = request;
+        if (effect.type === "start-stage") return stages.start(request);
+        const path = item.flow?.workspacePath ?? item.workspacePath;
+        const workstream = item.flow?.workstream ?? undefined;
+        const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
+        if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
+        const scope = { path, projectRoot: project.root };
+        const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
+        return { kind: "command", handle };
+      },
+      lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
+      observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
+        decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
+    });
+    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock }));
+    await engine.recover();
+    if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed,
@@ -213,6 +229,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     close();
     throw error;
   }
+}
+
+export function registerGatePass(engine: { onTick(name: string, handler: () => Promise<void>): () => void }, deps: GatePassDeps) {
+  return engine.onTick("factory-gates", () => gatePass(deps));
 }
 
 export function engineProjects(adapter: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">,
