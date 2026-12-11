@@ -104,6 +104,26 @@ it("runs the registered pass once per startup and tick and escalates the exact u
   expect(await escalations(item.id)).toMatchObject([{ projectId, itemId: item.id, data: { code: "gate-timeout" } }]);
 });
 
+it("reports one failed timeout check without losing the next item's escalation or audit", async () => {
+  await enter();
+  await enter();
+  const [first, second] = await items.all();
+  const passItems = new WorkItems(namespace, { stateRoot: root });
+  const snapshot = passItems.routeSnapshot.bind(passItems);
+  vi.spyOn(passItems, "routeSnapshot").mockImplementation(async (id) => {
+    if (id === first!.id) throw new Error("Cannot read the first timeout candidate");
+    return snapshot(id);
+  });
+  now = hour;
+  const log = vi.fn<(message: string) => void>();
+  await expect(driver({ items: passItems, log }).tick()).rejects.toThrow("Cannot read the first timeout candidate");
+  expect(log).toHaveBeenCalledWith(`Factory timeout check for ${first!.id}: Error: Cannot read the first timeout candidate`);
+  expect(await items.get(first!.id)).toMatchObject({ status: "needs" });
+  expect(await escalations(first!.id)).toEqual([]);
+  expect(await items.get(second!.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "gate-timeout" } } });
+  expect(await escalations(second!.id)).toMatchObject([{ projectId, itemId: second!.id, data: { code: "gate-timeout" } }]);
+});
+
 it("runs the same pass immediately after Resume without timing out an approved held continuation", async () => {
   const item = await enter();
   await state.setPaused(projectId, true, initial);

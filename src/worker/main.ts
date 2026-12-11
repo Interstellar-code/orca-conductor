@@ -188,7 +188,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
-    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock },
+    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
       recoverFactoryAudit));
     await engine.recover();
     const controls = await factoryState.readFactoryState();

@@ -5,7 +5,10 @@ import type { EngineDeps, EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
 import { startAllowed } from "./gates-settings";
 
-export type GatePassDeps = Pick<EngineDeps, "items" | "writer" | "project" | "clock"> & { state: Pick<FactoryState, "isPaused"> };
+export type GatePassDeps = Pick<EngineDeps, "items" | "writer" | "project" | "clock"> & {
+  state: Pick<FactoryState, "isPaused">;
+  log?: (message: string) => void;
+};
 
 interface TimedVisit {
   projectId: string;
@@ -39,20 +42,21 @@ function overdueBlock(project: EngineProject, { visit, flow, waitingGate }: Time
 }
 
 /** Runs only after the engine has recovered prepared gate decisions and Resume clock floors. */
-export async function gatePass({ items, writer, project, state, clock }: GatePassDeps): Promise<void> {
+export async function gatePass({ items, writer, project, state, clock, log }: GatePassDeps): Promise<void> {
   const at = clock();
   const now = Date.parse(at);
   const projects = new Map<string, EngineProject | null>();
   let changed = false;
-  for (const item of await items.all()) {
+
+  async function check(item: WorkItem) {
     const before = timedVisit(item);
-    if (!before) continue;
+    if (!before) return;
     const { projectId } = before;
     if (!projects.has(projectId)) {
       projects.set(projectId, await startAllowed(state, projectId, at) ? await project(projectId) : null);
     }
     const selected = projects.get(projectId);
-    if (!selected || !overdueBlock(selected, before, now)) continue;
+    if (!selected || !overdueBlock(selected, before, now)) return;
     await items.withFlowLock(async (save) => {
       if (!await startAllowed(state, projectId, at)) return;
       const snapshot = await items.routeSnapshot(item.id);
@@ -76,5 +80,23 @@ export async function gatePass({ items, writer, project, state, clock }: GatePas
       changed = true;
     });
   }
-  if (changed) await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
+
+  const errors: unknown[] = [];
+  for (const item of await items.all()) {
+    try {
+      await check(item);
+    } catch (error) {
+      log?.(`Factory timeout check for ${item.id}: ${String(error)}`);
+      errors.push(error);
+    }
+  }
+  if (changed) {
+    try {
+      await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, "Factory timeout pass had failures.");
 }
