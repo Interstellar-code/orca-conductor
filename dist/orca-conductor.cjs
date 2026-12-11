@@ -195,6 +195,14 @@ async function promptOwnerCode(expiresAt) {
     process.stderr.write("\n");
   }
 }
+async function promptOwnerNote() {
+  const reader = (0, import_promises.createInterface)({ input: process.stdin, output: process.stderr, terminal: true });
+  try {
+    return (await reader.question("Send back note: ")).trim();
+  } finally {
+    reader.close();
+  }
+}
 async function reach(paths, request, timeoutMs, mutation) {
   for (const path of paths) {
     const owner = socketOwner(path);
@@ -306,7 +314,8 @@ async function main() {
   const command = args.shift() ?? "help";
   const verb = command.trim().toLowerCase();
   const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
-  const ownerVerb = invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
+  const approvalsAction = verb === "approvals" && ["approve", "send-back", "retry", "take-over", "undo", "answer", "route"].includes(args[0]);
+  const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
   if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
     const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
     process.stderr.write(json ? `${JSON.stringify(refusal.data)}
@@ -319,7 +328,12 @@ async function main() {
   let stdin;
   if (mutation === "add" && invocation?.details === "-") {
     stdin = await readStdin();
-  } else if (verb !== "intake") {
+  } else if (approvalsAction && args[0] === "send-back") {
+    const note = args.indexOf("--note");
+    const inline = args.indexOf("--note=-");
+    if (inline >= 0) args[inline] = `--note=${await promptOwnerNote()}`;
+    else if (note >= 0 && args[note + 1] === "-") args.splice(note, 2, `--note=${await promptOwnerNote()}`);
+  } else if (verb !== "intake" && verb !== "approvals") {
     const dash = args.indexOf("-");
     if (dash >= 0) args.splice(dash, 1, (await readStdin()).trim());
   }
@@ -330,8 +344,9 @@ async function main() {
   };
   const asked = Number.isFinite(valueOf("--timeout")) ? valueOf("--timeout") : valueOf("--wait");
   const timeoutMs = ((Number.isFinite(asked) && asked > 0 ? asked : 540) + 120) * 1e3;
+  let approvalSocket;
   const wire = async (cmd, input) => {
-    const res = await reach(paths, {
+    const res = await reach(approvalSocket ? [approvalSocket] : paths, {
       command: cmd,
       input,
       terminalId: null,
@@ -340,7 +355,8 @@ async function main() {
       cwd: process.cwd(),
       client: true
     }, timeoutMs);
-    return res ? res.answer : "unreachable";
+    if (approvalsAction && res) approvalSocket = res.path;
+    return res ? res.answer : approvalsAction && cmd === "owner-action-redeem" ? "dropped" : "unreachable";
   };
   const separator = args.indexOf("--");
   const list = args.indexOf("--list");
@@ -362,7 +378,8 @@ async function main() {
   }
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
-    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message })}
+    const data = approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
+    process.stderr.write(json ? `${JSON.stringify(data)}
 ` : `${message}
 `);
     return 2;
@@ -380,15 +397,18 @@ async function main() {
       message += `
 The outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it up:
   ${recoveryCommand}`;
+    } else if (approvalsAction) {
+      message += ` The outcome is unknown. Refresh the approvals queue before trying again.`;
     } else {
       message += " Check with `orca-conductor sessions` before trying again.";
     }
-    process.stderr.write(json ? `${JSON.stringify({ ok: false, error: message, ...data })}
+    process.stderr.write(json ? `${JSON.stringify(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}
 ` : `${message}
 `);
     return 3;
   }
-  if (json) process.stdout.write(`${JSON.stringify({ ok: !answer.isError, ...answer.data ?? { text: answer.text } }, null, 2)}
+  const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary");
+  if (json) process.stdout.write(`${JSON.stringify(exactView ? answer.data : { ok: !answer.isError, ...answer.data ?? { text: answer.text } }, null, 2)}
 `);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}
 `);
