@@ -35,6 +35,7 @@ import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
+import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
 import { createGateService } from "./gates";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
@@ -482,6 +483,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       previewRules: routing.previewRules },
     actions: factoryActions,
     changed: postChanged,
+    lockout: lockoutFile(store.dir, orca.log), log: (message) => orca.log(message),
   });
   await owner.recoverQueueBriefs();
   owner.registerPanels(orca.panels);

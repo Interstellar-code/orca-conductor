@@ -9,6 +9,7 @@ import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, pendingBriefRevision, type OwnerRegistry } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
+import { lockoutFile } from "../src/worker/owner-lockout";
 import { EventLog } from "../src/worker/event-log";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -269,6 +270,59 @@ describe("owner panel boundary", () => {
       }
       await expect(registry.redeem({ requestId: "unknown-4", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
       await expect(askPlan()).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+    });
+
+    describe("across a worker restart (#119)", () => {
+      const restarted = (log?: (message: string) => void) => createOwnerRegistry({
+        approvals, store, notify, changed, ownerUser: () => "owner", log, lockout: lockoutFile(namespace, log),
+        workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
+        resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
+      });
+      const wrongGuesses = async (owner: OwnerRegistry, count: number) => {
+        let outcome: unknown;
+        for (let attempt = 0; attempt < count; attempt++) outcome = await owner.redeem({ requestId: `unknown-${attempt}`, code: "000000" });
+        return outcome;
+      };
+
+      it("keeps a lockout and the failures counted so far when the registry is rebuilt", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        const before = restarted();
+        expect(await wrongGuesses(before, 5)).toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+        before.dispose();
+        const after = restarted();
+        await expect(after.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+        await vi.advanceTimersByTimeAsync(31_000);
+        await expect(after.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+
+        // Three wrong codes before the restart and two after make the five that lock.
+        const fresh = restarted();
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        expect(await wrongGuesses(fresh, 3)).toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+        fresh.dispose();
+        expect(await wrongGuesses(restarted(), 2)).toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+      });
+
+      it("treats a damaged lockout file as a full lockout and says so", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        await writeFile(join(namespace, "owner-lockout.json"), "{ not json", { mode: 0o600 });
+        const logged: string[] = [];
+        const owner = restarted((message) => logged.push(message));
+        await expect(owner.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+        expect(logged.join("\n")).toMatch(/owner lockout: the lockout file could not be read/);
+        await vi.advanceTimersByTimeAsync(15 * 60_000 + 1_000);
+        await expect(owner.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+      });
+
+      it("does not lock for longer than the maximum when the file claims a far-future time", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        const now = Date.now();
+        await writeFile(join(namespace, "owner-lockout.json"),
+          JSON.stringify({ failures: 0, lockLevel: 9, lockedUntil: now + 10 * 365 * 24 * 3_600_000, lastLockAt: now, lastFailureAt: now }), { mode: 0o600 });
+        const owner = restarted();
+        await expect(owner.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_RATE_LIMITED" });
+        await vi.advanceTimersByTimeAsync(15 * 60_000 + 1_000);
+        await expect(owner.redeem({ requestId: "missing", code: "000000" })).resolves.toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+      });
     });
 
     it("caps open requests and the request rate without writing an audit row per refusal", async () => {

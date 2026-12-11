@@ -19947,7 +19947,7 @@ function approvalControls(kind2, reason2, source) {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync5, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname7, isAbsolute as isAbsolute7, join as join23 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute7, join as join24 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -28330,6 +28330,23 @@ async function approvalWorkspace(adapter, selector) {
 var OwnerRegistry = class {
   constructor(deps) {
     this.deps = deps;
+    const loaded = deps.lockout?.load();
+    if (!loaded) return;
+    const now2 = Date.now();
+    if ("damaged" in loaded) {
+      deps.log?.(`owner lockout: ${loaded.damaged}; owner requests are locked for ${LOCK_MAX_MS / 6e4} minutes.`);
+      this.lockLevel = 1;
+      this.lastLockAt = now2;
+      this.lockedUntil = now2 + LOCK_MAX_MS;
+      return;
+    }
+    const state = loaded.state;
+    if (!state) return;
+    this.failures = state.failures;
+    this.lockLevel = state.lockLevel;
+    this.lastLockAt = Math.min(state.lastLockAt, now2);
+    this.lastFailureAt = Math.min(state.lastFailureAt, now2);
+    this.lockedUntil = Math.min(state.lockedUntil, now2 + LOCK_MAX_MS);
   }
   pending = /* @__PURE__ */ new Map();
   subscriptions = [];
@@ -28475,13 +28492,26 @@ ${prepared.detail}`,
     if (this.lockLevel > 0 && now2 - this.lastLockAt > LOCK_MAX_MS * 2) this.lockLevel = 0;
     if (now2 - this.lastFailureAt > LOCK_MAX_MS) this.failures = 0;
     this.lastFailureAt = now2;
-    if (++this.failures < FAILURE_LIMIT) return false;
+    if (++this.failures < FAILURE_LIMIT) {
+      this.persistLockout();
+      return false;
+    }
     this.failures = 0;
     this.lockLevel += 1;
     this.lastLockAt = now2;
     this.lockedUntil = now2 + Math.min(LOCK_BASE_MS * 2 ** (this.lockLevel - 1), LOCK_MAX_MS);
+    this.persistLockout();
     for (const requestId of [...this.pending.keys()]) this.close(requestId);
     return true;
+  }
+  persistLockout() {
+    this.deps.lockout?.save({
+      failures: this.failures,
+      lockLevel: this.lockLevel,
+      lockedUntil: this.lockedUntil,
+      lastLockAt: this.lastLockAt,
+      lastFailureAt: this.lastFailureAt
+    });
   }
   close(requestId) {
     const challenge = this.pending.get(requestId);
@@ -39073,6 +39103,42 @@ async function gatePass({ items, writer, project: project3, state, clock, log })
   if (errors.length) throw new AggregateError(errors, "Factory timeout pass had failures.");
 }
 
+// src/worker/owner-lockout.ts
+import { existsSync as existsSync4, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join23 } from "node:path";
+var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
+function lockoutFile(dir, log) {
+  const file2 = join23(dir, "owner-lockout.json");
+  return {
+    load() {
+      try {
+        if (!validateStateFile(file2)) return { state: null };
+        const parsed = JSON.parse(readFileSync3(file2, "utf8"));
+        const record2 = parsed;
+        if (!record2 || typeof record2 !== "object" || FIELDS.some((field) => !Number.isFinite(record2[field]) || record2[field] < 0)) {
+          return { damaged: "the lockout file has unexpected content" };
+        }
+        return { state: Object.fromEntries(FIELDS.map((field) => [field, record2[field]])) };
+      } catch (error62) {
+        return { damaged: `the lockout file could not be read: ${String(error62)}` };
+      }
+    },
+    save(state) {
+      const temp = `${file2}.${process.pid}.tmp`;
+      try {
+        writeFileSync3(temp, JSON.stringify(state), { mode: 384 });
+        renameSync3(temp, file2);
+      } catch (error62) {
+        log?.(`owner lockout: could not save ${file2}: ${String(error62)}`);
+        if (existsSync4(temp)) try {
+          unlinkSync2(temp);
+        } catch {
+        }
+      }
+    }
+  };
+}
+
 // src/worker/project-problems.ts
 var ProjectProblems = class {
   constructor(log) {
@@ -39347,7 +39413,7 @@ var IntakeSweep = class {
 };
 
 // src/worker/listen.ts
-import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync4, statSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync4, statSync, unlinkSync as unlinkSync3 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname6, sep as sep5 } from "node:path";
@@ -39422,7 +39488,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
       if (error62.code === "ECONNREFUSED") {
         try {
           const current = lstatSync4(path, { throwIfNoEntry: false });
-          if (current?.isSocket() && current.uid === stale.uid && current.dev === stale.dev && current.ino === stale.ino) unlinkSync2(path);
+          if (current?.isSocket() && current.uid === stale.uid && current.dev === stale.dev && current.ino === stale.ino) unlinkSync3(path);
         } catch (error63) {
           if (error63.code !== "ENOENT") return fail3(error63);
         }
@@ -39576,9 +39642,9 @@ async function pollPrChecks(port, item) {
 var pluginRoot = (() => {
   const here = dirname7(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join23(here, ".."));
+    return realpathSync2(join24(here, ".."));
   } catch {
-    return join23(here, "..");
+    return join24(here, "..");
   }
 })();
 var debugStatus = false;
@@ -39959,7 +40025,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const { repository, label } = settings2.intake.github;
       if (!repository) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
       return ensureAutomations({
-        executable: join23(pluginRoot, "bin", "orca-conductor"),
+        executable: join24(pluginRoot, "bin", "orca-conductor"),
         project: project3.projectId,
         repository,
         label,
@@ -39994,7 +40060,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       orca2.log(`intake recovery for ${project3.projectId}: ${String(error62)}`);
     }
   }
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join23(pluginRoot, "bin", "agent-team"), kickoff);
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join24(pluginRoot, "bin", "agent-team"), kickoff);
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
@@ -40037,7 +40103,9 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       previewRules: routing.previewRules
     },
     actions: factoryActions,
-    changed: postChanged
+    changed: postChanged,
+    lockout: lockoutFile(store2.dir, orca2.log),
+    log: (message) => orca2.log(message)
   });
   await owner.recoverQueueBriefs();
   owner.registerPanels(orca2.panels);
