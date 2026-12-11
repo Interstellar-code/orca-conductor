@@ -291,6 +291,14 @@ describe("approval-bound kickoff", () => {
     }
   });
 
+  it("still activates when startup recovery meets an unreadable approval store, and logs the typed failure", async () => {
+    await mkdir(join(namespace, "approval-transitions"), { recursive: true, mode: 0o700 });
+    await writeFile(join(namespace, "approval-transitions", "notes.json"), "{}", { mode: 0o600 });
+    vi.mocked(fakeOrca.log).mockClear();
+    await expect(activate(fakeOrca, { cliPath: "/fake/orca" })).resolves.toBeUndefined();
+    expect(vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n")).toMatch(/Factory recovery failed at startup: The approval could not be verified/);
+  });
+
   it("adopts a matching durable run despite edited bytes, and never creates an absent run from changed bytes", async () => {
     const grant = await planGrant();
     const gateIssued = await gateGrant("interrupted-build");

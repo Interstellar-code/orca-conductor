@@ -116,6 +116,21 @@ describe("scoped owner mutations", () => {
     ]);
   });
 
+  it("clears a prepared entry after an unexpected failure so the next owner action is not blocked", async () => {
+    const workstream = "development";
+    const block = "xcheck";
+    const item = await seed(workstream, block, { kind: "escalation", code: "rework-limit", reason: "Failed twice", at, round: 2, limit: 2,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "escalated");
+    const { actions, queue, gates, journal } = services();
+    const [card] = (await queue.read(context)).cards;
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, { name: "retry" });
+    vi.spyOn(gates, "retry").mockRejectedValueOnce(new Error("EBUSY: transient filesystem error"));
+    expect(await actions.perform(prepared, owner("first"))).toMatchObject({ ok: false, error: "failed" });
+    await expect(journal.transact(async (tx) => tx.pending())).resolves.toBeNull();
+    expect(await actions.perform(prepared, owner("second"))).toMatchObject({ ok: true });
+    expect((await items.get(item.id))?.flow?.appliedRetryAuthorizationIds).toContain("second");
+  });
+
   it("never advertises or accepts Retry on stage-time", async () => {
     const workstream = "development";
     const block = "xcheck";

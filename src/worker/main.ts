@@ -194,15 +194,18 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
       recoverFactoryAudit));
-    await engine.recover();
+    // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
+    // the engine tick retry, which reports the same typed error until the cause is fixed.
+    const recovering = (what: string) => (error: unknown) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error instanceof Error ? error.message : String(error)}`);
+    await engine.recover().catch(recovering("Factory recovery"));
     const controls = await factoryState.readFactoryState();
     if (controls.ok) {
       for (const [projectId, { resume }] of Object.entries(controls.state.projects)) {
         if (!resume) continue;
-        const result = await engine.resume(projectId, resume.operationId, false);
-        if (!result.ok) throw new Error(result.error.message);
+        await engine.resume(projectId, resume.operationId, false).then(
+          (result) => { if (!result.ok) throw new Error(result.error.message); }).catch(recovering(`Resume of ${projectId}`));
       }
-      await recoverFactoryAudit();
+      await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
@@ -219,7 +222,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     await approvals.recover(async (intent) => {
       const restored = await materializeApprovalKickoff(store, intent, kickoff);
       if ("code" in restored) return restored.code;
-    });
+    }).catch(recovering("Approval start recovery"));
     if (cancelled) throw cancelledError;
 
     const journal = new ApprovalJournal(namespace, root);
@@ -230,8 +233,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         close: async (terminalId) => { await orca.host.call("terminal.close", { terminalId }); },
       },
     });
-    await gateActions.recover();
-    await itemActions.recover();
+    await gateActions.recover().catch(recovering("Gate action recovery"));
+    await itemActions.recover().catch(recovering("Owner action recovery"));
     const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;

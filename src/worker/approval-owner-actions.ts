@@ -233,7 +233,10 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
         } catch (error) { failure = error; }
         const accepted = await committed(input, operationId, at);
         if (!accepted) {
-          if (failure instanceof ApprovalActionRefused || failure instanceof RouteMutationError || approvalFailure(failure).error === "stale") await tx.abort(operationId);
+          // Retry, Take over and Answer leave no intent to finish later, so any failure that committed nothing releases the journal.
+          // A Route may have an open routing intent, so only a definite refusal releases it.
+          const definite = failure instanceof ApprovalActionRefused || failure instanceof RouteMutationError || approvalFailure(failure).error === "stale";
+          if (definite || input.name !== "route") await tx.abort(operationId);
           throw failure ?? new Error("The owner action has no committed transition.");
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure };

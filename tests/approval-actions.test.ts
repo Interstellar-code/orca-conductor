@@ -189,6 +189,17 @@ describe("revision-bound owner gate actions", () => {
     expect((await items.get(id))?.flow?.visit).not.toBe(input.gate.visit);
   });
 
+  it("clears a prepared entry after an unexpected failure so the next owner action is not blocked", async () => {
+    const id = await park("rgate", true);
+    const { queue, actions, gates, journal } = services();
+    const input = await prepare(queue, "send-back", "Add detail.");
+    vi.spyOn(gates, "decideGate").mockRejectedValueOnce(new Error("EBUSY: transient filesystem error"));
+    expect(await actions.perform(input, owner("first"))).toMatchObject({ ok: false, error: "failed" });
+    await expect(journal.transact(async (tx) => tx.pending())).resolves.toBeNull();
+    expect(await actions.perform(input, owner("second"))).toMatchObject({ ok: true });
+    expect((await items.get(id))?.flow?.block).not.toBe(input.gate.block);
+  });
+
   it("an Undo that wins cancels Release startup without touching its consumed grant", async () => {
     const id = await park("rgate", true);
     const { queue, actions, approvals, project, state, writer, gates } = services();

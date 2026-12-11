@@ -530,7 +530,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function sweep() {
-    await recover();
+    const errors: unknown[] = [];
+    // A recovery failure stops the work that needs recovered state, not the timeouts and unrelated items.
+    try { await recover(); } catch (error) { errors.push(error); }
     let all = await items.all();
     const projects = new Map<string, EngineProject | null>();
     for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
@@ -541,7 +543,6 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       await mirror();
       all = await items.all();
     }
-    const errors: unknown[] = [];
     async function attempt(action: () => Promise<void>): Promise<boolean> {
       try {
         await action();
