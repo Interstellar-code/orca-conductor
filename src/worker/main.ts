@@ -35,6 +35,7 @@ import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
+import { ProjectProblems } from "./project-problems";
 import { createGateService } from "./gates";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
@@ -84,6 +85,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   const problem = privateSocketFolder(ownSocket);
   if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
   const log = (message: string) => orca.log(message);
+  const projectProblems = new ProjectProblems(log);
   let serve: ShimHandler | undefined;
   const server = createShim(ownSocket, () => serve);
   const closers: Array<() => void> = [];
@@ -157,7 +159,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
-    const projects = engineProjects(adapter, workItems, factoryState, clock);
+    const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
@@ -252,7 +254,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -286,18 +288,28 @@ export function registerGatePass(engine: { onTick(name: string, handler: () => P
 }
 
 export function engineProjects(adapter: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">,
-  items: WorkItems, state: FactoryState, clock: () => string): Pick<EngineDeps, "project" | "prepareReconcile"> {
+  items: WorkItems, state: FactoryState, clock: () => string, problems?: Pick<ProjectProblems, "set" | "clear">): Pick<EngineDeps, "project" | "prepareReconcile"> {
   const cache = new Map<string, Map<string, ValidFlowEntry>>();
   async function prepare(projectId: string) {
     const selected = await factoryRoot(adapter, { projectId });
-    if (!selected.ok) return null;
+    if (!selected.ok) {
+      problems?.set(projectId, "root-missing", selected.error.message, clock());
+      return null;
+    }
     const { root } = selected;
     const presets = await readPresets(adapter.orca);
     const reload = async (): Promise<EngineProject | null> => {
       const config = await readFactorySettings(root);
-      if (!config.ok) return null;
+      if (!config.ok) {
+        problems?.set(projectId, "settings-unreadable", config.error.message, clock());
+        return null;
+      }
       const rows = await listWorkstreamFlows(selected, async (name) => !!await resolvePlanTeam(root, name, presets));
-      if (!rows.ok) return null;
+      if (!rows.ok) {
+        problems?.set(projectId, "flows-unreadable", rows.error.message, clock());
+        return null;
+      }
+      problems?.clear(projectId);
       const retained = cache.get(projectId);
       return { root, settings: config.settings, reload,
         ...(retained && { retainedFlows: Object.fromEntries(retained) }),
@@ -364,7 +376,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
-  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -450,7 +462,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
     approvalReads: approvalQueue.reads,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
-    problems: () => problems,
+    problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
   });
   for (const [name, handler] of Object.entries(api)) {

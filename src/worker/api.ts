@@ -42,6 +42,7 @@ import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount } from "./factory-state";
+import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
@@ -68,6 +69,8 @@ export interface ApiDeps {
   routing?: RoutingService;
   approvalReads?: ApprovalReads;
   installedHandoffs?: FactorySummaryDeps["installedHandoffs"];
+  /** Why the factory engine cannot load a project; shown in the factory summary. */
+  projectProblems?: Pick<ProjectProblems, "list">;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
@@ -855,7 +858,7 @@ export function createApi(deps: ApiDeps) {
       const context = await approvalReads.context(selector);
       const queue = await approvalReads.readResolved(context, { limit: 1, comingUpLimit: 0 });
       return buildFactorySummary(context, context.scope.projectId || context.scope.allProjects ? await workItems.all() : [], queue, {
-        events: eventLog, installedHandoffs: deps.installedHandoffs,
+        events: eventLog, installedHandoffs: deps.installedHandoffs, engineProblems: (ids) => deps.projectProblems?.list(ids) ?? [],
         settings: async (id) => {
           const project = context.projects.find((project) => project.id === id);
           if (!project) return null;
