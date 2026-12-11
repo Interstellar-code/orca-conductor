@@ -1,19 +1,25 @@
 import { ApprovalError, type ApprovalPrincipal } from "../shared/approvals";
-import { step, type StepResult } from "../shared/engine";
-import { roundLabel } from "../shared/gates";
-import { currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
+import { step, type FlowSet, type StepResult } from "../shared/engine";
+import { approvalKindFor, gateRequiresApproval, roundLabel } from "../shared/gates";
+import type { ItemFlow, PlanImportProof } from "../shared/item-flow";
+import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
+import { qualifyFlowTarget, type FlowBlock } from "../shared/workstream-flow";
+import type { ApprovalService } from "./approvals";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter, FactoryWriteEvent } from "./factory-writer";
 import { startHold } from "./gates-settings";
-import type { RouteSnapshot, WorkItems } from "./work-items";
+import { readPlanDigest } from "./plan-import";
+import type { FlowLease, FlowSave, GateActionIntent, GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
 
-type GateProject = Pick<EngineProject, "flows" | "settings" | "reload">;
+type GateProject = EngineProject;
+type GateBlock = Extract<FlowBlock, { kind: "gate" }>;
 
 interface GateServiceDeps {
   items: WorkItems;
   state: Pick<FactoryState, "isPaused">;
   writer: Pick<FactoryWriter, "recordOnce">;
+  approvals: Pick<ApprovalService, "checkFactoryGate" | "grantAndPassFactoryGate" | "checkFactoryPlanRevocation" | "revokeUnusedFactoryPlan" | "recover">;
   project(projectId: string): Promise<GateProject | null>;
   clock(): string;
 }
@@ -32,14 +38,22 @@ interface OwnerOperation {
   principal: ApprovalPrincipal;
 }
 
-interface SendBack extends GateVisit {
-  decision: "changes";
-  note: string;
+type Decision = { decision: "changes"; note: string }
+  | { decision: "approved"; approvalId: string; note?: string };
+
+interface RejectedBuild {
+  itemId: string;
+  projectId: string;
+  effectId: string;
+  visit: string;
+  detail: string;
 }
 
-interface Retry extends GateVisit {
-  escalatedAt: string;
-}
+type ReviewPlan = (item: WorkItem, project: GateProject) => Promise<{ proof: PlanImportProof | null; detail: string }>;
+interface Retry extends GateVisit { escalatedAt: string }
+interface Reopen extends GateVisit { actionId: string }
+
+type Mutation = { save: FlowSave; lease: FlowLease; snapshot: RouteSnapshot; project: GateProject; at: string; paused: boolean };
 
 function assertVisit(item: WorkItem, { workstream, block, visit, visitAt }: GateVisit) {
   const flow = item.flow;
@@ -49,92 +63,294 @@ function assertVisit(item: WorkItem, { workstream, block, visit, visitAt }: Gate
   return flow;
 }
 
-type Transition = { result: StepResult; audit: FactoryWriteEvent };
+function gateIn(project: GateProject, { workstream, block }: Pick<GateVisit, "workstream" | "block">) {
+  const loaded = project.flows[workstream];
+  if (!loaded || "error" in loaded) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
+  const gate = loaded.flow.blocks.find(({ id }) => id === block);
+  if (gate?.kind !== "gate") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  return { gate, graph: loaded.flow };
+}
 
-export function createGateService({ items, state, writer, project, clock }: GateServiceDeps) {
-  function recover() {
-    return items.replayFlowEvents((key, event, at) => writer.recordOnce(key, event, at));
+function gateReceipt(snapshot: RouteSnapshot, id: string): GateActionReceipt | undefined {
+  return snapshot.gateActions && Object.hasOwn(snapshot.gateActions, id) ? snapshot.gateActions[id] : undefined;
+}
+
+function sameAction(a: GateActionReceipt, b: GateActionReceipt): boolean {
+  return a.projectId === b.projectId && a.workstream === b.workstream && a.block === b.block
+    && a.visit === b.visit && a.visitAt === b.visitAt && a.kind === b.kind && a.note === b.note
+    && a.requestedApprovalId === b.requestedApprovalId && a.actionId === b.actionId;
+}
+
+function replayed(snapshot: RouteSnapshot, action: GateActionReceipt): boolean {
+  const prior = gateReceipt(snapshot, action.operationId);
+  if (!prior) return false;
+  if (!sameAction(prior, action)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  return true;
+}
+
+/** Automatic Plan bypass is not an owner decision and cannot create approval or Undo authority. */
+export function skipOpenPlanGate(context: FlowSet, item: WorkItem): StepResult | null {
+  const { flow } = item;
+  const visit = currentVisit(item);
+  if (context.paused || item.status !== "needs" || !flow?.visit || !flow.workstream || !flow.block || flow.takenOver || flow.gateOutcome?.visit === flow.visit
+    || visit?.workstream !== flow.workstream || visit?.stage !== flow.block
+    || flow.awaiting?.kind !== "gate" || flow.awaiting.code !== "gate-waiting" || flow.awaiting.at !== visit.at) return null;
+  const loaded = context.flows[flow.workstream];
+  const gate = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id }) => id === flow.block) : undefined;
+  if (gate?.kind !== "gate" || gateRequiresApproval(gate, context.settings.gates)) return null;
+  const operationId = `gate-skip:${flow.visit}`;
+  const result = step(context, flow, { type: "gate-resolved", authority: "worker", visit: flow.visit,
+    operationId, decision: "skipped", note: "Plan approval is off" });
+  if (result.state?.gateOutcome?.operationId !== operationId) return null;
+  result.events.unshift({ kind: "conductor", action: "gate-skipped", actor: "conductor", itemId: item.id, projectId: item.projectId,
+    at: context.at, operationId, text: `Plan approval is off, ${itemLabel(item)} went on`, meta: "factory.json gates.planApproval",
+  });
+  return result;
+}
+
+function outcomeFor(item: WorkItem, result: StepResult, action: Pick<GateActionReceipt, "operationId" | "at">, audit: FactoryWriteEvent,
+  visitAt = action.at): GateActionIntent["outcome"] {
+  const flow = result.state;
+  if (!flow) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const events = [audit];
+  if (flow.held) events.push({
+    kind: "conductor", action: "held", actor: "conductor", text: `${itemLabel(item)} is held: the factory is paused`,
+    data: { workstream: flow.held.next.workstream, blockId: flow.held.next.block },
+  });
+  for (const { operationId: _key, at: _at, ...event } of result.events) events.push(event);
+  return { flow, status: flow.held ? "open" : result.status, at: visitAt, ...result.visit,
+    events: events.map((event, ordinal) => ({ operationId: `gate:${action.operationId}:${ordinal}`, at: action.at,
+      event: { ...event, data: { ...event.data, operationId: action.operationId } },
+    })),
+  };
+}
+
+function freshlyParked(item: WorkItem, flow: ItemFlow, workstream: string, gate: GateBlock, at: string): StepResult {
+  const seq = flow.seq + 1;
+  const visit = `${item.id}:visit:${seq}:${workstream}/${gate.id}`;
+  const { gateOutcome: _prior, ...base } = flow;
+  return {
+    state: { ...base, seq, visit, workstream, block: gate.id, pendingHandoff: null, held: null, retry: null,
+      clockFrom: flow.clockFrom && compareTimestamps(flow.clockFrom, at) > 0 ? flow.clockFrom : at,
+      awaiting: { kind: "gate", code: "gate-waiting", reason: gate.title, at },
+      pendingEffect: { type: "park", id: `${item.id}:${seq}:0`, visit },
+    }, status: "needs", effects: [], events: [], visit: { openVisit: { workstream, stage: gate.id, note: "", via: null } },
+  };
+}
+
+function grantInput(item: WorkItem, action: GateActionReceipt, principal: ApprovalPrincipal, workspaceRoot?: string) {
+  const scope = { repo: action.projectId, itemId: item.id, blockId: action.block, visitAt: action.visitAt };
+  const input = { principal, scope, operationId: action.operationId, at: action.at, approvalId: action.requestedApprovalId };
+  if (workspaceRoot === undefined) return input;
+  const proof = item.flow?.planImport;
+  if (proof?.repo !== action.projectId || proof.review !== "required-passed") {
+    throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This Plan visit has no reviewed provenance.");
+  }
+  return { ...input, plan: { scope: { repo: proof.repo, planPath: proof.canonicalPath, phase: proof.phase },
+    digest: proof.digest, workspaceRoot } };
+}
+
+function rejectedPlanTarget(item: WorkItem, project: GateProject, { projectId, effectId, visit }: RejectedBuild) {
+  const flow = item.flow;
+  const effect = flow?.pendingEffect;
+  const open = currentVisit(item);
+  if (item.projectId !== projectId || !flow || flow.terminal || flow.takenOver || flow.awaiting?.runId || open?.runId
+    || effect?.type !== "start-stage" || effect.id !== effectId || effect.visit !== visit || flow.visit !== visit
+    || open?.workstream !== effect.workstream || open.stage !== effect.block || !flow.gateOutcome
+    || flow.gateOutcome.decision === "changes") return;
+  const workstream = effect.workstream;
+  const loaded = project.flows[workstream];
+  if (!loaded || "error" in loaded) return;
+  const { blocks, links } = loaded.flow;
+  const gate = blocks.find((candidate): candidate is GateBlock => candidate.kind === "gate" && candidate.purpose === "plan"
+    && flow.gateOutcome!.visit.endsWith(`:${workstream}/${candidate.id}`)
+    && links.some((link) => link.from === candidate.id && link.on === "approved" && link.to === effect.block));
+  const check = gate && blocks.find((candidate) => candidate.kind === "decision" && candidate.point === "plancheck"
+    && links.some((link) => link.from === candidate.id && link.on === "yes" && link.to === gate.id));
+  if (gate && check?.kind === "decision") return { flow, workstream, gate, check };
+}
+
+function planCheckState(item: WorkItem, flow: ItemFlow, workstream: string, block: string, at: string, detail: string): ItemFlow {
+  const { gateOutcome: _gate, planImport: _plan, ...rest } = flow;
+  const seq = flow.seq + 1;
+  const visit = `${item.id}:visit:${seq}:${workstream}/${block}`;
+  return { ...rest, seq, visit, workstream, block, clockFrom: at,
+    pendingEffect: { type: "decide", id: `${item.id}:${seq}:0`, visit },
+    awaiting: { kind: "decision", code: "decision-held", point: "plancheck", reason: detail, at },
+  };
+}
+
+function saveOutcome(save: FlowSave, itemId: string, revision: number, outcome: GateActionIntent["outcome"], receipt?: GateActionReceipt) {
+  return save(itemId, outcome.flow, outcome.status, outcome.at, { expectedRevision: revision,
+    openVisit: outcome.openVisit, closeNote: outcome.closeNote, events: outcome.events,
+    ...(receipt && { gate: { kind: "complete", receipt } }),
+  });
+}
+
+function revocationInput(action: GateActionReceipt, itemId: string) {
+  if (!action.approvalId || !action.actionId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  return { repo: action.projectId, itemId, blockId: action.block, visitAt: action.visitAt,
+    approvalId: action.approvalId, grantOperationId: action.actionId, operationId: action.operationId, at: action.at };
+}
+
+export function createGateService({ items, state, writer, approvals, project, clock }: GateServiceDeps) {
+  async function finishIntent(save: FlowSave, lease: FlowLease, { item, revision }: RouteSnapshot, intent: GateActionIntent) {
+    const { action, outcome, grant, principal, workspaceRoot } = intent;
+    if (grant === "revoke") {
+      await approvals.revokeUnusedFactoryPlan(lease, revocationInput(action, item.id));
+      return saveOutcome(save, item.id, revision, outcome, action);
+    }
+    const gateOutcome = outcome.flow.gateOutcome;
+    if (gateOutcome?.operationId !== action.operationId || gateOutcome.decision !== "approved"
+      || (grant === "plan") !== (workspaceRoot !== undefined)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    assertVisit(item, { itemId: item.id, ...action });
+    const record = await approvals.grantAndPassFactoryGate(lease, grantInput(item, action, principal, workspaceRoot));
+    const resolved = { ...outcome, flow: { ...outcome.flow, gateOutcome: { ...gateOutcome, approvalId: record.id } },
+      events: outcome.events.map((row) => row.event.action === "gate-approved"
+        ? { ...row, event: { ...row.event, data: { ...row.event.data, approvalId: record.id } } } : row),
+    };
+    return saveOutcome(save, item.id, revision, resolved, { ...action, approvalId: record.id, approvalKind: record.kind });
+  }
+
+  async function recover() {
+    for await (const id of items.pendingGateActions()) await items.withFlowLock(async (save, lease) => {
+      const snapshot = await items.routeSnapshot(id);
+      if (!lease) throw new ApprovalError("APPROVAL_UNREADABLE");
+      if (snapshot?.gateIntent) await finishIntent(save, lease, snapshot, snapshot.gateIntent);
+    });
+    await approvals.recover();
+    await items.replayFlowEvents((key, event, at) => writer.recordOnce(key, event, at));
   }
 
   /** The operation comes from the authenticated owner registry, never a request payload. */
   async function transact(request: GateVisit, { projectId, operationId, principal }: OwnerOperation,
-    apply: (snapshot: RouteSnapshot, current: GateProject, at: string, paused: boolean) => Transition | null) {
-    if (!operationId || principal.type !== "owner" || !principal.osUser) throw new ApprovalError("GRANT_FORBIDDEN");
-    const { itemId } = request;
+    apply: (mutation: Mutation) => Promise<WorkItem>) {
+    if (!operationId || principal.type !== "owner" || !principal.osUser || (principal.via !== "panel" && principal.via !== "cli")) {
+      throw new ApprovalError("GRANT_FORBIDDEN");
+    }
     await recover();
     const selected = await project(projectId);
     if (!selected) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
-    const updated = await items.withFlowLock(async (save) => {
-      const snapshot = await items.routeSnapshot(itemId);
+    const updated = await items.withFlowLock(async (save, lease) => {
+      const snapshot = await items.routeSnapshot(request.itemId);
+      if (!lease) throw new ApprovalError("APPROVAL_UNREADABLE");
       if (!snapshot || snapshot.item.projectId !== projectId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      const { item, revision } = snapshot;
+      if (snapshot.gateIntent) throw new ApprovalError("APPROVAL_UNREADABLE", "Recover the pending owner action before changing this gate.");
       const at = clock();
       const paused = await startHold(state, projectId, at) !== null;
       const current = selected.reload ? await selected.reload() : selected;
       if (!current) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
-      const transition = apply(snapshot, current, at, paused);
-      if (!transition) return item;
-      const { result, audit } = transition;
-      const events = [audit];
-      if (result.state?.held) events.push({
-        kind: "conductor", action: "held", actor: "conductor", text: `${itemLabel(item)} is held: the factory is paused`,
-        data: { workstream: result.state.held.next.workstream, blockId: result.state.held.next.block },
-      });
-      for (const { operationId: _key, at: _at, ...event } of result.events) events.push(event);
-      return save(itemId, result.state, result.state?.held ? "open" : result.status, at, {
-        expectedRevision: revision, ...result.visit,
-        events: events.map((event, ordinal) => ({ operationId: `gate:${operationId}:${ordinal}`, at,
-          event: { ...event, data: { ...event.data, operationId } },
-        })),
-      });
+      return apply({ save, lease, snapshot, project: current, at, paused });
     });
     await recover();
     return updated;
   }
 
-  async function decideGate(request: SendBack, { operationId, projectId, ...owner }: OwnerOperation) {
-    const { itemId, workstream, block, visit, visitAt, decision } = request;
-    if (decision !== "changes") throw new ApprovalError("GRANT_FORBIDDEN");
-    const note = request.note.trim();
-    if (!note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
-    return transact(request, { operationId, projectId, ...owner }, ({ item }, current, at, paused) => {
-      const prior = item.flow?.gateOutcome;
-      if (prior?.operationId === operationId) {
-        if (prior.visit === visit && prior.decision === decision && prior.note === note
-          && item.visits.some((entry) => entry.workstream === workstream && entry.stage === block && entry.at === visitAt)) return null;
-        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      }
+  async function decide(request: GateVisit, operation: OwnerOperation, kind: "approved" | "changes", note: string, approvalId?: string) {
+    if (kind === "changes" && !note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
+    const { itemId, workstream, block, visit, visitAt } = request;
+    const { operationId, principal, projectId } = operation;
+    return transact(request, operation, async ({ save, lease, snapshot, project: current, at, paused }) => {
+      const { item, revision } = snapshot;
+      const action: GateActionReceipt = { projectId, operationId, workstream, block, visit, visitAt, at, note, kind,
+        ...(approvalId && { requestedApprovalId: approvalId }) };
+      if (replayed(snapshot, action)) return item;
       const flow = assertVisit(item, request);
       const awaiting = flow.awaiting;
       const waiting = item.status === "needs" && awaiting?.kind === "gate" && awaiting.code === "gate-waiting" && awaiting.at === visitAt;
       const timedOut = item.status === "escalated" && awaiting?.kind === "escalation" && awaiting.code === "gate-timeout";
-      if (flow.held || flow.pendingHandoff || prior?.visit === visit || (!waiting && !timedOut)) {
+      if (flow.held || flow.pendingHandoff || flow.gateOutcome?.visit === visit || (!waiting && !timedOut)) {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       }
-      const loaded = current.flows[workstream];
-      if (!loaded || "error" in loaded) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
-      const gate = loaded.flow.blocks.find(({ id }) => id === block);
-      if (gate?.kind !== "gate" || !loaded.flow.links.some(({ from, on }) => from === block && on === "changes")) {
-        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This gate has no Send back path.");
-      }
-      // F8 accepts its gate input against a parked gate. The timeout projection is never written.
+      const { gate, graph } = gateIn(current, request);
+      const edge = graph.links.find(({ from, on }) => from === block && on === kind);
+      if (!edge) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", kind === "changes" ? "This gate has no Send back path." : "This gate has no approved path.");
+      const target = qualifyFlowTarget(workstream, edge.to);
+      const loaded = current.flows[target.workstream];
+      const targetBlock = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id }) => id === target.block) : undefined;
+      if (!targetBlock) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The gate's destination is unavailable.");
+      // Project only a timed-out exact visit to F8's parked input; never publish the projection.
       const parked = timedOut ? { ...flow, awaiting: { kind: "gate" as const, code: "gate-waiting" as const, reason: gate.title, at: visitAt } } : flow;
-      const result = step({ ...current, itemId, projectId, at, paused }, parked,
-        { type: "gate-resolved", authority: "worker", visit, operationId, decision, note });
+      const ship = kind === "approved" && gate.purpose === "release" && targetBlock.kind === "team" && !current.settings.gates.runReleaseStage;
+      const effective = ship && paused ? { ...current.settings, gates: { ...current.settings.gates, runReleaseStage: true } } : current.settings;
+      const result = step({ ...current, settings: effective, itemId, projectId, at, paused }, parked,
+        { type: "gate-resolved", authority: "worker", visit, operationId, decision: kind, note, endHere: ship && !paused });
       if (result.state?.gateOutcome?.operationId !== operationId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      return { result, audit: {
-        kind: "you", action: "gate-sent-back", actor: "user", text: `You sent ${itemLabel(item)} back from ${gate.title}`,
-        meta: note, data: { blockId: block },
-      } };
+      action.next = { ...target, linkId: edge.id, visit: result.state.visit!, effectId: result.state.pendingEffect?.id,
+        ...(ship && { endHere: true }) };
+      const outcome = outcomeFor(item, result, action, {
+        kind: "you", action: kind === "approved" ? "gate-approved" : "gate-sent-back", actor: "user",
+        text: kind === "approved" ? `You approved ${itemLabel(item)} at ${gate.title}` : `You sent ${itemLabel(item)} back to ${targetBlock.title}`,
+        meta: note, data: { blockId: block, round: result.state.tries[`${target.workstream}/${target.block}`] ?? null },
+      });
+      if (kind === "changes") return saveOutcome(save, itemId, revision, outcome, action);
+      const grant = approvalKindFor(gate.purpose);
+      const workspaceRoot = grant === "plan" ? flow.workspacePath ?? item.workspacePath ?? current.root : undefined;
+      await approvals.checkFactoryGate(lease, grantInput(item, action, principal, workspaceRoot));
+      const intent = { action, principal, grant, workspaceRoot, outcome };
+      await save(itemId, flow, item.status, at, { expectedRevision: revision, gate: { kind: "prepare", intent } });
+      return finishIntent(save, lease, { ...snapshot, revision: revision + 1 }, intent);
+    });
+  }
+
+  async function decideGate(request: GateVisit & Decision, operation: OwnerOperation) {
+    if (request.decision === "changes") return decide(request, operation, "changes", request.note.trim());
+    if (request.decision === "approved" && request.approvalId) {
+      return decide(request, operation, "approved", request.note?.trim() ?? "", request.approvalId);
+    }
+    throw new ApprovalError("GRANT_FORBIDDEN");
+  }
+
+  /** Issue and bind the approval using only the verified registry's operation. */
+  async function approve(request: GateVisit & { note?: string }, operation: OwnerOperation) {
+    return decide(request, operation, "approved", request.note?.trim() ?? "");
+  }
+
+  async function reopen(request: Reopen, operation: OwnerOperation) {
+    const { workstream, block, visit, visitAt, actionId } = request;
+    const { projectId, operationId, principal } = operation;
+    return transact(request, operation, async ({ save, lease, snapshot, project: current, at }) => {
+      const { item, revision, launch } = snapshot;
+      const action: GateActionReceipt = { projectId, operationId, workstream, block, visit, visitAt, at, actionId, kind: "reopen", note: "" };
+      if (replayed(snapshot, action)) return item;
+      const prior = gateReceipt(snapshot, actionId);
+      const flow = item.flow;
+      const next = prior?.next;
+      const effect = flow?.pendingEffect;
+      if (snapshot.lastGateAction !== actionId || !prior || !next || !flow || flow.terminal || flow.takenOver
+        || item.status === "shipped" || item.status === "ended" || flow.gateOutcome?.operationId !== actionId
+        || prior.visit !== visit || prior.visitAt !== visitAt || prior.workstream !== workstream || prior.block !== block
+        || effect?.started || launch || currentVisit(item)?.runId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const held = flow.held?.move ?? flow.pendingHandoff;
+      const before = item.visits.findIndex((entry) => entry.workstream === workstream && entry.stage === block && entry.at === visitAt);
+      const after = item.visits[before + 1];
+      const matches = held ? flow.visit === visit && held.source.workstream === workstream && held.source.block === block
+        && held.linkId === next.linkId && held.target.workstream === next.workstream && held.target.block === next.block
+        : before >= 0 && after?.leftAt === null && after.via === next.linkId && after.workstream === next.workstream && after.stage === next.block
+          && effect?.visit === flow.visit && (next.visit === visit || (next.visit === flow.visit && effect?.id === next.effectId));
+      if (!matches) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const { gate } = gateIn(current, request);
+      const newAt = compareTimestamps(at, visitAt) > 0 ? at : new Date(Date.parse(visitAt) + 1).toISOString();
+      const result = freshlyParked(item, flow, workstream, gate, newAt);
+      result.events.push({ kind: "conductor", action: "gate-waiting", text: `${itemLabel(item)} waits at ${gate.title}`,
+        projectId, itemId: item.id, actor: "conductor", operationId, at });
+      const outcome = outcomeFor(item, result, action, { kind: "you", action: "reopened", actor: "user",
+        text: `You reopened ${gate.title} for ${itemLabel(item)}`, data: { actionId, blockId: block } }, newAt);
+      if (prior.approvalKind !== "plan" || !prior.approvalId) return saveOutcome(save, item.id, revision, outcome, action);
+      action.approvalId = prior.approvalId;
+      await approvals.checkFactoryPlanRevocation(lease, revocationInput(action, item.id));
+      const intent: GateActionIntent = { action, principal, grant: "revoke", outcome };
+      await save(item.id, flow, item.status, at, { expectedRevision: revision, gate: { kind: "prepare", intent } });
+      return finishIntent(save, lease, { ...snapshot, revision: revision + 1 }, intent);
     });
   }
 
   async function retry(request: Retry, operation: OwnerOperation) {
     const { itemId, block, escalatedAt } = request;
     const { projectId, operationId } = operation;
-    return transact(request, operation, ({ item }, current, at, paused) => {
+    return transact(request, operation, async ({ save, snapshot: { item, revision }, project: current, at, paused }) => {
       const flow = assertVisit(item, request);
-      if (flow.appliedRetryAuthorizationIds.includes(operationId)) return null;
+      if (flow.appliedRetryAuthorizationIds.includes(operationId)) return item;
       const awaiting = flow.awaiting;
       if (item.status !== "escalated" || awaiting?.kind !== "escalation" || awaiting.at !== escalatedAt
         || !awaiting.continuation || (awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped")) {
@@ -146,12 +362,54 @@ export function createGateService({ items, state, writer, project, clock }: Gate
       const label = round !== undefined && limit !== undefined
         ? `runs ${roundLabel(round + 1, limit).toLowerCase()}${round >= limit ? ` of ${limit}` : ""}`
         : `continues ${awaiting.continuation.target.block}`;
-      return { result, audit: {
+      return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId, at }, {
         kind: "you", action: "retried", actor: "user", text: `Retry: ${itemLabel(item)} ${label}`, meta: awaiting.reason,
         data: { blockId: block, linkId: awaiting.continuation.kind === "edge" ? awaiting.continuation.linkId : null },
-      } };
+      }));
     });
   }
 
-  return { decideGate, recover, retry };
+  async function recoverRejectedBuild(request: RejectedBuild, review: ReviewPlan) {
+    await recover();
+    const { itemId, projectId, detail, effectId } = request;
+    const before = await items.routeSnapshot(itemId);
+    if (!before || before.item.projectId !== projectId) return;
+    const selected = await project(projectId);
+    if (!selected) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
+    const candidate = rejectedPlanTarget(before.item, selected, request);
+    if (!candidate) return before.item;
+    const checking = planCheckState(before.item, candidate.flow, candidate.workstream, candidate.check.id, clock(), detail);
+    const reviewed = await review({ ...before.item, flow: checking }, selected);
+    const updated = await items.withFlowLock(async (save) => {
+      const snapshot = await items.routeSnapshot(itemId);
+      if (!snapshot || snapshot.revision !== before.revision) return snapshot?.item;
+      const current = selected.reload ? await selected.reload() : selected;
+      if (!current) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
+      const match = rejectedPlanTarget(snapshot.item, current, request);
+      if (!match || match.gate.id !== candidate.gate.id || match.check.id !== candidate.check.id) return snapshot.item;
+      const { item, revision } = snapshot;
+      const { flow, workstream, gate, check } = match;
+      const at = clock();
+      const paused = await startHold(state, projectId, at) !== null;
+      const root = flow.workspacePath ?? item.workspacePath ?? current.root;
+      const proof = reviewed.proof;
+      const valid = proof?.repo === projectId && proof.canonicalPath === flow.planImport?.canonicalPath
+        && await readPlanDigest(root, proof.canonicalPath).catch(() => null) === proof.digest;
+      const checkFlow = planCheckState(item, flow, workstream, check.id, at, detail);
+      const result = step({ ...current, itemId, projectId, at, paused }, checkFlow, {
+        type: "decision", by: "plan-check", answer: valid ? "yes" : "no", visit: checkFlow.visit!,
+        ...(valid && { importedPlan: proof }),
+        detail: !valid && proof ? "The reviewed plan changed again before Build could recover." : reviewed.detail,
+      });
+      if (!result.visit) result.visit = { openVisit: { workstream, stage: check.id, note: detail, via: null } };
+      const audit: FactoryWriteEvent = valid && !paused
+        ? { kind: "conductor", action: "gate-waiting", actor: "conductor", text: `${itemLabel(item)} waits at ${gate.title}`, meta: reviewed.detail }
+        : { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check.id } };
+      return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId: `rejected-build:${effectId}`, at }, audit));
+    });
+    await recover();
+    return updated;
+  }
+
+  return { approve, decideGate, recover, recoverRejectedBuild, reopen, retry };
 }

@@ -1,15 +1,20 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ApprovalPrincipal } from "../src/shared/approvals";
+import { createRun } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FlowSchema } from "../src/shared/workstream-flow";
+import { currentVisit } from "../src/shared/work-items";
+import { ApprovalService } from "../src/worker/approvals";
+import { createEngine } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { createGateService } from "../src/worker/gates";
+import { createGateService, skipOpenPlanGate } from "../src/worker/gates";
+import { readPlanDigest } from "../src/worker/plan-import";
 import { WorkItems } from "../src/worker/work-items";
 
 const at = "2026-12-01T00:00:00.000Z";
@@ -39,6 +44,11 @@ const work = FlowSchema.parse({
 });
 const settings = defaultFactorySettings();
 const project = { settings, flows: { [workstream]: { flow } } };
+const advance = { ...project, flows: { [workstream]: { flow: {
+  ...flow, links: flow.links.map((link) => link.id === "accept" ? { ...link, to: "planning" } : link),
+} } } };
+const approval = { ...authorization, operationId: "owner-approve" };
+const undo = { ...authorization, operationId: "owner-reopen" };
 
 let root: string;
 let namespace: string;
@@ -57,8 +67,20 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
-function service(writer: Pick<FactoryWriter, "recordOnce"> = new FactoryWriter(items, log, () => now), selected = project) {
-  return createGateService({ items, state, writer, project: async () => selected, clock: () => now });
+function approvalService() {
+  return new ApprovalService(namespace, {
+    stateRoot: root, writer: new FactoryWriter(items, log, () => now), clock: () => now,
+    openVisit: async (repo, itemId, blockId) => {
+      const item = await items.get(itemId);
+      const visit = item && currentVisit(item);
+      return item?.projectId === repo && visit?.stage === blockId ? visit.at : null;
+    },
+  });
+}
+
+function service(writer: Pick<FactoryWriter, "recordOnce"> = new FactoryWriter(items, log, () => now),
+  selected = project, approvals = approvalService()) {
+  return createGateService({ items, state, writer, project: async () => ({ ...selected, root }), approvals, clock: () => now });
 }
 
 async function gate(timedOut = false) {
@@ -72,6 +94,18 @@ async function gate(timedOut = false) {
     expectedRevision: 0, openVisit: { workstream, stage: block },
   });
   return { itemId: item.id, workstream, block, visit: waiting.visit!, visitAt: at, decision: "changes" as const, note: "Add the rollback." };
+}
+
+async function reviewedGate() {
+  const request = await gate();
+  const canonicalPath = "docs/plans/feature.md";
+  await mkdir(join(root, "docs", "plans"), { recursive: true });
+  await writeFile(join(root, canonicalPath), "Reviewed plan\n");
+  const item = (await items.get(request.itemId))!;
+  const planImport = { canonicalPath, repo: projectId, phase: null, digest: await readPlanDigest(root, canonicalPath),
+    review: "required-passed" as const, labels: [1], tasks: [{ title: "Build" }] };
+  await items.setFlowState(item.id, { ...item.flow!, planImport, workspacePath: root }, "needs", at);
+  return { request, planImport };
 }
 
 it("sends a timed-out gate back without a grant, counts the extra owner-led round, and replays its exact operation", async () => {
@@ -175,4 +209,219 @@ it("hands the exact stopped command to F8 once while paused and fences stale or 
   items = new WorkItems(namespace, { stateRoot: root });
   expect(await service(undefined, selected).retry(request, retry)).toEqual(result);
   expect((await log.list({ itemId: item.id })).events.map(({ action }) => action)).toEqual(["held", "retried"]);
+});
+
+it("binds a Plan approval to its exact authenticated operation and visit, then revokes only the unused grant on Undo", async () => {
+  const { request, planImport } = await reviewedGate();
+  const grants = approvalService();
+  const visit = { itemId: request.itemId, blockId: block, visitAt: request.visitAt };
+  const foreign = await grants.grantPlanApproval({
+    principal, scope: { repo: projectId, planPath: planImport.canonicalPath, phase: null },
+    planDigest: planImport.digest, workspaceRoot: root, factoryGrant: visit, operationId: "some-other-decision",
+  });
+  const gates = service(undefined, advance, grants);
+  await expect(gates.decideGate({ ...request, decision: "approved", approvalId: foreign.id }, approval))
+    .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  await expect(gates.approve({ ...request, visitAt: timeoutAt }, approval))
+    .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  await state.setPaused(projectId, true, timeoutAt);
+  const approved = await gates.approve(request, approval);
+  const approvalId = approved.flow?.gateOutcome?.approvalId;
+  expect(approved).toMatchObject({ status: "open", flow: { held: { next: { workstream, block: "planning" } },
+    gateOutcome: { decision: "approved", operationId: approval.operationId, approvalId: expect.stringMatching(/^APR-/) } } });
+  expect(await grants.readApprovalRecords()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: approvalId, kind: "plan", status: "granted", factoryGrant: visit, planDigest: planImport.digest }),
+  ]));
+  const reopen = { ...request, actionId: approval.operationId };
+  await expect(gates.reopen({ ...reopen, actionId: "some-other-decision" }, undo))
+    .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  const reopened = await gates.reopen(reopen, undo);
+  expect(reopened).toMatchObject({ status: "needs", flow: {
+    awaiting: { code: "gate-waiting" }, held: null, pendingHandoff: null, block,
+  } });
+  expect(reopened.flow?.visit).not.toBe(request.visit);
+  expect(reopened.flow?.gateOutcome).toBeUndefined();
+  expect(await grants.readApprovalRecords()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: approvalId, status: "revoked" }), expect.objectContaining({ id: foreign.id, status: "granted" }),
+  ]));
+  expect(await service(undefined, advance).reopen(reopen, undo)).toEqual(reopened);
+  expect((await log.list({ itemId: request.itemId })).events.filter(({ action }) => action === "reopened")).toHaveLength(1);
+});
+
+it("recovers a committed gate consume when saving the item fails, without issuing or using another grant", async () => {
+  const request = await gate(true);
+  const otherPurpose = { ...advance, flows: { [workstream]: { flow: { ...advance.flows[workstream].flow,
+    blocks: flow.blocks.map((candidate) => candidate.kind === "gate" ? { ...candidate, purpose: "review" as const } : candidate),
+  } } } };
+  const invokeLock = items.withFlowLock.bind(items);
+  let fail = true;
+  const fault = vi.spyOn(items, "withFlowLock").mockImplementation((task) => invokeLock((save, lock) =>
+    task(async (...args) => {
+      if (fail && args[1]?.gateOutcome?.decision === "approved") {
+        fail = false;
+        throw new Error("crash before item commit");
+      }
+      return save(...args);
+    }, lock)));
+  await expect(service(undefined, otherPurpose).approve(request, approval)).rejects.toThrow("crash before item commit");
+  fault.mockRestore();
+  expect((await items.get(request.itemId))?.status).toBe("escalated");
+  items = new WorkItems(namespace, { stateRoot: root });
+  now = "2026-12-12T00:00:00.000Z";
+  await service(undefined, otherPurpose).recover();
+  const after = await items.get(request.itemId);
+  expect(after).toMatchObject({ status: "working", flow: { gateOutcome: { decision: "approved", visit: request.visit } } });
+  expect(await service(undefined, otherPurpose).approve(request, approval)).toEqual(after);
+  expect(await approvalService().readApprovalRecords()).toEqual([expect.objectContaining({
+    id: after?.flow?.gateOutcome?.approvalId, kind: "gate", status: "used",
+    usedBy: expect.objectContaining({ operationId: approval.operationId, visitAt: request.visitAt }),
+  })]);
+  const events = (await log.list({ itemId: request.itemId })).events;
+  expect(events.filter(({ action }) => action === "gate-approved")).toMatchObject([{ at: decisionAt, projectId }]);
+});
+
+it.each([true, false])("invalidates only the rejected Build effect and checks the current reviewed bytes (valid=%s)", async (valid) => {
+  const { request, planImport } = await reviewedGate();
+  const planCheck = "plan-check";
+  const checked = { ...advance, flows: { [workstream]: { flow: FlowSchema.parse({
+    ...flow,
+    blocks: [...flow.blocks, {
+      ...point, id: planCheck, kind: "decision", title: "Check plan", question: "Is the plan reviewed?", by: "rules-then-jev", point: "plancheck",
+    }],
+    links: [
+      ...advance.flows[workstream].flow.links.filter(({ id }) => id !== "check"),
+      { id: "check-plan", from: "planning", to: planCheck, on: "next" },
+      { id: "verified", from: planCheck, to: block, on: "yes" },
+      { id: "revise", from: planCheck, to: "planning", on: "no", max: 2 },
+    ],
+  }) } } };
+  const gates = service(undefined, checked);
+  const approved = await gates.approve(request, approval);
+  const effect = approved.flow!.pendingEffect!;
+  await writeFile(join(root, planImport.canonicalPath), "Changed plan bytes\n");
+  const latest = { ...planImport, digest: await readPlanDigest(root, planImport.canonicalPath) };
+  const refused = { itemId: request.itemId, projectId, effectId: effect.id, visit: effect.visit, detail: "Build refused the old digest." };
+  const check = async () => ({ proof: valid ? latest : null, detail: valid ? "Reviewed the new bytes" : "The new bytes have no passing review" });
+  expect(await gates.recoverRejectedBuild({ ...refused, effectId: "stale-effect" }, check)).toEqual(approved);
+  const recovered = await gates.recoverRejectedBuild(refused, check);
+  expect(recovered?.flow?.gateOutcome).toBeUndefined();
+  expect(recovered?.flow?.pendingEffect?.id).not.toBe(effect.id);
+  if (valid) {
+    expect(recovered).toMatchObject({ status: "needs", flow: { block, awaiting: { code: "gate-waiting" }, planImport: latest } });
+  } else {
+    expect(recovered).toMatchObject({ status: "escalated", flow: { block: planCheck, awaiting: { code: "rework-limit" } } });
+    expect(recovered?.flow?.planImport).toBeUndefined();
+  }
+  expect(await gates.recoverRejectedBuild(refused, check)).toEqual(recovered);
+});
+
+it("keeps a disabled Plan gate's skip distinct from approval and defers the skip while paused", async () => {
+  const request = await gate();
+  const item = (await items.get(request.itemId))!;
+  const context = { ...advance, itemId: item.id, projectId, at: decisionAt,
+    settings: { ...settings, gates: { ...settings.gates, planApproval: false } } };
+  expect(skipOpenPlanGate({ ...context, paused: true }, item)).toBeNull();
+  const skipped = skipOpenPlanGate(context, item)!;
+  expect(skipped.state?.gateOutcome).toMatchObject({ decision: "skipped", visit: request.visit });
+  expect(skipped.state?.gateOutcome?.approvalId).toBeUndefined();
+  expect(skipped.events.map(({ action }) => action)).toEqual(["gate-skipped", "stage-moved"]);
+  expect(await approvalService().readApprovalRecords()).toEqual([]);
+});
+
+it("does not undo a terminal shipment or an already admitted continuation", async () => {
+  const { request } = await reviewedGate();
+  const gates = service();
+  await expect(gates.approve(request, approval)).resolves.toMatchObject({ status: "shipped" });
+  await expect(gates.reopen({ ...request, actionId: approval.operationId }, undo))
+    .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  const other = await reviewedGate();
+  const second = { ...approval, operationId: "another-approval" };
+  const running = service(undefined, advance);
+  const admitted = await running.approve(other.request, second);
+  const effect = admitted.flow!.pendingEffect!;
+  let entered!: () => void;
+  const acquired = new Promise<void>((ready) => { entered = ready; });
+  let proceed!: () => void;
+  const release = new Promise<void>((ready) => { proceed = ready; });
+  const reserve = items.withFlowLock(async (save) => {
+    const snapshot = (await items.routeSnapshot(admitted.id))!;
+    entered();
+    await release;
+    return save(admitted.id, admitted.flow, admitted.status, decisionAt, {
+      expectedRevision: snapshot.revision, launch: { effectId: effect.id, visit: effect.visit, at: decisionAt },
+    });
+  });
+  await acquired;
+  const reopen = running.reopen({ ...other.request, actionId: second.operationId }, undo);
+  proceed();
+  await reserve;
+  await expect(reopen).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  expect((await items.routeSnapshot(admitted.id))?.launch?.effectId).toBe(effect.id);
+});
+
+it("leaves an already consumed Plan grant immutable and refuses to undo its kickoff", async () => {
+  const { request, planImport } = await reviewedGate();
+  await state.setPaused(projectId, true, timeoutAt);
+  const grants = approvalService();
+  const gates = service(undefined, advance, grants);
+  const approved = await gates.approve(request, approval);
+  const record = await grants.consumePlanApproval({
+    approvalId: approved.flow!.gateOutcome!.approvalId!, repo: projectId, workspaceRoot: root,
+    factoryGrant: { itemId: request.itemId, blockId: block, visitAt: request.visitAt },
+    run: createRun({ id: "R00000001", leadAgentId: "lead", workspaceId: "worktree", mode: "team", title: "Build", now,
+      plan: { template: "conductor-plan v1", path: planImport.canonicalPath, digest: planImport.digest,
+        phase: null, phases: null, entry: null, source: "lead-draft", labels: [1], review: "required-passed" },
+    }),
+  });
+  await expect(gates.reopen({ ...request, actionId: approval.operationId }, undo)).rejects.toMatchObject({ code: "APPROVAL_USED" });
+  expect(await grants.readApprovalRecords()).toEqual([record]);
+  expect(await items.get(request.itemId)).toEqual(approved);
+});
+
+it.each([false, true])("replays Undo across item commitment (already committed=%s) and cancels an occupied handoff", async (committed) => {
+  const { request } = await reviewedGate();
+  const support = "support";
+  const capacity = { ...advance, flows: { [workstream]: { flow: {
+    ...flow, links: flow.links.map((link) => link.id === "accept" ? { ...link, to: `${support}/planning` } : link),
+  } }, [support]: { flow } } };
+  const occupant = await items.create({ title: "Occupies destination", kind: "bug", source: "manual", projectId }, at);
+  const busy = step({ ...capacity, at, itemId: occupant.id, projectId }, null,
+    { type: "enter", receiptId: "occupied", workstream: support, block: "planning", at }).state!;
+  await items.setFlowState(occupant.id, busy, "working", at, {
+    expectedRevision: 0, openVisit: { workstream: support, stage: "planning" },
+  });
+  const gates = service(undefined, capacity);
+  expect(await gates.approve(request, approval)).toMatchObject({
+    flow: { pendingHandoff: { target: { workstream: support, block: "planning" }, linkId: "accept" } },
+  });
+  const invokeLock = items.withFlowLock.bind(items);
+  const fault = vi.spyOn(items, "withFlowLock").mockImplementation((task) => invokeLock((save, lock) =>
+    task(async (...args) => {
+      const commit = args[4]?.gate;
+      if (commit?.kind === "complete" && commit.receipt.kind === "reopen") {
+        if (committed) await save(...args);
+        throw new Error("crash after grant revocation");
+      }
+      return save(...args);
+    }, lock)));
+  const reopen = { ...request, actionId: approval.operationId };
+  await expect(gates.reopen(reopen, undo)).rejects.toThrow("crash after grant revocation");
+  fault.mockRestore();
+  items = new WorkItems(namespace, { stateRoot: root });
+  const restored = service(undefined, capacity);
+  await restored.recover();
+  const reopened = await restored.reopen(reopen, undo);
+  expect(reopened).toMatchObject({ status: "needs", flow: { awaiting: { code: "gate-waiting" }, pendingHandoff: null, held: null, block } });
+  await items.returnToInbox(occupant.id, "Free destination", now);
+  const start = vi.fn(async () => { throw new Error("The cancelled continuation must not start."); });
+  const engine = createEngine({ items, state, writer: new FactoryWriter(items, log, () => now), clock: () => now,
+    project: async () => ({ ...capacity, root }),
+    start,
+  });
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+  expect(await items.get(request.itemId)).toEqual(reopened);
+  for (const action of ["reopened", "approval-revoked"]) {
+    expect((await log.list({ itemId: request.itemId })).events.filter((event) => event.action === action)).toHaveLength(1);
+  }
 });

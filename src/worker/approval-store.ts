@@ -3,9 +3,10 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { ApprovalError, ApprovalRecordSchema, canonicalJson, type ApprovalRecord, type ApprovalKind } from "../shared/approvals";
-import { validateFactoryPaths, validateStateFile } from "../shared/paths";
+import { validateFactoryPaths, validateStateFile, workLockDir } from "../shared/paths";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+import { holdsFlowLease, type FlowLease } from "./work-items";
 
 const recordName = /^APR-[0-9a-f]{8}\.json$/;
 const hexKey = /^[0-9a-f]{64}$/;
@@ -68,14 +69,28 @@ export class ApprovalStore {
   async withLock<T>(operation: (store: LockedApprovalStore) => Promise<T>): Promise<T> {
     const lock = await checked(() => acquireWorkLock(this.dir, this.lockOptions));
     try {
-      return await operation({
-        get: (recordId) => checked(() => this.get(recordId)),
-        list: () => checked(() => this.list()),
-        write: (record, intent) => checked(() => this.write(record, intent)),
-      });
+      return await operation(this.port());
     } finally {
       await checked(() => lock.release());
     }
+  }
+
+  /** Join the item transaction without reacquiring its namespace lock. */
+  underFlowLock(lease: FlowLease): LockedApprovalStore {
+    const path = workLockDir(this.dir);
+    const verify = () => {
+      if (!holdsFlowLease(lease, path)) throw new ApprovalError("APPROVAL_UNREADABLE");
+    };
+    verify();
+    return this.port(verify);
+  }
+
+  private port(verify?: () => void): LockedApprovalStore {
+    return {
+      get: (recordId) => checked(() => { verify?.(); return this.get(recordId); }),
+      list: () => checked(() => { verify?.(); return this.list(); }),
+      write: (record, intent) => checked(() => { verify?.(); return this.write(record, intent); }),
+    };
   }
 
   private async names(): Promise<string[]> {
