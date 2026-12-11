@@ -36,7 +36,7 @@ export type WaitingApprovalGate = ApprovalGateVisit & {
 } & ({ purpose: "plan"; reviewed: ReviewedGatePlan | null } | { purpose: "release" | "review" | null; reviewed: null });
 
 export type ApprovalGateExpectation = Pick<WaitingApprovalGate, "awaitingAt"> & (
-  { purpose: "plan"; reviewed: ReviewedGatePlan } | { purpose: "release" | "review" | null; reviewed: null }
+  { purpose: "plan"; reviewed: ReviewedGatePlan | null } | { purpose: "release" | "review" | null; reviewed: null }
 );
 
 export interface ApprovalQueueScope {

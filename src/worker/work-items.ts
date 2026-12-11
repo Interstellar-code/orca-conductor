@@ -111,7 +111,7 @@ export interface FlowCommit {
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
   attachRunId?: string;
-  gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt };
+  gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
 
 export type FlowSave = (id: string, flow: ItemFlow | null, status: WorkItemStatus, at: string, commit?: FlowCommit) => Promise<WorkItem>;
@@ -562,8 +562,14 @@ export class WorkItems {
     return this.updateLocked(id, now, (item, record) => {
       if (commit && record.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
       const gate = commit?.gate;
-      if (record.gateIntent && (gate?.kind !== "complete" || gate.receipt.operationId !== record.gateIntent.action.operationId)) {
+      const requestId = gate?.kind === "complete" ? gate.receipt.operationId : gate?.kind === "abort" ? gate.operationId : undefined;
+      if (record.gateIntent && requestId !== record.gateIntent.action.operationId) {
         throw new PendingGateActionError();
+      }
+      if (gate?.kind === "abort") {
+        if (!record.gateIntent) return false;
+        delete record.gateIntent;
+        return true;
       }
       if (gate?.kind === "prepare") {
         if (gate.intent.action.projectId !== item.projectId) throw new Error("Gate action does not belong to this project.");
