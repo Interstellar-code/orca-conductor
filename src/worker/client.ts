@@ -338,6 +338,7 @@ async function showFactorySummary(api: Api, cwd: string, flags: Args["flags"]): 
     `Intake: ${summary.intake}`, `Automations: ${summary.automations.length}`,
     ...summary.automations.map((row) => `${row.name}: ${row.enabled ? row.state : "disabled"}${row.lastRunAt ? ` · last ${row.lastRunAt}` : ""}${row.nextAt ? ` · next ${row.nextAt}` : ""}${row.reason ? ` · ${row.reason}` : ""}`),
     `In flight: ${summary.inFlight}`, `Shipped this week: ${summary.shippedThisWeek}`, `Escalations: ${summary.escalations}`, `Waiting on you: ${summary.waitingOnYou}`,
+    ...(summary.problems ?? []).map((problem) => `Problem: ${problem}`),
   ], summary);
 }
 
