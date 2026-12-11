@@ -2,7 +2,7 @@ import type { BoardTask, EndReason, RunOutcome } from "./collab";
 import { commandOutcome } from "./command-block";
 import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
-import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type ItemAwaiting, type ItemFlow,
+import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type FlowRecovery, type ItemAwaiting, type ItemFlow,
   type PendingEngineEffect, type PlanImportProof, type QualifiedBlock } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
@@ -37,14 +37,9 @@ export type EngineInput = (
  * replay it once. `entry` is the item's first block; `move` is a failed movement with its link and rework facts;
  * `link` is a branch the source block does not have.
  */
-export type FlowRecovery =
-  | { kind: "entry"; target: QualifiedBlock }
-  | { kind: "command"; target: QualifiedBlock; note: string }
-  | { kind: "move"; source: QualifiedBlock; target: QualifiedBlock; linkId: string | null;
-      rework?: "owner" | "machine"; spendTry?: boolean; note: string }
-  | { kind: "link"; source: QualifiedBlock; on: FlowLink["on"]; note: string };
+export type { FlowRecovery } from "./item-flow";
 
-/** The recovery travels in the escalated event's data, so it stays durable without an item schema change. */
+/** Mirrors the recovery payload into the escalated event's data for observability. */
 export function encodeRecovery(recovery: FlowRecovery): Record<string, string> {
   const data: Record<string, string> = { recovery: recovery.kind };
   if (recovery.kind === "entry") {
@@ -67,44 +62,6 @@ export function encodeRecovery(recovery: FlowRecovery): Record<string, string> {
   data.recoverySpendTry = recovery.spendTry === false ? "false" : "true";
   if (recovery.rework) data.recoveryRework = recovery.rework;
   return data;
-}
-
-function decodeBlock(key: string | undefined): QualifiedBlock | null {
-  if (!key) return null;
-  const [workstream, block] = key.split("/");
-  return workstream && block ? { workstream, block } : null;
-}
-
-/** Reads a recovery back from an event's data; an unknown or incomplete payload stays unrecoverable. */
-export function decodeRecovery(data: Record<string, unknown> | null | undefined): FlowRecovery | null {
-  const kind = data?.recovery;
-  const note = typeof data?.recoveryNote === "string" ? data.recoveryNote : "";
-  if (kind === "entry") {
-    const target = decodeBlock(typeof data?.recoveryTarget === "string" ? data.recoveryTarget : undefined);
-    return target ? { kind: "entry", target } : null;
-  }
-  if (kind === "command") {
-    const target = decodeBlock(typeof data?.recoveryTarget === "string" ? data.recoveryTarget : undefined);
-    return target ? { kind: "command", target, note } : null;
-  }
-  const source = decodeBlock(typeof data?.recoverySource === "string" ? data.recoverySource : undefined);
-  if (!source) return null;
-  if (kind === "link") {
-    const on = data?.recoveryOn;
-    return typeof on === "string" && ["next", "yes", "no", "approved", "changes"].includes(on)
-      ? { kind: "link", source, on: on as FlowLink["on"], note }
-      : null;
-  }
-  if (kind !== "move") return null;
-  const target = decodeBlock(typeof data?.recoveryTarget === "string" ? data.recoveryTarget : undefined);
-  if (!target) return null;
-  const rework = data?.recoveryRework;
-  return {
-    kind: "move", source, target, linkId: typeof data?.recoveryLink === "string" && data.recoveryLink ? data.recoveryLink : null,
-    ...(rework === "owner" || rework === "machine" ? { rework } : {}),
-    spendTry: data?.recoverySpendTry !== "false",
-    note,
-  };
 }
 
 export type Effect = Exclude<PendingEngineEffect, { type: "decide" | "park" }>
@@ -210,7 +167,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     current.held = null;
     if (code !== "handoff-capacity-cycle") current.pendingHandoff = null;
     if (current.retry?.startBypass) current.retry = { ...current.retry, startBypass: false };
-    wait({ kind: "escalation", code, reason, ...facts });
+    // The recovery is persisted with the awaiting state, so a repaired flow replays the exact transition.
+    wait({ kind: "escalation", code, reason, ...facts, ...(recovery && { recovery }) });
   }
 
   /** The validator's text for a block, or undefined when the block is usable. */

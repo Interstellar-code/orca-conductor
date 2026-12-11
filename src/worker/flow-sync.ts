@@ -1,4 +1,4 @@
-import { step, type EngineInput, type FlowRecovery, type FlowSet } from "../shared/engine";
+import { step, type EngineInput, type FlowSet } from "../shared/engine";
 import type { WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
 import type { FlowProblem } from "../shared/workstream-validate";
@@ -21,8 +21,6 @@ export interface ReconcileDeps {
   clock: () => string;
   /** Optional read-only pause check (never acquires work.lock). */
   state?: Pick<FactoryState, "isPaused">;
-  /** Explicit recovery resolver: the durable, exact cause of an item's flow-problems escalation. */
-  recoveryOf?: (item: WorkItem) => FlowRecovery | null | Promise<FlowRecovery | null>;
   /** Optional per-project cache of last valid flows, kept in memory when a flow file becomes invalid. */
   cache?: Map<string, Map<string, ValidFlowEntry>>;
   /** Queued routed entries, so a repaired handoff cannot overtake an older admission. */
@@ -180,7 +178,8 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
       continue;
     }
 
-    const recovery = deps.recoveryOf ? await deps.recoveryOf(latest) : null;
+    // The exact recovery is persisted with the escalation. Legacy rows without one stay parked.
+    const recovery = flow.awaiting.recovery ?? null;
     if (!recovery) {
       result.parked.push(latest.id);
       continue;
