@@ -76,7 +76,7 @@ beforeEach(async () => {
   ] });
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
   const lead = (terminalId: string, projectId: string | null, path: string, workspaceId: string): LeadSession => ({
-    terminalId, workspaceId, path, projectId, projectName: null, source: { kind: "inline" }, team: checked.team,
+    terminalId, workspaceId, path, projectId, projectName: "Scope", source: { kind: "inline" }, team: checked.team,
     mode: null, locked: null, roles: [], agentSessionId: null, createdAt: at, endedAt: null,
     brief: { brief: { title: terminalId, goal: "A goal", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
       roles: [], rounds: 1, reason: "", tasks: [], planApproval: false, seq: 0, at },
