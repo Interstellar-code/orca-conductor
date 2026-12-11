@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "intake": { "github": { "repository": "Interstellar-code/orca-conductor" } },
+  "commands": [
+    { "id": "unit", "name": "Unit tests", "line": "npm test", "timeoutMinutes": 30, "scope": null },
+    { "id": "e2e", "name": "UI tests", "line": "npm run test:ui", "timeoutMinutes": 30, "scope": null },
+    { "id": "release", "name": "Release checks", "line": "npm run typecheck && npm run build", "timeoutMinutes": 20, "scope": null }
+  ]
+}
