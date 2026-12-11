@@ -20,6 +20,7 @@ import { WorkItems } from "../src/worker/work-items";
 
 const projectId = "conductor";
 const at = "2026-12-08T15:00:00.000Z";
+const defaultVisit = at;
 const timeoutAt = "2026-12-08T16:00:00.000Z";
 const now = "2026-12-08T17:00:00.000Z";
 const presets = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, flow]));
@@ -56,7 +57,8 @@ function services() {
     queue: createApprovalQueue({ items, events, store: { allRuns: () => [] }, project, targets: async () => [], clock: () => now }) };
 }
 
-async function park(workstream: string, block: string, options: { timedOut?: boolean; proof?: PlanImportProof } = {}) {
+async function park(workstream: string, block: string, options: { timedOut?: boolean; proof?: PlanImportProof; visitAt?: string } = {}) {
+  const at = options.visitAt ?? defaultVisit;
   const item = await items.create({ title: "Approval needed", kind: "feature", source: "manual", projectId, projectPath: root }, at);
   const result = step({ ...selected, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", workstream, block, at });
   if (!result.state) throw new Error("Failed to seed a gate visit");
@@ -90,7 +92,7 @@ describe("worker approvals queue", () => {
     const view = await queue.read(context);
     expect(view.problems).toEqual([]);
     expect(view.cards).toHaveLength(1);
-    expect(view.cards[0]).toMatchObject({ kind: timedOut ? "escalation" : "release-gate", since: timedOut ? timeoutAt : at,
+    expect(view.cards[0]).toMatchObject({ kind: timedOut ? "escalation" : "release-gate", since: at, ...(timedOut && { escalatedAt: timeoutAt }),
       continuation: kind === "ship" ? { kind } : { kind, workstream, block: destination } });
     expect(view.counts.waitingOnYou).toBe(1);
     const outcome = await gates.approve(request, owner("approve"));
@@ -98,6 +100,18 @@ describe("worker approvals queue", () => {
     else expect(outcome.flow?.block).toBe(destination);
     if (kind === "command") expect(outcome.flow?.pendingEffect).toMatchObject({ type: "run-command" });
     expect((await queue.read(context)).cards).toEqual([]);
+  });
+
+  it("keeps a timed-out gate's age from its gate visit, so it sorts ahead of a gate that has waited less", async () => {
+    // Waiting since 15:00, timed out at 16:00; a second gate began waiting at 16:30.
+    const older = await park("docs", "dgate", { timedOut: true });
+    const newer = await park("docs", "dgate", { visitAt: "2026-12-08T16:30:00.000Z" });
+    const view = await services().queue.read(context);
+    expect(view.cards.map((card) => card.item?.id)).toEqual([older.itemId, newer.itemId]);
+    expect(view.cards[0]).toMatchObject({ kind: "escalation", since: at, waitingSeconds: 7200, escalatedAt: timeoutAt });
+    expect(view.cards[1]).toMatchObject({ since: "2026-12-08T16:30:00.000Z", waitingSeconds: 1800 });
+    expect(view.cards[1]!.escalatedAt).toBeUndefined();
+    expect(view.counts.oldestSince).toBe(at);
   });
 
   it.each([undefined, "review"] as const)("projects %s purpose as a generic gate and honors scope and filters", async (purpose) => {

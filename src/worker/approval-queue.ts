@@ -196,12 +196,16 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const targetBlock = targetFlow && "flow" in targetFlow ? targetFlow.flow.blocks.find(({ id }) => id === target?.block) : undefined;
         const runId = awaiting.runId ?? visit?.runId;
         const run = (runId ? runsById.get(runId) : undefined) ?? recentRuns.get(item.id);
-        const card = baseCard(at, since, { id, kind, item: shownItem, title: `${shownItem.label} ${item.title}`,
+        // A timed-out gate is still the gate the owner has been waiting on: its age counts from the gate visit,
+        // not from the timeout. The escalation time stays the card identity and is shown as its own field (#141).
+        const waitingFrom = gate && reason ? gate.visitAt : since;
+        const card = baseCard(at, waitingFrom, { id, kind, item: shownItem, title: `${shownItem.label} ${item.title}`,
           revision: gate?.purpose === "plan" ? digestBrief({ visit: gate.visit, awaitingAt: gate.awaitingAt, reviewed: gate.reviewed }) : gate && !reason ? gate.visit : since,
           project: projectFields(context, projectId, item.projectPath, item.projectName),
           where: { workstream, stage, text: workstream ? `${workstream}${stage ? ` › ${stage}` : ""}` : "Intake" },
           summary: escalationWhy(awaiting, targetBlock?.title) || visit?.note || item.title });
         if (run) card.run = { id: run.id, leadAgentId: run.leadAgentId, team: teamName(leadById.get(run.leadAgentId)), round: run.round, rounds: run.rounds, progress: runCounts(run).tasks };
+        if (waitingFrom !== since) card.escalatedAt = since;
         card.worktreePath = flow.workspacePath ?? item.workspacePath ?? null;
         card.continuation = gate?.continuation ?? null;
         if (gate?.reviewed) card.plan = { path: gate.reviewed.canonicalPath, digest: gate.reviewed.digest, phase: gate.reviewed.phase, review: gate.reviewed.review };
