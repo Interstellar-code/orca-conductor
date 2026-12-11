@@ -29248,6 +29248,7 @@ ${previous.failure}` : "Address the requested changes."}`);
 // src/worker/stage-runner.ts
 var StageRefused = class extends Error {
 };
+var PRE_LAUNCH_ATTEMPTS = 3;
 async function secret(dir, create) {
   const file2 = join9(dir, "factory-stage.key");
   if (!validateStateFile(file2)) {
@@ -29330,7 +29331,8 @@ var StageRunner = class {
       if (mark.releaseRunId && !store2.get(mark.releaseRunId)) await this.registerRelease(lead, mark);
       return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId } };
     }
-    return { status: "indeterminate" };
+    const failed = this.preLaunchFailures.get(request2.effect.id) ?? 0;
+    return { status: failed > 0 && failed < PRE_LAUNCH_ATTEMPTS ? "not-accepted" : "indeterminate" };
   }
   async registerRelease(lead, binding) {
     if (!binding.releaseRunId || !lead.brief) throw new StageRefused("The verify-only Release binding is incomplete.");
@@ -29345,7 +29347,22 @@ var StageRunner = class {
       now: this.deps.clock()
     }));
   }
-  async start({ item, effect, project: project3, admittedAt }) {
+  /** Failures before anything reached the host, per effect, so one transient Orca error does not read as an ambiguous launch (#147). */
+  preLaunchFailures = /* @__PURE__ */ new Map();
+  async start(request2) {
+    const progress = { launching: false };
+    try {
+      const receipt2 = await this.begin(request2, progress);
+      this.preLaunchFailures.delete(request2.effect.id);
+      return receipt2;
+    } catch (error62) {
+      if (!progress.launching && !(error62 instanceof StageRefused)) {
+        this.preLaunchFailures.set(request2.effect.id, (this.preLaunchFailures.get(request2.effect.id) ?? 0) + 1);
+      }
+      throw error62;
+    }
+  }
+  async begin({ item, effect, project: project3, admittedAt }, progress) {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
     const { adapter, store: store2, clock, readHead, resolveModel: resolveModel2 } = this.deps;
     const loaded = project3.flows[effect.workstream];
@@ -29415,16 +29432,21 @@ var StageRunner = class {
     let path = item.flow.workspacePath ?? item.workspacePath;
     let workspaceId = null;
     if (!path) {
-      const created = await adapter.runCli([
-        "worktree",
-        "create",
-        "--repo",
-        `path:${project3.root}`,
-        "--name",
-        `factory-${item.id.toLowerCase()}`
-      ], 18e4);
-      if (!created.worktree?.path) throw new Error("Orca did not return the factory worktree.");
-      ({ id: workspaceId, path } = created.worktree);
+      const name2 = `factory-${item.id.toLowerCase()}`;
+      const existing = (await adapter.listWorkspaces()).find((row3) => row3.kind === "worktree" && row3.projectId === item.projectId && (row3.name === name2 || baseName(row3.path) === name2));
+      if (existing) ({ id: workspaceId, path } = existing);
+      else {
+        const created = await adapter.runCli([
+          "worktree",
+          "create",
+          "--repo",
+          `path:${project3.root}`,
+          "--name",
+          name2
+        ], 18e4);
+        if (!created.worktree?.path) throw new Error("Orca did not return the factory worktree.");
+        ({ id: workspaceId, path } = created.worktree);
+      }
     } else {
       workspaceId = (await adapter.listWorkspaces()).find((row3) => row3.path === path && row3.projectId === item.projectId)?.id ?? null;
     }
@@ -29482,6 +29504,7 @@ ${prompt}`;
 
 ${prompt}`;
     const model = team.lead.agent === "pi" && team.lead.model && resolveModel2 ? await resolveModel2(team.lead.model) : team.lead.model;
+    progress.launching = true;
     const started = await launchLead(adapter, {
       path,
       team,

@@ -20,6 +20,9 @@ import { resolveNamedTeam, teamFiles } from "./teams";
 
 export class StageRefused extends Error {}
 
+/** How many pre-launch failures of one stage start the engine retries before it escalates. */
+export const PRE_LAUNCH_ATTEMPTS = 3;
+
 export interface StageBinding extends FactoryLaunch {
   effectId: string;
   visit: string;
@@ -125,7 +128,9 @@ export class StageRunner {
       if (mark.releaseRunId && !store.get(mark.releaseRunId)) await this.registerRelease(lead, mark);
       return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId } };
     }
-    return { status: "indeterminate" };
+    // Nothing reached the host when the earlier attempt failed before launching; try again a few times before escalating.
+    const failed = this.preLaunchFailures.get(request.effect.id) ?? 0;
+    return { status: failed > 0 && failed < PRE_LAUNCH_ATTEMPTS ? "not-accepted" : "indeterminate" };
   }
 
   private async registerRelease(lead: LeadSession, binding: StageBinding) {
@@ -135,7 +140,24 @@ export class StageRunner {
       factoryLink: lead.runLink, now: this.deps.clock() }));
   }
 
-  async start({ item, effect, project, admittedAt }: LaunchRequest): Promise<LaunchReceipt> {
+  /** Failures before anything reached the host, per effect, so one transient Orca error does not read as an ambiguous launch (#147). */
+  private readonly preLaunchFailures = new Map<string, number>();
+
+  async start(request: LaunchRequest): Promise<LaunchReceipt> {
+    const progress = { launching: false };
+    try {
+      const receipt = await this.begin(request, progress);
+      this.preLaunchFailures.delete(request.effect.id);
+      return receipt;
+    } catch (error) {
+      if (!progress.launching && !(error instanceof StageRefused)) {
+        this.preLaunchFailures.set(request.effect.id, (this.preLaunchFailures.get(request.effect.id) ?? 0) + 1);
+      }
+      throw error;
+    }
+  }
+
+  private async begin({ item, effect, project, admittedAt }: LaunchRequest, progress: { launching: boolean }): Promise<LaunchReceipt> {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
     const { adapter, store, clock, readHead, resolveModel } = this.deps;
     const loaded = project.flows[effect.workstream];
@@ -186,10 +208,17 @@ export class StageRunner {
     let path = item.flow.workspacePath ?? item.workspacePath;
     let workspaceId: string | null = null;
     if (!path) {
-      const created = await adapter.runCli<{ worktree: { id: string; path: string } }>(["worktree", "create", "--repo", `path:${project.root}`,
-        "--name", `factory-${item.id.toLowerCase()}`], 180_000);
-      if (!created.worktree?.path) throw new Error("Orca did not return the factory worktree.");
-      ({ id: workspaceId, path } = created.worktree);
+      const name = `factory-${item.id.toLowerCase()}`;
+      // A retry after a failure that came after the worktree was created reuses it instead of colliding on the name.
+      const existing = (await adapter.listWorkspaces()).find((row) => row.kind === "worktree" && row.projectId === item.projectId
+        && (row.name === name || baseName(row.path) === name));
+      if (existing) ({ id: workspaceId, path } = existing);
+      else {
+        const created = await adapter.runCli<{ worktree: { id: string; path: string } }>(["worktree", "create", "--repo", `path:${project.root}`,
+          "--name", name], 180_000);
+        if (!created.worktree?.path) throw new Error("Orca did not return the factory worktree.");
+        ({ id: workspaceId, path } = created.worktree);
+      }
     } else {
       workspaceId = (await adapter.listWorkspaces()).find((row) => row.path === path && row.projectId === item.projectId)?.id ?? null;
     }
@@ -218,6 +247,7 @@ export class StageRunner {
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
     const chatPrompt = `${P.chatNote(adapter.teamBin)}\n\n${prompt}`;
     const model = team.lead.agent === "pi" && team.lead.model && resolveModel ? await resolveModel(team.lead.model) : team.lead.model;
+    progress.launching = true; // From here the host may have accepted the launch.
     const started = await launchLead(adapter, { path, team, model, focus: false, prompt: surfaceOf(team.lead) === "chat" ? chatPrompt : terminalPrompt,
       chatPrompt, terminalFallbackPrompt: terminalPrompt });
     const accepted = { ...fields, acceptedLead: started.terminalId };
