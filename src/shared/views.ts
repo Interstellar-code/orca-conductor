@@ -649,6 +649,8 @@ export interface FactorySummary {
   shippedThisWeek: number;
   escalations: number;
   waitingOnYou: number;
+  /** Projects whose factory settings could not be read; their automations are left out. Absent when there are none. */
+  problems?: string[];
   at: string;
 }
 

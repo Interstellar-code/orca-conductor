@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -98,5 +98,21 @@ describe("factory summary", () => {
     ]));
     expect((await api.factorySummary({ projectId: "b" })).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
     expect((await apiFor().factorySummary()).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
+  });
+
+  it("reports one project's unreadable factory.json and still counts the others", async () => {
+    await wait("a", "flow-problems");
+    await wait("b", "stage-time");
+    await automation("a", "sweep-ran", later, "A sweep");
+    await mkdir(join(root, "b", ".conductor"), { recursive: true });
+    await writeFile(join(root, "b", ".conductor", "factory.json"), "{ not json");
+    const api = apiFor();
+    const all = await api.factorySummary({ allProjects: true });
+    expect(all).toMatchObject({ inFlight: 2, escalations: 2, waitingOnYou: 1 });
+    expect(all.problems).toEqual([expect.stringContaining("Project b:")]);
+    expect(all.automations).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Intake sweep", lastRunAt: later })]));
+    const healthy = await api.factorySummary({ projectId: "a" });
+    expect(healthy.problems).toBeUndefined();
+    expect((await api.factorySummary({ projectId: "b" })).problems).toEqual([expect.stringContaining("Project b:")]);
   });
 });

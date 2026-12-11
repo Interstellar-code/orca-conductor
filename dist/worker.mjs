@@ -33702,10 +33702,16 @@ async function buildFactorySummary(context, items, queue, deps) {
     else if (!currentVisit(item) && (item.status === "open" || item.status === "needs")) result.intake++;
   }
   const config2 = /* @__PURE__ */ new Map();
+  const problems = [];
   await Promise.all([...ids].map(async (projectId) => {
-    const settings = await deps.settings(projectId);
-    if (settings) config2.set(projectId, settings);
+    try {
+      const settings = await deps.settings(projectId);
+      if (settings) config2.set(projectId, settings);
+    } catch (error62) {
+      problems.push(`Project ${projectId}: ${error62 instanceof Error ? error62.message : String(error62)}`);
+    }
   }));
+  if (problems.length) result.problems = problems.sort();
   const installed = await deps.installedHandoffs?.();
   const handoffVisible = installed && [...ids].some((id8) => installed.has(id8));
   const now2 = new Date(at3);
@@ -36862,7 +36868,8 @@ async function showFactorySummary(api, cwd, flags) {
     `In flight: ${summary.inFlight}`,
     `Shipped this week: ${summary.shippedThisWeek}`,
     `Escalations: ${summary.escalations}`,
-    `Waiting on you: ${summary.waitingOnYou}`
+    `Waiting on you: ${summary.waitingOnYou}`,
+    ...(summary.problems ?? []).map((problem) => `Problem: ${problem}`)
   ], summary);
 }
 function ownerResponse(result, message) {
