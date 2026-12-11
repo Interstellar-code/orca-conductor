@@ -131,7 +131,13 @@ export const itemFlowSchema = z.strictObject({
   pendingHandoff: z.strictObject({ ...qualifiedEdge, at: z.string(), note: z.string().optional(),
     rework: z.enum(["owner", "machine"]).optional(),
   }).nullable(),
-  takenOver: z.strictObject({ at: z.string(), worktreePath: z.string().nullable() }).nullable(),
+  takenOver: z.strictObject({
+    at: z.string(), worktreePath: z.string().nullable(),
+    cleanup: z.strictObject({
+      operationId: id, runId: id.nullable(), leadId: id.nullable(), workspaceId: id.nullable(),
+      terminals: z.array(id), closed: z.array(id), finished: z.boolean(),
+    }).optional(),
+  }).nullable(),
   clockFrom: z.string().nullable(),
   lastResult: stageResultSchema.nullable(),
   workspacePath: z.string().nullable(),

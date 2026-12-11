@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { ApprovalError, type ApprovalPrincipal } from "../shared/approvals";
+import { endRun, type Run } from "../shared/collab";
 import type { ApprovalAction, ApprovalError as ActionError, ApprovalResult } from "../shared/views";
 import type { WorkItem } from "../shared/work-items";
 import type { ApprovalGateExpectation, ApprovalGateVisit, ApprovalSource } from "./approval-queue";
 import type { ApprovalJournal, ApprovalJournalEntry, ApprovalJournalRecord } from "./approvals-log";
 import { canUndoGate } from "./gates";
+import type { Store } from "./store";
 import type { GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
 
 export interface ApprovalOwnerOperation {
@@ -198,4 +200,9 @@ export function createApprovalActions({ journal, gates, items }: ApprovalActions
   }
 
   return { last, prepareUndo, perform, recover };
+}
+
+/** Close only the run recorded by the owner stop marker. The caller has already fenced engine starts. */
+export function endRunByOwner(store: Pick<Store, "mutate">, runId: string, { reason, at }: { reason: "taken-over"; at: string }): Promise<Run> {
+  return store.mutate(runId, (run) => endRun(run, { endReason: reason, now: at }));
 }

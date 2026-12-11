@@ -17,7 +17,15 @@ export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
 type LaunchEffect = Extract<Effect, { type: "start-stage" | "run-command" }> | (Extract<Effect, { type: "evaluate-exit" }> & { how: "command" });
 type EffectIdentity = { effectId: string; visit: string; at?: string };
+export interface OwnerDecisionCommand {
+  projectId: string;
+  operationId: string;
+  awaitingAt: string;
+  visit: string;
+  answer: "yes" | "no";
+}
 type EngineObservation = EngineInput
+  | (Extract<EngineInput, { type: "decision" }> & { owner: OwnerDecisionCommand })
   | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
   | ({ type: "orphaned-stage"; detail: string } & EffectIdentity)
@@ -207,6 +215,11 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return skipped ? commitStep(save, item, revision, at, skipped) : item;
       }
       const flow = item.flow;
+      const owner = input.type === "decision" && "owner" in input ? input.owner : undefined;
+      if (owner && (owner.projectId !== projectId || !flow || flow.takenOver || flow.visit !== owner.visit
+        || flow.awaiting?.kind !== "decision" || flow.awaiting.code !== "decision-sent-to-you" || flow.awaiting.at !== owner.awaitingAt)) {
+        return;
+      }
       const effect = flow?.pendingEffect;
       if (flow?.awaiting?.code === "stage-time" && input.type !== "block-removed") return item;
       if (pause.paused && input.type === "decision" && input.by !== "owner" && effect?.type === "decide" && !effect.started) return item;
@@ -292,6 +305,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         detail: input.exitCode === null ? `${input.command} did not return an exit code` : `${input.command} exited ${input.exitCode}`,
       } : input;
       const result = step(context, observed, signal);
+      if (owner) {
+        const decided = result.events.find((event) => event.kind === "decision" && event.action === "decided");
+        if (!decided) return;
+        decided.operationId = `owner-decision:${owner.operationId}`;
+        decided.data = { ...decided.data, operationId: owner.operationId };
+      }
       if (command && result.state !== observed) result.events.unshift({ operationId: `${command.effectId}:exit-command:finished`, at,
         kind: "command", action: command.timedOut ? "timed-out" : "finished", actor: "conductor",
         text: signal.type === "exit-result" ? signal.detail : command.command, runId: flow?.awaiting?.runId,
@@ -338,6 +357,15 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     const selected = item?.projectId ? await project(item.projectId) : null;
     if (!selected) return item;
     const updated = await transition(id, selected, input);
+    await mirror();
+    return updated;
+  }
+
+  /** Internal port for the verified owner registry, fenced at the F8 transition. */
+  async function answerOwner(id: string, owner: OwnerDecisionCommand): Promise<WorkItem | undefined> {
+    const selected = await project(owner.projectId);
+    if (!selected) return;
+    const updated = await transition(id, selected, { type: "decision", visit: owner.visit, answer: owner.answer, by: "owner", detail: owner.answer, owner });
     await mirror();
     return updated;
   }
@@ -592,7 +620,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   return {
-    handle, resume, recover, observeItem, runTickHooks,
+    handle, answerOwner, resume, recover, observeItem, runTickHooks,
     tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);
