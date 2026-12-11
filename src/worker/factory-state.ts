@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { validateFactoryPaths, validateStateFile } from "../shared/paths";
+import { validateFactoryPaths, validateStateFile, workLockDir } from "../shared/paths";
 import type { FactoryServiceError } from "../shared/views";
 import { isTimestamp } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock, type WorkLock } from "./work-lock";
+import { holdsFlowLease, type FlowLease } from "./work-items";
 
 const timestamp = z.string().refine(isTimestamp);
 const operation = z.string().min(1);
@@ -79,20 +80,22 @@ export class FactoryState {
     });
   }
 
-  finishResume(projectId: string, operationId: string, now: string): Promise<Change> {
+  finishResume(projectId: string, operationId: string, now: string, lease?: FlowLease): Promise<Change> {
     operation.parse(operationId);
     return this.update(projectId, now, (project) => {
       if (project?.completedResumeIds?.includes(operationId)) return undefined;
       if (!project || project.resume?.operationId !== operationId) return this.failure("resume_mismatch");
       return { paused: false, since: null, updatedAt: now, resume: null, completedResumeIds: [...(project.completedResumeIds ?? []), operationId] };
-    });
+    }, lease);
   }
 
-  private async update(projectId: string, now: string, mutate: (project: ProjectState | null) => ProjectState | Failure | undefined): Promise<Change> {
+  private async update(projectId: string, now: string, mutate: (project: ProjectState | null) => ProjectState | Failure | undefined,
+    lease?: FlowLease): Promise<Change> {
     if (!projectId || !isTimestamp(now)) throw new Error("Project id and a valid state timestamp are required.");
     // Always take the namespace admission lock before the root lock. Different
     // namespaces share one state file and must serialize its read/modify/write.
-    const admissionLock = await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    if (lease && !holdsFlowLease(lease, workLockDir(this.namespace))) throw new Error("Resume needs the live namespace admission lock.");
+    const admissionLock = lease ? undefined : await acquireWorkLock(this.namespace, { stateRoot: this.root });
     let rootLock: WorkLock | undefined;
     try {
       rootLock = await acquireWorkLock(this.root);
@@ -114,7 +117,7 @@ export class FactoryState {
       try {
         await rootLock?.release();
       } finally {
-        await admissionLock.release();
+        await admissionLock?.release();
       }
     }
   }

@@ -1,0 +1,288 @@
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { step } from "../src/shared/engine";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { FlowSchema } from "../src/shared/workstream-flow";
+import { currentVisit, type WorkItem } from "../src/shared/work-items";
+import { ApprovalService } from "../src/worker/approvals";
+import { createEngine, type EngineDeps, type EngineProject } from "../src/worker/engine";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { createGateService } from "../src/worker/gates";
+import { WorkItems } from "../src/worker/work-items";
+
+const initial = "2026-12-01T00:00:00.000Z";
+const later = "2026-12-01T04:00:00.000Z";
+const projectId = "project-a";
+const home = "delivery";
+const position = { x: 0, y: 0 };
+const graph = FlowSchema.parse({ version: 1, name: "Delivery", color: "#123456", blocks: [
+  { ...position, id: "start", kind: "start", title: "Start", sub: "" },
+  { ...position, id: "plan", kind: "gate", title: "Plan", purpose: "plan", who: "owner" },
+  { ...position, id: "team", kind: "team", title: "Work", team: "builder", skills: [], exit: { by: "checks" } },
+  { ...position, id: "review", kind: "gate", title: "Review", purpose: "review", who: "owner" },
+  { ...position, id: "command", kind: "command", title: "Verify", mode: "run", oneOff: "printf done" },
+  { ...position, id: "release", kind: "gate", title: "Release", purpose: "release", who: "owner" },
+  { ...position, id: "end", kind: "end", title: "End", sub: "" },
+], links: [
+  { id: "first", from: "start", to: "plan", on: "next" },
+  { id: "plan-work", from: "plan", to: "team", on: "approved" },
+  { id: "review-work", from: "team", to: "review", on: "next" },
+  { id: "review-verify", from: "review", to: "command", on: "approved" },
+  { id: "after-verify", from: "command", to: "release", on: "next" },
+  { id: "release-ship", from: "release", to: "team", on: "approved" },
+] });
+let root: string;
+let namespace: string;
+let items: WorkItems;
+let state: FactoryState;
+let log: EventLog;
+let writer: FactoryWriter;
+let current: EngineProject;
+let now: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "conductor-engine-guards-"));
+  namespace = join(root, "conductor");
+  items = new WorkItems(namespace, { stateRoot: root });
+  state = new FactoryState(root, namespace);
+  log = new EventLog(namespace, { stateRoot: root });
+  now = initial;
+  writer = new FactoryWriter(items, log, () => now);
+  current = { root, settings: defaultFactorySettings(), flows: { [home]: { flow: graph } } };
+});
+afterEach(async () => { await rm(root, { force: true, recursive: true }); });
+
+function latch() {
+  let release!: () => void;
+  const wait = new Promise<void>((ready) => { release = ready; });
+  return { wait, release };
+}
+
+function driver(overrides: Partial<EngineDeps> = {}) {
+  return createEngine({ items, state, writer, project: async () => current, clock: () => now, ...overrides });
+}
+
+function gates() {
+  const approvals = new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now,
+    openVisit: async (repo, itemId, blockId) => {
+      const item = await items.get(itemId);
+      const visit = item && currentVisit(item);
+      return item?.projectId === repo && visit?.stage === blockId ? visit.at : null;
+    } });
+  return createGateService({ items, state, writer, approvals, project: async () => current, clock: () => now });
+}
+
+async function enter(block: string, workstream = home, at = initial) {
+  const item = await items.create({ title: `${workstream}/${block}`, projectId, kind: "bug", source: "manual" }, at);
+  const result = step({ ...current, itemId: item.id, projectId, at }, null,
+    { type: "enter", receiptId: `entry-${item.id}`, block, workstream, at });
+  return items.setFlowState(item.id, result.state, result.status, at, { expectedRevision: 0, openVisit: { workstream, stage: block } });
+}
+
+function owner(operationId: string) {
+  return { operationId, projectId, principal: { type: "owner", via: "panel", osUser: "owner" } } as const;
+}
+
+function gateVisit(item: WorkItem) {
+  const visit = currentVisit(item)!;
+  return { itemId: item.id, workstream: visit.workstream, block: visit.stage, visit: item.flow!.visit!, visitAt: visit.at };
+}
+
+const commandReceipt = { kind: "command", handle: { terminalId: "terminal", line: "printf done", token: "token", startedAt: 0, timeoutMinutes: 10 } } as const;
+
+it("does not start a command if Pause wins after the project pre-read", async () => {
+  const item = await enter("command");
+  const ready = latch();
+  const continuation = latch();
+  const start = vi.fn(async () => commandReceipt);
+  const engine = driver({ start, project: async () => {
+    expect(await state.isPaused(projectId)).toMatchObject({ paused: false });
+    ready.release();
+    await continuation.wait;
+    return current;
+  } });
+  const pass = engine.tick();
+  await ready.wait;
+  await state.setPaused(projectId, true, initial);
+  continuation.release();
+  await pass;
+  expect(start).not.toHaveBeenCalled();
+  expect((await items.routeSnapshot(item.id))?.launch).toBeUndefined();
+});
+
+it("lets an admitted command finish if Pause follows its locked reservation", async () => {
+  const item = await enter("command");
+  const read = latch();
+  const continuation = latch();
+  current.reload = async () => { read.release(); await continuation.wait; return current; };
+  const start = vi.fn(async () => {
+    await pause;
+    return commandReceipt;
+  });
+  const pass = driver({ start }).tick();
+  await read.wait;
+  const pause = state.setPaused(projectId, true, initial);
+  continuation.release();
+  await pass;
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: true });
+  expect(await items.get(item.id)).toMatchObject({ flow: { pendingEffect: { started: true }, awaiting: { code: "command" } } });
+});
+
+it("defers automatic Plan skip and holds Release shipping while paused, then follows both exact edges after Resume", async () => {
+  const plan = await enter("plan");
+  current.settings.gates.planApproval = false;
+  current.flows = { ...current.flows, release: { flow: graph } };
+  await state.setPaused(projectId, true, initial);
+  const release = await enter("release", "release");
+  const gate = gates();
+  expect(await gate.approve(gateVisit(release), owner("release"))).toMatchObject({ status: "open", flow: { held: { next: { block: "team" } } } });
+  const start = vi.fn(async () => ({ kind: "stage", leadId: "lead", workspacePath: root }) as const);
+  const engine = driver({ start });
+  await engine.tick();
+  expect(await items.get(plan.id)).toMatchObject({ status: "needs", flow: { block: "plan" } });
+  expect((await log.list({ itemId: release.id })).events.some(({ action }) => action === "shipped")).toBe(false);
+  now = later;
+  await engine.resume(projectId, "resume");
+  expect(start).not.toHaveBeenCalled();
+  await engine.tick();
+  expect(await items.get(release.id)).toMatchObject({ status: "shipped" });
+  expect(await items.get(plan.id)).toMatchObject({ flow: { gateOutcome: { decision: "skipped" } } });
+  expect((await log.list({ itemId: plan.id })).events.filter(({ action }) => action === "gate-skipped")).toHaveLength(1);
+  expect((await log.list({ itemId: release.id })).events.filter(({ action }) => action === "shipped")).toHaveLength(1);
+});
+
+it("finishes an interrupted Resume with all clock floors before allowing any host starts", async () => {
+  const work = await enter("command");
+  current.flows = { ...current.flows, other: { flow: graph } };
+  const review = await enter("review", "other");
+  await state.setPaused(projectId, true, initial);
+  now = later;
+  await state.beginResume(projectId, "interrupted", later);
+  const orig = items.withFlowLock.bind(items);
+  const interruption = vi.spyOn(items, "withFlowLock").mockImplementation((callback) => orig((save, lease) =>
+    callback(async (...args) => { await save(...args); throw new Error("crash after first persisted clock"); }, lease)));
+  await expect(driver().resume(projectId, "interrupted")).rejects.toThrow("crash after first persisted clock");
+  interruption.mockRestore();
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: "interrupted", startedAt: later } });
+  items = new WorkItems(namespace, { stateRoot: root });
+  const start = vi.fn(async () => commandReceipt);
+  const engine = driver({ start });
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: false });
+  for (const id of [work.id, review.id]) expect((await items.get(id))?.flow?.clockFrom).toBe(later);
+  await engine.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
+it("serializes an owner decision queued during reconciliation with Resume clearance", async () => {
+  const item = await enter("review");
+  await state.setPaused(projectId, true, initial);
+  now = later;
+  const ready = latch();
+  const finish = latch();
+  const finishResume = state.finishResume.bind(state);
+  vi.spyOn(state, "finishResume").mockImplementation(async (...args) => {
+    ready.release();
+    await finish.wait;
+    return finishResume(...args);
+  });
+  const resume = driver().resume(projectId, "race");
+  await ready.wait;
+  const decision = gates().approve(gateVisit(item), owner("decision-racing-resume"));
+  finish.release();
+  await resume;
+  expect(await decision).toMatchObject({ status: "working", flow: { held: null, clockFrom: later, block: "command" } });
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: false, resume: null });
+});
+
+it("releases held starts oldest first without waiting for a capacity-blocked destination", async () => {
+  const releaseGraph = { ...graph, links: graph.links.map((link) => link.id === "review-verify" ? { ...link, to: "hub/team" } : link) };
+  current.flows = { ...current.flows, later: { flow: graph }, blocked: { flow: releaseGraph }, hub: { flow: graph } };
+  const occupied = await enter("team", "hub");
+  await items.setFlowState(occupied.id, { ...occupied.flow!, pendingEffect: null }, "working", initial);
+  const oldest = await enter("review", home, "2026-12-01T00:01:00.000Z");
+  const newest = await enter("review", "later", "2026-12-01T00:03:00.000Z");
+  const blocked = await enter("review", "blocked", "2026-12-01T00:02:00.000Z");
+  await state.setPaused(projectId, true, initial);
+  const gate = gates();
+  for (const [index, item] of [newest, blocked, oldest].entries()) await gate.approve(gateVisit(item), owner(`gate-${index}`));
+  const started: string[] = [];
+  const engine = driver({ start: async ({ item }) => { started.push(item.id); return commandReceipt; } });
+  now = later;
+  await engine.resume(projectId, "queue");
+  expect(started).toEqual([]);
+  await engine.tick();
+  expect(started).toEqual([oldest.id, newest.id]);
+  expect(await items.get(blocked.id)).toMatchObject({ flow: { clockFrom: later, pendingHandoff: { target: { workstream: "hub", block: "team" } } } });
+});
+
+it("does not accept stale or direct Retry against a stage-time escalation", async () => {
+  const item = await enter("team");
+  const flow = { ...item.flow!, awaiting: { kind: "escalation", code: "stage-time", reason: "Slow stage", at: later } } as const;
+  const escalated = await items.setFlowState(item.id, flow, "escalated", later);
+  const engine = driver();
+  await engine.handle(item.id, { type: "retry", authorizationId: "direct" });
+  await expect(gates().retry({ ...gateVisit(item), escalatedAt: initial }, owner("stale")))
+    .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  expect(await items.get(item.id)).toEqual(escalated);
+});
+
+it("automatically skips a disabled Plan gate while running without issuing a grant", async () => {
+  const plan = await enter("plan");
+  current.settings.gates.planApproval = false;
+  const engine = driver();
+  await engine.tick();
+  await engine.tick();
+  expect(await items.get(plan.id)).toMatchObject({
+    flow: { block: "team", gateOutcome: { decision: "skipped", visit: plan.flow!.visit } },
+  });
+  const { events } = await log.list({ itemId: plan.id });
+  expect(events.filter(({ action }) => action === "gate-skipped")).toHaveLength(1);
+  expect(events.some(({ action }) => action === "gate-approved")).toBe(false);
+});
+
+it("resumes a paused stopped-command Retry exactly once across restart and escalates the next stop", async () => {
+  const item = await enter("command");
+  const starts: string[] = [];
+  const start: NonNullable<EngineDeps["start"]> = async ({ effect }) => {
+    expect(effect.type).toBe("run-command");
+    starts.push(effect.visit);
+    return commandReceipt;
+  };
+  const engine = driver({ start });
+  async function stopCommand(active: typeof engine) {
+    const pending = (await items.get(item.id))!.flow!.pendingEffect!;
+    return (await active.handle(item.id, { type: "command-result", effectId: pending.id, visit: pending.visit,
+      exitCode: 1, durationMs: 42, timedOut: false }))!;
+  }
+  await engine.tick();
+  await state.setPaused(projectId, true, initial);
+  const stopped = await stopCommand(engine);
+  const retry = { ...gateVisit(stopped), escalatedAt: initial };
+  const held = await gates().retry(retry, owner("retry-command"));
+  expect(held).toMatchObject({ status: "open", flow: { visit: retry.visit, held: { next: { workstream: home, block: "command" } },
+    retry: { authorizationId: "retry-command", startBypass: true, continuation: { kind: "command-retry", target: { workstream: home, block: "command" } } } } });
+
+  items = new WorkItems(namespace, { stateRoot: root });
+  const restarted = driver({ start });
+  await restarted.tick();
+  expect(starts).toEqual([retry.visit]);
+  now = later;
+  await restarted.resume(projectId, "resume-command");
+  expect(starts).toEqual([retry.visit]);
+  await restarted.tick();
+  await restarted.tick();
+  const stoppedAgain = await stopCommand(restarted);
+  expect(starts).toEqual([retry.visit, stoppedAgain.flow!.visit]);
+  expect(starts[1]).not.toBe(retry.visit);
+  expect(stoppedAgain).toMatchObject({ status: "escalated", flow: { tries: { "delivery/command": 1 },
+    appliedRetryAuthorizationIds: ["retry-command"], awaiting: { code: "command-stopped", at: later } } });
+  await expect(gates().retry(retry, owner("retry-command"))).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  expect(await items.get(item.id)).toEqual(stoppedAgain);
+});
