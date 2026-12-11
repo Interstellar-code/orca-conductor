@@ -49,6 +49,10 @@ export class IntakeSweep {
 
   constructor(private readonly deps: SweepDeps) {}
 
+  isRunning(projectId: string): boolean {
+    return this.active.has(projectId);
+  }
+
   async run(selector: ProjectSelector = {}): Promise<IntakeSweepResult> {
     return this.runProject(await this.deps.intake.resolveProject(selector));
   }

@@ -5,7 +5,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import { excerpt, taskOf, type Run } from "../shared/collab";
-import { resolveDecisionPoints, type RoutingRule } from "../shared/factory-settings";
+import { resolveDecisionPoints, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { escalationWhy, reworkState } from "../shared/gates";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
@@ -14,10 +15,12 @@ import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/te
 import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
+import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import type { RunFactory } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
+import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
@@ -35,9 +38,9 @@ import type { EventLog } from "./event-log";
 import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
-import { FactoryState } from "./factory-state";
+import { FactoryState, factoryHeldCount } from "./factory-state";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
-import type { FactoryWriter } from "./factory-writer";
+import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
 import { readWorkstreams } from "./workstreams";
@@ -57,6 +60,7 @@ export interface ApiDeps {
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   factoryState?: FactoryState;
+  intakeSweepRunning?: (projectId: string) => boolean;
   routing?: RoutingService;
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
@@ -67,6 +71,7 @@ export interface ApiDeps {
   platform?: NodeJS.Platform;
 }
 
+const factorySelectorSchema = z.strictObject({ projectId: z.string().optional(), workspacePath: z.string().optional() });
 const routingFacts = z.object({
   kind: z.enum(WORK_ITEM_KINDS).default("chore"),
   labels: z.array(z.string()).default(() => []),
@@ -232,6 +237,47 @@ const unavailableIntake: IntakeApi = {
   intakeSweep: intakeUnavailable, intakeAutomations: intakeUnavailable, factoryPending: intakeUnavailable,
 };
 
+interface ProjectionProject {
+  flows: Map<string, Flow>;
+  settings: FactorySettings;
+  reworkLimit: number;
+}
+
+function projectItemFlow(item: WorkItem, project: ProjectionProject | null): WorkItemFlowView | null {
+  const { flow } = item;
+  if (!flow) return null;
+  const visit = currentVisit(item);
+  const graph = flow.workstream ? project?.flows.get(flow.workstream) : undefined;
+  const block = graph?.blocks.find(({ id }) => id === flow.block);
+  const awaiting = flow.awaiting;
+  const outcome = flow.gateOutcome?.visit === flow.visit ? flow.gateOutcome : undefined;
+  const waiting = item.status === "needs" && awaiting?.code === "gate-waiting" && awaiting.at === visit?.at;
+  const timedOut = item.status === "escalated" && awaiting?.code === "gate-timeout";
+  const state = outcome?.decision === "changes" ? "sent-back" : outcome?.decision ?? (waiting ? "waiting" : timedOut ? "timed-out" : null);
+  const gate: WorkItemFlowView["gate"] = !flow.takenOver && state && flow.visit && block?.kind === "gate" && visit?.stage === block.id ? {
+    workstream: visit.workstream, block: block.id, title: block.title, purpose: block.purpose ?? null,
+    visit: flow.visit, visitAt: visit.at, state,
+    canSendBack: (waiting || timedOut) && !outcome && Boolean(graph?.links.some(({ from, on }) => from === block.id && on === "changes")),
+    operationId: outcome?.operationId ?? null, note: outcome?.note ?? null,
+  } : null;
+  const continuation = awaiting?.continuation ?? flow.retry?.continuation;
+  const target = continuation?.target ?? (visit ? { workstream: visit.workstream, block: visit.stage } : null);
+  const targetBlock = target && project?.flows.get(target.workstream)?.blocks.find(({ id }) => id === target.block);
+  const edge = continuation?.kind === "edge" ? project?.flows.get(continuation.source.workstream)?.links.find(({ id }) => id === continuation.linkId) : undefined;
+  const priorEdge = !continuation && visit?.via ? graph?.links.find(({ id }) => id === visit.via) : undefined;
+  return {
+    gate,
+    escalation: awaiting?.kind === "escalation" ? {
+      code: awaiting.code, why: escalationWhy(awaiting, targetBlock?.title), at: awaiting.at,
+      workstream: flow.workstream, block: flow.block, visit: flow.visit ?? null, visitAt: visit?.at ?? null,
+      retryable: Boolean(awaiting.continuation) && (awaiting.code === "rework-limit" || awaiting.code === "command-stopped"),
+    } : null,
+    held: flow.held ? { next: flow.held.next, since: flow.held.since } : null,
+    rework: target && project ? reworkState(flow, target, project.settings.gates,
+      targetBlock && targetBlock.kind === "team" ? targetBlock.reworkMax : undefined, (edge ?? priorEdge)?.max) : null,
+  };
+}
+
 export function createApi(deps: ApiDeps) {
   function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
     const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
@@ -245,27 +291,71 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
-  const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir);
+  const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => new Date().toISOString());
+  const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir, { writer: factoryWriter, items: workItems });
+
+  async function loadProjectView(id: string): Promise<ProjectionProject | null> {
+    const selected = await factoryRoot(adapter, { projectId: id });
+    if (!selected.ok) return null;
+    const [catalog, config] = await Promise.all([listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root)]);
+    if (!catalog.ok || !config.ok) return null;
+    return { flows: new Map(catalog.flows.map(({ id, flow }) => [id, flow])), settings: config.settings, reworkLimit: config.settings.gates.reworkLimit };
+  }
+
+  function projectViews() {
+    const projects = new Map<string, Promise<ProjectionProject | null>>();
+    return (id: string) => {
+      let project = projects.get(id);
+      if (!project) projects.set(id, project = loadProjectView(id));
+      return project;
+    };
+  }
 
   function runDescriptions(existingItems?: ReadonlyMap<string, WorkItem>) {
-    const loadProject = async (id: string) => {
-      const selected = await factoryRoot(adapter, { projectId: id });
-      if (!selected.ok) return null;
-      const [catalog, config] = await Promise.all([
-        listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root),
-      ]);
-      if (!catalog.ok || !config.ok) return null;
-      return { flows: new Map(catalog.flows.map(({ id, flow }) => [id, flow])), reworkLimit: config.settings.gates.reworkLimit };
-    };
-    const projects = new Map<string, ReturnType<typeof loadProject>>();
+    const project = projectViews();
     return (run: Run) => describeRun(run, {
       item: async (id) => (existingItems ? existingItems.get(id) : await workItems.get(id)) ?? null,
-      project: (id) => {
-        let project = projects.get(id);
-        if (!project) projects.set(id, project = loadProject(id));
-        return project;
-      },
+      project,
     });
+  }
+
+  async function factoryControl(selector: ProjectSelector, pause = false): Promise<FactoryStatusResult> {
+    if (!factorySelectorSchema.safeParse(selector).success) {
+      return { ok: false, error: { code: "invalid_selector", path: "", message: "Select one factory project." } };
+    }
+    const project = await factoryRoot(adapter, selector);
+    if (!project.ok) return project;
+    const { projectId, root } = project;
+    const before = await factoryState.isPaused(projectId);
+    if (!before.ok) return { ok: false, error: before.error };
+    const config = await readFactorySettings(root);
+    if (!config.ok) return config;
+    let change: { changed: boolean } | undefined;
+    if (pause) {
+      const replay = async () => {
+        try {
+          return await factoryState.recoverAudit();
+        } catch {
+          return { ok: false as const, error: { code: "event_failed" as const, path: root,
+            message: "Could not publish the factory audit. Read the factory status before retrying." } };
+        }
+      };
+      const recovered = await replay();
+      if (!recovered.ok) return recovered;
+      const result = await factoryState.setPaused(projectId, true, new Date().toISOString());
+      if (!result.ok) return result;
+      change = { changed: result.changed };
+      const audited = await replay();
+      if (!audited.ok) return audited;
+    }
+    const state = pause ? await factoryState.isPaused(projectId) : before;
+    if (!state.ok) return { ok: false, error: state.error };
+    const enabled = config.settings.intake.manual.enabled || config.settings.intake.github.enabled;
+    const running = deps.intakeSweepRunning?.(projectId) ?? false;
+    return { ok: true, projectId, paused: state.paused, pausedSince: state.since,
+      heldCount: factoryHeldCount(await workItems.all(), projectId), ...change,
+      sweep: { state: running ? "running" : enabled ? "waiting" : "off",
+        pausedReason: state.paused ? "paused" : running ? "busy" : enabled ? null : "intake-off" } };
   }
 
   async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
@@ -680,6 +770,8 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
+    factoryStatus: (selector: ProjectSelector = {}) => factoryControl(selector),
+    pause: (selector: ProjectSelector = {}) => factoryControl(selector, true),
     saveFactorySettings: (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
       const { settings, expectedRevision } = input;
       return writeSettings(input, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) =>
@@ -768,12 +860,14 @@ export function createApi(deps: ApiDeps) {
       if (projectPath !== undefined && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
       if (projectId !== undefined && (typeof projectId !== "string" || projectId.length === 0)) throw new Error("projectId must be a non-empty string.");
       const matches: WorkItemSummary[] = [];
+      const project = projectViews();
       for (const item of await workItems.all()) {
         if (status !== undefined && item.status !== status) continue;
         if (kind !== undefined && item.kind !== kind) continue;
         if (projectPath !== undefined && item.projectPath !== projectPath) continue;
         if (projectId !== undefined && item.projectId !== projectId) continue;
-        const { id, title, projectName, workspaceId, labels, goesTo, flow, updatedAt } = item;
+        const { id, title, projectName, workspaceId, labels, goesTo, updatedAt } = item;
+        const flow = projectItemFlow(item, item.flow && item.projectId ? await project(item.projectId) : null);
         matches.push({ id, label: itemLabel(item), title, kind: item.kind, status: item.status, ...itemProgress(item), projectName, projectId: item.projectId, workspaceId, labels, goesTo, flow, updatedAt });
         if (matches.length === limit) break;
       }
@@ -782,7 +876,9 @@ export function createApi(deps: ApiDeps) {
     item: async (input: { id: string }): Promise<WorkItemView | null> => {
       if (!isWorkItemId(input?.id)) throw new Error("Invalid work item id.");
       const item = await workItems.get(input.id);
-      return item ? { ...item, ...itemProgress(item) } : null;
+      if (!item) return null;
+      const project = item.flow && item.projectId ? await loadProjectView(item.projectId) : null;
+      return { ...item, ...itemProgress(item), flow: projectItemFlow(item, project) };
     },
     approvalRecords: (selector: ApprovalSelector = {}) => approvalRecords(selector),
     approvalFor: async (input: ApprovalLookup): Promise<ApprovalView | null> => {
