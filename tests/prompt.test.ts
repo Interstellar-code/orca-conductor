@@ -135,6 +135,12 @@ describe("lead plan intake", () => {
     expect(prompt).toMatch(/kickoff confirmation alone is not approval/i);
   });
 
+  it("tells a worker-issued factory stage lead to close its own run without waiting for acceptance", () => {
+    const [, rules] = prompt.split("## Team mode");
+    expect(rules).toMatch(/7\. When the user accepts the result, run `agent-team close`/);
+    expect(rules).toMatch(/Exception: a worker-issued factory stage has no user to accept[\s\S]*run `agent-team close` yourself without waiting[\s\S]*honest outcome/);
+  });
+
   it("keeps the ordinary brief flow and launch request wording", () => {
     expect(prompt).toContain("Record it all with `agent-team brief`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.");
     expect(prompt).toContain("Only after the user replies to confirm it, run `agent-team kickoff`");
