@@ -100,6 +100,15 @@ it("rejects missing changes, empty note, stale visit, and wrong project before s
   expect((await log.list()).events).toEqual([]);
 });
 
+it("cannot pass an Approve payload through the grantless Send back path", async () => {
+  const request = await gate();
+  const before = await items.routeSnapshot(request.itemId);
+  const unapproved = { ...request, decision: "approved" } as unknown as typeof request;
+  await expect(service().decideGate(unapproved, authorization)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+  expect(await items.routeSnapshot(request.itemId)).toEqual(before);
+  expect((await log.list()).events).toEqual([]);
+});
+
 it("holds an authenticated gate decision during a pending Resume without opening the next visit", async () => {
   const request = await gate();
   await state.setPaused(projectId, true, timeoutAt);

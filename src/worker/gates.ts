@@ -7,6 +7,7 @@ import type { FactoryState } from "./factory-state";
 import type { FactoryWriter, FactoryWriteEvent } from "./factory-writer";
 import { startHold } from "./gates-settings";
 import type { RouteSnapshot, WorkItems } from "./work-items";
+
 type GateProject = Pick<EngineProject, "flows" | "settings" | "reload">;
 
 interface GateServiceDeps {
@@ -93,6 +94,7 @@ export function createGateService({ items, state, writer, project, clock }: Gate
 
   async function decideGate(request: SendBack, { operationId, projectId, ...owner }: OwnerOperation) {
     const { itemId, workstream, block, visit, visitAt, decision } = request;
+    if (decision !== "changes") throw new ApprovalError("GRANT_FORBIDDEN");
     const note = request.note.trim();
     if (!note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
     return transact(request, { operationId, projectId, ...owner }, ({ item }, current, at, paused) => {
