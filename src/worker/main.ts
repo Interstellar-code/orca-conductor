@@ -15,8 +15,11 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi } from "./api";
-import { approvalWorkspace, createOwnerRegistry, fromPanel, type FactoryOwnerActions } from "./approval-grants";
+import { createApi, createApprovalReads } from "./api";
+import { createApprovalActions } from "./approval-actions";
+import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
+import { createApprovalOwnerActions } from "./approval-owner-actions";
+import { ApprovalJournal } from "./approvals-log";
 import { ApprovalService, type ApprovalKickoffIntent } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
@@ -110,6 +113,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    await store.recoverPlanVotes(eventLog);
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
     const adapter = new OrcaAdapter(orca, cliPath);
     const routing = createRouting({
@@ -218,7 +222,21 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     if (cancelled) throw cancelledError;
 
-    const factoryActions: FactoryOwnerActions = {
+    const journal = new ApprovalJournal(namespace, root);
+    const gateActions = createApprovalActions({ journal, gates, items: workItems });
+    const itemActions = createApprovalOwnerActions({ journal, items: workItems, store, gates, engine, routing, events: eventLog, clock, log,
+      terminals: {
+        alive: (id) => adapter.terminalAlive(id),
+        close: async (terminalId) => { await orca.host.call("terminal.close", { terminalId }); },
+      },
+    });
+    await gateActions.recover();
+    await itemActions.recover();
+    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
+    const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
+    if (cancelled) throw cancelledError;
+
+    const factoryActions: Pick<FactoryOwnerActions, "resume"> = {
       resume: { execute: async (_, { projectId, operationId }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
@@ -228,25 +246,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
         return { projectId, changed: result.changed };
       } },
-      gateDecide: { execute: async (input, owner) => {
-        await recoverFactoryAudit();
-        const item = await (input.decision === "approved" ? gates.approve(input, owner) : gates.decideGate(input, owner));
-        return { itemId: item.id, status: item.status };
-      } },
-      retry: { execute: async (input, owner) => {
-        await recoverFactoryAudit();
-        const item = await gates.retry(input, owner);
-        return { itemId: item.id, status: item.status };
-      } },
-      reopen: { execute: async (input, owner) => {
-        await recoverFactoryAudit();
-        const item = await gates.reopen(input, owner);
-        return { itemId: item.id, status: item.status };
-      } },
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, scheduledIntake, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -358,7 +361,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
-  factoryActions: FactoryOwnerActions, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -442,6 +445,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
   const api = createApi({
     adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    approvalReads: approvalQueue.reads,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
@@ -458,17 +462,13 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
-    routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }) },
-    actions: {
-      ...factoryActions,
-      routeCard: {
-        execute: async ({ itemId, request, expectedRevision, expectedVisit }, { operationId, projectId }) => ({
-          outcome: (await routing.routeOwner(itemId, { request, expectedRevision, expectedVisit, operationId, projectId })).outcome,
-        }),
-      },
-    },
+    queue: approvalQueue,
+    routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }),
+      previewRules: routing.previewRules },
+    actions: factoryActions,
     changed: postChanged,
   });
+  await owner.recoverQueueBriefs();
   owner.registerPanels(orca.panels);
   const runChanges = publishRunChanges(store, workItems, (runs) => {
     try {
@@ -564,7 +564,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   // ----- The agents' `agent-team` command
   const serve: ShimHandler = (request, caller) => {
-    const ownerAnswer = handleOwnerAction(request, owner);
+    const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });

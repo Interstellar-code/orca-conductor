@@ -116,6 +116,8 @@ export interface TaskPlan {
   text: string;
   status: "pending" | "approved" | "rejected";
   feedback: string;
+  /** Verdict time, absent on old runs and on pending submissions. */
+  decidedAt?: string;
   /** The idle lead was told the plan waits for it. */
   notified: boolean;
   /** The owner has been given the lead's verdict. */
@@ -157,7 +159,8 @@ export interface NewTask {
 
 export const RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
-export type EndReason = "lead-closed" | "replaced" | "lead-gone";
+export const END_REASONS = ["lead-closed", "replaced", "lead-gone", "taken-over"] as const;
+export type EndReason = (typeof END_REASONS)[number];
 
 /** Exact imported revision and the mapping from board positions to global task numbers. */
 export interface PlanProvenance {
@@ -182,6 +185,15 @@ export interface FactoryRunLink {
   projectId?: string;
   workstreamName?: string;
   blockTitle?: string;
+}
+
+/** Event intent committed with the vote, independent of subsequent versions of the task. */
+export interface PlanVoteIntent {
+  operationId: string;
+  taskId: string;
+  title: string;
+  at: string;
+  projectId: string | null;
 }
 
 export interface Run extends Omit<FactoryRunLink, "itemId"> {
@@ -226,6 +238,7 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   tasks: BoardTask[];
   /** Members submit a plan for each task and wait for the lead's approval before they do it. */
   planApproval: boolean;
+  planVoteOutbox?: PlanVoteIntent[];
   /**
    * Roles that share a tab with another role (lower-cased name -> the role whose member serves it), fixed at kickoff
    * from the team file. A task for such a role goes to the member of the role it maps to. Absent: one tab per role.
@@ -932,7 +945,7 @@ export function reviewPlan(run: Run, id: string, approve: boolean, feedback: str
   const task = taskOf(run, id);
   if (!task?.plan || task.plan.status !== "pending" || task.state !== "doing") return { run, error: `${id} has no plan waiting for approval.` };
   if (!approve && !feedback.trim()) return { run, error: "Say what to change when you send a plan back." };
-  const reviewed: BoardTask = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false }, updatedAt: now };
+  const reviewed: BoardTask = { ...task, plan: { ...task.plan, status: approve ? "approved" : "rejected", feedback: feedback.trim(), delivered: false, decidedAt: now }, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reviewed : entry)) }, task: reviewed };
 }
 

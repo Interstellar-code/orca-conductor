@@ -16,8 +16,8 @@ const ordinal = z.int().nonnegative();
 const identitySchema = z.strictObject({ itemId: id, ordinal });
 const target = z.strictObject({ workstream: id, block: id.nullable() });
 const request = z.discriminatedUnion("mode", [
-  z.strictObject({ mode: z.literal("force-rules") }),
-  z.strictObject({ mode: z.literal("pick-target"), target }),
+  z.strictObject({ mode: z.literal("force-rules"), expectedTarget: target.optional() }),
+  z.strictObject({ mode: z.literal("pick-target"), target, requireResolved: z.literal(true).optional() }),
 ]);
 const operationFields = { operationId: id, projectId: id.nullable() };
 const operationSchema = z.discriminatedUnion("origin", [
@@ -111,7 +111,7 @@ export interface FlowCommit {
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
   attachRunId?: string;
-  gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt };
+  gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
 
 export type FlowSave = (id: string, flow: ItemFlow | null, status: WorkItemStatus, at: string, commit?: FlowCommit) => Promise<WorkItem>;
@@ -304,7 +304,7 @@ export class WorkItems {
   }
 
   /** The worker passes only internal intake or verified owner operations. The receipt binds that payload. */
-  async route(id: string, operation: RouteOperation, at: string, decide: (item: WorkItem) => RouteDecision): Promise<RouteReceipt> {
+  async route(id: string, operation: RouteOperation, at: string, decide: (item: WorkItem) => RouteDecision | Promise<RouteDecision>): Promise<RouteReceipt> {
     if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
     const binding = operationSchema.parse(operation);
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
@@ -323,8 +323,13 @@ export class WorkItems {
         || (binding.origin === "intake" && (item.status === "needs" || item.status === "escalated"))) {
         throw new RouteMutationError("not-routable", "This item is not available for routing.");
       }
-      const decision = decide(item);
+      const decision = await decide(item);
       const { outcome } = decision;
+      const expected = binding.origin === "owner" && (binding.request.mode === "force-rules" ? binding.request.expectedTarget
+        : binding.request.requireResolved && binding.request.target);
+      if (expected && (outcome.outcome !== "routed" || !isDeepStrictEqual(outcome.target, expected))) {
+        throw new RouteMutationError("route-conflict", "This route no longer resolves to the reviewed destination. Review the route again.");
+      }
       let visitOrdinal: number | null = null;
       if ("stage" in decision) {
         const { target, reason } = decision.outcome;
@@ -562,8 +567,14 @@ export class WorkItems {
     return this.updateLocked(id, now, (item, record) => {
       if (commit && record.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
       const gate = commit?.gate;
-      if (record.gateIntent && (gate?.kind !== "complete" || gate.receipt.operationId !== record.gateIntent.action.operationId)) {
+      const requestId = gate?.kind === "complete" ? gate.receipt.operationId : gate?.kind === "abort" ? gate.operationId : undefined;
+      if (record.gateIntent && requestId !== record.gateIntent.action.operationId) {
         throw new PendingGateActionError();
+      }
+      if (gate?.kind === "abort") {
+        if (!record.gateIntent) return false;
+        delete record.gateIntent;
+        return true;
       }
       if (gate?.kind === "prepare") {
         if (gate.intent.action.projectId !== item.projectId) throw new Error("Gate action does not belong to this project.");

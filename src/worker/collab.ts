@@ -20,6 +20,7 @@ import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
 import { parseTeam, runtimeLabel, sessionsOf, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type WorkItem, type WorkItemVisit } from "../shared/work-items";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -1842,6 +1843,10 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const roleName = (role: string) => roleSpec(resolved.ctx, role)?.name ?? role;
       const errors: string[] = [];
       await store.mutate(run.id, (current) => {
+        if (current.status !== "active") {
+          errors.push("The run has closed.");
+          return current;
+        }
         let state = current;
         if (add?.length) {
           const result = addTasks(state, add.map(({ candidate: _candidate, ...task }) => ({ ...task, role: task.role && !anyone(task.role) ? roleName(task.role) : null })), "lead", now());
@@ -1871,14 +1876,33 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         for (const verdict of review ?? []) {
           const result = reviewPlan(state, verdict.id, verdict.approve, verdict.feedback ?? "", now());
           if (result.error) errors.push(result.error);
-          else state = result.run;
+          else {
+            state = result.run;
+            if (verdict.approve && result.task) {
+              const { id, title, updatedAt } = result.task;
+              state = { ...state, planVoteOutbox: [...(state.planVoteOutbox ?? []), {
+                operationId: `plan-vote:${run.id}:${id}:${randomUUID()}`, taskId: id, title,
+                at: updatedAt, projectId: state.projectId ?? ctx.lead.projectId,
+              }] };
+            }
+          }
         }
-        return { ...state, status: "active" };
+        return state;
       });
+      let voteWarning: string | undefined;
+      if (review?.length) {
+        try {
+          await store.flushPlanVotes(run.id);
+        } catch (error) {
+          voteWarning = `Plan votes were saved, but their activity events are pending: ${String(error)}`;
+          orca().orca.log(`[conductor] ${run.id}: ${voteWarning}`);
+        }
+      }
       await advance(run.id);
       const latest = store.get(run.id)!;
       return leadMail(agent.id, ok([
         errors.length ? `Some changes were not made:\n${errors.map((error) => `- ${error}`).join("\n")}\n` : "Done.",
+        ...(voteWarning ? [voteWarning] : []),
         taskBoardText(latest, leadReadsOne),
         "",
         "End your turn; the plugin messages you when the members have reported.",

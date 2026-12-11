@@ -1,0 +1,188 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRun, upsertMember } from "../src/shared/collab";
+import { step } from "../src/shared/engine";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { checkTeam } from "../src/shared/team";
+import { createApprovalQueue, type ApprovalQueueScope } from "../src/worker/approval-queue";
+import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
+import { ApprovalService } from "../src/worker/approvals";
+import { ApprovalJournal } from "../src/worker/approvals-log";
+import { createEngine, type EngineProject } from "../src/worker/engine";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryState } from "../src/worker/factory-state";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { createGateService } from "../src/worker/gates";
+import { createRouting } from "../src/worker/routing";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
+import { listWorkstreamFlows } from "../src/worker/workstream-flows";
+
+const projectId = "project-a";
+const at = "2026-12-08T15:00:00.000Z";
+const now = "2026-12-08T17:00:00.000Z";
+const owner = (operationId: string) => ({ projectId, operationId, principal: { type: "owner", via: "panel", osUser: "owner" } as const });
+let root: string;
+let namespace: string;
+let worktree: string;
+let context: ApprovalQueueScope;
+let selected: EngineProject;
+let items: WorkItems;
+let store: Store;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "conductor-owner-actions-"));
+  namespace = join(root, "conductor");
+  worktree = join(root, "item-worktree");
+  const flows = join(root, ".conductor/workstreams");
+  await mkdir(flows, { recursive: true });
+  for (const { id, flow } of FLOW_PRESETS) await writeFile(join(flows, `${id}.flow.json`), JSON.stringify(flow));
+  selected = { root, settings: defaultFactorySettings(), flows: Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }])) };
+  context = { scope: { projectId, allProjects: false, reason: null }, projects: [{ id: projectId, path: root, name: "Project" }], projectsByPath: new Map([[root, projectId]]), leads: [] };
+  items = new WorkItems(namespace, { stateRoot: root });
+  store = new Store(namespace);
+  await store.load();
+});
+afterEach(async () => { await rm(root, { force: true, recursive: true }); });
+
+function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) }) {
+  const project = async (id: string) => id === projectId ? selected : null;
+  const factoryProject = { ok: true, projectId, root } as const;
+  const events = new EventLog(namespace, { stateRoot: root });
+  const state = new FactoryState(root, namespace);
+  const writer = new FactoryWriter(items, events, () => now);
+  const approvals = new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now, openVisit: async () => null });
+  const gates = createGateService({ items, approvals, state, writer, project, clock: () => now });
+  const routing = createRouting({ items, writer, project: async () => factoryProject, clock: () => now,
+    readFlows: (resolved) => listWorkstreamFlows(resolved, async () => true) });
+  const engine = createEngine({ items, routing, state, writer, project, clock: () => now });
+  const journal = new ApprovalJournal(namespace, root);
+  const log = vi.fn();
+  const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log });
+  const queue = createApprovalQueue({ items, store, events, project, clock: () => now, targets: () => routing.targets(factoryProject),
+    last: async () => (await journal.current())?.record ?? null });
+  return { actions, engine, events, gates, journal, log, queue, routing, terminals };
+}
+
+async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "escalated") {
+  const item = await items.create({ title: "Factory item", kind: "bug", source: "manual", projectId, projectPath: root }, at);
+  const entered = step({ ...selected, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", workstream, block, at });
+  return items.setFlowState(item.id, { ...entered.state!, awaiting, workspacePath: worktree }, status, at,
+    { expectedRevision: 0, openVisit: { workstream, stage: block, runId: awaiting?.runId } });
+}
+
+const triage = { workstream: "support", block: "tri" };
+
+describe("scoped owner mutations", () => {
+  it("rejects a stale F7 revision and a substituted route destination, preserving the original receipt", async () => {
+    const { actions, queue, routing } = services();
+    const item = await items.create({ title: "No rule", kind: "chore", source: "manual", projectId }, at);
+    await routing.routeIntake(item.id, projectId, "intake");
+    const [card] = (await queue.read(context)).cards;
+    const source = await queue.resolve(context, card.id);
+    const ref = { cardId: card.id, revision: card.revision };
+    expect(() => prepareOwnerAction(source, ref, { name: "route", destination: { workstream: "missing", block: null } })).toThrow(expect.objectContaining({ code: "unsupported" }));
+    const prepared = prepareOwnerAction(source, ref, { name: "route", destination: triage });
+    if (prepared.name !== "route") throw new Error("Wrong payload");
+    const snapshot = (await items.routeSnapshot(item.id))!;
+    await items.setFlowState(item.id, { ...snapshot.item.flow!, awaiting: { kind: "route", code: "no-rule", at: card.since, reason: "Replacement wait" } }, snapshot.item.status, card.since);
+    expect(await actions.perform(prepared, owner("stale-route"))).toMatchObject({ ok: false, error: "stale" });
+    const refreshed = await queue.resolve(context, card.id);
+    expect(refreshed?.card.revision).not.toBe(card.revision);
+    expect(() => prepareOwnerAction(refreshed, ref, { name: "route", destination: triage })).toThrow(expect.objectContaining({ code: "stale" }));
+    const fresh = prepareOwnerAction(refreshed, { ...ref, revision: refreshed!.card.revision }, { name: "route", destination: triage });
+    if (fresh.name !== "route") throw new Error("Wrong payload");
+    expect(await actions.perform(fresh, owner("pick-triage"))).toMatchObject({ ok: true });
+    expect(await actions.perform({ ...fresh, destination: { workstream: "development", block: "plan" } }, owner("pick-triage"))).toMatchObject({ ok: false });
+    expect(await items.get(item.id)).toMatchObject({ visits: [{ workstream: "support", stage: "tri" }] });
+  });
+
+  it("answers only the current owner waiting revision and reconciles the exact F8 event", async () => {
+    const item = await seed("support", "route", { kind: "decision", code: "decision-sent-to-you", point: "route", reason: "Owner decision", at }, "needs");
+    const { actions, queue, events } = services();
+    const [card] = (await queue.read(context)).cards;
+    const source = await queue.resolve(context, card.id);
+    const input = prepareOwnerAction(source, { cardId: card.id, revision: card.revision }, { name: "answer", answer: "no" });
+    expect(input.name).toBe("answer");
+    expect(await actions.perform({ ...input, awaitingAt: now }, owner("stale-answer"))).toMatchObject({ ok: false, error: "stale" });
+    expect((await events.list({ itemId: item.id })).events).toEqual([]);
+    expect(await actions.perform(input, owner("answer-no"))).toMatchObject({ ok: true });
+    expect(await items.get(item.id)).toMatchObject({ flow: { block: "ui" } });
+    expect((await events.list({ itemId: item.id, kind: ["decision"] })).events).toMatchObject([
+      { action: "decided", data: { operationId: "answer-no", answer: "no" } },
+    ]);
+  });
+
+  it("never advertises or accepts Retry on stage-time", async () => {
+    const workstream = "development";
+    const block = "xcheck";
+    const item = await seed(workstream, block, { kind: "escalation", code: "stage-time", reason: "Slow stage", at }, "escalated");
+    const { actions, queue } = services();
+    const [card] = (await queue.read(context)).cards;
+    const ref = { cardId: card.id, revision: card.revision };
+    expect(() => prepareOwnerAction(null, ref, { name: "retry" })).toThrow(expect.objectContaining({ code: "gone" }));
+    const source = await queue.resolve(context, card.id);
+    expect(() => prepareOwnerAction(source, ref, { name: "retry" })).toThrow(expect.objectContaining({ code: "unsupported" }));
+    expect(await actions.perform({ ...ref, name: "retry", projectId, itemId: item.id, awaitingAt: at,
+      visit: { itemId: item.id, workstream, block, visit: item.flow!.visit!, visitAt: at } }, owner("refuse-stage-time"))).toMatchObject({ ok: false, error: "stale" });
+    expect((await items.get(item.id))?.flow?.awaiting?.code).toBe("stage-time");
+  });
+
+  it("commits the stop marker before closure, resumes cleanup once and does not touch worktree files", async () => {
+    const runId = "R00000001";
+    await mkdir(worktree);
+    const file = join(worktree, "uncommitted.txt");
+    await writeFile(file, "Keep this work\n");
+    const item = await seed("development", "qa", { kind: "escalation", code: "stage-time", reason: "Slow stage", at, runId }, "escalated");
+    const valid = checkTeam({ version: 1, name: "QA", mode: "team", lead: { agent: "codex" }, roles: [{ name: "qa", agent: "codex" }] });
+    if (!valid.ok) throw new Error(valid.errors.join(", "));
+    await store.setLead({ terminalId: "qa-lead", workspaceId: "ws-item", path: worktree, projectId, projectName: "Project", source: { kind: "inline" },
+      team: valid.team, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null });
+    let run = createRun({ id: runId, leadAgentId: "qa-lead", workspaceId: "ws-item", mode: "team", title: item.title, now: at, factoryLink: { itemId: item.id, projectId } });
+    run = upsertMember(run, { role: "qa", agentId: "qa-member", title: "qa", task: "Test" }, at);
+    await store.create(run);
+    const original = services();
+    const [card] = (await original.queue.read(context)).cards;
+    const takeover = prepareOwnerAction(await original.queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, { name: "take-over" });
+    const withLock = items.withFlowLock.bind(items);
+    const crash = vi.spyOn(items, "withFlowLock").mockImplementation((task) => withLock((save, lease) => task(async (...args) => {
+      const stopped = await save(...args);
+      if (stopped.flow?.takenOver) throw new Error("Interrupted after stop marker");
+      return stopped;
+    }, lease)));
+    expect(await original.actions.perform(takeover, owner("take-over"))).toMatchObject({ ok: false, error: "failed" });
+    crash.mockRestore();
+    expect(store.get(runId)?.status).toBe("active");
+    expect(original.terminals.close).not.toHaveBeenCalled();
+    expect(await items.get(item.id)).toMatchObject({ status: "needs", visits: item.visits, flow: { seq: item.flow!.seq, block: "qa",
+      takenOver: { worktreePath: worktree, cleanup: { runId, leadId: "qa-lead", workspaceId: "ws-item", terminals: ["qa-member", "qa-lead"] } } } });
+
+    items = new WorkItems(namespace, { stateRoot: root });
+    store = new Store(namespace);
+    await store.load();
+    const resume = services();
+    const mutate = store.mutate.bind(store);
+    vi.spyOn(store, "mutate").mockImplementation(async (...args) => {
+      expect((await items.get(item.id))?.flow?.takenOver?.cleanup?.operationId).toBe("take-over");
+      return mutate(...args);
+    });
+    resume.terminals.close.mockImplementation(async (id) => { if (id === "qa-member") throw new Error("Host unavailable"); });
+    expect(await resume.actions.perform(takeover, owner("take-over"))).toMatchObject({ ok: true, cleanupFailures: ["Terminal qa-member: Error: Host unavailable"],
+      workspaceId: "ws-item", worktreePath: worktree });
+    expect(store.get(runId)).toMatchObject({ status: "closed", endReason: "taken-over" });
+    expect((await resume.queue.read(context)).last).toMatchObject({ worktreePath: worktree, workspaceId: "ws-item", undoable: false });
+    expect(resume.terminals.close.mock.calls).toEqual([["qa-member"], ["qa-lead"]]);
+
+    items = new WorkItems(namespace, { stateRoot: root });
+    const after = services();
+    await after.actions.recover();
+    await after.actions.recover();
+    expect(after.terminals.close.mock.calls).toEqual([["qa-member"]]);
+    expect((await items.get(item.id))?.flow?.takenOver?.cleanup?.finished).toBe(true);
+    expect(await readFile(file, "utf8")).toBe("Keep this work\n");
+    expect((await after.events.list({ itemId: item.id })).events.filter(({ action }) => action === "taken-over")).toHaveLength(1);
+  });
+});

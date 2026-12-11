@@ -227,6 +227,19 @@ export class ApprovalService {
     }
   }
 
+  /** Prove absence of this exact durable operation before F9 discards a stale prepare. */
+  async hasFactoryGateBinding(lease: FlowLease, operationId: string): Promise<boolean> {
+    this.store.underFlowLock(lease);
+    if (!opId.safeParse(operationId).success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    for (const name of await this.names()) {
+      if (!approvalName.test(name)) continue;
+      const entry = await this.readJournal(name);
+      if (entry?.type !== "approval") throw new ApprovalError("APPROVAL_UNREADABLE");
+      if (entry.boundOperation === operationId) return true;
+    }
+    return false;
+  }
+
   async grantAndPassFactoryGate(lease: FlowLease, input: FactoryGateGrant): Promise<PlanRecord | GateRecord> {
     const existing = await this.checkFactoryGate(lease, input);
     const tx = this.gateTransaction(lease, input.at);

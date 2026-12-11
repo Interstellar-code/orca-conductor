@@ -16,6 +16,7 @@ import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } 
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
 import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
+import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import type { RunFactory } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
@@ -24,6 +25,8 @@ import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
+import { createApprovalQueue, type ApprovalQueueDeps, type ApprovalQueueScope, type ApprovalSource } from "./approval-queue";
+import type { ApprovalJournalRecord } from "./approvals-log";
 import { approvalView, approvalWorkspace, pendingBriefRevision } from "./approval-grants";
 import type { ApprovalService } from "./approvals";
 import { advance, resolveModel } from "./collab";
@@ -39,6 +42,7 @@ import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount } from "./factory-state";
+import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
@@ -62,6 +66,8 @@ export interface ApiDeps {
   factoryState?: FactoryState;
   intakeSweepRunning?: (projectId: string) => boolean;
   routing?: RoutingService;
+  approvalReads?: ApprovalReads;
+  installedHandoffs?: FactorySummaryDeps["installedHandoffs"];
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
@@ -278,17 +284,123 @@ function projectItemFlow(item: WorkItem, project: ProjectionProject | null): Wor
   };
 }
 
-export function createApi(deps: ApiDeps) {
-  function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
-    const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
-    const byPath = projectsByPath(workspaces);
-    return leads.map((lead) => lead.projectId != null ? lead : {
-      ...lead,
-      projectId: workspaceProjectId(lead.workspaceId) ?? (lead.workspaceId ? byId.get(lead.workspaceId) : null) ?? byPath.get(lead.path) ?? null,
-    });
+interface LocalProject {
+  id: string;
+  name: string;
+  kind: "git" | "folder";
+  path: string;
+  hostId: string;
+  hidden?: boolean;
+}
+
+async function localProjects(adapter: OrcaAdapter): Promise<LocalProject[]> {
+  const rows = await adapter.orca.host.call<{ projects: LocalProject[] }>("project.list", {}).then((result) => result.projects ?? []).catch(() => []);
+  return rows.filter((entry) => !entry.hidden && entry.hostId === "local");
+}
+
+async function focusedProjectInfo(adapter: OrcaAdapter, workspaces: WorkspaceRow[], projects: LocalProject[]) {
+  const context = await adapter.focusedWorkspace().catch(() => null);
+  const focusedId = context?.workspaceId ?? null;
+  const focusedRow = focusedId ? workspaces.find((row) => row.id === focusedId || focusedId.endsWith(`::${row.path}`)) : undefined;
+  const focusedPath = focusedRow?.path ?? (focusedId?.includes("::") ? focusedId.slice(focusedId.indexOf("::") + 2) : null);
+  const focusedProject = projects.find((project) => project.id === focusedRow?.projectId) ?? projects.find((project) => focusedPath === project.path);
+  return { context, focusedId, focusedPath, focusedProject, focusedProjectId: focusedRow?.projectId ?? focusedProject?.id ?? null };
+}
+
+const approvalsSelector = z.strictObject({
+  projectId: z.string().min(1).optional(), workspacePath: z.string().refine(isAbsolute).optional(), allProjects: z.boolean().optional(),
+});
+const approvalsQuery = approvalsSelector.extend({
+  filter: z.enum(["all", "plans", "ui", "escalations"]).optional(), limit: z.int().min(1).max(200).optional(),
+  comingUpLimit: z.int().min(0).max(200).optional(), actionableOnly: z.boolean().optional(), cardId: z.string().min(1).optional(),
+});
+const approvalLinkInput = approvalsSelector.extend({
+  cardId: z.string().min(1), revision: z.string().min(1), kind: z.enum(["plan", "run", "run-report", "lead", "item"]),
+});
+type OpenApprovalLink = ApprovalSelector & { cardId: string; revision: string; kind: ApprovalLink["kind"] };
+type OpenApprovalLinkResult = { ok: true; target?: { kind: "run"; runId: string } | { kind: "item"; itemId: string } }
+  | { ok: false; error: "stale" | "gone" | "unsupported" | "host-failed"; message: string };
+
+export interface ApprovalReads {
+  readResolved(context: ApprovalQueueScope, query?: ApprovalsQuery): Promise<ApprovalsView>;
+  context(selector?: ApprovalSelector): Promise<ApprovalQueueScope>;
+  read(query?: ApprovalsQuery): Promise<ApprovalsView>;
+  resolve(selector: ApprovalSelector, cardId: string): Promise<ApprovalSource | null>;
+}
+
+export function createApprovalReads(
+  { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
+  options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null> } = {},
+): ApprovalReads {
+  const queue = createApprovalQueue({
+    items: workItems, store, events: eventLog, last: options.last, clock: options.clock ?? (() => new Date().toISOString()),
+    project: options.project ?? (async (projectId) => {
+      const selected = await factoryRoot(adapter, { projectId });
+      if (!selected.ok) return null;
+      const [flows, config] = await Promise.all([listWorkstreamFlows(selected, async () => true), readFactorySettings(selected.root)]);
+      if (!flows.ok) throw new Error(flows.error.message);
+      if (!config.ok) throw new Error(config.error.message);
+      return { root: selected.root, settings: config.settings,
+        flows: Object.fromEntries([...flows.flows.map(({ id, flow }) => [id, { flow }] as const), ...flows.bad.map(({ id, message }) => [id, { error: message }] as const)]) };
+    }),
+    targets: async (projectId) => {
+      if (!routing) return [];
+      const selected = await factoryRoot(adapter, { projectId });
+      if (!selected.ok) throw new Error(selected.error.message);
+      return routing.targets(selected);
+    },
+  });
+  async function context(selector: ApprovalSelector = {}): Promise<ApprovalQueueScope> {
+    const parsed = approvalsSelector.parse(selector);
+    const [projects, workspaces] = await Promise.all([
+      localProjects(adapter), adapter.listWorkspaces().catch(() => []), store.load(),
+    ]);
+    const { workspacePath } = parsed;
+    let projectId = parsed.projectId ?? null;
+    let allProjects = parsed.allProjects === true;
+    let reason: ApprovalsView["scope"]["reason"] = null;
+    if (allProjects) projectId = null;
+    else if (!projectId && workspacePath !== undefined) {
+      const selected = await factoryRoot(adapter, { workspacePath });
+      if (selected.ok) projectId = selected.projectId;
+      else if (selected.error.code !== "no_project") throw new Error(selected.error.message);
+    } else if (!projectId) {
+      allProjects = parsed.allProjects ?? (await adapter.orca.storage.get("panel.allProjects")) === true;
+      if (!allProjects) {
+        projectId = (await focusedProjectInfo(adapter, workspaces, projects)).focusedProjectId;
+        if (!projectId) reason = "no-focused-project";
+      }
+    }
+    return { scope: { projectId, allProjects, reason }, projects,
+      projectsByPath: projectsByPath([...projects.map(({ id, path }) => ({ path, projectId: id })), ...workspaces]),
+      leads: resolveProjects(store.leads(), workspaces) };
   }
+  return {
+    context,
+    async read(query = {}) {
+      const { projectId, workspacePath, allProjects, ...fields } = approvalsQuery.parse(query);
+      return queue.read(await context({ projectId, workspacePath, allProjects }), fields);
+    },
+    readResolved: queue.read,
+    async resolve(selector, cardId) {
+      return queue.resolve(await context(selector), cardId);
+    },
+  };
+}
+
+function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): LeadSession[] {
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace.projectId]));
+  const byPath = projectsByPath(workspaces);
+  return leads.map((lead) => lead.projectId != null ? lead : {
+    ...lead,
+    projectId: workspaceProjectId(lead.workspaceId) ?? (lead.workspaceId ? byId.get(lead.workspaceId) : null) ?? byPath.get(lead.path) ?? null,
+  });
+}
+
+export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
+  const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => new Date().toISOString());
@@ -432,12 +544,9 @@ export function createApi(deps: ApiDeps) {
   }
 
   async function projects(): Promise<ProjectView[]> {
-    const [list, workspaces] = await Promise.all([
-      orca.host.call<{ projects: { id: string; name: string; kind: "git" | "folder"; hostId: string; path: string; hidden?: boolean }[] }>("project.list", {}).then((result) => result.projects).catch(() => []),
-      adapter.listWorkspaces().catch(() => []),
-    ]);
+    const [list, workspaces] = await Promise.all([localProjects(adapter), adapter.listWorkspaces().catch(() => [])]);
     const views: ProjectView[] = [];
-    for (const project of list.filter((entry) => !entry.hidden && entry.hostId === "local")) {
+    for (const project of list) {
       // Team files come from the project's main checkout.
       const root = workspaces.find((workspace) => workspace.projectId === project.id && workspace.path === project.path)?.path ?? project.path;
       const files = await teamFiles(root);
@@ -477,18 +586,13 @@ export function createApi(deps: ApiDeps) {
   async function state(): Promise<AppState> {
     await store.load();
     const settings = await deps.settings();
-    const context = await adapter.focusedWorkspace().catch(() => null);
-    const focusedId = context?.workspaceId ?? null;
     const workspaces = await adapter.listWorkspaces().catch(() => []);
     await refreshStates(workspaces).catch(() => undefined);
     await probeStates().catch(() => undefined);
-    const focusedRow = focusedId ? workspaces.find((row) => row.id === focusedId || focusedId.endsWith(`::${row.path}`)) : undefined;
-    const focusedPath = focusedRow?.path ?? (focusedId?.includes("::") ? focusedId.slice(focusedId.indexOf("::") + 2) : null);
     const projectList = await projects();
-    const focusedProject = projectList.find((project) => project.id === focusedRow?.projectId) ?? projectList.find((project) => focusedPath === project.path);
+    const { context, focusedId, focusedPath, focusedProject, focusedProjectId } = await focusedProjectInfo(adapter, workspaces, projectList);
     const agents = focusedId ? await adapter.listAgents(focusedId) : [];
     for (const row of agents) if (row.terminalId && !adapter.agents.has(row.terminalId)) adapter.agents.set(row.terminalId, { ...row, terminalId: row.terminalId, workspaceId: focusedId, at: Date.now() });
-    const focusedProjectId = focusedRow?.projectId ?? focusedProject?.id ?? null;
     const resolved = resolveProjects(store.leads(), workspaces).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const recent = resolved.slice(0, 40);
     const recentIds = new Set(recent.map((lead) => lead.terminalId));
@@ -718,8 +822,49 @@ export function createApi(deps: ApiDeps) {
     }));
   }
 
+  async function openApprovalLink(input: OpenApprovalLink): Promise<OpenApprovalLinkResult> {
+    const parsed = approvalLinkInput.safeParse(input);
+    if (!parsed.success) return { ok: false, error: "unsupported", message: "Invalid approval link." };
+    const { cardId, revision, kind, ...selector } = parsed.data;
+    try {
+      const source = await approvalReads.resolve(selector, cardId);
+      if (!source) return { ok: false, error: "gone", message: "This approval card is not waiting in the selected projects." };
+      const { card } = source;
+      if (card.revision !== revision) return { ok: false, error: "stale", message: "This approval card changed. Review it again." };
+      if (!card.links.some((link) => link.kind === kind)) return { ok: false, error: "unsupported", message: "This link is not available on the card." };
+      if (kind === "item" && "item" in source) return { ok: true, target: { kind: "item", itemId: source.item.id } };
+      if (kind === "run" && card.run) return { ok: true, target: { kind: "run", runId: card.run.id } };
+      if (kind === "lead" && "lead" in source) {
+        await orca.host.call("terminal.focus", { terminalId: source.lead.terminalId });
+        return { ok: true };
+      }
+      const opened = kind === "plan" && source.planRoot && card.plan ? await openFileAt(source.planRoot, card.plan.path)
+        : kind === "run-report" && card.run ? await openReport({ runId: card.run.id }) : null;
+      if (opened) return opened.ok ? { ok: true } : { ok: false, error: "host-failed", message: opened.error ?? "Orca could not open the link." };
+      return { ok: false, error: "unsupported", message: "The link target is not available." };
+    } catch (error) {
+      return { ok: false, error: "host-failed", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   return {
     state,
+    approvals: approvalReads.read,
+    openApprovalLink,
+    factorySummary: async (selector: ApprovalSelector = {}) => {
+      const context = await approvalReads.context(selector);
+      const queue = await approvalReads.readResolved(context, { limit: 1, comingUpLimit: 0 });
+      return buildFactorySummary(context, context.scope.projectId || context.scope.allProjects ? await workItems.all() : [], queue, {
+        events: eventLog, installedHandoffs: deps.installedHandoffs,
+        settings: async (id) => {
+          const project = context.projects.find((project) => project.id === id);
+          if (!project) return null;
+          const result = await readFactorySettings(project.path);
+          if (!result.ok) throw new Error(result.error.message);
+          return result.settings;
+        },
+      });
+    },
     panelScope: async ({ allProjects }: { allProjects?: boolean } = {}): Promise<boolean> => {
       if (allProjects === undefined) return (await orca.storage.get("panel.allProjects")) === true;
       if (typeof allProjects !== "boolean") throw new Error("allProjects must be a boolean.");

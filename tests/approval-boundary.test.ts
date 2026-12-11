@@ -37,6 +37,7 @@ const FORBIDDEN = ["approve", "grant", "revoke", "undo", "approval", "grantappro
 /** The owner actions that must exist in the registry, injected or not (F10's own effects). */
 const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
+  "approveCard",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
   "resume", "gateDecide", "retry", "reopen",
 ];
@@ -149,7 +150,7 @@ let handlers: Map<string, (input: unknown, context: unknown) => unknown>;
 let logs: string[];
 let sentMessages: Array<{ terminalId: string; text: string }>;
 type EffectSpy = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
-let effectSpies: Record<"sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard"
+let effectSpies: Record<"approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard"
   | "resume" | "gateDecide" | "retry" | "reopen", EffectSpy>;
 
 beforeEach(async () => {
@@ -179,6 +180,7 @@ beforeEach(async () => {
   } as unknown as OrcaAdapter;
   initCollaboration(shimAdapter, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
   effectSpies = {
+    approveCard: vi.fn(async () => ({ approved: true })),
     sendBackCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ sentBack: true })),
     undoLast: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ undone: true })),
     retryCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ retried: true })),
@@ -202,6 +204,7 @@ beforeEach(async () => {
     workspace: async () => ({ ok: true, projectId: "repo", root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
     actions: {
+      approveCard: { execute: effectSpies.approveCard },
       sendBackCard: { execute: effectSpies.sendBackCard },
       undoLast: { execute: effectSpies.undoLast },
       retryCard: { execute: effectSpies.retryCard },
@@ -279,6 +282,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     grantBriefApproval: { itemId: "WI-0002", brief: { title: "Stage", goal: "Ship" } },
     undoApproval: { approvalId },
     revokeApproval: { approvalId },
+    approveCard: { cardId: "gate:WI-0001:release:now", revision: "rev-1" },
     sendBackCard: { itemId: "WI-0001", blockId: "release", visitAt: startedAt, expectedRevision: "rev-1", note: "Needs test" },
     undoLast: { actionId: "act-1" },
     retryCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
