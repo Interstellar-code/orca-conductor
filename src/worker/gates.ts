@@ -3,7 +3,8 @@ import { step, type FlowSet, type StepResult } from "../shared/engine";
 import { approvalKindFor, gateRequiresApproval, roundLabel } from "../shared/gates";
 import type { ItemFlow, PlanImportProof } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
-import { qualifyFlowTarget, type FlowBlock } from "../shared/workstream-flow";
+import { qualifyFlowTarget, type Flow, type FlowBlock } from "../shared/workstream-flow";
+import type { ApprovalGateVisit, WaitingApprovalGate } from "./approval-queue";
 import type { ApprovalService } from "./approvals";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
@@ -24,13 +25,7 @@ interface GateServiceDeps {
   clock(): string;
 }
 
-interface GateVisit {
-  itemId: string;
-  workstream: string;
-  block: string;
-  visit: string;
-  visitAt: string;
-}
+type GateVisit = ApprovalGateVisit;
 
 interface OwnerOperation {
   projectId: string;
@@ -69,6 +64,50 @@ function gateIn(project: GateProject, { workstream, block }: Pick<GateVisit, "wo
   const gate = loaded.flow.blocks.find(({ id }) => id === block);
   if (gate?.kind !== "gate") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
   return { gate, graph: loaded.flow };
+}
+
+function resolvedGateDestination(project: GateProject, graph: Flow, gate: GateBlock, workstream: string, branch: "approved" | "changes") {
+  const edge = graph.links.find(({ from, on }) => from === gate.id && on === branch);
+  if (!edge) return null;
+  const target = qualifyFlowTarget(workstream, edge.to);
+  const loaded = project.flows[target.workstream];
+  const block = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id }) => id === target.block) : undefined;
+  if (!block) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The gate's destination is unavailable.");
+  const ship = branch === "approved" && gate.purpose === "release" && block.kind === "team" && !project.settings.gates.runReleaseStage;
+  return { edge, target, targetBlock: block, ship };
+}
+
+function waitingGate(item: WorkItem, visit: GateVisit) {
+  const flow = assertVisit(item, visit);
+  const awaiting = flow.awaiting;
+  const waiting = item.status === "needs" && awaiting?.kind === "gate" && awaiting.code === "gate-waiting" && awaiting.at === visit.visitAt;
+  const timedOut = item.status === "escalated" && awaiting?.kind === "escalation" && awaiting.code === "gate-timeout";
+  if (flow.held || flow.pendingHandoff || flow.gateOutcome?.visit === visit.visit || (!waiting && !timedOut)) {
+    throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  }
+  return { flow, awaiting, timedOut };
+}
+
+/** Project the exact outcome F9 uses for a waiting visit; callers never infer it from labels or settings. */
+export function inspectApprovalGate(item: WorkItem, projectId: string, project: GateProject): WaitingApprovalGate {
+  const open = currentVisit(item);
+  if (!open || !item.flow?.visit) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const visit = { itemId: item.id, workstream: open.workstream, block: open.stage, visit: item.flow.visit, visitAt: open.at };
+  const { flow, awaiting } = waitingGate(item, visit);
+  const { gate, graph } = gateIn(project, visit);
+  const approved = resolvedGateDestination(project, graph, gate, visit.workstream, "approved");
+  if (!approved) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This gate has no approved path.");
+  const { target, targetBlock, ship } = approved;
+  const continuation = ship ? { kind: "ship" as const }
+    : targetBlock.kind === "team" || targetBlock.kind === "command" || targetBlock.kind === "end"
+      ? { kind: targetBlock.kind, ...target, label: targetBlock.title } : null;
+  const fields = { ...visit, projectId, awaitingAt: awaiting.at, title: gate.title, continuation,
+    changes: resolvedGateDestination(project, graph, gate, visit.workstream, "changes") !== null };
+  if (gate.purpose !== "plan") return { ...fields, purpose: gate.purpose ?? null, reviewed: null };
+  const proof = flow.planImport;
+  const reviewed = proof?.repo === projectId && proof.review === "required-passed"
+    ? { repo: proof.repo, canonicalPath: proof.canonicalPath, phase: proof.phase, digest: proof.digest, review: proof.review } : null;
+  return { ...fields, purpose: "plan", reviewed };
 }
 
 function gateReceipt(snapshot: RouteSnapshot, id: string): GateActionReceipt | undefined {
@@ -255,23 +294,13 @@ export function createGateService({ items, state, writer, approvals, project, cl
       const action: GateActionReceipt = { projectId, operationId, workstream, block, visit, visitAt, at, note, kind,
         ...(approvalId && { requestedApprovalId: approvalId }) };
       if (replayed(snapshot, action)) return item;
-      const flow = assertVisit(item, request);
-      const awaiting = flow.awaiting;
-      const waiting = item.status === "needs" && awaiting?.kind === "gate" && awaiting.code === "gate-waiting" && awaiting.at === visitAt;
-      const timedOut = item.status === "escalated" && awaiting?.kind === "escalation" && awaiting.code === "gate-timeout";
-      if (flow.held || flow.pendingHandoff || flow.gateOutcome?.visit === visit || (!waiting && !timedOut)) {
-        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      }
+      const { flow, timedOut } = waitingGate(item, request);
       const { gate, graph } = gateIn(current, request);
-      const edge = graph.links.find(({ from, on }) => from === block && on === kind);
-      if (!edge) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", kind === "changes" ? "This gate has no Send back path." : "This gate has no approved path.");
-      const target = qualifyFlowTarget(workstream, edge.to);
-      const loaded = current.flows[target.workstream];
-      const targetBlock = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id }) => id === target.block) : undefined;
-      if (!targetBlock) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The gate's destination is unavailable.");
+      const destination = resolvedGateDestination(current, graph, gate, workstream, kind);
+      if (!destination) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", kind === "changes" ? "This gate has no Send back path." : "This gate has no approved path.");
+      const { edge, target, targetBlock, ship } = destination;
       // Project only a timed-out exact visit to F8's parked input; never publish the projection.
       const parked = timedOut ? { ...flow, awaiting: { kind: "gate" as const, code: "gate-waiting" as const, reason: gate.title, at: visitAt } } : flow;
-      const ship = kind === "approved" && gate.purpose === "release" && targetBlock.kind === "team" && !current.settings.gates.runReleaseStage;
       const effective = ship && paused ? { ...current.settings, gates: { ...current.settings.gates, runReleaseStage: true } } : current.settings;
       const result = step({ ...current, settings: effective, itemId, projectId, at, paused }, parked,
         { type: "gate-resolved", authority: "worker", visit, operationId, decision: kind, note, endHere: ship && !paused });
