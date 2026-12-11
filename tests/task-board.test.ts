@@ -136,9 +136,14 @@ describe("plan approval", () => {
     expect(nextStep(noDispatch)).toEqual({ kind: "none" });
     expect(runFinished({ ...noDispatch, round: 2 })).toBe(false);
     expect(reviewPlan(told, "T1", false, "", T).error).toMatch(/Say what to change/);
-    const rejected = reviewPlan(told, "T1", false, "use the shared types", T).run;
-    expect(taskOf(rejected, "T1")!.plan).toMatchObject({ status: "rejected", feedback: "use the shared types" });
-    run = reviewPlan(told, "T1", true, "", T).run;
+    const verdictAt = "2026-12-08T17:00:00.000Z";
+    const rejected = reviewPlan(told, "T1", false, "use the shared types", verdictAt).run;
+    expect(taskOf(rejected, "T1")!.plan).toMatchObject({ status: "rejected", feedback: "use the shared types", decidedAt: verdictAt });
+    const resubmitted = submitPlan(rejected, "a", "T1", "new plan", T).run;
+    expect(taskOf(resubmitted, "T1")?.plan).toMatchObject({ status: "pending", text: "new plan" });
+    expect(taskOf(resubmitted, "T1")?.plan?.decidedAt).toBeUndefined();
+    run = reviewPlan(resubmitted, "T1", true, "", verdictAt).run;
+    expect(taskOf(run, "T1")!.plan).toMatchObject({ status: "approved", decidedAt: verdictAt });
     expect(completeTask(run, "a", "T1", "schema added", T).run.tasks[0]!.state).toBe("done");
   });
 

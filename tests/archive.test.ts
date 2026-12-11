@@ -154,6 +154,23 @@ describe("archiving ended runs", () => {
     expect(store.archivedRuns("/repo/other")).toEqual([]);
   });
 
+  it("loads both a legacy archive row and a taken-over run from a restarted store", async () => {
+    const legacy = preF2Run(runId(1), T);
+    const id = runId(2);
+    const takenOver = endRun(createRun({ id, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Interrupted", now: T }), { endReason: "taken-over", now: T });
+    await store.create(legacy);
+    await store.create(takenOver);
+    await store.archiveRun(legacy.id);
+    await store.archiveRun(id);
+    const restarted = new Store(store.dir);
+    await restarted.load();
+    expect(restarted.archivedRuns()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: legacy.id, endReason: null, outcome: null }),
+      expect.objectContaining({ id, endReason: "taken-over", outcome: "cancelled" }),
+    ]));
+    expect(await restarted.readArchived(id)).toMatchObject({ endReason: "taken-over" });
+  });
+
   it("changes nothing when a run in the archive is mutated, and says so", async () => {
     await store.create(closedRun(runId(1), T));
     await store.archiveRun(runId(1));

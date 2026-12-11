@@ -6,14 +6,16 @@ import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
-import { memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
+import { END_REASONS, memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { diffSignals } from "../shared/plan-signals";
 import { validateStateFile } from "../shared/paths";
 import { runCounts } from "../shared/run-counts";
 import { teamTitle, type Team } from "../shared/team";
+import type { ApprovalCounts, EventsQuery } from "../shared/views";
 import { writeAtomic } from "./atomic-write";
+import type { EventLog } from "./event-log";
 
 /** Where a session's team comes from: a team file of the project (re-read on every status), a preset, or a copy. */
 export type TeamSource = { kind: "file"; file: string } | { kind: "preset"; presetId: string } | { kind: "inline" };
@@ -135,7 +137,7 @@ const archiveRowSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   endedAt: z.string().nullable(),
-  endReason: z.enum(["lead-closed", "replaced", "lead-gone"]).nullable(),
+  endReason: z.enum(END_REASONS).nullable(),
   outcome: z.enum(RUN_OUTCOMES).nullable(),
   outcomeBy: z.enum(["plugin", "lead"]).nullable(),
   tasks: z.object({ done: z.number(), total: z.number() }),
@@ -193,6 +195,7 @@ export class Store {
   private index: Index = { leads: {}, members: {}, launches: {}, planners: {} };
   private indexQueue: Promise<unknown> = Promise.resolve();
   private loaded: Promise<void> | null = null;
+  private voteEvents?: Pick<EventLog, "appendOnce">;
   /** Called after any change, so panels and the status bar refresh. */
   onChange: (runId: string | null) => void = () => undefined;
 
@@ -302,6 +305,42 @@ export class Store {
     });
   }
 
+  /** Recovery runs before worker commands are attached; a failed write leaves the intent for another drain. */
+  async recoverPlanVotes(events: Pick<EventLog, "appendOnce">): Promise<void> {
+    await this.load();
+    this.voteEvents = events;
+    for (const run of this.runs.values()) {
+      if (!run.planVoteOutbox?.length) continue;
+      try {
+        await this.flushPlanVotes(run.id);
+      } catch (error) {
+        this.report(`[conductor] Plan vote events for ${run.id} are pending: ${String(error)}`);
+      }
+    }
+  }
+
+  /** The run lock is not held while the event log appends or adopts a previously written event. */
+  async flushPlanVotes(id: string): Promise<void> {
+    const run = this.runs.get(id);
+    if (!run?.planVoteOutbox?.length) return;
+    const events = this.voteEvents;
+    if (!events) throw new Error("Plan vote event log is not ready.");
+    const recorded = new Set<string>();
+    for (const vote of run.planVoteOutbox) {
+      await events.appendOnce(vote.operationId, {
+        kind: "team", action: "plan-approved", actor: run.leadAgentId, runId: run.id,
+        projectId: vote.projectId, itemId: run.itemId, text: `Approved the plan for ${vote.taskId} "${vote.title}"`,
+      }, vote.at);
+      recorded.add(vote.operationId);
+    }
+    await this.mutate(id, (current) => {
+      const outbox = current.planVoteOutbox;
+      if (!outbox?.some(({ operationId }) => recorded.has(operationId))) return current;
+      const pending = outbox.filter(({ operationId }) => !recorded.has(operationId));
+      return { ...current, planVoteOutbox: pending.length ? pending : undefined };
+    }, { trace: false });
+  }
+
   private queueRun<T>(id: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(id) ?? Promise.resolve();
     const next = previous.then(work, work);
@@ -328,7 +367,7 @@ export class Store {
 
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !keep?.(run))
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }
@@ -337,6 +376,7 @@ export class Store {
     return this.queueRun(id, async () => {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
+      if (run.planVoteOutbox?.length) throw new Error(`Run ${id} has pending plan vote events.`);
       if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
       const path = join(this.archiveDir, `${id}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
@@ -552,6 +592,29 @@ export class Store {
   setPendingBrief(leadTerminalId: string, brief: LeadSession["brief"]): Promise<void> {
     return this.patchLead(leadTerminalId, { brief });
   }
+}
+
+/** Counts events, including those from closed or archived runs, in the local calendar day. */
+export async function countApprovalsToday(
+  events: Pick<EventLog, "list">,
+  scope: NonNullable<EventsQuery["scope"]>,
+  now: Date,
+): Promise<ApprovalCounts["approvedToday"]> {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const since = start.toISOString();
+  const counts = { byYou: 0, byLeads: 0 };
+  let before: string | undefined;
+  do {
+    const page = await events.list({ scope, since, before, kind: ["team", "you"], limit: 200 });
+    for (const event of page.events) {
+      if (Date.parse(event.at) >= end) continue;
+      if (event.kind === "team" && event.action === "plan-approved") counts.byLeads++;
+      if (event.kind === "you" && (event.action === "gate-approved" || event.action === "brief-confirmed")) counts.byYou++;
+    }
+    before = page.nextBefore ?? undefined;
+  } while (before);
+  return counts;
 }
 
 export const newLaunchId = () => `L${Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0").toUpperCase()}`;

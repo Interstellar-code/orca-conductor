@@ -10,7 +10,7 @@ import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from ".
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
-import { Store, type LeadSession } from "../src/worker/store";
+import { countApprovalsToday, Store, type LeadSession } from "../src/worker/store";
 import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
@@ -1229,6 +1229,108 @@ describe("team members whose turn ends before their work does", () => {
     await turnEnds(writer);
     expect(member(runId, checker).state).toBe("failed");
     expect(member(runId, writer).state).toBe("working");
+  });
+});
+
+describe("durable member plan votes from agent-team tasks", () => {
+  const runId = "R00000A01";
+  const member = "vote-writer";
+  const time = new Date(2026, 11, 8, 12);
+  const at = time.toISOString();
+
+  async function setup() {
+    await store.setLead({ ...lead("team"), projectId: "votes" });
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    await store.setMember({ terminalId: member, leadTerminalId: "lead1", role: "writer", agent: "codex", surface: "terminal", title: "writer", createdAt: at });
+    fake.agents.set(member, { terminalId: member, title: null, agent: "codex", state: "working", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    let run = createRun({ id: runId, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Test plans", planApproval: true, now: at });
+    run = upsertMember(run, { role: "writer", agentId: member, title: "writer", task: "Write notes" }, at);
+    run = addTasks(run, [{ title: "Write notes", role: "writer" }], "lead", at).run;
+    await store.create(claimTask(run, member, "T1", at).run);
+    return new EventLog(store.dir);
+  }
+
+  async function submit(text: string) {
+    fake.idle("lead1");
+    expect(await shim(member, "task", { action: "plan", id: "T1", text })).toMatchObject({ isError: false });
+  }
+
+  const review = (approve: boolean) => shim("lead1", "tasks", { review: [{ id: "T1", approve, ...(approve ? {} : { feedback: "Revise the plan." }) }] });
+
+  it("recovers a vote committed before append even after the run closes, then permits archival", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(time);
+      const events = await setup();
+      await store.recoverPlanVotes({ appendOnce: async () => { throw new Error("event disk unavailable"); } });
+      await submit("Add notes.");
+      expect((await review(true)).text).toContain("activity events are pending");
+      const disk = JSON.parse(readFileSync(join(store.dir, "runs", `${runId}.json`), "utf8")) as Run;
+      expect(disk.tasks[0].plan).toMatchObject({ status: "approved", decidedAt: at });
+      expect(disk.planVoteOutbox).toHaveLength(1);
+      expect((await events.list({ runId })).events).toEqual([]);
+      await store.mutate(runId, (run) => endRun(run, { endReason: "taken-over", now: at }));
+      await expect(store.archiveRun(runId)).rejects.toThrow("pending plan vote events");
+
+      const restarted = new Store(store.dir);
+      await restarted.recoverPlanVotes(events);
+      await restarted.archiveRun(runId);
+      expect(await restarted.readArchived(runId)).toMatchObject({ endReason: "taken-over" });
+      const again = new Store(store.dir);
+      await again.recoverPlanVotes(events);
+      expect((await events.list({ runId })).events).toMatchObject([
+        { kind: "team", action: "plan-approved", runId, projectId: "votes", at },
+      ]);
+      expect(await countApprovalsToday(events, { projectId: "votes" }, time)).toEqual({ byYou: 0, byLeads: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains one intent per approved revision after resubmission, skips rejection, and adopts an existing append", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(time);
+      const events = await setup();
+      await store.recoverPlanVotes({ appendOnce: async () => { throw new Error("event disk unavailable"); } });
+      await submit("First plan.");
+      await review(true);
+      expect((await review(true)).text).toContain("no plan waiting");
+      await submit("Second plan.");
+      await review(false);
+      await submit("Third plan.");
+      await review(true);
+      await submit("Fourth plan.");
+      expect(store.get(runId)?.tasks[0].plan).toMatchObject({ status: "pending", text: "Fourth plan." });
+      expect(store.get(runId)?.planVoteOutbox).toHaveLength(2);
+      expect((await events.list({ runId })).events).toEqual([]);
+
+      const interrupted = new Store(store.dir, () => undefined);
+      await interrupted.recoverPlanVotes({ appendOnce: async (...args) => {
+        await events.appendOnce(...args);
+        throw new Error("interrupted before acknowledgement");
+      } });
+      const [first] = (await events.list({ runId })).events;
+      expect(first).toMatchObject({ action: "plan-approved", runId, projectId: "votes", at });
+      const restarted = new Store(store.dir);
+      await restarted.recoverPlanVotes(events);
+      await restarted.recoverPlanVotes(events);
+      expect(restarted.get(runId)?.planVoteOutbox).toBeUndefined();
+      expect((await events.list({ runId })).events.map((event) => event.id)).toEqual([
+        expect.not.stringMatching(first.id), first.id,
+      ]);
+
+      const planEvent = { kind: "team", action: "plan-approved", actor: "lead", text: "Approved" } as const;
+      await events.append({ ...planEvent, projectId: "votes" }, new Date(2026, 11, 7, 23, 59, 59).toISOString());
+      await events.append({ ...planEvent, projectId: "votes" }, new Date(2026, 11, 9).toISOString());
+      await events.append({ ...planEvent, projectId: "other" }, new Date(2026, 11, 8).toISOString());
+      await events.append({ kind: "you", action: "gate-approved", actor: "user", text: "Approved", projectId: "votes" }, at);
+      await events.append({ kind: "you", action: "gate-sent-back", actor: "user", text: "Sent back", projectId: "votes" }, at);
+      expect(await countApprovalsToday(events, { projectId: "votes" }, time)).toEqual({ byYou: 1, byLeads: 2 });
+      expect(await countApprovalsToday(events, { allProjects: true }, time)).toEqual({ byYou: 1, byLeads: 3 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
