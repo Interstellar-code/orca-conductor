@@ -2,7 +2,7 @@ import { ApprovalError, type ApprovalPrincipal } from "../shared/approvals";
 import { isDeepStrictEqual } from "node:util";
 import { step, type FlowSet, type StepResult } from "../shared/engine";
 import { approvalKindFor, gateRequiresApproval, roundLabel } from "../shared/gates";
-import type { ItemFlow, PlanImportProof } from "../shared/item-flow";
+import { qualifiedBlockKey, type ItemFlow, type PlanImportProof } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { qualifyFlowTarget, type Flow, type FlowBlock } from "../shared/workstream-flow";
 import type { ApprovalGateExpectation, ApprovalGateVisit, ReviewedGatePlan, WaitingApprovalGate } from "./approval-queue";
@@ -210,6 +210,18 @@ function freshlyParked(item: WorkItem, flow: ItemFlow, workstream: string, gate:
   };
 }
 
+/**
+ * The undone decision opened its target block, which spent one try there. A held or capacity-waiting continuation
+ * never opened it, so nothing was spent. The fresh gate visit gives that try back instead of leaving the item a round short.
+ */
+function refundSpentTry(result: StepResult, flow: ItemFlow, prior: GateActionReceipt): void {
+  const { next } = prior;
+  if (!next || flow.held || flow.pendingHandoff || !result.state) return;
+  const key = qualifiedBlockKey(next);
+  const spent = result.state.tries[key] ?? 0;
+  if (spent > 0) result.state = { ...result.state, tries: { ...result.state.tries, [key]: spent - 1 } };
+}
+
 function grantInput(item: WorkItem, action: GateActionReceipt, principal: ApprovalPrincipal, workspaceRoot?: string) {
   const scope = { repo: action.projectId, itemId: item.id, blockId: action.block, visitAt: action.visitAt };
   const input = { principal, scope, operationId: action.operationId, at: action.at, approvalId: action.requestedApprovalId };
@@ -404,6 +416,7 @@ export function createGateService({ items, state, writer, approvals, project, cl
       const { gate } = gateIn(current, request);
       const newAt = compareTimestamps(at, visitAt) > 0 ? at : new Date(Date.parse(visitAt) + 1).toISOString();
       const result = freshlyParked(item, flow, workstream, gate, newAt);
+      refundSpentTry(result, flow, prior);
       result.events.push({ kind: "conductor", action: "gate-waiting", text: `${itemLabel(item)} waits at ${gate.title}`,
         projectId, itemId: item.id, actor: "conductor", operationId, at });
       const outcome = outcomeFor(item, result, action, { kind: "you", action: guard ? "undone" : "reopened", actor: "user",

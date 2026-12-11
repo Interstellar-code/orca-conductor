@@ -236,6 +236,7 @@ it("binds a Plan approval to its exact authenticated operation and visit, then r
   await expect(gates.reopen({ ...reopen, actionId: "some-other-decision" }, undo))
     .rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
   const reopened = await gates.reopen(reopen, undo);
+  expect(reopened.flow?.tries).toEqual(approved.flow?.tries);
   expect(reopened).toMatchObject({ status: "needs", flow: {
     awaiting: { code: "gate-waiting" }, held: null, pendingHandoff: null, block,
   } });
@@ -424,4 +425,26 @@ it.each([false, true])("replays Undo across item commitment (already committed=%
   for (const action of ["reopened", "approval-revoked"]) {
     expect((await log.list({ itemId: request.itemId })).events.filter((event) => event.action === action)).toHaveLength(1);
   }
+});
+
+it("gives back the try a Send back spent when the owner undoes it", async () => {
+  const request = await gate();
+  const before = (await items.get(request.itemId))!.flow!.tries;
+  const sentBack = await service().decideGate(request, authorization);
+  expect(sentBack.flow?.tries[`${workstream}/planning`]).toBe((before[`${workstream}/planning`] ?? 0) + 1);
+  const reopened = await service().reopen({ ...request, actionId: authorization.operationId }, undo);
+  expect(reopened).toMatchObject({ status: "needs", flow: { block, awaiting: { code: "gate-waiting" } } });
+  expect(reopened.flow?.tries).toEqual(before);
+  expect(await service().reopen({ ...request, actionId: authorization.operationId }, undo)).toEqual(reopened);
+  expect((await items.get(request.itemId))!.flow!.tries).toEqual(before);
+});
+
+it("gives back the try an Approve spent when the owner undoes it before the next block starts", async () => {
+  const { request } = await reviewedGate();
+  const gates = service(undefined, advance, approvalService());
+  const before = (await items.get(request.itemId))!.flow!.tries;
+  const approved = await gates.approve(request, approval);
+  expect(approved.flow?.tries[`${workstream}/planning`]).toBe((before[`${workstream}/planning`] ?? 0) + 1);
+  const reopened = await gates.reopen({ ...request, actionId: approval.operationId }, undo);
+  expect(reopened.flow?.tries).toEqual(before);
 });

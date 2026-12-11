@@ -25743,6 +25743,13 @@ function freshlyParked(item, flow, workstream, gate2, at3) {
     visit: { openVisit: { workstream, stage: gate2.id, note: "", via: null } }
   };
 }
+function refundSpentTry(result, flow, prior) {
+  const { next } = prior;
+  if (!next || flow.held || flow.pendingHandoff || !result.state) return;
+  const key2 = qualifiedBlockKey(next);
+  const spent = result.state.tries[key2] ?? 0;
+  if (spent > 0) result.state = { ...result.state, tries: { ...result.state.tries, [key2]: spent - 1 } };
+}
 function grantInput(item, action2, principal, workspaceRoot) {
   const scope = { repo: action2.projectId, itemId: item.id, blockId: action2.block, visitAt: action2.visitAt };
   const input2 = { principal, scope, operationId: action2.operationId, at: action2.at, approvalId: action2.requestedApprovalId };
@@ -25956,6 +25963,7 @@ function createGateService({ items, state, writer, approvals, project: project3,
       const { gate: gate2 } = gateIn(current, request2);
       const newAt = compareTimestamps(at3, visitAt) > 0 ? at3 : new Date(Date.parse(visitAt) + 1).toISOString();
       const result = freshlyParked(item, flow, workstream, gate2, newAt);
+      refundSpentTry(result, flow, prior);
       result.events.push({
         kind: "conductor",
         action: "gate-waiting",
