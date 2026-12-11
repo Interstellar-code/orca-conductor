@@ -326,13 +326,21 @@ describe("F8 event ledger (table-driven per Design events table)", () => {
     });
   });
 
-  it("writes no gate event when parking at a gate", async () => {
+  it("records one project- and item-scoped gate-waiting event when parking at a gate, and no approval", async () => {
     const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject() });
     const item = await route("alpha", "rgate");
     await engine.tick();
-    expect(await items.get(item.id)).toMatchObject({ status: "needs", flow: { block: "rgate", awaiting: { kind: "gate" } } });
+    const parked = (await items.get(item.id))!;
+    expect(parked).toMatchObject({ status: "needs", flow: { block: "rgate", awaiting: { kind: "gate", code: "gate-waiting" } } });
     const all = (await log.list({ itemId: item.id, limit: 100 })).events;
-    expect(all.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    const waits = all.filter((e) => e.action === "gate-waiting");
+    expect(waits).toHaveLength(1);
+    // Exactly one wait, scoped to this project and item, at the current visit's clock.
+    expect(waits[0]).toMatchObject({ kind: "conductor", actor: "conductor", projectId, itemId: item.id,
+      at: parked.visits.at(-1)!.at, meta: "Alpha › Release gate", text: expect.stringContaining("waits at Release gate") });
+    // Parking waits for the owner: nothing was approved or shipped by time.
+    expect(all.some((e) => e.action === "gate-approved")).toBe(false);
+    expect(all.some((e) => e.action === "shipped")).toBe(false);
   });
 
   describe.each(["finished", "escalated"] as const)("crash recovery for %s outbox replay", (action) => {

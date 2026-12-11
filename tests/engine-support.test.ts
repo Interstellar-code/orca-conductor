@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endRun } from "../src/shared/collab";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { currentVisit } from "../src/shared/work-items";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
@@ -315,14 +316,21 @@ describe("Support preset walk-through", () => {
     const qa = await kickoffAndCloseStage(item.id, "Verified fix end-to-end");
     expect(qa.run).toMatchObject({ itemId: item.id, workstream: "support", block: "qa", reworkRound: 1 });
 
-    // 7. Item stops at Release gate (`rgate`) with status `needs`, and F8 writes NO gate event.
+    // 7. Item stops at Release gate (`rgate`) with status `needs`; the engine records its wait and approves nothing.
     const atGate = (await items.get(item.id))!;
     expect(atGate).toMatchObject({
       status: "needs",
       flow: { workstream: "support", block: "rgate", awaiting: { kind: "gate", code: "gate-waiting" } },
     });
     const beforeApprovalEvents = (await log.list({ itemId: item.id, limit: 100 })).events.slice().reverse();
-    expect(beforeApprovalEvents.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    // Exactly one wait, scoped to this project and item at the gate's own clock.
+    const waits = beforeApprovalEvents.filter((e) => e.action === "gate-waiting");
+    expect(waits).toEqual([
+      expect.objectContaining({ projectId, itemId: item.id, at: currentVisit(atGate)!.at }),
+    ]);
+    // Nothing was approved or shipped before the owner decided.
+    expect(beforeApprovalEvents.some((e) => e.action === "gate-approved")).toBe(false);
+    expect(beforeApprovalEvents.some((e) => e.action === "shipped")).toBe(false);
 
     // 8. Owner approves Release gate via worker-only `gate-resolved: approved` -> shipped with nothing merged.
     advance(30);
@@ -351,9 +359,11 @@ describe("Support preset walk-through", () => {
       { stage: "qa", runId: qa.run.id },
     ]);
 
-    // 10. Verify event ledger order and no gate events written by F8.
+    // 10. Verify event ledger order: the gate wait is recorded before the owner's approval ships it.
     const events = (await log.list({ itemId: item.id, limit: 100 })).events.slice().reverse();
-    expect(events.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    expect(events.filter((e) => e.action === "gate-waiting")).toEqual([
+      expect.objectContaining({ projectId, itemId: item.id, action: "gate-waiting" }),
+    ]);
 
     const summary = events.map((e) => `${e.kind}/${e.action}`);
     expect(summary).toEqual([
@@ -379,6 +389,7 @@ describe("Support preset walk-through", () => {
       "conductor/stage-started", // QA
       "team/finished", // QA closed
       "conductor/stage-moved", // qa -> rgate
+      "conductor/gate-waiting", // parked at Release gate
       "conductor/stage-moved", // rgate -> done (approved)
       "conductor/shipped", // End
     ]);
@@ -417,11 +428,17 @@ describe("Support preset walk-through", () => {
 
     const qaStage = await kickoffAndCloseStage(item.id, "Verified UI fix");
     expect(qaStage.run).toMatchObject({ itemId: item.id, workstream: "support", block: "qa", reworkRound: 1 });
-    expect(await items.get(item.id)).toMatchObject({ status: "needs", flow: { block: "rgate" } });
+    const atGate = (await items.get(item.id))!;
+    expect(atGate).toMatchObject({ status: "needs", flow: { block: "rgate" } });
 
     const events = (await log.list({ itemId: item.id, limit: 100 })).events.slice().reverse();
     const routeDecision = events.find((e) => e.kind === "decision" && e.action === "decided")!;
     expect(routeDecision).toMatchObject({ actor: "rule", data: { point: "route", answer: "no" } });
-    expect(events.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    // One wait, scoped to this project and item, and no owner decision before the gate answers.
+    expect(events.filter((e) => e.action === "gate-waiting")).toEqual([
+      expect.objectContaining({ projectId, itemId: item.id, at: currentVisit(atGate)!.at }),
+    ]);
+    expect(events.some((e) => e.action === "gate-approved")).toBe(false);
+    expect(events.some((e) => e.action === "shipped")).toBe(false);
   });
 });
