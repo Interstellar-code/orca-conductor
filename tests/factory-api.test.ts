@@ -199,3 +199,72 @@ it("recovers interrupted clock stamping without losing an occupied handoff or la
   expect(await items.get(blocked.id)).toMatchObject({ flow: { pendingHandoff: { target: { workstream: "hub", block: "team" } } } });
   expect((await activity()).filter(({ action }) => action === "resumed")).toMatchObject([{ projectId, itemId: null, at: resumed, data: { heldCount: 3 } }]);
 });
+
+it("fences a new command during persisted Resume and admits it once across overlapping ticks", async () => {
+  function latch() {
+    let release!: () => void;
+    const wait = new Promise<void>((ready) => { release = ready; });
+    return { wait, release };
+  }
+
+  const flows = { delivery: { flow: graph } };
+  const item = await items.create({ title: "Verify", projectId, kind: "bug", source: "manual" }, started);
+  const entered = step({ itemId: item.id, projectId, settings, flows, at: started }, null,
+    { type: "enter", receiptId: `entry-${item.id}`, workstream: "delivery", block: "command", at: started });
+  await items.setFlowState(item.id, entered.state, entered.status, started,
+    { expectedRevision: 0, openVisit: { workstream: "delivery", stage: "command" } });
+  await state.setPaused(projectId, true, started);
+  now = resumed;
+  await state.beginResume(projectId, "resume-concurrent", resumed);
+  restart();
+
+  const clearing = latch();
+  const clear = latch();
+  const finishResume = state.finishResume.bind(state);
+  vi.spyOn(state, "finishResume").mockImplementationOnce(async (...args) => {
+    clearing.release();
+    await clear.wait;
+    return finishResume(...args);
+  });
+  const launching = latch();
+  const completeLaunch = latch();
+  let holdLaunch = false;
+  const start = vi.fn<NonNullable<EngineDeps["start"]>>(async () => {
+    launching.release();
+    if (holdLaunch) await completeLaunch.wait;
+    return { kind: "command", handle: { startedAt: 0, terminalId: item.id, token: "token", line: "printf done", timeoutMinutes: 10 } };
+  });
+  const driver = engine(async () => ({ root: checkout, settings, flows }), start);
+  const recovery = driver.tick();
+  try {
+    await Promise.race([clearing.wait, recovery.then(() => { throw new Error("Tick returned without recovering Resume"); })]);
+    expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: "resume-concurrent" } });
+    expect(await items.get(item.id)).toMatchObject({ flow: { clockFrom: resumed } });
+    expect((await items.routeSnapshot(item.id))?.launch).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    clear.release();
+    await recovery;
+  }
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: false, resume: null });
+  expect(start).not.toHaveBeenCalled();
+  holdLaunch = true;
+
+  const running = driver.tick();
+  await Promise.race([launching.wait, running.then(() => { throw new Error("No command start following Resume"); })]);
+  const overlapping = driver.tick();
+  try {
+    const admission = (await items.routeSnapshot(item.id))?.launch;
+    expect(admission).toMatchObject({ effectId: entered.state!.pendingEffect!.id, visit: entered.state!.visit, at: resumed });
+    expect(admission?.receipt).toBeUndefined();
+  } finally {
+    completeLaunch.release();
+    await Promise.all([running, overlapping]);
+  }
+  await driver.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(await items.routeSnapshot(item.id)).toMatchObject({ launch: { effectId: entered.state!.pendingEffect!.id,
+    visit: entered.state!.visit, at: resumed, receipt: { kind: "command" } } });
+  const commandStarts = (await events.list({ itemId: item.id })).events.filter(({ kind, action }) => kind === "command" && action === "started");
+  expect(commandStarts).toHaveLength(1);
+});
