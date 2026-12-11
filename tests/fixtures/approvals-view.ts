@@ -82,9 +82,11 @@ const generic = card({
   item: item(55, "Verify the migration"), where: where("Docs", "Review"), waitingSeconds: 2700, summary: "Review",
   continuation: { kind: "command", workstream: "docs", block: "links", label: "Link check" }, actions: [approve],
 });
+// The wait counts from the gate visit (an hour ago); the timeout 45 minutes ago names the card and its revision.
 const timeout = card({
+  id: `escalation:${itemId(55)}:${ago(2700)}`, revision: ago(2700), escalatedAt: ago(2700),
   kind: "escalation", item: item(55, "Verify the migration"), where: where("Docs", "Review"),
-  waitingSeconds: 2700, summary: "The review gate timed out.",
+  waitingSeconds: 3600, summary: "The review gate timed out.",
   continuation: generic.continuation, escalation: { reason: "gate-timeout", round: 1, retry: null, lastFinding: null }, actions: [approve],
 });
 const recovery = card({
