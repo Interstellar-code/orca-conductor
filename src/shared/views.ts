@@ -115,6 +115,25 @@ export interface FactoryPendingView {
   githubError: string | null;
 }
 
+export interface FactoryStatusView {
+  projectId: string;
+  paused: boolean;
+  pausedSince: string | null;
+  heldCount: number;
+  sweep: {
+    state: "waiting" | "running" | "off";
+    pausedReason: "paused" | "intake-off" | "busy" | "quiet-hours" | null;
+  };
+}
+
+export interface RetryStateView {
+  limit: number;
+  extra: number;
+  used: number;
+  nextRound: number;
+  pastLimit: boolean;
+}
+
 export interface IntakePendingView extends FactoryPendingView {
   manual: ManualPendingRow[];
   github: GithubPendingRow[];
