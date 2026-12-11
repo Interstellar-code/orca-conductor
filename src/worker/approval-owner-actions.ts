@@ -22,14 +22,15 @@ const ownerAction = z.discriminatedUnion("name", [
   z.strictObject({ ...target, name: z.literal("take-over"), runId: id.nullable() }),
   z.strictObject({ ...target, name: z.literal("answer"), visit: id, answer: z.enum(["yes", "no"]) }),
   z.strictObject({ ...target, name: z.literal("route"), destination, expectedRevision: z.int().nonnegative(),
-    expectedVisit: z.strictObject({ itemId: id, ordinal: z.int().nonnegative() }).nullable() }),
+    expectedVisit: z.strictObject({ itemId: id, ordinal: z.int().nonnegative() }).nullable(),
+    mode: z.enum(["pick-target", "force-rules"]).optional() }),
 ]);
 export type PreparedOwnerAction = z.infer<typeof ownerAction>;
 type TakeOver = Extract<PreparedOwnerAction, { name: "take-over" }>;
 type Route = Extract<PreparedOwnerAction, { name: "route" }>;
 type OwnerRoute = Extract<RouteOperation, { origin: "owner" }>;
 type OwnerActionInput = { name: "retry" | "take-over" } | { name: "answer"; answer: "yes" | "no" }
-  | { name: "route"; destination: Route["destination"] };
+  | { name: "route"; destination: Route["destination"]; mode?: Route["mode"] };
 
 export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalCardRef, input: OwnerActionInput): PreparedOwnerAction {
   const checked = requireApprovalAction(source, ref.revision, input.name === "answer" ? `answer-${input.answer}` : input.name);
@@ -47,6 +48,7 @@ export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalC
     case "route": {
       const choice = checked.card.route?.choices.find(({ workstream, block }) => workstream === input.destination.workstream && block === input.destination.block);
       if (choice && checked.route) return { ...base, name: "route", destination: { workstream: choice.workstream, block: choice.block },
+        ...(input.mode && { mode: input.mode }),
         expectedRevision: checked.route.revision, expectedVisit: checked.route.visit };
       break;
     }
@@ -76,7 +78,8 @@ const TAKEOVER_REASONS = ["rework-limit", "command-stopped", "stage-time", "lead
 
 function routeOperation(input: Route, operationId: string): OwnerRoute {
   return { origin: "owner", projectId: input.projectId, operationId, expectedRevision: input.expectedRevision, expectedVisit: input.expectedVisit,
-    request: { mode: "pick-target", target: input.destination } };
+    request: input.mode === "force-rules" ? { mode: "force-rules", expectedTarget: input.destination }
+      : { mode: "pick-target", target: input.destination, requireResolved: true } };
 }
 
 

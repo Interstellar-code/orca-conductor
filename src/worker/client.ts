@@ -11,9 +11,11 @@ import type { IntakeRequestResult } from "../shared/intake";
 import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, intakeSendNumbersSchema, type IntakeAddResult, type IntakeExitCode } from "../shared/intake";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
+import { resolveTarget } from "../shared/routing";
 import { teamTitle } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
+import type { ApprovalFilter, ApprovalResult, ApprovalSelector, ApprovalsQuery, ApprovalsView, FactorySummary } from "../shared/views";
 import type { RoutingView } from "../shared/views";
 import type { WorkstreamsView } from "../shared/views";
 import { shellQuote } from "./hooks";
@@ -44,6 +46,8 @@ const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project",
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
 const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 const ROUTING_VALUED: ReadonlySet<string> = new Set(["kind", "label", "files"]);
+const APPROVALS_VALUED: ReadonlySet<string> = new Set(["filter", "revision", "note"]);
+const APPROVAL_MUTATIONS: ReadonlySet<string> = new Set(["approve", "send-back", "retry", "take-over", "undo", "answer", "route"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
 export function parseArgs(input: unknown, extra?: ReadonlySet<string>): Args {
@@ -110,6 +114,15 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} approve --list [--project <id|path>]  List approval records in the selected project
   ${CLIENT_BIN} revoke <id> | undo <id> [--project <id|path>]
                                                  In an owner terminal, enter the code shown in the Conductor panel
+  ${CLIENT_BIN} approvals [--filter all|plans|ui|escalations] [--project <id|path> | --all-projects] [--limit n]
+  ${CLIENT_BIN} approvals show <card-id>              Read one card in the same project scope
+  ${CLIENT_BIN} approvals approve <card-id> [--revision <r>]
+  ${CLIENT_BIN} approvals send-back <card-id> --note <text|->
+  ${CLIENT_BIN} approvals retry|take-over <card-id>
+  ${CLIENT_BIN} approvals answer <card-id> yes|no
+  ${CLIENT_BIN} approvals route <card-id> <workstream>[/<block>]
+  ${CLIENT_BIN} approvals undo                       Undo the last eligible action
+                                                 Changes need the panel-shown code in an owner terminal
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
   ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
                                                  Work items: label, status, title, stage, project, runs
@@ -117,6 +130,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                                  Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
   ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
+  ${CLIENT_BIN} factory summary [--project <id|path> | --all-projects]  Read the factory header counts
   ${CLIENT_BIN} factory resume [--project <id|path>]   Resume with the one-time owner code shown in the panel
   ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
@@ -199,15 +213,150 @@ const ownerFlags = new Set(["project", "phase", "entry", "ttl"]);
 const ownerNames = new Set(OWNER_PANEL_NAMES.map((name) => name.toLowerCase()));
 const directOwnerVerb = /^(approve|approval|grant|revoke|undo|sendback|retry|takeover|owneraction)/;
 
-function ownerResponse(result: OwnerResult<Record<string, unknown>>, message: string): ShimResponse {
+function queueSelector(cwd: string, flags: Args["flags"]): ApprovalSelector | string {
+  const project = text(flags.project);
+  const allProjects = flags["all-projects"];
+  if (isBlankFlag(flags.project) || (allProjects !== undefined && (allProjects !== true || project))) {
+    return "Use --project <id|path> or --all-projects, not both.";
+  }
+  return allProjects ? { allProjects: true } : factorySelector(cwd, project);
+}
+
+async function readQueue(
+  approvals: Api["approvals"],
+  selector: ApprovalSelector,
+  flags: Args["flags"],
+  query: ApprovalsQuery = {},
+): Promise<ApprovalsView> {
+  const view = await approvals({ ...query, ...selector });
+  if (!flags.project && !selector.allProjects && view.scope.projectId === null) return approvals({ ...query, allProjects: true });
+  return view;
+}
+
+function approvalCommandFailure(error: Exclude<ApprovalResult, { ok: true }>["error"], message: string): ShimResponse {
+  return { isError: true, text: `${error}: ${message}`, data: { ok: false, error, message } };
+}
+
+async function requestApprovalCommand(
+  request: ShimRequest, args: unknown, owner: Pick<OwnerRegistry, "request" | "refuseDirect">, api: Pick<Api, "approvals">,
+): Promise<ShimResponse> {
+  const { words, flags } = parseArgs(args, APPROVALS_VALUED);
+  const [verb, cardId, parameter] = words;
+  const count = verb === "undo" ? 1 : verb === "answer" || verb === "route" ? 3 : 2;
+  if (!APPROVAL_MUTATIONS.has(verb) || words.length !== count
+    || Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && (flag !== "revision" || verb === "undo") && (flag !== "note" || verb !== "send-back"))
+    || isBlankFlag(flags.revision)) return fail(`See ${CLIENT_BIN} help for the approvals actions.`);
+  const selector = queueSelector(request.cwd, flags);
+  if (typeof selector === "string") return fail(selector);
+  const note = text(flags.note)?.trim();
+  if (verb === "send-back" && !note) return approvalCommandFailure("note-required", "Add a note with --note before sending the item back.");
+  if (verb === "answer" && parameter !== "yes" && parameter !== "no") return fail("Answer yes or no.");
+  const view = await readQueue(api.approvals, selector, flags, { cardId, limit: 1, comingUpLimit: 0 });
+  const scoped = view.scope.allProjects ? { allProjects: true } : { projectId: view.scope.projectId ?? undefined };
+  let action: string;
+  let input: Record<string, unknown> = scoped;
+  if (verb === "undo") {
+    if (!view.last?.undoable) return approvalCommandFailure("final", "There is no undoable action in this scope.");
+    action = "undoLast";
+    input = { ...input, actionId: view.last.actionId };
+  } else {
+    const card = view.cards.find((card) => card.id === cardId);
+    if (!card) return approvalCommandFailure("gone", "The card is not waiting in this scope.");
+    const revision = text(flags.revision) ?? card.revision;
+    if (revision !== card.revision) return approvalCommandFailure("stale", "The card changed. Review it again.");
+    input = { ...input, cardId, revision };
+    switch (verb) {
+      case "approve": action = card.kind === "brief" ? "confirmBriefCard" : "approveCard"; break;
+      case "send-back": action = "sendBackCard"; input.note = note; break;
+      case "retry": action = "retryCard"; break;
+      case "take-over": action = "takeOverCard"; break;
+      case "answer": action = "answerDecision"; input.answer = parameter; break;
+      case "route": {
+        action = "routeCard";
+        const destination = resolveTarget(parameter, card.route?.choices.map(({ label, ...choice }) => ({ ...choice, title: label })) ?? []);
+        if (!destination) return approvalCommandFailure("unsupported", "The destination is not an available route choice.");
+        input.destination = destination;
+        break;
+      }
+      default: return ownerResponse(await owner.refuseDirect(), "");
+    }
+  }
+  return ownerResponse(await owner.request({ action, input }), "Enter the one-time code shown in the Conductor panel.");
+}
+
+async function listApprovals(api: Api, cwd: string, { words, flags }: Args): Promise<ShimResponse> {
+  const [verb, cardId] = words;
+  if (APPROVAL_MUTATIONS.has(verb)) return fail(`Use an interactive owner terminal to run ${CLIENT_BIN} approvals ${verb}.`);
+  if (words.length && (verb !== "show" || words.length !== 2)) return fail(`Usage: ${CLIENT_BIN} approvals [show <card-id>]`);
+  if (Object.keys(flags).some((flag) => !["project", "all-projects", "filter", "limit", "json"].includes(flag))) return fail("Unsupported approvals option.");
+  const selector = queueSelector(cwd, flags);
+  if (typeof selector === "string") return fail(selector);
+  const filter = text(flags.filter);
+  if (flags.filter !== undefined && !["all", "plans", "ui", "escalations"].includes(filter ?? "")) return fail("Use --filter all, plans, ui or escalations.");
+  const limit = flags.limit === undefined ? undefined : Number(text(flags.limit));
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) return fail("--limit must be an integer from 1 to 200.");
+  const view = await readQueue(api.approvals, selector, flags, { filter: filter as ApprovalFilter | undefined, limit, cardId });
+  if (cardId && !view.cards.length) return approvalCommandFailure("gone", "The card is not waiting in this scope.");
+  const { counts } = view;
+  const oldest = counts.oldestSince ? ` · oldest ${age(counts.oldestSince, Date.parse(view.at))}` : "";
+  return ok([
+    `Approvals: ${view.scope.allProjects ? "All projects" : view.scope.projectId ?? "No focused project"} · ${view.filter}`,
+    `${counts.waitingOnYou} waiting on you${oldest} · ${counts.waitingOnLeads} waiting on leads · ${counts.escalated} escalations`,
+    `Approved today: ${counts.approvedToday.byYou} by you, ${counts.approvedToday.byLeads} by leads`,
+    ...view.cards.flatMap((card) => {
+      const heading = `${card.id}  ${card.kind} · ${card.title} · ${card.project.name ?? card.project.id ?? "No project"} · ${card.where.text}`;
+      if (!cardId) return [heading, card.summary];
+      return [heading, card.summary, `Revision: ${card.revision}`, `Waiting since: ${card.since}`,
+        card.brief && `Brief: ${card.brief.goal} · ${card.brief.acceptance} checks · ${card.brief.tasks} tasks · ${card.brief.roles.join(", ")}`,
+        card.plan && `Plan: ${card.plan.path} · ${card.plan.digest}${card.plan.phase === null ? "" : ` · phase ${card.plan.phase}`}${card.plan.review ? ` · ${card.plan.review}` : ""}`,
+        card.continuation && `On approval: ${card.continuation.kind === "ship" ? "Ship" : card.continuation.label}`,
+        card.escalation && `Escalation: ${card.escalation.reason} · round ${card.escalation.round}${card.escalation.lastFinding ? ` · ${card.escalation.lastFinding}` : ""}`,
+        card.decision && `Decision: ${card.decision.question}`,
+        ...(card.route?.choices.map(({ label, workstream, block }) => `Route: ${label} (${workstream}${block === null ? "" : `/${block}`})`) ?? []),
+        card.run && `Run: ${card.run.id} · ${card.run.progress.done}/${card.run.progress.total} tasks`,
+        card.worktreePath && `Worktree: ${card.worktreePath}`,
+        ...card.actions.map((action) => `Action: ${action.label}${action.enabled ? action.needsNote ? " (note required)" : "" : ` (disabled${action.why ? `: ${action.why}` : ""})`}`),
+        card.links.length > 0 && `Links: ${card.links.map(({ label }) => label).join(", ")}`,
+      ];
+    }),
+    view.last && `Last action: ${view.last.message} · ${view.last.at}${view.last.undoable ? " · Undo available" : ""}`,
+    `Coming up: ${view.comingUp.total}`,
+    ...view.comingUp.entries.map(({ item, gate, after, hops, uncertain }) =>
+      `${item.label} ${item.title} · ${gate}${after ? ` after ${after}` : ""} · ${hops} hops${uncertain ? " · uncertain" : ""}`),
+    ...view.memberPlans.map(({ runId, title, counts }) => `Member plans: ${runId} ${title} · ${counts.waiting} waiting, ${counts.sentBack} sent back, ${counts.approved} approved`),
+    ...view.problems.map((problem) => `Problem: ${problem}`),
+  ], view);
+}
+
+async function showFactorySummary(api: Api, cwd: string, flags: Args["flags"]): Promise<ShimResponse> {
+  if (Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && flag !== "json")) return fail("Unsupported factory summary option.");
+  const selector = queueSelector(cwd, flags);
+  if (typeof selector === "string") return fail(selector);
+  let summary: FactorySummary = await api.factorySummary(selector);
+  if (!flags.project && !selector.allProjects && summary.scope.projectId === null) summary = await api.factorySummary({ allProjects: true });
+  return ok([`Factory: ${summary.scope.allProjects ? "All projects" : summary.scope.projectId ?? "No focused project"}`,
+    `Intake: ${summary.intake}`, `Automations: ${summary.automations.length}`,
+    ...summary.automations.map((row) => `${row.name}: ${row.enabled ? row.state : "disabled"}${row.lastRunAt ? ` · last ${row.lastRunAt}` : ""}${row.nextAt ? ` · next ${row.nextAt}` : ""}${row.reason ? ` · ${row.reason}` : ""}`),
+    `In flight: ${summary.inFlight}`, `Shipped this week: ${summary.shippedThisWeek}`, `Escalations: ${summary.escalations}`, `Waiting on you: ${summary.waitingOnYou}`,
+  ], summary);
+}
+
+function ownerResponse(result: OwnerResult<Record<string, unknown>> & { approvalResult?: ApprovalResult }, message: string): ShimResponse {
+  const approval = result.approvalResult;
+  if (approval) return approval.ok
+    ? ok([approval.message, approval.worktreePath, ...(approval.cleanupFailures ?? []),
+      approval.briefConfirmation && `Saved: ${approval.briefConfirmation.saved} · Notified: ${approval.briefConfirmation.notified} · Started: ${approval.briefConfirmation.started}`,
+    ], approval)
+    : approvalCommandFailure(approval.error, approval.message);
   return result.ok ? ok([message], result) : { isError: true, text: `${result.code}: ${result.error}`, data: result };
 }
 
 /** Separate from ClientDeps and generic dispatch. A self-asserted client flag never bypasses the challenge. */
-export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistry, "request" | "redeem" | "refuseDirect">): Promise<ShimResponse> | undefined {
+export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistry, "request" | "redeem" | "refuseDirect">, queueApi?: Pick<Api, "approvals">): Promise<ShimResponse> | undefined {
   if (typeof request.command !== "string") return undefined;
   const command = request.command.trim().toLowerCase();
   if (command === "approval-records" || command === "approval-for") return undefined;
+  if (command === "approvals" && !APPROVAL_MUTATIONS.has(parseArgs(request.input, APPROVALS_VALUED).words[0])) return undefined;
   const normalized = command.replace(/^api\./, "").replace(/[-_\s]+/g, "");
   const challenge = command === "owner-action-request" || command === "owner-action-redeem";
   if (!challenge && !ownerNames.has(normalized) && !directOwnerVerb.test(normalized)) return undefined;
@@ -225,6 +374,11 @@ export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistr
     const raw = action as { verb: unknown; args?: unknown };
     if (Object.keys(raw).some((key) => key !== "verb" && key !== "args") || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")) {
       return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    if (raw.verb === "approvals") {
+      return queueApi
+        ? requestApprovalCommand(request, raw, owner, queueApi).catch((error) => approvalCommandFailure("failed", error instanceof Error ? error.message : String(error)))
+        : owner.refuseDirect().then((result) => ownerResponse(result, ""));
     }
     const { words, flags } = parseArgs(raw, ownerFlags);
     const isPlan = raw.verb === "approve";
@@ -545,9 +699,10 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const now = deps.now ?? Date.now;
   const command = request.command.trim().toLowerCase();
   const parsed = parseArgs(request.input, command === "items" || command === "events" ? FACTORY_FLAGS
-    : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : command === "routing" ? ROUTING_VALUED : undefined);
+    : command === "approvals" ? APPROVALS_VALUED : command === "workstreams" ? WORKSTREAM_FLAGS : command === "intake" ? INTAKE_VALUED : command === "routing" ? ROUTING_VALUED : undefined);
   const { words, flags } = parsed;
   if (command === "routing") return handleRouting(api, request.cwd, parsed);
+  if (command === "approvals") return listApprovals(api, request.cwd, parsed);
   if (command === "intake" || (command === "factory" && words[0] === "pending")) {
     return handleIntake(request, api, parsed, command === "factory");
   }
@@ -874,6 +1029,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     }
     case "factory": {
       const [action] = words;
+      if (action === "summary" && words.length === 1) return showFactorySummary(api, request.cwd, flags);
       if (action === "resume") return fail(`Use an interactive owner terminal to run ${CLIENT_BIN} factory resume.`);
       if (words.length !== 1 || (action !== "settings" && action !== "status" && action !== "pause")) {
         return fail(`Usage: ${CLIENT_BIN} factory settings|status|pause [--project <id|path>]`);

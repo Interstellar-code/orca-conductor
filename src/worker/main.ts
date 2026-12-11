@@ -463,6 +463,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
     queue: approvalQueue,
+    routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }),
+      previewRules: routing.previewRules },
     actions: factoryActions,
     changed: postChanged,
   });
@@ -562,7 +564,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   // ----- The agents' `agent-team` command
   const serve: ShimHandler = (request, caller) => {
-    const ownerAnswer = handleOwnerAction(request, owner);
+    const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
     if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });

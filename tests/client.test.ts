@@ -3,12 +3,26 @@ import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { buildSync } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestOwnerAction } from "../src/cli/orca-conductor";
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam, serializeTeam } from "../src/shared/team";
-import type { Api } from "../src/worker/api";
+import { step } from "../src/shared/engine";
+import type { OrcaAdapter, WorkspaceRow } from "../src/worker/adapter";
+import { createApi, createApprovalReads, type Api } from "../src/worker/api";
+import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry } from "../src/worker/approval-grants";
+import { createApprovalOwnerActions } from "../src/worker/approval-owner-actions";
+import { ApprovalService } from "../src/worker/approvals";
+import { createRouting } from "../src/worker/routing";
+import { ApprovalJournal } from "../src/worker/approvals-log";
+import { EventLog } from "../src/worker/event-log";
+import { listWorkstreamFlows } from "../src/worker/workstream-flows";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 import { handleClient, handleOwnerAction, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
@@ -17,6 +31,7 @@ import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, IntakeApi, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 import { intakeIssuesFixture, intakePendingFixture, partialIntakeSweepFixture } from "./fixtures/intake-view";
 import { factoryWorkstreamsView } from "./fixtures/factory-run-view";
+import { APPROVALS_FIXTURES } from "./fixtures/approvals-view";
 
 const team = { version: 1 as const, name: "web", goal: "", mode: "auto" as const, lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [] };
 
@@ -825,6 +840,174 @@ describe("factory settings and workstreams CLI", () => {
     ]);
     expect(owner.refuseDirect).toHaveBeenCalledOnce();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("approvals CLI", () => {
+  const projectId = "queue-project";
+  const at = "2026-12-08T17:00:00.000Z";
+  const context = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+
+  it("refuses an actual non-TTY approval action before contacting a worker", () => {
+    const root = mkdtempSync(join(tmpdir(), "conductor-approvals-cli-"));
+    try {
+      const outfile = join(root, "conductor.cjs");
+      buildSync({ entryPoints: ["src/cli/orca-conductor.ts"], outfile, platform: "node", format: "cjs", bundle: true });
+      const result = spawnSync(process.execPath, [outfile, "--json", "--socket", join(root, "missing.sock"), "approvals", "approve", "brief:lead"], { encoding: "utf8", input: "" });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      expect(result.stdout).toBe("");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it("renders queue and summary reads with the unmodified typed response as JSON data", async () => {
+    const view = APPROVALS_FIXTURES.sidebar;
+    const summary = APPROVALS_FIXTURES.summary;
+    const api = { approvals: vi.fn(async () => view), factorySummary: vi.fn(async () => summary) };
+    const run = (command: string, ...args: string[]) => handleClient({
+      command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/code/app", client: true,
+    }, { api: api as unknown as Api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] });
+    expect(await run("approvals", "--all-projects")).toMatchObject({ isError: false, text: expect.stringContaining(`Coming up: ${view.comingUp.total}`), data: view });
+    const card = view.cards[0];
+    expect(await run("approvals", "show", card.id, "--project", projectId)).toMatchObject({
+      isError: false, text: expect.stringContaining(`Revision: ${card.revision}\nWaiting since: ${card.since}`), data: view,
+    });
+    expect(api.approvals.mock.calls[1]).toEqual([expect.objectContaining({ cardId: card.id, projectId })]);
+    expect(await run("factory", "summary", "--all-projects")).toMatchObject({ isError: false, text: expect.stringContaining("Shipped this week:"), data: summary });
+    expect(api.factorySummary.mock.calls).toEqual([[{ allProjects: true }]]);
+  });
+
+  it("uses the stored brief and normalized route payload; a valid code cannot redeem a substituted destination", async () => {
+    const root = mkdtempSync(join(tmpdir(), "conductor-approval-wire-"));
+    const dir = join(root, "state");
+    const store = new Store(dir);
+    const items = new WorkItems(dir);
+    const events = new EventLog(dir);
+    const journal = new ApprovalJournal(dir);
+    const writer = new FactoryWriter(items, events, () => at);
+    const approvals = new ApprovalService(dir, { writer, clock: () => at, openVisit: async () => null });
+    const spaces: WorkspaceRow[] = [{ id: "ws", name: "Repository", kind: "folder", project: "Repository", projectId, path: root, hostId: "local", branch: null }];
+    const adapter = { orca: { host: { call: async () => ({ projects: [{ id: projectId, name: "Repository", kind: "folder", path: root, hostId: "local" }] }) } },
+      listWorkspaces: async () => spaces } as unknown as OrcaAdapter;
+    const support = FLOW_PRESETS.find(({ id }) => id === "support")!.flow;
+    const configPath = join(root, ".conductor", "factory.json");
+    const flowsPath = join(root, ".conductor", "workstreams");
+    mkdirSync(flowsPath, { recursive: true });
+    writeFileSync(join(flowsPath, "support.flow.json"), JSON.stringify(support));
+    const setRule = (block: string) => writeFileSync(configPath, JSON.stringify({
+      version: 1, routing: { rules: [{ id: "route-chore", when: { kinds: ["chore"] }, goesTo: { workstream: "support", block } }] },
+    }));
+    const project = { ok: true, projectId, root } as const;
+    const factory = { root, settings: defaultFactorySettings(), flows: { support: { flow: support } } };
+    const routing = createRouting({ items, writer, project: async () => project, clock: () => at, readFlows: (selected) => listWorkstreamFlows(selected, async () => true) });
+    const reads = createApprovalReads({ adapter, store, workItems: items, eventLog: events, routing }, { clock: () => at, project: async () => factory });
+    const api = createApi({ adapter, store, workItems: items, eventLog: events, routing, approvalReads: reads,
+      problems: () => [], settings: async () => ({ directive: false, defaultTeam: "" }) });
+    const fail = async (): Promise<never> => { throw new Error("Unexpected gate action"); };
+    const itemActions = createApprovalOwnerActions({ items, journal, store, gates: { retry: fail },
+      engine: { answerOwner: fail, recover: fail }, routing, events, terminals: { alive: fail, close: fail }, clock: () => at });
+    const itemAction = vi.fn(itemActions.perform);
+    const notify = vi.fn(async () => true);
+    const registry = createOwnerRegistry({ store, approvals, notify, changed: () => undefined, resolveTeam: async () => null, ownerUser: () => "owner",
+      workspace: async () => project,
+      routeDraft: { snapshot: (id) => items.routeSnapshot(id), targets: (id) => api.routeTargets({ projectId: id }), previewRules: routing.previewRules },
+      queue: { reads, journal, writer, clock: () => at, leads: () => store.leads(),
+        gates: { last: async () => null, prepareUndo: fail, perform: fail, recover: fail }, items: { perform: itemAction, recover: fail } },
+    });
+    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+    registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() {} }; } });
+    try {
+      await store.load();
+      const brief = { title: "Shortcuts", goal: "Explain the shortcuts", requirements: [], acceptance: [], constraints: [], outOfScope: [] };
+      await store.setLead({ terminalId: "lead", workspaceId: "ws", path: root, projectId, projectName: "Repository", source: { kind: "inline" },
+        team: team as never, mode: null, locked: "team", roles: [], agentSessionId: null, createdAt: at, endedAt: null,
+        brief: { brief, roles: [], tasks: [], rounds: 1, reason: "", planApproval: false, seq: 0, at } });
+      const item = await items.create({ kind: "chore", title: "Route needed", source: "manual", projectId }, at);
+      const entered = step({ ...factory, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", workstream: "support", block: "route", at }).state!;
+      await items.setFlowState(item.id, { ...entered, workstream: null, block: null, awaiting: { kind: "route", code: "no-rule", at, reason: "No rule" } }, "needs", at);
+      const wire = async (command: string, input: unknown) => {
+        const request = { command, input, client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: root };
+        return await (handleOwnerAction(request, registry, api) ?? handleClient(request, {
+          api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
+        }));
+      };
+      const pending = async () => await handlers.get("api.pendingGrants")!({}, context) as { requestId: string; code: string; detail: string; action: string }[];
+      const payload = (detail: string) => JSON.parse(detail.slice(detail.indexOf("\n") + 1));
+      const [briefCard] = (await reads.read({ projectId })).cards.filter(({ kind }) => kind === "brief");
+      let prompts = 0;
+      const confirmed = await requestOwnerAction({ verb: "approvals", args: ["approve", briefCard.id, "--project", projectId] }, {
+        send: (command, input) => {
+          if (command === "owner-action-redeem") expect(Object.keys(input as object).sort()).toEqual(["code", "requestId"]);
+          return wire(command, input);
+        },
+        prompt: async () => {
+          const [challenge] = await pending();
+          expect(challenge).toMatchObject({ action: "confirmBriefCard", detail: expect.stringContaining(briefCard.revision) });
+          expect(store.lead("lead")?.brief?.confirmedBy).toBeUndefined();
+          return prompts++ === 0 ? (challenge.code === "000000" ? "000001" : "000000") : challenge.code;
+        },
+        report: () => undefined,
+      });
+      expect(prompts).toBe(2);
+      expect(confirmed).toMatchObject({ isError: false, data: { ok: true, briefConfirmation: { saved: true, notified: true, started: false } } });
+      expect(notify).toHaveBeenCalledOnce();
+      expect(await approvals.readApprovalRecords()).toEqual([]);
+      const [route] = (await reads.read({ projectId })).cards;
+      expect(await wire("owner-action-request", { verb: "approvals", args: ["route", route.id, "support/tri", "--project", projectId] })).toMatchObject({
+        isError: false, data: { action: "routeCard" },
+      });
+      const [challenge] = await pending();
+      expect(challenge.detail).toContain('"destination":{"block":"tri","workstream":"support"}');
+      expect(challenge.detail).toContain(route.revision);
+      expect(await wire("owner-action-redeem", { requestId: challenge.requestId, code: challenge.code, input: { revision: route.revision, destination: { workstream: "support", block: "fix" } } })).toMatchObject({
+        isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" },
+      });
+      expect(itemAction).not.toHaveBeenCalled();
+      expect(await wire("owner-action-redeem", { requestId: challenge.requestId, code: challenge.code })).toMatchObject({ isError: false });
+      expect(itemAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "route", revision: route.revision,
+        destination: { workstream: "support", block: "tri" } }), expect.objectContaining({ principal: { type: "owner", via: "cli", osUser: "owner" } }));
+      expect(await pending()).toEqual([]);
+
+      const waiting = await items.create({ kind: "chore", title: "No applicable rule", source: "manual", projectId }, at);
+      expect((await routing.routeIntake(waiting.id, projectId, "initial-needs")).outcome).toMatchObject({ outcome: "needs", code: "no-rule" });
+      setRule("tri");
+      const auto = (id: string) => ["route", id, "--auto", "--project", projectId];
+      expect(await wire("intake", { args: auto(waiting.id) })).toMatchObject({ isError: true, text: expect.stringContaining("verified owner") });
+      await expect(routing.routeIntake(waiting.id, projectId, "cannot-bypass")).rejects.toMatchObject({ code: "not-routable" });
+      const snapshot = await items.routeSnapshot(waiting.id);
+      expect(await wire("owner-action-request", { verb: "intake-route", args: auto(waiting.id) })).toMatchObject({ isError: false });
+      const [oldAuto] = await pending();
+      expect(payload(oldAuto.detail)).toMatchObject({ mode: "force-rules", destination: { workstream: "support", block: "tri" }, expectedRevision: snapshot!.revision });
+      setRule("fix");
+      expect(await wire("owner-action-redeem", { requestId: oldAuto.requestId, code: oldAuto.code })).toMatchObject({
+        isError: true, text: "stale: This route no longer resolves to the reviewed destination. Review the route again.",
+      });
+      expect(await items.routeSnapshot(waiting.id)).toEqual(snapshot);
+      expect(await wire("owner-action-request", { verb: "intake-route", args: auto(waiting.id) })).toMatchObject({ isError: false });
+      const [newAuto] = await pending();
+      const reviewed = payload(newAuto.detail);
+      expect(reviewed).toMatchObject({ mode: "force-rules", destination: { workstream: "support", block: "fix" }, revision: payload(oldAuto.detail).revision });
+      expect(await wire("owner-action-redeem", { requestId: newAuto.requestId, code: newAuto.code })).toMatchObject({ isError: false, text: "Item routed" });
+      const operation = { origin: "owner", operationId: reviewed.operationId, projectId, expectedRevision: snapshot!.revision, expectedVisit: snapshot!.visit,
+        request: { mode: "force-rules", expectedTarget: { workstream: "support", block: "fix" } } } as const;
+      expect(await items.routeReceipt(waiting.id, operation)).toMatchObject({ outcome: { outcome: "routed", via: "rule" } });
+
+      const legacy = await items.create({ kind: "chore", title: "Open Inbox item", source: "manual", projectId }, at);
+      expect(await wire("owner-action-request", { verb: "intake-route", args: ["route", legacy.id, "Support/Triage", "--project", projectId] })).toMatchObject({ isError: false });
+      const [legacyCode] = await pending();
+      expect(await wire("owner-action-redeem", { requestId: legacyCode.requestId, code: legacyCode.code })).toMatchObject({ isError: false });
+      expect(await items.get(legacy.id)).toMatchObject({ visits: [{ stage: "tri" }] });
+      expect(await wire("owner-action-request", { verb: "intake-route", args: auto(legacy.id) })).toMatchObject({ isError: true });
+      const fresh = await items.create({ kind: "chore", title: "New intake", source: "manual", projectId }, at);
+      expect((await routing.routeIntake(fresh.id, projectId, "initial-routed")).outcome).toMatchObject({
+        outcome: "routed", via: "rule", target: { workstream: "support", block: "fix" },
+      });
+    } finally {
+      registry.dispose();
+      rmSync(root, { force: true, recursive: true });
+    }
   });
 });
 

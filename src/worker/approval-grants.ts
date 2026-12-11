@@ -7,6 +7,7 @@ import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
 import { resolveTarget } from "../shared/routing";
+import type { RouteOutcome } from "../shared/routing";
 import type { ApprovalResult, ApprovalSelector, ApprovalView, GrantRequestView, OwnerResult, ProjectSelector, RouteTargetsView } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
 import type { ApprovalReads } from "./api";
@@ -146,6 +147,7 @@ interface RegistryDeps {
   routeDraft?: {
     snapshot(itemId: string): Promise<RouteSnapshot | undefined>;
     targets(projectId: string): Promise<RouteTargetsView>;
+    previewRules?(project: FactoryProject, item: RouteSnapshot["item"]): Promise<RouteOutcome>;
   };
   actions?: { [K in EffectName]?: InjectedAction<K> };
 }
@@ -415,7 +417,14 @@ export class OwnerRegistry {
   }
 
   private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
-    if (this.deps.queue && isQueueAction(action)) return this.prepareQueue(action, raw);
+    if (this.deps.queue && isQueueAction(action)) {
+      if (action === "routeCard") {
+        const command = via === "cli" ? routeCommand.safeParse(raw) : null;
+        const panel = via === "panel" ? routeAction.safeParse(raw) : null;
+        if (command?.success || panel?.success) return this.prepareIntakeRoute(command?.data, panel?.data);
+      }
+      return this.prepareQueue(action, raw);
+    }
     if ((via === "cli" || this.deps.queue) && rawGateAction(action)) {
       throw new ApprovalError("GRANT_FORBIDDEN");
     }
@@ -496,6 +505,58 @@ export class OwnerRegistry {
     return { ...base, target, detail: details.join("\n"), perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId, projectId }) };
   }
 
+  private async prepareIntakeRoute(
+    command: z.output<typeof routeCommand> | undefined,
+    panel: z.output<typeof routeAction> | undefined,
+  ): Promise<PreparedAction> {
+    const draft = this.deps.routeDraft;
+    if (!draft) throw new ApprovalError("GRANT_FORBIDDEN");
+    const { itemId, projectId, workspacePath } = command ?? panel!;
+    const project = await this.deps.workspace({ projectId, workspacePath });
+    const snapshot = await draft.snapshot(itemId);
+    if (snapshot?.item.projectId !== project.projectId) throw new ApprovalActionRefused("gone", "The item was not found in this project.");
+    if (panel && (panel.expectedRevision !== snapshot.revision || canonicalJson(panel.expectedVisit) !== canonicalJson(snapshot.visit))) {
+      throw new ApprovalActionRefused("stale", "The item changed. Review the route again.");
+    }
+    const awaiting = snapshot.item.flow?.awaiting;
+    const cardId = `route:${itemId}:${awaiting?.at ?? snapshot.item.updatedAt}`;
+    const source = awaiting?.kind === "route" ? await this.deps.queue!.reads.resolve({ projectId: project.projectId }, cardId) : null;
+    if (awaiting?.kind === "route" && (!source || !("item" in source) || source.route?.revision !== snapshot.revision)) {
+      throw new ApprovalActionRefused("stale", "The item changed. Review the route again.");
+    }
+    if (snapshot.item.flow?.workstream != null || snapshot.item.visits.at(-1)?.leftAt === null
+      || snapshot.item.status === "shipped" || snapshot.item.status === "ended") {
+      throw new ApprovalActionRefused("unsupported", "The item is not available for routing.");
+    }
+    let choices = source?.card.route?.choices.map(({ label, ...choice }) => ({ ...choice, title: label }));
+    if (!choices) {
+      const options = await draft.targets(project.projectId);
+      if (!options.ok) throw new ApprovalError("APPROVAL_UNREADABLE", options.error.message);
+      choices = options.options;
+    }
+    const mode = command?.mode ?? panel!.request.mode;
+    let destination;
+    if (mode === "force-rules") {
+      const outcome = await draft.previewRules?.(project, snapshot.item);
+      if (outcome?.outcome !== "routed") throw new ApprovalActionRefused("unsupported", "The routing rules do not resolve to an available destination.");
+      destination = outcome.target;
+    } else if (command?.mode === "pick-target") {
+      destination = resolveTarget(command.targetText, choices);
+    } else if (panel?.request.mode === "pick-target") {
+      destination = panel.request.target;
+    }
+    const reviewed = destination;
+    if (!reviewed || !choices.some(({ workstream, block }) => reviewed.workstream === workstream && reviewed.block === block)) {
+      throw new ApprovalActionRefused("unsupported", "The route target is unknown, ineligible or ambiguous in this project.");
+    }
+    const expected = { expectedRevision: snapshot.revision, expectedVisit: snapshot.visit };
+    const payload = source
+      ? prepareOwnerAction(source, { cardId, revision: source.card.revision }, { name: "route", mode, destination: reviewed })
+      : { name: "route" as const, itemId, cardId, projectId: project.projectId, awaitingAt: awaiting?.at ?? snapshot.item.updatedAt,
+        revision: digestBrief(expected), mode, destination: reviewed, ...expected };
+    return this.preparedQueueAction("routeCard", payload, source?.card.title ?? snapshot.item.title, randomUUID());
+  }
+
   private async prepareQueue(action: QueueActionName, raw: unknown): Promise<PreparedAction> {
     const queue = this.deps.queue!;
     const parsed = queueSchemas[action].safeParse(raw);
@@ -536,6 +597,14 @@ export class OwnerRegistry {
         case "undoLast": throw new ApprovalActionRefused("unsupported", "Name the action to undo.");
       }
     }
+    return this.preparedQueueAction(action, payload, target, operationId);
+  }
+
+  private preparedQueueAction(
+    action: QueueActionName, payload: PreparedGateAction | PreparedOwnerAction | PreparedBrief,
+    target: string, operationId: string,
+  ): PreparedAction {
+    const queue = this.deps.queue!;
     // The challenge closes over an independent parsed payload, never over the caller's object.
     const detail = canonicalJson({ operationId, ...payload });
     const projectId = payload.projectId;

@@ -1,6 +1,7 @@
 import { resolveDecisionPoints } from "../shared/factory-settings";
 import { describeRule, routeFacts, routeItem, type FlowIndex, type RouteFacts, type RouteOutcome, type RouteTargetOption } from "../shared/routing";
 import type { FlowsView } from "../shared/views";
+import type { WorkItem } from "../shared/work-items";
 import { qualifyFlowTarget, type Flow } from "../shared/workstream-flow";
 import type { FactoryRootResult, FactoryProject } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
@@ -98,16 +99,19 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     const snapshot = await items.routeSnapshot(id);
     if (!snapshot) throw new Error("Work item was not found or is damaged.");
     if (snapshot.item.projectId !== operation.projectId) throw new RouteMutationError("scope-mismatch", "The item belongs to a different project.");
-    let input: Awaited<ReturnType<typeof load>> | undefined;
+    const request = operation.origin === "owner" ? operation.request : { mode: "use-stored-target" } as const;
+    let resolvedProject: FactoryProject | undefined;
     if (operation.projectId !== null) {
       const resolved = await project(operation.projectId);
       if (!resolved.ok) throw new RoutingReadError(resolved.error);
-      input = await load(resolved);
+      resolvedProject = resolved;
     }
-    const request = operation.origin === "owner" ? operation.request : { mode: "use-stored-target" } as const;
-    return audit(await items.route(id, operation, clock(), (item) => {
-      if (!input) return { outcome: { outcome: "escalated", code: "no-project", reason: "No project for this item" } };
-      const { rules, flows, fallback } = input;
+    const checkUnderLock = request.mode === "force-rules" && request.expectedTarget !== undefined;
+    const input = resolvedProject && !checkUnderLock ? await load(resolvedProject) : undefined;
+    return audit(await items.route(id, operation, clock(), async (item) => {
+      const current = resolvedProject && checkUnderLock ? await load(resolvedProject) : input;
+      if (!current) return { outcome: { outcome: "escalated", code: "no-project", reason: "No project for this item" } };
+      const { rules, flows, fallback } = current;
       const outcome = routeItem(routeFacts(item, request, fallback), rules, flows);
       if (outcome.outcome !== "routed") return { outcome };
       const entry = flows.get(outcome.target.workstream);
@@ -138,6 +142,10 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     list: async (project: FactoryProject) => {
       const { rules, flows, fallback } = await load(project);
       return { rules: rules.map((rule) => describeRule(rule, flows)), fallback };
+    },
+    previewRules: async (project: FactoryProject, item: WorkItem): Promise<RouteOutcome> => {
+      const { rules, flows, fallback } = await load(project);
+      return routeItem(routeFacts(item, { mode: "force-rules" }, fallback), rules, flows);
     },
     test: async (project: FactoryProject, facts: Pick<RouteFacts, "kind" | "labels" | "files">): Promise<RouteOutcome> => {
       const { rules, flows, fallback } = await load(project);

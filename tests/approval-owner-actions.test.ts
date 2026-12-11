@@ -88,9 +88,12 @@ describe("scoped owner mutations", () => {
     const prepared = prepareOwnerAction(source, ref, { name: "route", destination: triage });
     if (prepared.name !== "route") throw new Error("Wrong payload");
     const snapshot = (await items.routeSnapshot(item.id))!;
-    await items.setFlowState(item.id, { ...snapshot.item.flow!, clockFrom: now }, snapshot.item.status, now);
+    await items.setFlowState(item.id, { ...snapshot.item.flow!, awaiting: { kind: "route", code: "no-rule", at: card.since, reason: "Replacement wait" } }, snapshot.item.status, card.since);
     expect(await actions.perform(prepared, owner("stale-route"))).toMatchObject({ ok: false, error: "stale" });
-    const fresh = prepareOwnerAction(await queue.resolve(context, card.id), ref, { name: "route", destination: triage });
+    const refreshed = await queue.resolve(context, card.id);
+    expect(refreshed?.card.revision).not.toBe(card.revision);
+    expect(() => prepareOwnerAction(refreshed, ref, { name: "route", destination: triage })).toThrow(expect.objectContaining({ code: "stale" }));
+    const fresh = prepareOwnerAction(refreshed, { ...ref, revision: refreshed!.card.revision }, { name: "route", destination: triage });
     if (fresh.name !== "route") throw new Error("Wrong payload");
     expect(await actions.perform(fresh, owner("pick-triage"))).toMatchObject({ ok: true });
     expect(await actions.perform({ ...fresh, destination: { workstream: "development", block: "plan" } }, owner("pick-triage"))).toMatchObject({ ok: false });

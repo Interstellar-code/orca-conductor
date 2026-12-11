@@ -155,16 +155,25 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
     }
     const items = (await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; }))
       .filter((item) => inScope(context, approvalItemProject(item, context)));
-    for (const item of items) {
+    for (let item of items) {
       if (cardId !== undefined && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`)
         && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
       if (!item.flow || item.flow.takenOver || item.status === "shipped" || item.status === "ended") continue;
-      const projectId = approvalItemProject(item, context);
-      const project = await projectOf(projectId);
-      const { flow } = item;
-      const awaiting = flow.awaiting;
-      if (!awaiting) continue;
       try {
+        const projectId = approvalItemProject(item, context);
+        let route: Pick<RouteSnapshot, "revision" | "visit"> | null = null;
+        if (item.flow.awaiting?.kind === "route") {
+          const snapshot = await deps.items.routeSnapshot(item.id);
+          if (!snapshot?.item.flow || snapshot.item.flow.awaiting?.kind !== "route"
+            || snapshot.item.flow.takenOver || snapshot.item.status === "shipped" || snapshot.item.status === "ended"
+            || approvalItemProject(snapshot.item, context) !== projectId) continue;
+          item = snapshot.item;
+          route = { revision: snapshot.revision, visit: snapshot.visit };
+        }
+        const project = await projectOf(projectId);
+        const flow = item.flow!;
+        const awaiting = flow.awaiting;
+        if (!awaiting) continue;
         const visit = currentVisit(item);
         const gateWait = awaiting.kind === "gate" || awaiting.code === "gate-timeout";
         const gate = gateWait && project && projectId ? inspectApprovalGate(item, projectId, project) : null;
@@ -208,11 +217,8 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
           card.retryModel = (reason === "command-stopped" || reason === "rework-limit") && lead?.team.lead.model ? lead.team.lead.model : null;
         }
         if (kind === "decision" && block?.kind === "decision") card.decision = { point: awaiting.point ?? block.point ?? null, question: block.question };
-        let route: Pick<RouteSnapshot, "revision" | "visit"> | null = null;
-        if (kind === "route") {
-          const snapshot = await deps.items.routeSnapshot(item.id);
-          if (snapshot?.item.flow?.awaiting?.at !== awaiting.at || snapshot?.item.flow?.awaiting?.kind !== "route") continue;
-          route = { revision: snapshot.revision, visit: snapshot.visit };
+        if (route) {
+          card.revision = digestBrief({ since, ...route });
           card.route = { code: awaiting.code, choices: projectId ? (await deps.targets(projectId)).map(({ workstream, block, title }) => ({ workstream, block, label: title })) : [] };
         }
         const links: ApprovalLink["kind"][] = ["item"];
