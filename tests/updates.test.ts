@@ -751,7 +751,12 @@ describe.skipIf(process.platform === "win32")("serving an earlier version's sock
       socket.on("error", reject);
       socket.write("ping\n");
     });
-  const answering = (text: string) => createServer((socket) => socket.end(text));
+  // The probe in listenWhenFree connects and hangs up at once, so the stand-in worker's side of that
+  // connection can be reset; without a handler that reset is an unhandled error that fails the run.
+  const answering = (text: string) => createServer((socket) => {
+    socket.on("error", () => undefined);
+    socket.end(text);
+  });
   const listening = (server: Server) => new Promise<void>((resolve) => (server.listening ? resolve() : server.once("listening", () => resolve())));
 
   it("waits while the earlier worker still serves it, then takes it", async () => {
