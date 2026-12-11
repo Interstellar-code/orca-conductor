@@ -132,6 +132,52 @@ it("creates the first worktree and issues Planning instructions for the canonica
   expect(store.lead("terminal-stage")?.factory?.authority).toBeUndefined();
 });
 
+it("reuses the item worktree a failed attempt already created instead of creating it again (#147)", async () => {
+  const { runner, adapter, cli, launch } = setup();
+  const input = await request("plan", false);
+  const created = join(root, "factory-created");
+  vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: "repo::created", path: created, projectId: "repo", branch: "stage", hostId: "local",
+    kind: "worktree", name: `factory-${input.item.id.toLowerCase()}` }]);
+  await runner.start(input);
+  expect(cli).not.toHaveBeenCalled();
+  expect(launch.mock.calls[0]![0].path).toBe(created);
+});
+
+it("tells the engine a failure before the launch is safe to retry, and escalates after three, but never a failure during the launch (#147)", async () => {
+  const { runner, cli, launch } = setup();
+  const input = await request("plan", false);
+  cli.mockRejectedValue(new Error("orca worktree create timed out"));
+  for (const attempt of [1, 2]) {
+    await expect(runner.start(input)).rejects.toThrow(/timed out/);
+    expect(await runner.lookup(input), `after failure ${attempt}`).toEqual({ status: "not-accepted" });
+  }
+  await expect(runner.start(input)).rejects.toThrow(/timed out/);
+  expect(await runner.lookup(input)).toEqual({ status: "indeterminate" });
+  expect(launch).not.toHaveBeenCalled();
+
+  const second = await request("plan", false);
+  cli.mockResolvedValue({ worktree: { id: "repo::item", path } });
+  launch.mockRejectedValue(new Error("connection lost after the request"));
+  await expect(runner.start(second)).rejects.toThrow(/connection lost/);
+  expect(await runner.lookup(second)).toEqual({ status: "indeterminate" });
+});
+
+it("retries a stage whose worktree creation failed once, without an escalation (#147)", async () => {
+  const { runner, cli, launch } = setup();
+  const input = await request("plan", false);
+  cli.mockRejectedValueOnce(new Error("orca worktree create timed out"));
+  await workItems.setStage(input.item.id, input.item.visits.at(-1)!, at);
+  await workItems.setFlowState(input.item.id, input.item.flow, "working", at);
+  const engine = createEngine({ items: workItems, state: new FactoryState(root, dir), writer: new FactoryWriter(workItems, new EventLog(dir), () => at),
+    project: async () => input.project, clock: () => at, start: (launching) => runner.start(launching), lookup: (launching) => runner.lookup(launching) });
+  await engine.tick().catch(() => undefined);
+  expect(launch).not.toHaveBeenCalled();
+  expect((await workItems.get(input.item.id))?.status).not.toBe("escalated");
+  await engine.tick();
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(await workItems.get(input.item.id)).toMatchObject({ status: expect.not.stringMatching(/escalated/), flow: { pendingEffect: { started: true } } });
+});
+
 it("registers the actual Release delegation as a linked verify-only run without team kickoff", async () => {
   const { runner, adapter, prompts } = setup();
   const input = await request("rel");
