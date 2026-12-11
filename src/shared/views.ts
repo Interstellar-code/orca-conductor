@@ -496,6 +496,162 @@ export interface RunListQuery {
   cursor?: string;
 }
 
+export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "decision" | "route";
+export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
+export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
+
+export interface ApprovalsQuery extends ApprovalSelector {
+  filter?: ApprovalFilter;
+  limit?: number;
+  comingUpLimit?: number;
+  actionableOnly?: boolean;
+  cardId?: string;
+}
+
+export interface ApprovalLink {
+  kind: "plan" | "run" | "run-report" | "lead" | "item";
+  label: string;
+}
+
+export interface ApprovalAction {
+  name: "confirm-brief" | "approve" | "send-back" | "retry" | "take-over" | "answer-yes" | "answer-no" | "route";
+  label: string;
+  enabled: boolean;
+  why: string | null;
+  needsNote: boolean;
+}
+
+/** F9's resolved outcome for approving this exact waiting gate visit. */
+export type ApprovalContinuation =
+  | { kind: "ship" }
+  | { kind: "team"; workstream: string; block: string; label: string }
+  | { kind: "command"; workstream: string; block: string; label: string }
+  | { kind: "end"; workstream: string; block: string; label: string };
+
+export interface ApprovalCard {
+  id: string;
+  kind: ApprovalKind;
+  revision: string;
+  project: { id: string | null; name: string | null; path: string | null };
+  where: { workstream: string | null; stage: string | null; text: string };
+  item: { id: string; label: string; title: string } | null;
+  title: string;
+  since: string;
+  waitingSeconds: number;
+  summary: string;
+  brief: { goal: string; acceptance: number; roles: string[]; tasks: number } | null;
+  plan: { path: string; digest: string; phase: number | null; review: string | null } | null;
+  continuation: ApprovalContinuation | null;
+  escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null; lastFinding: string | null } | null;
+  decision: { point: string | null; question: string } | null;
+  route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;
+  evidence: {
+    items: { id: string; label: string; step: number | null; failed: boolean; check: string | null }[];
+    total: number;
+    recording: { id: string; seconds: number } | null;
+    source: string;
+    failedStep: number | null;
+  } | null;
+  advice: { point: string; answer: string; score: number | null; text: string; note: string | null } | null;
+  run: { id: string; leadAgentId: string; team: string | null; round: number; rounds: number; progress: { done: number; total: number } } | null;
+  worktreePath: string | null;
+  links: ApprovalLink[];
+  actions: ApprovalAction[];
+  retryModel: string | null;
+}
+
+export interface ApprovalCounts {
+  waitingOnYou: number;
+  byKind: Record<ApprovalKind, number>;
+  byFilter: Record<ApprovalFilter, number>;
+  actionableByKind: Record<ApprovalKind, number>;
+  actionableByFilter: Record<ApprovalFilter, number>;
+  escalated: number;
+  waitingOnLeads: number;
+  oldestSince: string | null;
+  approvedToday: { byYou: number; byLeads: number };
+}
+
+export interface ApprovalLast {
+  actionId: string;
+  cardId: string;
+  message: string;
+  at: string;
+  undoable: boolean;
+  undoUntil: "next-block-start" | null;
+  worktreePath?: string;
+  workspaceId?: string;
+}
+
+export interface ComingUpEntry {
+  item: NonNullable<ApprovalCard["item"]>;
+  gate: string;
+  gateKind: "plan-gate" | "release-gate" | "generic-gate" | "ui-check";
+  after: string | null;
+  hops: number;
+  uncertain: boolean;
+  run: { id: string; team: string | null; progress: { done: number; total: number } } | null;
+}
+
+export interface MemberPlanRow {
+  taskId: string;
+  title: string;
+  role: string | null;
+  member: string | null;
+  status: "pending" | "approved" | "rejected";
+  text: string;
+  verdict: string;
+  delivered: boolean;
+  updatedAt: string;
+}
+
+export interface MemberPlanRun {
+  runId: string;
+  title: string;
+  team: string | null;
+  item: { id: string; label: string } | null;
+  counts: { waiting: number; sentBack: number; approved: number };
+  plans: MemberPlanRow[];
+}
+
+export interface ApprovalsView {
+  scope: { projectId: string | null; allProjects: boolean; reason: "no-focused-project" | null };
+  filter: ApprovalFilter;
+  cards: ApprovalCard[];
+  counts: ApprovalCounts;
+  last: ApprovalLast | null;
+  comingUp: { entries: ComingUpEntry[]; total: number };
+  memberPlans: MemberPlanRun[];
+  problems: string[];
+  at: string;
+}
+
+export type ApprovalError = "stale" | "gone" | "note-required" | "unsupported" | "not-owner" | "final" | "grant-failed" | "host-failed" | "failed";
+export type ApprovalResult =
+  | { ok: true; message: string; last: ApprovalLast | null; worktreePath?: string; workspaceId?: string; cleanupFailures?: string[]; briefConfirmation?: { saved: boolean; notified: boolean; started: boolean } }
+  | { ok: false; error: ApprovalError; message: string };
+
+export type AutomationName = "Intake sweep" | "GitHub label trigger" | "Stage hand-off" | "Stall watch" | "Daily digest";
+
+export interface FactorySummary {
+  scope: ApprovalsView["scope"];
+  intake: number;
+  automations: {
+    name: AutomationName;
+    enabled: boolean;
+    lastRunAt: string | null;
+    nextAt: string | null;
+    state: "ran" | "skipped" | "error" | "never";
+    reason: string | null;
+    detail: string | null;
+  }[];
+  inFlight: number;
+  shippedThisWeek: number;
+  escalations: number;
+  waitingOnYou: number;
+  at: string;
+}
+
 /** One run as a list row: what a run needs to be listed, and nothing more. */
 export interface RunListEntry {
   id: string;

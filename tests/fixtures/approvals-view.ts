@@ -1,0 +1,200 @@
+import type { ApprovalAction, ApprovalCard, ApprovalCounts, ApprovalFilter, ApprovalsView, FactorySummary } from "../../src/shared/views";
+
+export const APPROVALS_FIXTURE_AT = "2026-12-08T17:00:00.000Z";
+const project = { id: "conductor", name: "Conductor", path: "/projects/conductor" };
+const scope = { projectId: project.id, allProjects: false, reason: null } as const;
+const ago = (seconds: number) => new Date(Date.parse(APPROVALS_FIXTURE_AT) - seconds * 1000).toISOString();
+const item = (number: number, title: string) => ({ id: String(number), label: `#${number}`, title });
+const where = (workstream: string, stage: string) => ({ workstream, stage, text: `${workstream} › ${stage}` });
+const action = (name: ApprovalAction["name"], label: string, needsNote = false): ApprovalAction => ({ name, label, needsNote, enabled: true, why: null });
+const openItem = { kind: "item", label: "Open item" } as const;
+const openPlan = { kind: "plan", label: "Open plan" } as const;
+const openRun = { kind: "run", label: "Open run" } as const;
+const openReport = { kind: "run-report", label: "Open run report" } as const;
+const approve = action("approve", "Approve");
+const sendBack = action("send-back", "Send back", true);
+const retry = action("retry", "Retry");
+const takeOver = action("take-over", "Take over");
+const digest = `sha256:${"a".repeat(64)}`;
+const plan = { path: "docs/plans/approved-start.md", digest, phase: null, review: "accepted" };
+
+function card(input: Pick<ApprovalCard, "kind" | "summary" | "where" | "waitingSeconds"> & Partial<ApprovalCard>): ApprovalCard {
+  const since = ago(input.waitingSeconds);
+  return {
+    project, since, id: `${input.kind}:${input.item?.id ?? "web"}:${since}`, revision: since,
+    title: input.item ? `${input.item.label} ${input.item.title}` : "Keyboard shortcuts help",
+    item: null, brief: null, plan: null, continuation: null, escalation: null, decision: null, route: null,
+    evidence: null, advice: null, run: null, worktreePath: null, links: [openItem], actions: [], retryModel: null,
+    ...input,
+  };
+}
+
+const brief = card({
+  id: "brief:web", kind: "brief", where: { workstream: null, stage: null, text: "ad-hoc run · web" }, waitingSeconds: 30,
+  summary: "A ? overlay that lists every shortcut.",
+  brief: { goal: "A ? overlay that lists every shortcut.", acceptance: 2, roles: ["ui", "tester"], tasks: 3 },
+  links: [{ kind: "lead", label: "Open lead" }], actions: [action("confirm-brief", "Confirm and start")],
+});
+const planGate = card({
+  id: `gate:53:plan-approval:${ago(7200)}`, kind: "plan-gate", item: item(53, "Start team runs from an approved plan, without chat confirmation"),
+  where: where("Development", "Plan approval"), waitingSeconds: 7200,
+  summary: "EGM review accepted the plan after 3 rounds. Approving it sends it to Build.", plan,
+  continuation: { kind: "team", workstream: "Development", block: "build", label: "Build" },
+  links: [openPlan, openItem], actions: [approve, sendBack],
+});
+const sidebarPlan = card({
+  ...planGate, id: `gate:142:plan-approval:${ago(7200)}`, item: item(142, "Dark mode toggle"),
+  where: where("Development", "Build"), title: "#142 Dark mode toggle · T4",
+  summary: "api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files.",
+});
+const escalation = card({
+  kind: "escalation", item: item(46, "Reviewer effort not passed to the OMP agent"), where: where("Support", "QA"), waitingSeconds: 10800,
+  summary: "qa-live failed 2 rounds, the retry limit for QA. The OMP launch drops the effort flag.",
+  escalation: { reason: "rework-limit", round: 2, retry: { limit: 2, extra: 0, used: 2, nextRound: 3, pastLimit: true }, lastFinding: "The OMP launch drops the effort flag." },
+  run: { id: "qa-46", leadAgentId: "qa-lead", team: "qa-live", round: 2, rounds: 2, progress: { done: 3, total: 4 } },
+  worktreePath: "/worktrees/qa-46", retryModel: "Claude · Opus 5.5", links: [openRun, openReport, openItem], actions: [retry, takeOver],
+});
+const sidebarEscalation = card({
+  ...escalation, id: `escalation:131:${ago(10800)}`, item: item(131, "Export to CSV"), title: "#131 Export to CSV", where: where("Development", "Test"),
+  summary: "Exit check npm test failed in 3 of 3 rounds: 2 tests in export.test.ts. Retry cap reached.",
+  escalation: { reason: "rework-limit", round: 3, retry: { limit: 3, extra: 0, used: 3, nextRound: 4, pastLimit: true }, lastFinding: "2 tests in export.test.ts failed." },
+  run: { id: "test-131", leadAgentId: "test-lead", team: "qa-live", round: 3, rounds: 3, progress: { done: 2, total: 3 } },
+  worktreePath: "/worktrees/test-131",
+});
+const flowProblems = card({
+  kind: "escalation", item: item(47, "Update the workstream"), where: where("Development", "Build"), waitingSeconds: 14400,
+  summary: "The flow has validation problems.", escalation: { reason: "flow-problems", round: 1, retry: null, lastFinding: null },
+});
+const release = card({
+  id: `gate:54:release-gate:${ago(3600)}`, kind: "release-gate", item: item(54, "Export to PDF"), where: where("Development", "Merge and release"),
+  waitingSeconds: 3600, summary: "QA passed. The item is waiting for release approval.", continuation: { kind: "ship" }, actions: [approve, sendBack],
+});
+const releaseTeam: ApprovalCard = { ...release, continuation: { kind: "team", workstream: "Development", block: "release", label: "Release" } };
+const releaseEnd: ApprovalCard = { ...release, where: where("Support", "Merge and release"), continuation: { kind: "end", workstream: "Support", block: "end", label: "End" } };
+const generic = card({
+  id: `gate:55:review:${ago(2700)}`, kind: "generic-gate", item: item(55, "Verify the migration"), where: where("Development", "Review"),
+  waitingSeconds: 2700, summary: "The migration is waiting for review.",
+  continuation: { kind: "command", workstream: "Development", block: "verify", label: "Verify" }, actions: [approve],
+});
+const timeout = card({
+  kind: "escalation", item: item(55, "Verify the migration"), where: where("Development", "Review"),
+  waitingSeconds: 2700, summary: "The review gate timed out.",
+  continuation: generic.continuation, escalation: { reason: "gate-timeout", round: 1, retry: null, lastFinding: null }, actions: [approve],
+});
+const recovery = card({
+  id: `gate:53:plan-approval:${ago(45)}`, kind: "plan-gate", item: planGate.item, where: planGate.where, waitingSeconds: 45,
+  summary: "Build could not start without a current approval. Review the plan again.",
+  plan: { ...plan, digest: `sha256:${"b".repeat(64)}` }, continuation: planGate.continuation, links: [openPlan, openItem], actions: [approve, sendBack],
+});
+const decision = card({
+  kind: "decision", item: item(43, "Keyboard focus disappears"), where: where("Support", "Route"), waitingSeconds: 600,
+  summary: "Support needs a routing decision.", decision: { point: "support-route", question: "Can this be fixed without UI changes?" },
+  actions: [action("answer-yes", "Answer yes"), action("answer-no", "Answer no")],
+});
+const route = card({
+  kind: "route", item: item(44, "Improve keyboard navigation"), where: { workstream: null, stage: null, text: "Intake" }, waitingSeconds: 300,
+  summary: "No route matched this item.", route: { code: "no-rule", choices: [
+    { workstream: "Development", block: "planning", label: "Development › Planning" },
+    { workstream: "Support", block: "triage", label: "Support › Triage" },
+  ] }, actions: [action("route", "Pick a route")],
+});
+
+const run = { id: "dark-mode", leadAgentId: "dark-mode-lead", team: "plan-build", round: 1, rounds: 1, progress: { done: 2, total: 4 } };
+const factoryUI = card({
+  kind: "ui-check", item: item(52, "Dark mode: Settings › Appearance after T3"),
+  where: { workstream: null, stage: null, text: "One-off run · tester" }, waitingSeconds: 180,
+  summary: "The tester found the toggle label cut off at 1280 px in Settings › Appearance.",
+  evidence: { items: [
+    { id: "shot1", label: "1 · Settings opens", step: 1, failed: false, check: "Settings opens" },
+    { id: "shot2", label: "2 · Dark theme on", step: 2, failed: false, check: "Dark theme on" },
+    { id: "shot3", label: "3 · Label cut off", step: 3, failed: true, check: "Label cut off" },
+  ], total: 12, recording: { id: "recording", seconds: 12 }, source: "Orca browser", failedStep: 3 },
+  advice: { point: "UI check", answer: "send back", score: null, text: "The palette looks right; screenshot 3 shows a cut-off label it can't rate.", note: null },
+  run, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],
+});
+const sidebarUI = card({
+  kind: "ui-check", item: item(138, "Settings page layout"), where: where("Development", "UI check"), waitingSeconds: 180,
+  summary: "The settings layout is ready for a UI check.",
+  evidence: { items: [1, 2, 3].map((step) => ({ id: `shot${step}`, label: `shot ${step}`, step, failed: false, check: null })), total: 3, recording: null, source: "Orca browser", failedStep: null },
+  advice: { point: "UI check", answer: "approve", score: 0.72, text: "Looks right, spacing slightly off.", note: null },
+  run, links: [openReport], actions: [approve, sendBack],
+});
+
+function counts(
+  kinds: Partial<ApprovalCounts["byKind"]> = {}, actionable: Partial<ApprovalCounts["actionableByKind"]> = kinds,
+  oldestSince: string | null = null, waitingOnLeads = 0, approvedToday = { byYou: 0, byLeads: 0 },
+): ApprovalCounts {
+  const normalize = (entries: Partial<ApprovalCounts["byKind"]>): ApprovalCounts["byKind"] => ({
+    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0, ...entries,
+  });
+  const filters = (k: ApprovalCounts["byKind"]): Record<ApprovalFilter, number> => {
+    const plans = k.brief + k["plan-gate"] + k["release-gate"] + k["generic-gate"] + k.decision + k.route;
+    return { all: plans + k["ui-check"] + k.escalation, plans, ui: k["ui-check"], escalations: k.escalation };
+  };
+  const byKind = normalize(kinds);
+  const actionableByKind = normalize(actionable);
+  const byFilter = filters(byKind);
+  const actionableByFilter = filters(actionableByKind);
+  return { byKind, byFilter, actionableByKind, actionableByFilter, waitingOnYou: actionableByFilter.all, escalated: byKind.escalation, oldestSince, waitingOnLeads, approvedToday };
+}
+
+function view(cards: ApprovalCard[], summary: ApprovalCounts, fields?: Partial<ApprovalsView>): ApprovalsView {
+  return { scope, filter: "all", cards, counts: summary, last: null, comingUp: { entries: [], total: 0 }, memberPlans: [], problems: [], at: APPROVALS_FIXTURE_AT, ...fields };
+}
+
+const sidebarKinds = { brief: 1, "plan-gate": 1, escalation: 1 };
+const factoryKinds = { "plan-gate": 1, escalation: 2 };
+const sidebar = view([sidebarEscalation, sidebarPlan, brief], counts(sidebarKinds, sidebarKinds, sidebarEscalation.since));
+const factory = view([flowProblems, escalation, planGate], counts(factoryKinds, { "plan-gate": 1, escalation: 1 }, escalation.since, 1, { byYou: 1, byLeads: 2 }), {
+  comingUp: { entries: [{
+    item: item(36, "Rebrand Ensemble to Conductor"), gate: "Merge and release", gateKind: "release-gate", after: "QA", hops: 1, uncertain: false,
+    run: { id: "build-36", team: "plan-build", progress: { done: 4, total: 11 } },
+  }], total: 1 },
+  memberPlans: [{
+    runId: run.id, title: "Dark mode", team: run.team, item: { id: "52", label: "#52" }, counts: { waiting: 1, sentBack: 1, approved: 1 },
+    plans: [
+      { taskId: "T2", title: "Theme toggle in Settings → Appearance", role: "ui", member: "ui 2", status: "pending", text: "A segmented theme control with optimistic update and rollback on error.", verdict: "", delivered: false, updatedAt: ago(120) },
+      { taskId: "T3", title: "Move colors to CSS variables", role: "ui", member: "ui 2", status: "rejected", text: "Add dark values under html.dark.", verdict: "Include an axe audit.", delivered: true, updatedAt: ago(240) },
+      { taskId: "T1", title: "Add a theme setting to the user preferences API", role: "api", member: "api", status: "approved", text: "Extend the schema, validate the route, and add tests.", verdict: "Good. Keep the default in one place.", delivered: true, updatedAt: ago(780) },
+    ],
+  }, { runId: "build-36", title: "Rebrand Ensemble to Conductor", team: "plan-build", item: { id: "36", label: "#36" }, counts: { waiting: 0, sentBack: 0, approved: 0 }, plans: [] }],
+});
+const empty = view([], counts());
+const singlePlan = counts({ "plan-gate": 1 }, undefined, recovery.since);
+const singleRelease = counts({ "release-gate": 1 }, undefined, release.since);
+const summary: FactorySummary = {
+  scope, intake: 3, inFlight: 4, shippedThisWeek: 1, escalations: 2, waitingOnYou: 2, at: APPROVALS_FIXTURE_AT,
+  automations: [
+    { name: "Intake sweep", enabled: true, lastRunAt: ago(300), nextAt: ago(-300), state: "ran", reason: null, detail: "3 new items" },
+    { name: "GitHub label trigger", enabled: true, lastRunAt: ago(300), nextAt: ago(-300), state: "ran", reason: null, detail: "1 matched issue" },
+    { name: "Stage hand-off", enabled: true, lastRunAt: ago(600), nextAt: null, state: "ran", reason: null, detail: "Build → QA" },
+  ],
+};
+
+/** Fixed-clock M2 outputs; T13 checks them against worker sources. */
+export const APPROVALS_FIXTURES = {
+  sidebar, factory, empty, summary,
+  decisionRoute: view([decision, route], counts({ decision: 1, route: 1 }, undefined, decision.since)),
+  genericGate: view([generic], counts({ "generic-gate": 1 }, undefined, generic.since)),
+  approvalMissing: view([recovery], singlePlan),
+  releaseShip: view([release], singleRelease),
+  releaseTeam: view([releaseTeam], singleRelease),
+  releaseEnd: view([releaseEnd], singleRelease),
+  gateTimeout: view([timeout], counts({ escalation: 1 }, undefined, timeout.since)),
+  openOnly: view([flowProblems], counts({ escalation: 1 }, {})),
+  lastAction: view([], counts(), { last: { actionId: "approved-plan", cardId: planGate.id, message: "Plan approved", at: ago(10), undoable: true, undoUntil: "next-block-start" } }),
+  noFocusedProject: { ...empty, scope: { projectId: null, allProjects: false, reason: "no-focused-project" } },
+  filteredUI: { ...factory, filter: "ui", cards: [] },
+} satisfies Record<string, ApprovalsView | FactorySummary>;
+
+/** Mockups only: M2 does not produce UI-check cards or Jev advice. */
+export const APPROVALS_DESIGN_FIXTURES = {
+  sidebar: view([sidebarEscalation, { ...sidebarPlan, advice: { point: "Plan approval", answer: "approve", score: 0.86, text: "Plan matches the brief.", note: null } }, sidebarUI, brief], counts({ ...sidebarKinds, "ui-check": 1 }, undefined, sidebarEscalation.since)),
+  factory: view([
+    { ...escalation, advice: { point: "Escalation", answer: "retry", score: 0.64, text: "One more round on Claude · Opus 5.5.", note: null } },
+    { ...planGate, advice: { point: "Plan approval", answer: "approve", score: 0.82, text: "The plan names tests and a way back.", note: null } },
+    factoryUI,
+  ], counts({ "plan-gate": 1, escalation: 1, "ui-check": 1 }, undefined, escalation.since, factory.counts.waitingOnLeads, factory.counts.approvedToday), {
+    memberPlans: factory.memberPlans, comingUp: factory.comingUp,
+  }),
+} satisfies Record<string, ApprovalsView>;
