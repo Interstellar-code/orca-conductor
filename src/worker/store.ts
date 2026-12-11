@@ -56,6 +56,8 @@ export interface LeadSession {
   locked: CollabMode | null;
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel"; transcript?: string[]; chat?: string[] }) | null;
+  /** Accepted owner card confirmation and its audit outbox; legacy confirms never set this. */
+  ownerBriefConfirmation?: { operationId: string; revision: string; at: string; projectId: string; title: string; audited?: true };
   factory?: FactoryLaunch;
   /** Durable first-save payload, written before any grant can be consumed. */
   factoryKickoff?: { effectId: string; run: Run };

@@ -5,7 +5,11 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
-import { createApi } from "../src/worker/api";
+import { createApi, createApprovalReads } from "../src/worker/api";
+import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
+import { ApprovalService } from "../src/worker/approvals";
+import { ApprovalJournal } from "../src/worker/approvals-log";
+import { FactoryWriter } from "../src/worker/factory-writer";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
@@ -17,6 +21,8 @@ import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir } from "../src/shared/paths";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { step } from "../src/shared/engine";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 
@@ -192,6 +198,133 @@ function factoryApi(runStore = store) {
   const api = createApi({ adapter: fake, store: runStore, workItems, eventLog, intake, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   return { api, workItems, eventLog };
 }
+
+describe("approval reads and owner confirmation", () => {
+  const projectId = "queue-project";
+  const at = "2026-12-08T15:00:00.000Z";
+  const now = "2026-12-08T17:00:00.000Z";
+  const panelContext = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+
+  function sources() {
+    const workItems = new WorkItems(store.dir);
+    const eventLog = new EventLog(store.dir);
+    const journal = new ApprovalJournal(store.dir);
+    const factoryWriter = new FactoryWriter(workItems, eventLog, () => now);
+    const development = FLOW_PRESETS.find(({ id }) => id === "development")!.flow;
+    const settings = defaultFactorySettings();
+    const project = { root, settings: { ...settings, gates: { ...settings.gates, planApproval: true } }, flows: { development: { flow: development } } };
+    const host = vi.spyOn(worker.host, "call").mockImplementation(async <T,>(method: string) => {
+      if (method === "project.list") return { projects: [{ id: projectId, name: "Queue project", path: root, hostId: "local", kind: "folder" }] } as T;
+      return {} as T;
+    });
+    vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "ws-queue", kind: "folder", name: "Queue", project: "Queue project", projectId, path: root, branch: null, hostId: "local" }]);
+    const last = async () => (await journal.current())?.record ?? null;
+    const deps = { adapter: fake, store, workItems, eventLog };
+    const reads = createApprovalReads(deps, { project: async (id) => id === projectId ? project : null, clock: () => now, last });
+    const api = createApi({ ...deps, approvalReads: reads, settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    return { api, reads, workItems, eventLog, journal, project, factoryWriter, host, last };
+  }
+
+  function ownerRegistry(source: ReturnType<typeof sources>) {
+    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+    const approvals = new ApprovalService(store.dir, { writer: source.factoryWriter, clock: () => now, openVisit: async () => null });
+    const notify = vi.fn(async () => false);
+    const fail = async (): Promise<never> => { throw new Error("Unexpected gate or item mutation"); };
+    const registry = createOwnerRegistry({
+      store, approvals, notify, changed: () => undefined, resolveTeam: async () => null,
+      workspace: async () => ({ ok: true, root, projectId }),
+      queue: { reads: source.reads, journal: source.journal, writer: source.factoryWriter, clock: () => now, leads: () => store.leads(),
+        gates: { last: source.last, prepareUndo: fail, perform: fail, recover: fail }, items: { perform: fail, recover: fail } },
+    });
+    registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() {} }; } });
+    return { registry, approvals, notify, handlers, confirm: (input: unknown, context: unknown = panelContext) => handlers.get("api.confirmBriefCard")!(input, context) };
+  }
+
+  async function pendingBrief(terminalId = "lead1") {
+    const brief = { title: "Keyboard shortcuts", goal: "Show the shortcuts", requirements: [], acceptance: ["Opens"], constraints: [], outOfScope: [] };
+    await store.setLead({ ...lead("team"), terminalId, projectId, brief: { brief, roles: ["writer"], rounds: 1, reason: "", tasks: [], planApproval: false, seq: 0, at } });
+  }
+
+  it("registers only verified queue writes, saves without a grant and distinguishes failed notification from start", async () => {
+    const source = sources();
+    const { registry, approvals, confirm, notify, handlers } = ownerRegistry(source);
+    try {
+      await pendingBrief();
+      const [card] = (await source.api.approvals({ projectId })).cards;
+      const input = { projectId, cardId: card.id, revision: card.revision };
+      for (const action of OWNER_ACTION_NAMES) expect(source.api).not.toHaveProperty(action);
+      for (const raw of ["gateDecide", "retry", "reopen"]) expect(handlers.has(`api.${raw}`)).toBe(false);
+      expect(await confirm(input, { caller: { surface: "panel", contributionId: "another-panel" } })).toMatchObject({ ok: false, error: "not-owner" });
+      expect(store.lead("lead1")?.brief?.confirmedBy).toBeUndefined();
+      expect(await confirm(input)).toMatchObject({ ok: true, briefConfirmation: { saved: true, notified: false, started: false }, last: { undoable: false } });
+      expect(store.lead("lead1")?.brief?.confirmedBy).toBe("panel");
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(await approvals.readApprovalRecords()).toEqual([]);
+      expect((await source.eventLog.list({ scope: { projectId }, kind: ["you"] })).events).toMatchObject([{ action: "brief-confirmed", projectId }]);
+      expect((await source.api.approvals({ projectId })).cards).toEqual([]);
+    } finally {
+      registry.dispose();
+      source.host.mockRestore();
+    }
+  });
+
+  it.each(["changed", "factory"] as const)("refuses a prepared brief that becomes %s inside the index mutation", async (change) => {
+    const source = sources();
+    const { registry, confirm, notify } = ownerRegistry(source);
+    try {
+      await pendingBrief();
+      const [card] = (await source.api.approvals({ projectId })).cards;
+      const update = store.updateIndex.bind(store);
+      vi.spyOn(store, "updateIndex").mockImplementationOnce((mutation) => update((index) => {
+        const current = index.leads.lead1!;
+        index.leads.lead1 = change === "factory"
+          ? { ...current, factory: { itemId: "factory", blockId: "plan", briefDigest: "held" } }
+          : { ...current, brief: { ...current.brief!, at: now } };
+        mutation(index);
+      }));
+      expect(await confirm({ projectId, cardId: card.id, revision: card.revision })).toMatchObject({ ok: false, error: change === "factory" ? "gone" : "stale" });
+      expect(store.lead("lead1")?.brief?.confirmedBy).toBeUndefined();
+      expect(notify).not.toHaveBeenCalled();
+      expect((await source.eventLog.list({ scope: { projectId }, kind: ["you"] })).events).toEqual([]);
+    } finally {
+      registry.dispose();
+      source.host.mockRestore();
+    }
+  });
+
+  it("opens only the current scoped plan and resolves an Open-only item without accepting client targets", async () => {
+    const source = sources();
+    try {
+      const planItem = await source.workItems.create({ title: "Plan", kind: "feature", source: "manual", projectId, projectPath: root }, at);
+      const entered = step({ ...source.project, at, itemId: planItem.id, projectId }, null,
+        { type: "enter", receiptId: "gate-entry", workstream: "development", block: "pgate", at }).state!;
+      const planPath = "docs/plans/feature.md";
+      const digest = `sha256:${"a".repeat(64)}`;
+      await source.workItems.setFlowState(planItem.id, { ...entered, workspacePath: root, planImport: {
+        repo: projectId, canonicalPath: planPath, phase: null, digest, review: "required-passed", labels: [1], tasks: [{ title: "Build" }],
+      } }, "needs", at, { expectedRevision: 0, openVisit: { workstream: "development", stage: "pgate" } });
+      const openOnly = await source.workItems.create({ title: "Broken flow", kind: "feature", source: "manual", projectId }, at);
+      await source.workItems.setFlowState(openOnly.id, { ...entered, awaiting: { kind: "escalation", code: "flow-problems", reason: "Broken flow", at } }, "escalated", at);
+      const { cards, counts } = await source.api.approvals({ projectId });
+      expect(counts).toMatchObject({ waitingOnYou: 1, escalated: 1 });
+      const plan = cards.find(({ kind }) => kind === "plan-gate")!;
+      const escalation = cards.find(({ kind }) => kind === "escalation")!;
+      const input = { projectId, cardId: plan.id, revision: plan.revision, kind: "plan" as const };
+      expect(await source.api.openApprovalLink(input)).toEqual({ ok: true });
+      expect(source.host).toHaveBeenCalledWith("editor.open", { workspaceId: "ws-queue", path: planPath });
+      expect(await source.api.openApprovalLink({ ...input, projectId: "wrong" })).toMatchObject({ ok: false, error: "gone" });
+      expect(await source.api.openApprovalLink({ ...input, revision: "old" })).toMatchObject({ ok: false, error: "stale" });
+      expect(await source.api.openApprovalLink({ ...input, kind: "lead" })).toMatchObject({ ok: false, error: "unsupported" });
+      const forged = { ...input, path: "/other/project/secret" };
+      expect(await source.api.openApprovalLink(forged)).toMatchObject({ ok: false, error: "unsupported" });
+      expect(await source.api.openApprovalLink({ projectId, cardId: escalation.id, revision: escalation.revision, kind: "item" })).toEqual({ ok: true, target: { kind: "item", itemId: openOnly.id } });
+      vi.spyOn(fake, "openFile").mockRejectedValueOnce(new Error("Editor unavailable"));
+      expect(await source.api.openApprovalLink(input)).toMatchObject({ ok: false, error: "host-failed", message: "Editor unavailable" });
+    } finally {
+      source.host.mockRestore();
+    }
+  });
+});
 
 it("projects repository identity for state and live and archived runs without changing checkout filters", async () => {
   const rows = [

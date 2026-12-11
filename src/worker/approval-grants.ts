@@ -2,15 +2,20 @@ import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { ApprovalError, digestBrief, type ApprovalPrincipal, type ApprovalRecord, type ApprovalState } from "../shared/approvals";
+import { ApprovalError, canonicalJson, digestBrief, type ApprovalPrincipal, type ApprovalRecord, type ApprovalState } from "../shared/approvals";
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
 import { resolveTarget } from "../shared/routing";
-import type { ApprovalView, GrantRequestView, OwnerResult, ProjectSelector, RouteTargetsView } from "../shared/views";
+import type { ApprovalResult, ApprovalSelector, ApprovalView, GrantRequestView, OwnerResult, ProjectSelector, RouteTargetsView } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
+import type { ApprovalReads } from "./api";
+import { ApprovalActionRefused, approvalFailure, prepareGateAction, requireApprovalAction, type ApprovalActions, type PreparedGateAction } from "./approval-actions";
+import { prepareOwnerAction, type ApprovalOwnerActions, type PreparedOwnerAction } from "./approval-owner-actions";
+import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
 import type { ApprovalService } from "./approvals";
 import { factoryRoot, type FactoryProject } from "./factory-root";
+import type { FactoryWriter } from "./factory-writer";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { LeadSession, Store } from "./store";
 import { RouteMutationError, type RouteSnapshot } from "./work-items";
@@ -45,6 +50,23 @@ const routeCommand = z.discriminatedUnion("mode", [
   z.strictObject({ ...routeScope, mode: z.literal("pick-target"), targetText: id }),
   z.strictObject({ ...routeScope, mode: z.literal("force-rules") }),
 ]);
+const queueScope = { ...project, allProjects: z.boolean().optional() };
+const queueRef = { ...queueScope, cardId: id, revision: id };
+const queueSchemas = {
+  approveCard: z.strictObject(queueRef),
+  confirmBriefCard: z.strictObject(queueRef),
+  sendBackCard: z.strictObject({ ...queueRef, note: z.string() }),
+  retryCard: z.strictObject(queueRef),
+  takeOverCard: z.strictObject(queueRef),
+  answerDecision: z.strictObject({ ...queueRef, answer: z.enum(["yes", "no"]) }),
+  routeCard: z.strictObject({ ...queueRef, destination: z.strictObject({ workstream: id, block: id.nullable() }) }),
+  undoLast: z.strictObject({ ...queueScope, actionId: id }),
+};
+type QueueActionName = keyof typeof queueSchemas;
+const isQueueAction = (action: string): action is QueueActionName => Object.hasOwn(queueSchemas, action);
+const rawGateAction = (action: string) => action === "gateDecide" || action === "retry" || action === "reopen";
+const briefOperation = z.strictObject({ name: z.literal("confirm-brief"), cardId: id, terminalId: id, revision: id, projectId: id, path: id });
+type PreparedBrief = z.infer<typeof briefOperation>;
 const schemas = {
   grantApproval: z.strictObject({
     ...project, terminalId: id.optional(), planPath: id.optional(), phase: z.number().int().positive().nullable().optional(),
@@ -55,6 +77,7 @@ const schemas = {
   grantBriefApproval: z.strictObject({ ...project, itemId: id.optional(), brief: z.json(), ttlMs: z.number().int().positive().optional() }),
   undoApproval: recordTarget,
   revokeApproval: recordTarget,
+  approveCard: queueSchemas.approveCard,
   sendBackCard: z.strictObject({ ...card, note: z.string().trim().min(1) }),
   undoLast: z.strictObject({ ...project, actionId: id }),
   retryCard: z.strictObject(card),
@@ -75,13 +98,13 @@ export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerAct
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends OwnerActionName> = z.output<(typeof schemas)[K]>;
 type FactoryEffectName = "resume" | "gateDecide" | "retry" | "reopen";
-type EffectName = "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
+type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 export type OwnerApi = {
-  [K in OwnerActionName]: (input: OwnerInput<K>) => Promise<OwnerResult<
-    K extends RecordAction ? { record: ApprovalView } : K extends "confirmBriefCard" ? BriefOutcome : Record<string, unknown>
-  >>;
+  [K in OwnerActionName]: K extends QueueActionName
+    ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<ApprovalResult>
+    : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView } : Record<string, unknown>>>;
 } & {
   pendingGrants(input?: Record<never, never>): Promise<GrantRequestView[]>;
   denyGrantRequest(input: { requestId: string }): Promise<OwnerResult>;
@@ -99,9 +122,20 @@ type InjectedAction<K extends EffectName> = {
 };
 export type FactoryOwnerActions = { [K in FactoryEffectName]: InjectedAction<K> };
 
+export interface ApprovalQueueRegistry {
+  reads: ApprovalReads;
+  gates: ApprovalActions;
+  items: ApprovalOwnerActions;
+  journal: ApprovalJournal;
+  writer: Pick<FactoryWriter, "recordOnce">;
+  leads(): readonly LeadSession[];
+  clock(): string;
+}
+
 interface RegistryDeps {
   approvals: ApprovalService;
   store: Pick<Store, "lead" | "leadRun" | "updateIndex">;
+  queue?: ApprovalQueueRegistry;
   workspace: (selector: ProjectSelector) => Promise<FactoryProject>;
   resolveTeam: (root: string, name: string) => Promise<ResolvedPlanTeam | null>;
   changed: () => void;
@@ -123,6 +157,7 @@ interface PreparedAction {
   projectId: string;
   operationId: string;
   auditedByService?: boolean;
+  queueAction?: true;
   digest?: string;
   perform(principal: ApprovalPrincipal): Promise<Record<string, unknown>>;
 }
@@ -135,6 +170,7 @@ interface Challenge {
 }
 
 export type OwnerRequestResult = OwnerResult<{ requestId: string; action: OwnerActionName; target: string; expiresAt: string; digest?: string }>;
+type RegistryResult<T extends object = Record<string, unknown>> = OwnerResult<T> & { approvalResult?: ApprovalResult };
 const redeemInput = z.strictObject({ requestId: id, code: z.string().max(64) });
 const requestInput = z.strictObject({ action: z.enum(OWNER_ACTION_NAMES), input: z.unknown() });
 const denyInput = z.strictObject({ requestId: id });
@@ -190,14 +226,23 @@ export class OwnerRegistry {
     const handle = (name: keyof OwnerApi, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
       this.subscriptions.push(panels.handle(`api.${name}`, async (input: unknown, context: unknown) => toJson(await handler(input ?? {}, context))));
     };
-    for (const action of OWNER_ACTION_NAMES) handle(action, async (input, context) => {
-      if (!fromPanel(context)) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
-      try {
-        return await this.execute(await this.prepare(action, input, "panel"), "panel");
-      } catch (error) {
-        return this.refusal(error);
-      }
-    });
+    for (const action of OWNER_ACTION_NAMES) {
+      if (this.deps.queue && rawGateAction(action)) continue;
+      handle(action, async (input, context) => {
+        const card = this.deps.queue && isQueueAction(action);
+        const rejected = async (error: unknown) => {
+          const result = await this.refusal(error);
+          return card ? result.approvalResult ?? approvalFailure(error) : result;
+        };
+        if (!fromPanel(context)) return rejected(new ApprovalError("GRANT_FORBIDDEN"));
+        try {
+          const result = await this.execute(await this.prepare(action, input, "panel"), "panel");
+          return card ? result.approvalResult ?? (result.ok ? result : approvalFailure(new ApprovalError(result.code, result.error))) : result;
+        } catch (error) {
+          return rejected(error);
+        }
+      });
+    }
     handle("pendingGrants", async (_input, context) => {
       if (!fromPanel(context)) {
         await this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
@@ -257,7 +302,7 @@ export class OwnerRegistry {
     }
   }
 
-  async redeem(raw: unknown): Promise<OwnerResult<Record<string, unknown>>> {
+  async redeem(raw: unknown): Promise<RegistryResult> {
     const parsed = redeemInput.safeParse(raw);
     if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
     this.expire();
@@ -333,8 +378,10 @@ export class OwnerRegistry {
     for (const [id, challenge] of this.pending) if (now >= challenge.openedAt + REQUEST_MS) this.close(id);
   }
 
-  private async refusal(error: unknown, operationId?: string, audit = true): Promise<OwnerResult<never>> {
-    const typed = error instanceof ApprovalError ? error : new ApprovalError("APPROVAL_UNREADABLE");
+  private async refusal(error: unknown, operationId?: string, audit = true): Promise<RegistryResult<never>> {
+    const typed = error instanceof ApprovalError ? error : error instanceof ApprovalActionRefused
+      ? new ApprovalError(error.code === "not-owner" || error.code === "unsupported" || error.code === "note-required" ? "GRANT_FORBIDDEN" : "APPROVAL_SCOPE_MISMATCH", error.message)
+      : new ApprovalError("APPROVAL_UNREADABLE");
     if (audit) {
       try {
         await this.deps.approvals.recordRefusal(typed.code, operationId);
@@ -342,10 +389,10 @@ export class OwnerRegistry {
         return { ok: false, code: "APPROVAL_UNREADABLE", error: new ApprovalError("APPROVAL_UNREADABLE").message };
       }
     }
-    return { ok: false, code: typed.code, error: typed.message };
+    return { ok: false, code: typed.code, error: typed.message, ...(error instanceof ApprovalActionRefused && { approvalResult: approvalFailure(error) }) };
   }
 
-  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"]): Promise<OwnerResult<Record<string, unknown>>> {
+  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"]): Promise<RegistryResult> {
     let osUser: string;
     try {
       osUser = this.deps.ownerUser?.() ?? userInfo().username;
@@ -354,7 +401,13 @@ export class OwnerRegistry {
       return this.refusal(new ApprovalError("GRANT_FORBIDDEN"), prepared.operationId);
     }
     try {
-      return { ...await prepared.perform({ type: "owner", via, osUser }), ok: true };
+      const result = await prepared.perform({ type: "owner", via, osUser });
+      if (prepared.queueAction) {
+        const approvalResult = result as ApprovalResult;
+        if (!approvalResult.ok) return this.refusal(new ApprovalActionRefused(approvalResult.error, approvalResult.message), prepared.operationId);
+        return { ...result, ok: true, approvalResult };
+      }
+      return { ...result, ok: true };
     } catch (error) {
       const refusal = error instanceof RouteMutationError ? new ApprovalError("APPROVAL_SCOPE_MISMATCH", error.message) : error;
       return this.refusal(refusal, prepared.operationId, !prepared.auditedByService);
@@ -362,7 +415,8 @@ export class OwnerRegistry {
   }
 
   private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
-    if (via === "cli" && (action === "gateDecide" || action === "retry" || action === "reopen")) {
+    if (this.deps.queue && isQueueAction(action)) return this.prepareQueue(action, raw);
+    if ((via === "cli" || this.deps.queue) && rawGateAction(action)) {
       throw new ApprovalError("GRANT_FORBIDDEN");
     }
     let resolved: FactoryProject | undefined;
@@ -440,6 +494,139 @@ export class OwnerRegistry {
     }
     // The effect only receives the parsed copy and resolved project, never the challenge or replacement input.
     return { ...base, target, detail: details.join("\n"), perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId, projectId }) };
+  }
+
+  private async prepareQueue(action: QueueActionName, raw: unknown): Promise<PreparedAction> {
+    const queue = this.deps.queue!;
+    const parsed = queueSchemas[action].safeParse(raw);
+    if (!parsed.success) throw new ApprovalActionRefused("unsupported", "Review the card and submit a valid owner request.");
+    const input = parsed.data;
+    const selector: ApprovalSelector = { projectId: input.projectId, workspacePath: input.workspacePath, allProjects: input.allProjects };
+    const operationId = randomUUID();
+    let target: string;
+    let payload: PreparedGateAction | PreparedOwnerAction | PreparedBrief;
+    if ("actionId" in input) {
+      const current = await queue.gates.last();
+      const { scope } = await queue.reads.context(selector);
+      if (!current?.projectId || (!scope.allProjects && current.projectId !== scope.projectId)) throw new ApprovalActionRefused("final", "This action is not undoable in the selected projects.");
+      payload = await queue.gates.prepareUndo(input.actionId, current.projectId);
+      target = current.last.message;
+    } else {
+      const { cardId, revision } = input;
+      const ref = { cardId, revision };
+      const source = await queue.reads.resolve(selector, cardId);
+      target = source?.card.title ?? cardId;
+      switch (action) {
+        case "approveCard": payload = prepareGateAction(source, ref, "approve"); break;
+        case "sendBackCard": payload = prepareGateAction(source, ref, "send-back", (input as z.output<typeof queueSchemas.sendBackCard>).note); break;
+        case "retryCard": payload = prepareOwnerAction(source, ref, { name: "retry" }); break;
+        case "takeOverCard": payload = prepareOwnerAction(source, ref, { name: "take-over" }); break;
+        case "answerDecision":
+          payload = prepareOwnerAction(source, ref, { name: "answer", answer: (input as z.output<typeof queueSchemas.answerDecision>).answer });
+          break;
+        case "routeCard":
+          payload = prepareOwnerAction(source, ref, { name: "route", destination: (input as z.output<typeof queueSchemas.routeCard>).destination });
+          break;
+        case "confirmBriefCard": {
+          const checked = requireApprovalAction(source, revision, "confirm-brief");
+          if (!("lead" in checked) || !checked.card.project.id) throw new ApprovalActionRefused("unsupported", "The brief has no resolved project.");
+          payload = { name: "confirm-brief", ...ref, terminalId: checked.lead.terminalId, projectId: checked.card.project.id, path: checked.lead.path };
+          break;
+        }
+        case "undoLast": throw new ApprovalActionRefused("unsupported", "Name the action to undo.");
+      }
+    }
+    // The challenge closes over an independent parsed payload, never over the caller's object.
+    const detail = canonicalJson({ operationId, ...payload });
+    const projectId = payload.projectId;
+    return { action, operationId, projectId, target, detail, queueAction: true, perform: async (principal) => {
+      if (payload.name === "confirm-brief") return this.confirmQueueBrief(payload, operationId);
+      const owner = { projectId, operationId, principal };
+      return "gate" in payload ? queue.gates.perform(payload, owner) : queue.items.perform(payload, owner);
+    } };
+  }
+
+  private briefRecord(payload: PreparedBrief, at: string, operationId: string): ApprovalJournalRecord {
+    return { projectId: payload.projectId, last: {
+      actionId: operationId, cardId: payload.cardId, message: "Brief confirmed", at, undoable: false, undoUntil: null,
+    } };
+  }
+
+  private async auditBrief(lead: LeadSession): Promise<void> {
+    const intent = lead.ownerBriefConfirmation;
+    if (!intent || intent.audited) return;
+    await this.deps.queue!.writer.recordOnce(`brief-confirm:${intent.operationId}`, {
+      kind: "you", action: "brief-confirmed", actor: "user", projectId: intent.projectId,
+      text: `You confirmed \"${intent.title}\"`, data: { operationId: intent.operationId },
+    }, intent.at);
+    await this.deps.store.updateIndex((index) => {
+      const current = index.leads[lead.terminalId];
+      if (current?.ownerBriefConfirmation?.operationId === intent.operationId) index.leads[lead.terminalId] = {
+        ...current, ownerBriefConfirmation: { ...intent, audited: true },
+      };
+    });
+  }
+
+  private async confirmQueueBrief(payload: PreparedBrief, operationId: string): Promise<ApprovalResult> {
+    const queue = this.deps.queue!;
+    const { terminalId, revision, projectId, path } = payload;
+    const before = this.deps.store.leadRun(terminalId, false)?.id;
+    let saved: LeadSession | undefined;
+    const entry = await queue.journal.transact(async (tx) => {
+      await tx.prepare(operationId, payload);
+      const replay = tx.committed(operationId);
+      if (replay) return replay;
+      const at = queue.clock();
+      try {
+        saved = undefined;
+        await this.deps.store.updateIndex((index) => {
+          const lead = index.leads[terminalId];
+          if (!lead?.brief || lead.endedAt || lead.factory || ("factory" in lead.brief && lead.brief.factory) || lead.brief.confirmedBy) {
+            throw new ApprovalActionRefused("gone", "This non-factory brief is no longer waiting.");
+          }
+          if (lead.path !== path || (lead.projectId && lead.projectId !== projectId) || pendingBriefRevision(lead.brief) !== revision) {
+            throw new ApprovalActionRefused("stale", "The brief changed. Review it again.");
+          }
+          saved = { ...lead, brief: { ...lead.brief, confirmedBy: "panel" },
+            ownerBriefConfirmation: { operationId, revision, at, projectId, title: lead.brief.brief.title } };
+          index.leads[terminalId] = saved;
+        });
+      } catch (error) {
+        if (error instanceof ApprovalActionRefused) await tx.abort(operationId);
+        throw error;
+      }
+      return tx.commit(operationId, this.briefRecord(payload, at, operationId));
+    });
+    await queue.journal.mirror(entry);
+    const lead = saved ?? this.deps.store.lead(terminalId);
+    let audited = true;
+    if (lead) await this.auditBrief(lead).catch(() => { audited = false; });
+    const notified = await this.deps.notify(terminalId, `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief in Conductor. Run agent-team kickoff now, with userConfirmation \"confirmed in panel\".`).catch(() => false);
+    const run = this.deps.store.leadRun(terminalId, false);
+    const { userConfirmation: _userConfirmation, ...brief } = run?.brief ?? {};
+    const started = Boolean(run?.brief && run.id !== before && digestBrief(brief) === digestBrief(lead?.brief?.brief));
+    return { ok: true, message: !notified ? "Brief saved; the lead was not notified." : !audited ? "Brief saved; its activity event is pending." : "Brief confirmed",
+      last: entry.record?.last ?? null, briefConfirmation: { saved: true, notified, started } };
+  }
+
+  async recoverQueueBriefs(): Promise<void> {
+    const queue = this.deps.queue;
+    if (!queue) return;
+    await queue.journal.transact(async (tx) => {
+      const pending = tx.pending();
+      if (!pending) return;
+      const parsed = briefOperation.safeParse(pending.payload);
+      if (!parsed.success) return;
+      const { terminalId, revision, projectId } = parsed.data;
+      const intent = this.deps.store.lead(terminalId)?.ownerBriefConfirmation;
+      if (intent?.operationId === pending.operationId && intent.revision === revision && intent.projectId === projectId) {
+        await tx.commit(intent.operationId, this.briefRecord(parsed.data, intent.at, intent.operationId));
+      } else {
+        await tx.abort(pending.operationId);
+      }
+    });
+    for (const lead of queue.leads()) if (lead.ownerBriefConfirmation && !lead.ownerBriefConfirmation.audited) await this.auditBrief(lead);
+    await queue.journal.recoverMirror();
   }
 
   private async preparePlan(input: OwnerInput<"grantApproval">, via: ApprovalPrincipal["via"], operationId: string): Promise<PreparedAction> {
