@@ -200,7 +200,7 @@ it("commits an admitted timeout when Pause queues behind its lock", async () => 
   expect(await approve(timedOut!)).toMatchObject({ status: "open", flow: { held: { next: { block: "build" } } } });
 });
 
-it("escalates an overdue team without stopping it or advancing it on a later result", async () => {
+it("escalates an overdue team without stopping it, then observes its later result and clears the escalation (#138)", async () => {
   const item = await enter("build");
   const start = vi.fn(async () => ({ kind: "stage", leadId: "lead", workspacePath: root, runId: "run" }) as const);
   const engine = driver({}, { start });
@@ -214,7 +214,10 @@ it("escalates an overdue team without stopping it or advancing it on a later res
   await engine.handle(item.id, { type: "stage-closed", effectId: active.id, visit: active.visit, runId: "run",
     tasks: [], endReason: "lead-closed", outcome: "done", by: "lead", note: "Finished", at: now });
   await engine.tick();
-  expect(await items.get(item.id)).toEqual(timedOut);
+  const after = (await items.get(item.id))!;
+  expect(after.status).not.toBe("escalated");
+  expect(after.flow).toMatchObject({ clockFrom: now, awaiting: { kind: "exit-check", runId: "run" } });
+  expect(after.flow?.lastResult).toMatchObject({ outcome: "done", note: "Finished" });
   expect(start).toHaveBeenCalledTimes(1);
   expect(await escalations(item.id)).toHaveLength(1);
 });
