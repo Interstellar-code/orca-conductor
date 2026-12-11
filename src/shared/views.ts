@@ -536,8 +536,11 @@ export interface ApprovalCard {
   where: { workstream: string | null; stage: string | null; text: string };
   item: { id: string; label: string; title: string } | null;
   title: string;
+  /** When the owner's wait began. For a timed-out gate this is the gate visit, not the timeout. */
   since: string;
   waitingSeconds: number;
+  /** When a gate timed out into an escalation, if that differs from `since`. */
+  escalatedAt?: string;
   summary: string;
   brief: { goal: string; acceptance: number; roles: string[]; tasks: number } | null;
   plan: { path: string; digest: string; phase: number | null; review: string | null } | null;

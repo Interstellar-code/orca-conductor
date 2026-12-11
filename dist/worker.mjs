@@ -26873,7 +26873,8 @@ function createApprovalQueue(deps) {
         const targetBlock = targetFlow && "flow" in targetFlow ? targetFlow.flow.blocks.find(({ id: id9 }) => id9 === target4?.block) : void 0;
         const runId = awaiting.runId ?? visit5?.runId;
         const run = (runId ? runsById.get(runId) : void 0) ?? recentRuns.get(item.id);
-        const card2 = baseCard(at3, since, {
+        const waitingFrom = gate2 && reason2 ? gate2.visitAt : since;
+        const card2 = baseCard(at3, waitingFrom, {
           id: id8,
           kind: kind2,
           item: shownItem,
@@ -26884,6 +26885,7 @@ function createApprovalQueue(deps) {
           summary: escalationWhy(awaiting, targetBlock?.title) || visit5?.note || item.title
         });
         if (run) card2.run = { id: run.id, leadAgentId: run.leadAgentId, team: teamName(leadById.get(run.leadAgentId)), round: run.round, rounds: run.rounds, progress: runCounts(run).tasks };
+        if (waitingFrom !== since) card2.escalatedAt = since;
         card2.worktreePath = flow.workspacePath ?? item.workspacePath ?? null;
         card2.continuation = gate2?.continuation ?? null;
         if (gate2?.reviewed) card2.plan = { path: gate2.reviewed.canonicalPath, digest: gate2.reviewed.digest, phase: gate2.reviewed.phase, review: gate2.reviewed.review };
