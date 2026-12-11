@@ -91,6 +91,30 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
+### Approvals queue
+
+The queue lists owner briefs, gates, escalations, decisions and routes, oldest first. Member plans that team leads approve are shown separately; they are not owner actions. The `ui` filter is reserved for a later UI-check feature.
+
+```sh
+orca-conductor approvals [--filter all|plans|ui|escalations] [--project <id|path> | --all-projects] [--limit <n>] [--json]
+orca-conductor approvals show <card-id> [--project <id|path> | --all-projects] [--json]
+orca-conductor approvals approve <card-id> [--revision <r>]
+orca-conductor approvals send-back <card-id> --note <text|->
+orca-conductor approvals retry|take-over <card-id>
+orca-conductor approvals answer <card-id> yes|no
+orca-conductor approvals route <card-id> <workstream>[/<block>]
+orca-conductor approvals undo
+orca-conductor factory summary [--project <id|path> | --all-projects] [--json]
+```
+
+`plans` includes briefs, gates, decisions and routes; `escalations` includes escalation cards. Filters change the displayed cards, not the counts. Waiting on you counts cards with an enabled owner action; an Open-only escalation still appears in the visible escalation count. `--limit` accepts 1–200 cards. The queue also shows the last action, coming-up items and member plans. `show` prints a card's revision and available actions; `--json` returns the full view.
+
+For these CLI reads and actions, `--project` selects a project ID or workspace path, and `--all-projects` selects all projects. With neither, the CLI uses the project containing the current directory, or all projects if it cannot resolve one. The panel instead defaults to its focused project and remembers its All projects switch.
+
+Actions require an interactive owner terminal outside an Orca agent session: request the action, inspect the details and one-time code in the Conductor panel, then enter the code at the terminal prompt. Actions accept the same project selectors; card actions also accept `--revision <r>` to require the revision from `show`. A send-back needs a note and is available only when the gate has a changes edge; `--note -` prompts for the note. A stale or unavailable card is refused. Legacy non-factory `confirm <lead>` remains separate.
+
+`approvals undo` applies only to the last eligible gate approval or send-back, until the next block starts; shipping is final. A release approval follows its configured graph: a team-stage target ships immediately when `gates.runReleaseStage` is false and starts that team stage when true; command and End targets follow their graph. Take over stops factory work on the item, returns its worktree path and does not change or delete its files. `factory summary` reports Intake, automation status and last runs, In flight, Shipped this week, Escalations and Waiting on you for the same CLI project scope.
+
 ### Intake (manual and GitHub label)
 
 Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. The Inbox UI is not shipped yet (planned for a later milestone); use `orca-conductor` from any shell:
