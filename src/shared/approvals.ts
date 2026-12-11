@@ -112,6 +112,7 @@ export function digestBrief(brief: unknown): string {
 const approvalErrors = {
   APPROVAL_NOT_FOUND: "The approval was not found. Open Conductor and approve again.",
   APPROVAL_UNREADABLE: "The approval could not be verified. Check the Conductor approval store before approving again.",
+  APPROVAL_LOCK_BUSY: "Another Conductor action holds the approval lock. Try again in a moment.",
   APPROVAL_EXPIRED: "The approval expired. Approve again.",
   APPROVAL_REVOKED: "The approval was withdrawn. Approve again.",
   APPROVAL_USED: "The approval was already used. Request a new approval for a new start.",

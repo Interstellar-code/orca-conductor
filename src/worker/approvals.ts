@@ -89,6 +89,8 @@ interface ApprovalDependencies {
   /** Returns the current open visit only when repo, item and stable block match. */
   openVisit: (repo: string, itemId: string, blockId: string) => Promise<string | null>;
   readPlanDigest?: typeof readPlanDigest;
+  /** Where skipped stray files are reported. */
+  log?: (message: string) => void;
 }
 
 interface Transaction {
@@ -142,10 +144,11 @@ function scopeVisit({ itemId, blockId, visitAt }: ApprovalFactoryVisit): Approva
 export class ApprovalService {
   private readonly folder: string;
   private readonly store: ApprovalStore;
+  private readonly reported = new Set<string>();
 
   constructor(private readonly dir: string, private readonly deps: ApprovalDependencies) {
     this.folder = join(dir, "approval-transitions");
-    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot });
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
 
   grantPlanApproval(input: GrantPlan): Promise<PlanRecord> {
@@ -578,9 +581,15 @@ export class ApprovalService {
 
   private async names(): Promise<string[]> {
     if (!await this.folderExists()) return [];
+    // A stray .json that is not a journal entry is reported by name and skipped, not a reason to refuse every approval (#122).
     const names = (await readdir(this.folder)).filter((name) => name.endsWith(".json"));
-    if (names.some((name) => !approvalName.test(name) && !auditName.test(name))) throw new ApprovalError("APPROVAL_UNREADABLE");
-    return names;
+    for (const name of names) {
+      if (!approvalName.test(name) && !auditName.test(name) && !this.reported.has(name)) {
+        this.reported.add(name);
+        this.deps.log?.(`approvals: skipped ${JSON.stringify(name)} in approval-transitions, it is not a journal entry.`);
+      }
+    }
+    return names.filter((name) => approvalName.test(name) || auditName.test(name));
   }
 
   private async readJournal(name: string): Promise<Journal | undefined> {

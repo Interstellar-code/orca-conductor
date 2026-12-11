@@ -142,7 +142,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const continuation = new AsyncLocalStorage<ApprovalKickoffIntent>();
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
-      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(),
+      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log,
       openVisit: async (repo, itemId, blockId) => {
         const item = await workItems.get(itemId);
         if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return null;

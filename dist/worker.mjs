@@ -19817,6 +19817,7 @@ function digestBrief(brief) {
 var approvalErrors = {
   APPROVAL_NOT_FOUND: "The approval was not found. Open Conductor and approve again.",
   APPROVAL_UNREADABLE: "The approval could not be verified. Check the Conductor approval store before approving again.",
+  APPROVAL_LOCK_BUSY: "Another Conductor action holds the approval lock. Try again in a moment.",
   APPROVAL_EXPIRED: "The approval expired. Approve again.",
   APPROVAL_REVOKED: "The approval was withdrawn. Approve again.",
   APPROVAL_USED: "The approval was already used. Request a new approval for a new start.",
@@ -35636,7 +35637,8 @@ var hexKey = /^[0-9a-f]{64}$/;
 async function checked(operation2) {
   try {
     return await operation2();
-  } catch {
+  } catch (error62) {
+    if (error62 instanceof WorkLockBusyError) throw new ApprovalError("APPROVAL_LOCK_BUSY");
     throw new ApprovalError("APPROVAL_UNREADABLE");
   }
 }
@@ -35701,14 +35703,24 @@ var ApprovalStore = class {
       })
     };
   }
+  reported = /* @__PURE__ */ new Map();
+  /** Files the store has skipped, as "name: why", for the panel and tests. */
+  skipped() {
+    return [...this.reported].map(([name2, why]) => `${name2}: ${why}`).sort();
+  }
+  skip(name2, why) {
+    if (this.reported.get(name2) === why) return;
+    this.reported.set(name2, why);
+    this.lockOptions.log?.(`approvals: skipped ${JSON.stringify(name2)}, it ${why}.`);
+  }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
     const stat2 = await lstat5(this.folder);
     if (!stat2.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
     checkPrivate(stat2, 448);
     const names = await readdir7(this.folder);
-    if (names.some((name2) => !recordName.test(name2))) throw new ApprovalError("APPROVAL_UNREADABLE");
-    return names;
+    for (const name2 of names) if (!recordName.test(name2)) this.skip(name2, "is not an approval record");
+    return names.filter((name2) => recordName.test(name2));
   }
   async key(hasRecords, create) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir)) throw new ApprovalError("APPROVAL_UNREADABLE");
@@ -35867,10 +35879,11 @@ var ApprovalService = class {
     this.dir = dir;
     this.deps = deps;
     this.folder = join20(dir, "approval-transitions");
-    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot });
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
   store;
+  reported = /* @__PURE__ */ new Set();
   grantPlanApproval(input2) {
     return this.change(async (tx) => {
       if (!knownOwner(input2.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
@@ -36295,8 +36308,13 @@ var ApprovalService = class {
   async names() {
     if (!await this.folderExists()) return [];
     const names = (await readdir8(this.folder)).filter((name2) => name2.endsWith(".json"));
-    if (names.some((name2) => !approvalName.test(name2) && !auditName.test(name2))) throw new ApprovalError("APPROVAL_UNREADABLE");
-    return names;
+    for (const name2 of names) {
+      if (!approvalName.test(name2) && !auditName.test(name2) && !this.reported.has(name2)) {
+        this.reported.add(name2);
+        this.deps.log?.(`approvals: skipped ${JSON.stringify(name2)} in approval-transitions, it is not a journal entry.`);
+      }
+    }
+    return names.filter((name2) => approvalName.test(name2) || auditName.test(name2));
   }
   async readJournal(name2) {
     const path = join20(this.folder, name2);
@@ -39662,6 +39680,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       stateRoot: root,
       writer: factoryWriter,
       clock: () => (/* @__PURE__ */ new Date()).toISOString(),
+      log,
       openVisit: async (repo, itemId, blockId2) => {
         const item = await workItems.get(itemId);
         if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return null;
