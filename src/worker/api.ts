@@ -42,6 +42,7 @@ import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount } from "./factory-state";
+import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
@@ -66,6 +67,7 @@ export interface ApiDeps {
   intakeSweepRunning?: (projectId: string) => boolean;
   routing?: RoutingService;
   approvalReads?: ApprovalReads;
+  installedHandoffs?: FactorySummaryDeps["installedHandoffs"];
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
@@ -320,6 +322,7 @@ type OpenApprovalLinkResult = { ok: true; target?: { kind: "run"; runId: string 
   | { ok: false; error: "stale" | "gone" | "unsupported" | "host-failed"; message: string };
 
 export interface ApprovalReads {
+  readResolved(context: ApprovalQueueScope, query?: ApprovalsQuery): Promise<ApprovalsView>;
   context(selector?: ApprovalSelector): Promise<ApprovalQueueScope>;
   read(query?: ApprovalsQuery): Promise<ApprovalsView>;
   resolve(selector: ApprovalSelector, cardId: string): Promise<ApprovalSource | null>;
@@ -378,6 +381,7 @@ export function createApprovalReads(
       const { projectId, workspacePath, allProjects, ...fields } = approvalsQuery.parse(query);
       return queue.read(await context({ projectId, workspacePath, allProjects }), fields);
     },
+    readResolved: queue.read,
     async resolve(selector, cardId) {
       return queue.resolve(await context(selector), cardId);
     },
@@ -847,6 +851,20 @@ export function createApi(deps: ApiDeps) {
     state,
     approvals: approvalReads.read,
     openApprovalLink,
+    factorySummary: async (selector: ApprovalSelector = {}) => {
+      const context = await approvalReads.context(selector);
+      const queue = await approvalReads.readResolved(context, { limit: 1, comingUpLimit: 0 });
+      return buildFactorySummary(context, context.scope.projectId || context.scope.allProjects ? await workItems.all() : [], queue, {
+        events: eventLog, installedHandoffs: deps.installedHandoffs,
+        settings: async (id) => {
+          const project = context.projects.find((project) => project.id === id);
+          if (!project) return null;
+          const result = await readFactorySettings(project.path);
+          if (!result.ok) throw new Error(result.error.message);
+          return result.settings;
+        },
+      });
+    },
     panelScope: async ({ allProjects }: { allProjects?: boolean } = {}): Promise<boolean> => {
       if (allProjects === undefined) return (await orca.storage.get("panel.allProjects")) === true;
       if (typeof allProjects !== "boolean") throw new Error("allProjects must be a boolean.");
