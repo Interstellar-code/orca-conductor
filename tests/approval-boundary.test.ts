@@ -38,7 +38,9 @@ const FORBIDDEN = ["approve", "grant", "revoke", "undo", "approval", "grantappro
 const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
+  "resume", "gateDecide", "retry", "reopen",
 ];
+const panelOnlyFactoryActions = ["gateDecide", "retry", "reopen"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
 type OwnerHandlerName = keyof OwnerApi;
 const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
@@ -147,7 +149,8 @@ let handlers: Map<string, (input: unknown, context: unknown) => unknown>;
 let logs: string[];
 let sentMessages: Array<{ terminalId: string; text: string }>;
 type EffectSpy = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
-let effectSpies: Record<"sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard", EffectSpy>;
+let effectSpies: Record<"sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard"
+  | "resume" | "gateDecide" | "retry" | "reopen", EffectSpy>;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-boundary-"));
@@ -182,6 +185,10 @@ beforeEach(async () => {
     takeOverCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ takenOver: true })),
     answerDecision: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ answered: true })),
     routeCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ routed: true })),
+    resume: vi.fn(async () => ({ resumed: true })),
+    gateDecide: vi.fn(async () => ({ decided: true })),
+    retry: vi.fn(async () => ({ retried: true })),
+    reopen: vi.fn(async () => ({ reopened: true })),
   };
   registry = createOwnerRegistry({
     approvals,
@@ -201,6 +208,10 @@ beforeEach(async () => {
       takeOverCard: { execute: effectSpies.takeOverCard },
       answerDecision: { execute: effectSpies.answerDecision },
       routeCard: { execute: effectSpies.routeCard },
+      resume: { execute: effectSpies.resume },
+      gateDecide: { execute: effectSpies.gateDecide },
+      retry: { execute: effectSpies.retry },
+      reopen: { execute: effectSpies.reopen },
     },
   });
   registry.registerPanels({
@@ -255,12 +266,13 @@ async function stateFiles(): Promise<string[]> {
   return contents;
 }
 
-/** Valid CLI request payloads for every registered owner mutation. */
+/** Exact payloads for all registered mutations, including the panel-only factory actions. */
 async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, unknown>>> {
   const revision = await seedPendingBrief("lead");
   const granted = await panel("grantApproval", { planPath, expectedDigest: digest(planText) });
   if (!granted.ok) throw new Error(granted.error);
   const approvalId = (granted.record as { id: string }).id;
+  const gate = { itemId: "WI-0001", workstream: "dev", block: "release", visit: "visit-1", visitAt: startedAt };
   return {
     grantApproval: { planPath },
     grantGateApproval: { itemId: "WI-0001", blockId: "release", visitAt: startedAt },
@@ -274,6 +286,10 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     confirmBriefCard: { terminalId: "lead", expectedRevision: revision },
     answerDecision: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Use SQLite" },
     routeCard: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
+    resume: {},
+    gateDecide: { ...gate, decision: "changes", note: "Needs test" },
+    retry: { ...gate, escalatedAt: startedAt },
+    reopen: { ...gate, actionId: "act-1" },
   };
 }
 
@@ -406,6 +422,10 @@ describe("layer 3: the code comes from the verified panel only", () => {
       // Each action is a separate owner session: stay below the global wrong-code and request limits.
       vi.setSystemTime(Date.now() + 20 * 60_000);
       const opened = await registry.request({ action, input: inputs[action] });
+      if (panelOnlyFactoryActions.some((panelOnly) => action === panelOnly)) {
+        expect(opened, `${action} must refuse the CLI challenge`).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+        continue;
+      }
       expect(opened, `${action} should open a challenge`).toMatchObject({ ok: true });
       const sibling = await registry.request({ action: "grantGateApproval", input: { itemId: "WI-SIB", blockId: "release", visitAt: startedAt } });
       expect(sibling).toMatchObject({ ok: true });
@@ -432,6 +452,28 @@ describe("layer 3: the code comes from the verified panel only", () => {
     for (const spy of Object.values(effectSpies)) expect(spy).not.toHaveBeenCalled();
   });
 
+  it("uses the verified panel for factory gate actions and the frozen CLI challenge for Resume", async () => {
+    const inputs = await sampleInputs();
+    for (const action of panelOnlyFactoryActions) {
+      expect(await panel(action, inputs[action], foreignCaller)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      expect(effectSpies[action]).not.toHaveBeenCalled();
+      expect(await panel(action, inputs[action])).toMatchObject({ ok: true });
+      expect(effectSpies[action]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(inputs[action]), expect.objectContaining({
+        projectId: "repo", operationId: expect.any(String), principal: { type: "owner", via: "panel", osUser: "owner" },
+      }));
+    }
+    const opened = await handleOwnerAction({
+      command: "owner-action-request", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,
+      input: { verb: "factory-resume", args: ["resume", "--project", "repo"] },
+    }, registry);
+    expect(opened).toMatchObject({ isError: false, data: { action: "resume", target: "repo" } });
+    expect(effectSpies.resume).not.toHaveBeenCalled();
+    const { code, requestId } = (await pending())[0]!;
+    expect(await registry.redeem({ code, requestId })).toMatchObject({ ok: true, resumed: true });
+    expect(effectSpies.resume).toHaveBeenCalledTimes(1);
+    expect(await registry.redeem({ code, requestId })).toMatchObject({ ok: false, code: "GRANT_REQUEST_EXPIRED" });
+  });
+
   it("refuses a caller whose contributionId is not Conductor's panel on every registered handler", async () => {
     for (const name of OWNER_ACTION_NAMES) {
       await expect(panel(name, { planPath }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
@@ -456,13 +498,13 @@ describe("layer 4: the agent environment is refused", () => {
   });
   afterAll(() => rm(dir, { force: true, recursive: true }));
 
-  it("stops orca-conductor approve under piped stdin", async () => {
+  it("stops owner commands including factory resume under piped stdin", async () => {
     const run = (args: string[], env: Record<string, string>) =>
       new Promise<{ code: number | string | null | undefined; stderr: string; stdout: string }>((resolve) => {
         execFile(process.execPath, [binary, ...args], { timeout: 5_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
           resolve({ code: error ? Number(error.code ?? 1) : 0, stderr, stdout }));
       });
-    for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"]]) {
+    for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"], ["factory", "resume"]]) {
       const piped = await run(args, {});
       expect(piped, `${args[0]} must stop without a TTY`).toMatchObject({ code: 1 });
       expect(piped.stderr).toContain("GRANT_FORBIDDEN");
@@ -497,6 +539,13 @@ describe("layer 4: the agent environment is refused", () => {
         expect(marked.output).toContain("GRANT_FORBIDDEN");
         expect(connections, `${marker} must stop before contacting the worker`).toBe(before);
       }
+      const before = connections;
+      const resumed = await runInPty([process.execPath, binary, "factory", "resume"], {
+        HOME: home, PATH: process.env.PATH ?? "", ORCA_CONDUCTOR_SOCKET: socketPath, ORCA_TERMINAL_HANDLE: "agent",
+      });
+      expect(resumed.code).toBe(1);
+      expect(resumed.output).toContain("GRANT_FORBIDDEN");
+      expect(connections).toBe(before);
     } finally {
       server.close();
     }

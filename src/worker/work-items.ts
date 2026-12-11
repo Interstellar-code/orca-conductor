@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
-import { normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
+import { itemFlowSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
@@ -61,6 +61,37 @@ const flowEventSchema = z.strictObject({
 });
 type PendingFlowEvent = z.infer<typeof flowEventSchema>;
 
+const gateAt = z.string().refine(isTimestamp);
+const gateActionSchema = z.strictObject({
+  operationId: id, projectId: id, workstream: id, block: id, visit: id, visitAt: gateAt, at: gateAt,
+  kind: z.enum(["approved", "changes", "reopen"]), note: z.string(),
+  approvalId: id.optional(), requestedApprovalId: id.optional(), actionId: id.optional(),
+  approvalKind: z.enum(["plan", "gate"]).optional(),
+  next: z.strictObject({ workstream: id, block: id, linkId: id, visit: id, effectId: id.optional(), endHere: z.literal(true).optional() }).optional(),
+});
+export type GateActionReceipt = z.infer<typeof gateActionSchema>;
+
+const gateIntentSchema = z.strictObject({
+  action: gateActionSchema,
+  principal: z.strictObject({ type: z.literal("owner"), via: z.enum(["panel", "cli"]), osUser: id }),
+  grant: z.enum(["plan", "gate", "revoke"]),
+  workspaceRoot: id.optional(),
+  outcome: z.strictObject({
+    flow: itemFlowSchema, status: z.enum(WORK_ITEM_STATUSES), at: gateAt,
+    openVisit: z.strictObject({ workstream: id, stage: id, via: id.nullable().optional(), note: z.string().optional() }).optional(),
+    closeNote: z.string().optional(), events: z.array(flowEventSchema),
+  }),
+});
+export type GateActionIntent = z.infer<typeof gateIntentSchema>;
+
+declare const flowLeaseBrand: unique symbol;
+export type FlowLease = { readonly [flowLeaseBrand]: true };
+const activeFlowLeases = new WeakMap<FlowLease, string>();
+
+export function holdsFlowLease(lease: FlowLease, path: string): boolean {
+  return activeFlowLeases.get(lease) === path;
+}
+
 const flowLaunchSchema = z.strictObject({
   effectId: id, visit: id, at: z.string().refine(isTimestamp),
   receipt: z.discriminatedUnion("kind", [
@@ -80,6 +111,7 @@ export interface FlowCommit {
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
   attachRunId?: string;
+  gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt };
 }
 
 export type FlowSave = (id: string, flow: ItemFlow | null, status: WorkItemStatus, at: string, commit?: FlowCommit) => Promise<WorkItem>;
@@ -90,11 +122,21 @@ export class FlowRevisionMismatchError extends Error {
   }
 }
 
+class PendingGateActionError extends Error {
+  constructor() {
+    super("Recover the pending owner gate action before changing this item.");
+    this.name = "PendingGateActionError";
+  }
+}
+
 const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
+  gateIntent: gateIntentSchema.optional(),
+  gateActions: z.record(id, gateActionSchema).optional(),
+  lastGateAction: id.optional(),
 });
 type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
 export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
@@ -107,6 +149,9 @@ export interface RouteSnapshot {
   revision: number;
   visit: WorkItemVisitIdentity | null;
   launch?: FlowLaunch;
+  gateIntent?: GateActionIntent;
+  gateActions?: Readonly<Record<string, GateActionReceipt>>;
+  lastGateAction?: string;
 }
 
 export interface QueuedRouteEntry {
@@ -236,7 +281,13 @@ export class WorkItems {
   async routeSnapshot(id: string): Promise<RouteSnapshot | undefined> {
     const record = isWorkItemId(id) ? await this.read(id) : undefined;
     if (record) return { item: record.item, revision: record.revision, visit: visitIdentity(record.item),
-      ...(record.flowLaunch && { launch: record.flowLaunch }) };
+      ...(record.flowLaunch && { launch: record.flowLaunch }),
+      ...(record.gateIntent && { gateIntent: record.gateIntent }),
+      ...(record.gateActions && { gateActions: record.gateActions, lastGateAction: record.lastGateAction }) };
+  }
+
+  async *pendingGateActions(): AsyncGenerator<string> {
+    for await (const { item, gateIntent } of this.records()) if (gateIntent) yield item.id;
   }
 
   async routeReceipt(id: string, operation: RouteOperation): Promise<RouteReceipt | undefined> {
@@ -482,8 +533,10 @@ export class WorkItems {
   }
 
   /** Read pause, routing, capacity and the current visit under the same lock as the conditional save. */
-  async withFlowLock<T>(task: (save: FlowSave) => Promise<T>): Promise<T> {
+  async withFlowLock<T>(task: (save: FlowSave, lease?: FlowLease) => Promise<T>): Promise<T> {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    const lease = {} as FlowLease;
+    activeFlowLeases.set(lease, lock.path);
     let active = true;
     let changed = false;
     try {
@@ -492,9 +545,10 @@ export class WorkItems {
         const result = await this.saveFlowLocked(id, flow, status, now, commit);
         changed ||= result.changed;
         return result.item;
-      });
+      }, lease);
     } finally {
       active = false;
+      activeFlowLeases.delete(lease);
       await lock.release();
       if (changed) this.onChange?.();
     }
@@ -507,6 +561,22 @@ export class WorkItems {
     if (open && !open.ok) throw new Error(open.error);
     return this.updateLocked(id, now, (item, record) => {
       if (commit && record.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
+      const gate = commit?.gate;
+      if (record.gateIntent && (gate?.kind !== "complete" || gate.receipt.operationId !== record.gateIntent.action.operationId)) {
+        throw new PendingGateActionError();
+      }
+      if (gate?.kind === "prepare") {
+        if (gate.intent.action.projectId !== item.projectId) throw new Error("Gate action does not belong to this project.");
+        record.gateIntent = gateIntentSchema.parse(gate.intent);
+        return true;
+      }
+      if (gate?.kind === "complete") {
+        const receipt = gateActionSchema.parse(gate.receipt);
+        if (receipt.projectId !== item.projectId) throw new Error("Gate action does not belong to this project.");
+        record.gateActions = { ...record.gateActions, [receipt.operationId]: receipt };
+        record.lastGateAction = receipt.operationId;
+        delete record.gateIntent;
+      }
       const visit = currentVisit(item);
       const attach = commit?.attachRunId !== undefined && commit.attachRunId !== visit?.runId;
       if (attach) {
@@ -518,7 +588,7 @@ export class WorkItems {
       const matches = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
       if (commit?.launch && !matches) throw new Error("The launch does not belong to the current effect and visit.");
       const nextLaunch = matches ? flowLaunchSchema.parse(launch) : undefined;
-      if (commit && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
+      if (commit && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
         && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
       if (nextLaunch) record.flowLaunch = nextLaunch;
       else delete record.flowLaunch;
@@ -586,7 +656,10 @@ export class WorkItems {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let result: Awaited<ReturnType<WorkItems["updateLocked"]>>;
     try {
-      result = await this.updateLocked(id, now, patch);
+      result = await this.updateLocked(id, now, (item, record) => {
+        if (record.gateIntent) throw new PendingGateActionError();
+        return patch(item, record);
+      });
     } finally {
       await lock.release();
     }

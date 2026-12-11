@@ -116,6 +116,8 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
+  ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
+  ${CLIENT_BIN} factory resume [--project <id|path>]   Resume with the one-time owner code shown in the panel
   ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
   ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
@@ -235,6 +237,15 @@ export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistr
       }
       const scoped = { ...factorySelector(request.cwd, project), itemId: words[1] };
       action = { action: "routeCard", input: auto ? { ...scoped, mode: "force-rules" } : { ...scoped, mode: "pick-target", targetText: words[2] } };
+      return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+    }
+    if (raw.verb === "factory-resume") {
+      const project = text(flags.project);
+      if (words.length !== 1 || words[0] !== "resume" || Object.keys(flags).some((flag) => flag !== "project")
+        || (flags.project !== undefined && !project)) {
+        return Promise.resolve(fail(`Use ${CLIENT_BIN} factory resume [--project <id|path>].`));
+      }
+      action = { action: "resume", input: factorySelector(request.cwd, project) };
       return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
     }
     const allowed = isPlan ? ownerFlags : new Set(["project"]);
@@ -862,11 +873,24 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       return ok(reportLines(run), { run });
     }
     case "factory": {
-      if (words.length !== 1 || words[0] !== "settings") return fail(`Usage: ${CLIENT_BIN} factory settings [--project <id|path>]`);
+      const [action] = words;
+      if (action === "resume") return fail(`Use an interactive owner terminal to run ${CLIENT_BIN} factory resume.`);
+      if (words.length !== 1 || (action !== "settings" && action !== "status" && action !== "pause")) {
+        return fail(`Usage: ${CLIENT_BIN} factory settings|status|pause [--project <id|path>]`);
+      }
       if (isBlankFlag(flags.project)) return fail("--project needs a value.");
       const unknown = Object.keys(flags).find((key) => key !== "project" && key !== "json");
-      if (unknown) return fail(`--${unknown} is not valid for factory settings.`);
-      const result = await api.factorySettings(factorySelector(request.cwd, text(flags.project)));
+      if (unknown) return fail(`--${unknown} is not valid for factory ${action}.`);
+      const selector = factorySelector(request.cwd, text(flags.project));
+      if (action !== "settings") {
+        const status = await (action === "pause" ? api.pause(selector) : api.factoryStatus(selector));
+        if (!status.ok) return factoryFailure(status);
+        return ok([
+          status.paused ? `Factory paused${status.pausedSince ? ` since ${status.pausedSince}` : ""}.` : "Factory running.",
+          `${status.heldCount} held · intake sweep ${status.sweep.state}`,
+        ], status);
+      }
+      const result = await api.factorySettings(selector);
       if (!result.ok) return factoryFailure(result);
       const { intake, routing, gates, commands } = result.settings;
       return ok([

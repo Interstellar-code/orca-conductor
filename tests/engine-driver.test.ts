@@ -208,16 +208,17 @@ it("reconciles a held Retry and its time floor durably before reserving the next
   await state.setPaused(projectId, true, initial);
   await engine.handle(item.id, { ...await effectOf(item.id), type: "command-result", exitCode: 1, durationMs: 42, timedOut: false });
   await engine.handle(item.id, { type: "retry", authorizationId: "owner-held-retry" });
-  expect(await items.get(item.id)).toMatchObject({ status: "waiting", flow: { held: { reason: "paused" } } });
+  expect(await items.get(item.id)).toMatchObject({ status: "open", flow: { held: { reason: "paused" } } });
   now = later;
   await state.beginResume(projectId, "held-resume", later);
   const restarted = createEngine(deps({ items: new WorkItems(namespace, { stateRoot: root }), start }));
   await restarted.tick();
   expect(start).toHaveBeenCalledTimes(1);
   expect(await state.isPaused(projectId)).toMatchObject({ paused: false, resume: null });
-  expect(await items.get(item.id)).toMatchObject({ flow: { clockFrom: later, held: null, tries: { "delivery/verify": 1 } } });
+  expect(await items.get(item.id)).toMatchObject({ flow: { clockFrom: later, held: { reason: "paused" }, tries: { "delivery/verify": 1 } } });
   await restarted.tick();
   expect(start).toHaveBeenCalledTimes(2);
+  expect(await items.get(item.id)).toMatchObject({ flow: { clockFrom: later, held: null, tries: { "delivery/verify": 1 } } });
 });
 
 it("ignores a command result from a replaced visit after restart and consumes Retry once", async () => {

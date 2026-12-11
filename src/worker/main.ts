@@ -16,7 +16,7 @@ import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi } from "./api";
-import { approvalWorkspace, createOwnerRegistry, fromPanel } from "./approval-grants";
+import { approvalWorkspace, createOwnerRegistry, fromPanel, type FactoryOwnerActions } from "./approval-grants";
 import { ApprovalService, type ApprovalKickoffIntent } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
@@ -31,6 +31,8 @@ import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
+import { gatePass, type GatePassDeps } from "./gate-pass";
+import { createGateService } from "./gates";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
@@ -117,7 +119,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
     const clock = () => new Date().toISOString();
-    const factoryState = new FactoryState(root, namespace);
+    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
@@ -131,26 +133,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return null;
       },
     });
-    const engine = createEngine({
-      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
-      ...engineProjects(adapter, workItems, factoryState, clock),
-      start: async (request) => {
-        const { item, effect, project } = request;
-        if (effect.type === "start-stage") return stages.start(request);
-        const path = item.flow?.workspacePath ?? item.workspacePath;
-        const workstream = item.flow?.workstream ?? undefined;
-        const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
-        if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
-        const scope = { path, projectRoot: project.root };
-        const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
-          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
-        return { kind: "command", handle };
-      },
-      lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
-      observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
-        decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
-    });
-    await engine.recover();
     const continuation = new AsyncLocalStorage<ApprovalKickoffIntent>();
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
@@ -171,6 +153,54 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
+    const projects = engineProjects(adapter, workItems, factoryState, clock);
+    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
+    const recoverFactoryAudit = async () => {
+      const replay = await factoryState.recoverAudit();
+      if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
+    };
+    const engine = createEngine({
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
+      ...projects,
+      gateRecovery: {
+        recover: async () => { await recoverFactoryAudit(); await gates.recover(); },
+        rejectedBuild: (request) => gates.recoverRejectedBuild(request, async (item, project) => {
+          const review = await decider.decide(item, project);
+          if (review?.type !== "decision" || review.by !== "plan-check") {
+            return { proof: null, detail: "The Plan check could not re-review the rejected Build grant." };
+          }
+          return { proof: review.answer === "yes" ? review.importedPlan ?? null : null, detail: review.detail };
+        }),
+      },
+      start: async (request) => {
+        const { item, effect, project } = request;
+        if (effect.type === "start-stage") return stages.start(request);
+        const path = item.flow?.workspacePath ?? item.workspacePath;
+        const workstream = item.flow?.workstream ?? undefined;
+        const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
+        if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
+        const scope = { path, projectRoot: project.root };
+        const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
+        return { kind: "command", handle };
+      },
+      lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
+      observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
+        decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
+    });
+    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
+      recoverFactoryAudit));
+    await engine.recover();
+    const controls = await factoryState.readFactoryState();
+    if (controls.ok) {
+      for (const [projectId, { resume }] of Object.entries(controls.state.projects)) {
+        if (!resume) continue;
+        const result = await engine.resume(projectId, resume.operationId, false);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+      await recoverFactoryAudit();
+    }
+    if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed,
@@ -188,9 +218,35 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     if (cancelled) throw cancelledError;
 
+    const factoryActions: FactoryOwnerActions = {
+      resume: { execute: async (_, { projectId, operationId }) => {
+        await recoverFactoryAudit();
+        const current = await factoryState.isPaused(projectId);
+        if (!current.ok) throw new ApprovalError("APPROVAL_UNREADABLE", current.error.message);
+        if (!current.paused) return { projectId, changed: false };
+        const result = await engine.resume(projectId, current.resume?.operationId ?? operationId);
+        if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
+        return { projectId, changed: result.changed };
+      } },
+      gateDecide: { execute: async (input, owner) => {
+        await recoverFactoryAudit();
+        const item = await (input.decision === "approved" ? gates.approve(input, owner) : gates.decideGate(input, owner));
+        return { itemId: item.id, status: item.status };
+      } },
+      retry: { execute: async (input, owner) => {
+        await recoverFactoryAudit();
+        const item = await gates.retry(input, owner);
+        return { itemId: item.id, status: item.status };
+      } },
+      reopen: { execute: async (input, owner) => {
+        await recoverFactoryAudit();
+        const item = await gates.reopen(input, owner);
+        return { itemId: item.id, status: item.status };
+      } },
+    };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, scheduledIntake, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, scheduledIntake, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     serve = attached.serve;
@@ -213,6 +269,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     close();
     throw error;
   }
+}
+
+export function registerGatePass(engine: { onTick(name: string, handler: () => Promise<void>): () => void }, deps: GatePassDeps,
+  recoverAudit?: () => Promise<void>) {
+  return engine.onTick("factory-gates", async () => {
+    await recoverAudit?.();
+    await gatePass(deps);
+  });
 }
 
 export function engineProjects(adapter: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">,
@@ -294,7 +358,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
-  scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryActions: FactoryOwnerActions, scheduledIntake: boolean, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -378,6 +442,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
   const api = createApi({
     adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
   });
@@ -395,6 +460,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     notify: (id, text) => adapter.send(id, text),
     routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }) },
     actions: {
+      ...factoryActions,
       routeCard: {
         execute: async ({ itemId, request, expectedRevision, expectedVisit }, { operationId, projectId }) => ({
           outcome: (await routing.routeOwner(itemId, { request, expectedRevision, expectedVisit, operationId, projectId })).outcome,

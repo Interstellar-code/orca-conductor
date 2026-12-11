@@ -12,7 +12,7 @@ import type { CollabMode, TeamMode } from "./modes";
 import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
 import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemStatus, WorkItemVisitIdentity } from "./work-items";
-import type { ItemAwaiting } from "./item-flow";
+import type { ItemAwaiting, QualifiedBlock } from "./item-flow";
 import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
@@ -113,6 +113,47 @@ export interface FactoryPendingView {
   pausedReason: IntakeSweepSkip | null;
   blocked: BlockedIntakeRow[];
   githubError: string | null;
+}
+
+export interface FactoryStatusView {
+  projectId: string;
+  paused: boolean;
+  pausedSince: string | null;
+  heldCount: number;
+  sweep: {
+    state: "waiting" | "running" | "off";
+    pausedReason: "paused" | "intake-off" | "busy" | "quiet-hours" | null;
+  };
+}
+
+export interface RetryStateView {
+  limit: number;
+  extra: number;
+  used: number;
+  nextRound: number;
+  pastLimit: boolean;
+}
+
+export type FactoryStatusResult = ({ ok: true; changed?: boolean } & FactoryStatusView)
+  | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode | "state_unreadable" | "state_write_failed" | "resume_pending" | "resume_mismatch"> };
+
+export interface WorkItemFlowView {
+  gate: (QualifiedBlock & {
+    title: string;
+    purpose: NonNullable<Extract<FlowBlock, { kind: "gate" }>["purpose"]> | null;
+    visit: string;
+    visitAt: string;
+    state: "waiting" | "timed-out" | "approved" | "sent-back" | "skipped";
+    canSendBack: boolean;
+    operationId: string | null;
+    note: string | null;
+  }) | null;
+  escalation: {
+    code: ItemAwaiting["code"]; why: string; at: string; retryable: boolean;
+    workstream: string | null; block: string | null; visit: string | null; visitAt: string | null;
+  } | null;
+  held: { next: QualifiedBlock; since: string } | null;
+  rework: RetryStateView | null;
 }
 
 export interface IntakePendingView extends FactoryPendingView {
@@ -335,7 +376,7 @@ export interface RunView extends RunEndFields {
 }
 
 /** A work item as the board lists it: the plugin's id, its label and its state. */
-export interface WorkItemSummary extends Pick<WorkItem, "projectId" | "workspaceId" | "labels" | "goesTo" | "flow"> {
+export interface WorkItemSummary extends Pick<WorkItem, "projectId" | "workspaceId" | "labels" | "goesTo"> {
   id: string;
   label: string;
   title: string;
@@ -347,12 +388,14 @@ export interface WorkItemSummary extends Pick<WorkItem, "projectId" | "workspace
   /** The number of distinct runs that served the item's stages. */
   runCount: number;
   updatedAt: string;
+  flow: WorkItemFlowView | null;
 }
 
 /** A work item in full, with the stage it is in and the runs that served it. */
-export interface WorkItemView extends WorkItem {
+export interface WorkItemView extends Omit<WorkItem, "flow"> {
   currentStage: string | null;
   runCount: number;
+  flow: WorkItemFlowView | null;
 }
 
 /** What the items list is asked for. */

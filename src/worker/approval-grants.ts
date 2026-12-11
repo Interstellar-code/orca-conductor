@@ -30,6 +30,7 @@ const project = { projectId: id.optional(), workspacePath: id.optional() };
 const visit = { itemId: id, blockId: id, visitAt: z.iso.datetime({ offset: true }) };
 const recordTarget = z.strictObject({ ...project, approvalId: id });
 const card = { ...visit, ...project, expectedRevision: id };
+const factoryVisit = { ...project, itemId: id, workstream: id, block: id, visit: id, visitAt: visit.visitAt };
 const routeScope = { ...project, itemId: id };
 const routeAction = z.strictObject({
   ...routeScope,
@@ -61,12 +62,20 @@ const schemas = {
   confirmBriefCard: z.strictObject({ ...project, terminalId: id, expectedRevision: digest }),
   answerDecision: z.strictObject({ ...card, answer: z.string().trim().min(1) }),
   routeCard: routeAction,
+  resume: z.strictObject(project),
+  gateDecide: z.discriminatedUnion("decision", [
+    z.strictObject({ ...factoryVisit, decision: z.literal("approved"), note: z.string().trim().optional() }),
+    z.strictObject({ ...factoryVisit, decision: z.literal("changes"), note: z.string().trim().min(1) }),
+  ]),
+  retry: z.strictObject({ ...factoryVisit, escalatedAt: visit.visitAt }),
+  reopen: z.strictObject({ ...factoryVisit, actionId: id }),
 };
 export type OwnerActionName = keyof typeof schemas;
 export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerActionName[]);
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends OwnerActionName> = z.output<(typeof schemas)[K]>;
-type EffectName = "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard";
+type FactoryEffectName = "resume" | "gateDecide" | "retry" | "reopen";
+type EffectName = "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 export type OwnerApi = {
@@ -88,6 +97,7 @@ type InjectedAction<K extends EffectName> = {
   execute(input: Readonly<OwnerInput<K>>, context: AuthorityContext): Promise<Record<string, unknown>>;
   panelOnly?: boolean;
 };
+export type FactoryOwnerActions = { [K in FactoryEffectName]: InjectedAction<K> };
 
 interface RegistryDeps {
   approvals: ApprovalService;
@@ -352,6 +362,9 @@ export class OwnerRegistry {
   }
 
   private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
+    if (via === "cli" && (action === "gateDecide" || action === "retry" || action === "reopen")) {
+      throw new ApprovalError("GRANT_FORBIDDEN");
+    }
     let resolved: FactoryProject | undefined;
     if (action === "routeCard" && via === "cli") {
       const command = routeCommand.safeParse(raw);
@@ -413,9 +426,10 @@ export class OwnerRegistry {
     const handler = this.deps.actions?.[name] as InjectedAction<EffectName> | undefined;
     if (!handler || (via === "cli" && handler.panelOnly)) throw new ApprovalError("GRANT_FORBIDDEN");
     const effect = input as OwnerInput<EffectName>;
-    const target = "itemId" in effect ? effect.itemId : effect.actionId;
+    const target = "itemId" in effect ? effect.itemId : "actionId" in effect ? effect.actionId : projectId;
     const details: string[] = [];
-    if ("visitAt" in effect) details.push(`Block ${effect.blockId} · visit ${effect.visitAt}`);
+    if (action === "resume") details.push("Resume the factory and release held work.");
+    if ("visitAt" in effect) details.push(`Block ${"blockId" in effect ? effect.blockId : effect.block} · visit ${effect.visitAt}`);
     if ("expectedRevision" in effect) details.push(`Revision ${effect.expectedRevision}`);
     if ("note" in effect) details.push(`Note: ${effect.note}`);
     if ("answer" in effect) details.push(`Answer: ${effect.answer}`);

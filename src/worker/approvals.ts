@@ -15,6 +15,7 @@ import { writeAtomic } from "./atomic-write";
 import { ApprovalStore, type LockedApprovalStore, type UnsignedApprovalRecord } from "./approval-store";
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { readPlanDigest } from "./plan-import";
+import type { FlowLease } from "./work-items";
 
 const timestamp = z.iso.datetime({ offset: true });
 const opId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -70,6 +71,17 @@ type GrantPlan = { principal: ApprovalPrincipal; scope: PlanApprovalScope; planD
   & ({ factoryGrant?: undefined; operationId?: string } | { factoryGrant: ApprovalFactoryVisit; operationId: string });
 type ConsumePlan = { approvalId: string; repo: string; workspaceRoot: string; run: Run; factoryGrant?: ApprovalFactoryVisit };
 
+interface FactoryGateGrant {
+  operationId: string;
+  principal: ApprovalPrincipal;
+  scope: GateApprovalScope;
+  at: string;
+  approvalId?: string;
+  plan?: { scope: PlanApprovalScope; digest: string; workspaceRoot: string };
+}
+
+type FactoryPlanRevocation = GateApprovalScope & { approvalId: string; grantOperationId: string; at: string };
+
 interface ApprovalDependencies {
   stateRoot?: string;
   writer: Pick<FactoryWriter, "recordOnce">;
@@ -121,6 +133,10 @@ function eventFor(audit: AuditRow): FactoryWriteEvent {
 
 function sameVisit(a: ApprovalFactoryVisit | undefined, b: ApprovalFactoryVisit | undefined): boolean {
   return a === undefined || b === undefined ? a === b : a.itemId === b.itemId && a.blockId === b.blockId && a.visitAt === b.visitAt;
+}
+
+function scopeVisit({ itemId, blockId, visitAt }: ApprovalFactoryVisit): ApprovalFactoryVisit {
+  return { itemId, blockId, visitAt };
 }
 
 export class ApprovalService {
@@ -189,26 +205,105 @@ export class ApprovalService {
   }
 
   consumeGateApproval(input: GateApprovalScope & { approvalId: string; operationId: string }): Promise<GateRecord> {
-    return this.change(async (tx) => {
-      const entry = await this.exact(tx, input.approvalId);
-      const existing = entry.terminal;
-      const replay = existing?.kind === "gate" && existing.usedBy?.operationId === input.operationId;
-      const record = replay ? existing : this.available(entry, tx.at);
-      if (record.kind !== "gate" || entry.boundOperation !== input.operationId || record.scope.repo !== input.repo || !sameVisit(record.scope, input)) {
-        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      }
-      if (replay) {
-        await this.reconcilePublication(tx.locked, entry);
-        tx.changed.add(`${record.id}.json`);
-        return record;
-      }
-      await this.requireVisit(input.repo, input);
-      return this.terminal(tx, entry, {
-        ...record,
-        status: "used",
-        usedBy: { kind: "gate", operationId: input.operationId, itemId: input.itemId, blockId: input.blockId, visitAt: input.visitAt, at: tx.at },
-      }, "approval-used", input.operationId);
-    });
+    return this.change((tx) => this.useGate(tx, input, true));
+  }
+
+  /** Validate before the caller writes an intent. Issuance and passage then use the same lock. */
+  async checkFactoryGate(lease: FlowLease, input: FactoryGateGrant): Promise<ApprovalRecord | undefined> {
+    const tx = this.gateTransaction(lease, input.at);
+    if (!knownOwner(input.principal) || !opId.safeParse(input.operationId).success) throw new ApprovalError("GRANT_FORBIDDEN");
+    await this.requireVisit(input.scope.repo, input.scope);
+    const { plan } = input;
+    if (plan && (plan.scope.repo !== input.scope.repo
+      || await this.freshPlan(plan.workspaceRoot, plan.scope.planPath) !== plan.digest)) {
+      throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
+    }
+    if (input.approvalId) {
+      const { record } = await this.boundGate(tx, input.approvalId, input.operationId, input.scope);
+      if (record.principal.osUser !== input.principal.osUser || (plan
+        ? record.kind !== "plan" || record.planDigest !== plan.digest || canonicalJson(record.scope) !== canonicalJson(plan.scope)
+        : record.kind !== "gate")) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      return record;
+    }
+  }
+
+  async grantAndPassFactoryGate(lease: FlowLease, input: FactoryGateGrant): Promise<PlanRecord | GateRecord> {
+    const existing = await this.checkFactoryGate(lease, input);
+    const tx = this.gateTransaction(lease, input.at);
+    const { scope, plan, principal, operationId } = input;
+    if (plan) {
+      if (existing?.kind === "plan") return existing;
+      const record = await this.grant<PlanRecord>(tx, {
+        kind: "plan", authority: { policy: "owner-v1", allows: ["start-plan"] },
+        scope: plan.scope, factoryGrant: scopeVisit(scope), planDigest: plan.digest,
+        expiresAt: new Date(Date.parse(tx.at) + MAX_APPROVAL_TTL_MS).toISOString(),
+      }, principal, operationId, true);
+      if (record.status !== "granted") throw new ApprovalError(record.status === "used" ? "APPROVAL_USED" : "APPROVAL_REVOKED");
+      if (record.principal.osUser !== principal.osUser) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      return record;
+    }
+    const granted = existing ?? await this.grant<GateRecord>(tx, {
+      kind: "gate", authority: { policy: "owner-v1", allows: ["pass-gate"] }, scope, expiresAt: null,
+    }, principal, operationId, true);
+    if (granted.principal.osUser !== principal.osUser) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    return this.useGate(tx, { ...scope, operationId, approvalId: granted.id }, false);
+  }
+
+  async checkFactoryPlanRevocation(lease: FlowLease, input: FactoryPlanRevocation): Promise<void> {
+    await this.revocableFactoryPlan(this.gateTransaction(lease, input.at), input);
+  }
+
+  async revokeUnusedFactoryPlan(lease: FlowLease, input: FactoryPlanRevocation & { operationId: string }): Promise<void> {
+    const tx = this.gateTransaction(lease, input.at);
+    const { entry, grant } = await this.revocableFactoryPlan(tx, input);
+    if (entry.terminal) {
+      await this.reconcilePublication(tx.locked, entry);
+      return;
+    }
+    await this.terminal(tx, entry, { ...grant, status: "revoked", usedBy: null }, "approval-revoked", input.operationId);
+  }
+
+  private async revocableFactoryPlan(tx: Transaction, input: FactoryPlanRevocation) {
+    const entry = await this.exact(tx, input.approvalId);
+    const { grant } = entry;
+    if (grant.kind !== "plan" || entry.boundOperation !== input.grantOperationId || grant.scope.repo !== input.repo
+      || !sameVisit(grant.factoryGrant, input)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (entry.terminal?.status === "used") throw new ApprovalError("APPROVAL_USED");
+    return { entry, grant };
+  }
+
+  private gateTransaction(lease: FlowLease, at: string): Transaction {
+    return { at, locked: this.store.underFlowLock(lease), changed: new Set() };
+  }
+
+  private async boundGate(tx: Transaction, id: string, operationId: string, scope: GateApprovalScope) {
+    const entry = await this.exact(tx, id);
+    const { grant } = entry;
+    const visit = grant.kind === "plan" ? grant.factoryGrant : grant.kind === "gate" ? grant.scope : undefined;
+    if (grant.scope.repo !== scope.repo || !sameVisit(visit, scope)) {
+      throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    }
+    if (entry.boundOperation !== operationId) {
+      throw new ApprovalError(entry.terminal?.kind === "gate" && entry.terminal.status === "used"
+        ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
+    }
+    const replay = entry.terminal?.kind === "gate" && entry.terminal.usedBy?.operationId === operationId;
+    return { entry, replay, record: replay ? entry.terminal! : this.available(entry, tx.at) };
+  }
+
+  private async useGate(tx: Transaction, input: GateApprovalScope & { approvalId: string; operationId: string }, auditDecision: boolean): Promise<GateRecord> {
+    const { entry, replay, record } = await this.boundGate(tx, input.approvalId, input.operationId, input);
+    if (record.kind !== "gate") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    if (replay) {
+      await this.reconcilePublication(tx.locked, entry);
+      tx.changed.add(`${record.id}.json`);
+      return record;
+    }
+    await this.requireVisit(input.repo, input);
+    return this.terminal(tx, entry, {
+      ...record, status: "used",
+      usedBy: { kind: "gate", operationId: input.operationId, ...scopeVisit(input), at: tx.at },
+    }, "approval-used", input.operationId, undefined, auditDecision);
   }
 
   consumeBriefApproval(input: { approvalId: string; repo: string; itemId?: string; brief: unknown }): Promise<BriefRecord> {
@@ -415,7 +510,7 @@ export class ApprovalService {
     });
   }
 
-  private async terminal<R extends ApprovalRecord>(tx: Transaction, entry: ApprovalEntry, record: R, action: "approval-used" | "approval-undone" | "approval-revoked", operationId: string, kickoff?: z.infer<typeof kickoffPayload>): Promise<R> {
+  private async terminal<R extends ApprovalRecord>(tx: Transaction, entry: ApprovalEntry, record: R, action: "approval-used" | "approval-undone" | "approval-revoked", operationId: string, kickoff?: z.infer<typeof kickoffPayload>, auditGateDecision = true): Promise<R> {
     const name = `${record.id}.json`;
     const { mac: _mac, ...fields } = record as ApprovalRecord;
     const saved = await tx.locked.write({
@@ -425,7 +520,7 @@ export class ApprovalService {
         const scope = project(terminal);
         if (terminal.usedBy?.kind === "kickoff") scope.runId = terminal.usedBy.runId;
         const rows = [...entry.rows, row(tx.at, operationId, action, scope)];
-        if (terminal.usedBy?.kind === "gate") rows.push(row(tx.at, operationId, "gate-approved", scope));
+        if (auditGateDecision && terminal.usedBy?.kind === "gate") rows.push(row(tx.at, operationId, "gate-approved", scope));
         await this.writeJournal(name, { ...entry, terminal, kickoff, rows, publicationPending: true });
         tx.changed.add(name);
       },

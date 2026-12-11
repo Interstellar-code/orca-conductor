@@ -18,7 +18,7 @@ import {
   timestampOf,
   type WorkItem,
 } from "../src/shared/work-items";
-import { WorkItems, type RouteDecision, type RouteOperation } from "../src/worker/work-items";
+import { FlowRevisionMismatchError, WorkItems, type RouteDecision, type RouteOperation } from "../src/worker/work-items";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -298,6 +298,39 @@ describe("work item storage", () => {
     await fs.mkdir(join(dir, "items"));
     await fs.writeFile(workItemFile(dir, legacy.id), JSON.stringify(legacy));
     expect(await items.get(legacy.id)).toEqual({ ...legacy, projectId, workspaceId, labels, goesTo, flow });
+    await items.setStatus(legacy.id, "waiting", T2);
+    expect(await new WorkItems(dir).get(legacy.id)).toMatchObject({ status: "waiting", flow: null });
+  });
+
+  it("serializes concurrent flow saves and binds only the winning audit to the persisted item and project", async () => {
+    const item = await items.create({ ...input, projectId: "project-a" }, T1);
+    const snapshot = (await items.routeSnapshot(item.id))!;
+    const attempts = ["plan", "release"].map((stage) => items.setFlowState(item.id, null, "needs", T2, {
+      expectedRevision: snapshot.revision,
+      openVisit: { workstream: "development", stage },
+      events: [{
+        operationId: `${stage}:0`, at: T2,
+        event: { kind: "conductor", action: "gate-waiting", text: stage, itemId: "W99999999", projectId: "wrong", actor: "conductor" },
+      }],
+    }));
+    const results = await Promise.allSettled(attempts);
+    const [winner] = results.filter((result) => result.status === "fulfilled");
+    const [loser] = results.filter((result) => result.status === "rejected");
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(loser?.reason).toBeInstanceOf(FlowRevisionMismatchError);
+    const reloaded = new WorkItems(dir);
+    const saved = await reloaded.get(item.id);
+    expect(saved).toEqual(winner?.value);
+    expect(saved?.visits).toHaveLength(1);
+    const stage = saved?.visits[0].stage;
+    const rows = [];
+    for await (const row of reloaded.pendingFlowEvents()) rows.push(row);
+    expect(rows).toEqual([{
+      itemId: item.id,
+      entry: { operationId: `${stage}:0`, at: T2, event: {
+        kind: "conductor", action: "gate-waiting", text: stage, itemId: item.id, projectId: "project-a", actor: "conductor",
+      } },
+    }]);
   });
 
   it("persists project, routing and full flow state and retains a visit link", async () => {

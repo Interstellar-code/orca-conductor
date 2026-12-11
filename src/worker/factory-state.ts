@@ -1,24 +1,41 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { validateFactoryPaths, validateStateFile } from "../shared/paths";
+import { validateFactoryPaths, validateStateFile, workLockDir } from "../shared/paths";
 import type { FactoryServiceError } from "../shared/views";
-import { isTimestamp } from "../shared/work-items";
+import { isTimestamp, type WorkItem } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
+import { EventLog } from "./event-log";
+import { FactoryWriter } from "./factory-writer";
 import { acquireWorkLock, type WorkLock } from "./work-lock";
+import { holdsFlowLease, WorkItems, type FlowLease } from "./work-items";
 
 const timestamp = z.string().refine(isTimestamp);
 const operation = z.string().min(1);
+const auditSchema = z.strictObject({
+  id: operation, action: z.enum(["paused", "resumed"]), at: timestamp, heldCount: z.int().nonnegative(),
+});
 const projectStateSchema = z.strictObject({
   paused: z.boolean(),
   since: timestamp.nullable(),
   updatedAt: timestamp,
   resume: z.strictObject({ operationId: operation, startedAt: timestamp }).nullable().default(null),
   completedResumeIds: z.array(operation).optional(),
+  outbox: z.array(auditSchema).optional(),
 }).refine(({ paused, since, resume }) => paused ? since !== null : since === null && resume === null);
 const stateSchema = z.strictObject({ version: z.literal(1), projects: z.record(z.string().min(1), projectStateSchema) });
 type State = z.infer<typeof stateSchema>;
 type ProjectState = z.infer<typeof projectStateSchema>;
+type Audit = z.infer<typeof auditSchema>;
+interface AuditPorts {
+  writer: Pick<FactoryWriter, "recordOnce">;
+  items: Pick<WorkItems, "all">;
+}
+
+export function factoryHeldCount(items: readonly WorkItem[], projectId: string): number {
+  return items.reduce((count, item) => count + Number(item.projectId === projectId && Boolean(item.flow?.held)), 0);
+}
 
 const messages = {
   state_unreadable: "Factory state is unreadable. Factory starts are paused.",
@@ -31,9 +48,15 @@ type Change = { ok: true; changed: boolean; state: ProjectState | null } | Failu
 
 export class FactoryState {
   private readonly path: string;
+  private readonly audit: AuditPorts;
 
-  constructor(private readonly root: string, private readonly namespace: string) {
+  constructor(private readonly root: string, private readonly namespace: string, audit?: AuditPorts) {
     this.path = join(root, "factory-state.json");
+    if (audit) this.audit = audit;
+    else {
+      const items = new WorkItems(namespace, { stateRoot: root });
+      this.audit = { items, writer: new FactoryWriter(items, new EventLog(namespace, { stateRoot: root }), () => new Date().toISOString()) };
+    }
   }
 
   private failure<C extends keyof typeof messages>(code: C): Failure<C> {
@@ -62,10 +85,11 @@ export class FactoryState {
   }
 
   setPaused(projectId: string, paused: boolean, now: string): Promise<Change> {
-    return this.update(projectId, now, (project) => {
+    return this.update(projectId, now, async (project) => {
       if ((project?.paused ?? false) === paused) return undefined;
       if (project?.resume) return this.failure("resume_pending");
-      return { ...project, paused, since: paused ? now : null, updatedAt: now, resume: null };
+      const next = { ...project, paused, since: paused ? now : null, updatedAt: now, resume: null };
+      return paused ? this.withAudit(next, projectId, randomUUID(), "paused", now) : next;
     });
   }
 
@@ -79,20 +103,52 @@ export class FactoryState {
     });
   }
 
-  finishResume(projectId: string, operationId: string, now: string): Promise<Change> {
+  finishResume(projectId: string, operationId: string, now: string, lease?: FlowLease): Promise<Change> {
     operation.parse(operationId);
-    return this.update(projectId, now, (project) => {
+    return this.update(projectId, now, async (project) => {
       if (project?.completedResumeIds?.includes(operationId)) return undefined;
       if (!project || project.resume?.operationId !== operationId) return this.failure("resume_mismatch");
-      return { paused: false, since: null, updatedAt: now, resume: null, completedResumeIds: [...(project.completedResumeIds ?? []), operationId] };
-    });
+      return this.withAudit({ ...project, paused: false, since: null, updatedAt: now, resume: null,
+        completedResumeIds: [...(project.completedResumeIds ?? []), operationId] }, projectId, operationId, "resumed", now);
+    }, lease);
   }
 
-  private async update(projectId: string, now: string, mutate: (project: ProjectState | null) => ProjectState | Failure | undefined): Promise<Change> {
+  private async withAudit(project: ProjectState, projectId: string, operationId: string, action: Audit["action"], at: string): Promise<ProjectState> {
+    const row: Audit = { id: `factory:${JSON.stringify([projectId, action, operationId])}`, action, at,
+      heldCount: factoryHeldCount(await this.audit.items.all(), projectId) };
+    return { ...project, outbox: [...(project.outbox ?? []), row] };
+  }
+
+  /** Append with the original identity and time, without holding either state lock. */
+  async recoverAudit(): Promise<{ ok: true } | Failure> {
+    const current = await this.readFactoryState();
+    if (!current.ok) return current;
+    for (const [projectId, { outbox }] of Object.entries(current.state.projects)) {
+      for (const row of outbox ?? []) {
+        await this.audit.writer.recordOnce(row.id, {
+          kind: "you", action: row.action, actor: "user", projectId,
+          text: row.action === "paused" ? "Factory paused" : "Factory resumed",
+          meta: `${row.heldCount} held`, data: { heldCount: row.heldCount },
+        }, row.at);
+        const ack = await this.update(projectId, row.at, (project) => {
+          if (!project?.outbox?.some(({ id }) => id === row.id)) return;
+          const rest = project.outbox.filter(({ id }) => id !== row.id);
+          return { ...project, outbox: rest.length ? rest : undefined };
+        });
+        if (!ack.ok) return ack;
+      }
+    }
+    return { ok: true };
+  }
+
+  private async update(projectId: string, now: string,
+    mutate: (project: ProjectState | null) => ProjectState | Failure | undefined | Promise<ProjectState | Failure | undefined>,
+    lease?: FlowLease): Promise<Change> {
     if (!projectId || !isTimestamp(now)) throw new Error("Project id and a valid state timestamp are required.");
     // Always take the namespace admission lock before the root lock. Different
     // namespaces share one state file and must serialize its read/modify/write.
-    const admissionLock = await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    if (lease && !holdsFlowLease(lease, workLockDir(this.namespace))) throw new Error("Resume needs the live namespace admission lock.");
+    const admissionLock = lease ? undefined : await acquireWorkLock(this.namespace, { stateRoot: this.root });
     let rootLock: WorkLock | undefined;
     try {
       rootLock = await acquireWorkLock(this.root);
@@ -100,7 +156,7 @@ export class FactoryState {
       if (!current.ok) return current;
       const { state } = current;
       const previous = Object.hasOwn(state.projects, projectId) ? state.projects[projectId] : null;
-      const next = mutate(previous);
+      const next = await mutate(previous);
       if (!next) return { ok: true, changed: false, state: previous };
       if ("error" in next) return next;
       try {
@@ -114,7 +170,7 @@ export class FactoryState {
       try {
         await rootLock?.release();
       } finally {
-        await admissionLock.release();
+        await admissionLock?.release();
       }
     }
   }

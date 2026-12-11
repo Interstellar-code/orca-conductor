@@ -132,6 +132,7 @@ orca-conductor factory pending [--project <id|path>]
 - `intake.github.label` (default `"factory"`): label that marks an issue for the factory.
 - `intake.github.repository` (default `null`): `owner/repository` for GitHub intake.
 - `intake.sweepMinutes` (default `5`, range `1`–`60`): how often the worker sweeps each project on its own, in minutes. The same interval is what the `intake automations` specification asks for.
+- `gates.planApproval`, `gates.reworkLimit`, `gates.escalateAfterHours`, `gates.runReleaseStage`: the gate and guardrail settings, listed under [Gates, limits, and pause](#gates-limits-and-pause).
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. While paused, `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."), while `intake add` and `intake send` still work. Corrupt or unreadable pause or settings state fails closed with exit `1`.
 
@@ -139,6 +140,37 @@ Pause state is stored separately per project in `~/.orca-conductor/factory-state
 
 1. **Worker creation (`orca-conductor intake automations --create`)**: asks the worker to create the automations through Orca when the host supports worker creation.
 2. **Owner setup (`orca-conductor intake automations`, read-only)**: checks existing automations and prints S0-verified owner installation commands or exact Orca UI steps (with absolute executable path, project, repository, and cadence) when verified. Where S0 has not verified a working worker or owner installation path, the command explicitly reports setup as **unverified** rather than printing an unverified fallback.
+
+### Gates, limits, and pause
+
+A `gate` block parks an item for you to decide. Its states are:
+
+| State | What it means |
+| --- | --- |
+| `waiting` | The item is `needs` and waits at that gate. |
+| `approved` | You approved it; the item follows the gate's approved edge. |
+| `sent-back` | You sent it back along the gate's changes edge. |
+| `escalated` | The gate timed out. The item's status is `escalated` (the item view shows `timed-out`), it is still at that gate, and you can still approve or send it back. |
+| `skipped` | Plan approval is switched off, so the gate was passed automatically. |
+
+A gate that waits past its `timeoutHours` escalates: it never approves on its own, and no approval is recorded unless you grant one. Escalation never kills the work — the item stays where it is, and the team keeps running.
+
+Approving a **release**-purpose gate ships the item only when its approved target is a team stage and `gates.runReleaseStage` is `false`. Any other approved target follows its own edge: Support's Release gate goes on to `End`, and a custom Release edge to a command runs that command. With `gates.runReleaseStage` set to `true`, the Release team stage runs first. Only the engine emits `shipped`, and only after the work actually shipped.
+
+**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. **Retry** is the owner's way to run one more round: it adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). A Retry needs the owner's verified authority and applies to a `rework-limit` or `command-stopped` escalation only; a stale or direct Retry is refused without changing anything.
+
+**Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. The stall watch and its "after 2 nudges" limit belong to a later milestone (F17) and are not part of this build.
+
+**Pause and Resume.** `orca-conductor factory pause [--project <id|path>]` pauses one project; `orca-conductor factory status [--project <id|path>]` shows whether it is running, since when, and how many items are held. While a project is paused, no new stage, command, decision, or intake sweep starts, and running teams finish their current stage. A labelled issue or a manual request that is waiting is not lost: the first sweep after Resume takes it. Resume is the owner's action from the Conductor panel (the CLI's `factory resume` asks for the one-time owner code).
+
+**Gate settings in `.conductor/factory.json`.** Read from the project's root checkout, and a change applies on the next check without a restart:
+
+- `gates.planApproval` (default `true`): when `false`, a gate whose `purpose` is `plan` is skipped automatically and records a `gate-skipped` event naming this setting. A `release` or `review` gate, or a gate with no `purpose`, ignores this switch.
+- `gates.reworkLimit` (default `2`, range `1`–`5`): the base rework limit for blocks that set neither a link `max` nor a block `reworkMax`.
+- `gates.escalateAfterHours` (default `4`, range `1`–`168`): how long an item may sit in one stage before it is escalated.
+- `gates.runReleaseStage` (default `false`): when `false`, an approved release gate whose target is a team stage ships directly instead of running that stage.
+
+Merge and release, and one item per worktree, are always on.
 
 ### Routing rules
 
@@ -346,6 +378,8 @@ Factory settings and workstream definitions are read from the Orca project's roo
 | `orca-conductor` command | What it does |
 | --- | --- |
 | `factory settings` | Show effective settings and whether the factory is Running or Paused. |
+| `factory status` | Show whether the project is running or paused, since when, and how many items are held. |
+| `factory pause` | Pause the project: no new stage, command, decision, or intake sweep starts, and running teams finish their current stage. |
 | `factory pending` | Check actionable intake counts for the project without listing rows (exits `0`, `4`, or `1`). |
 | `workstreams list` | List project workstreams with block counts and problem totals. |
 | `workstreams check [<id>]` | Show validation problems for one workstream or all workstreams. |
@@ -362,9 +396,9 @@ Workstream files live in `.conductor/workstreams/<id>.flow.json` in the project'
 - **Block kinds:** `start` (entry), `team` (runs a team stage in one worktree per item, created on the first stage and reused on later stages), `decision` (routes by rule or Plan check), `gate` (parks for owner approval or skip), `command` (runs a project command in the item's worktree), and `end` (marks the item `shipped`).
 - **Exit checks:** when a `team` stage run closes, the engine evaluates `exit.by`: `checks` (lead closed with outcome `done` and every non-dropped task `done`), `lead` (the lead's close outcome), `checks-then-jev` (definite pass progresses, definite fail reworks, unclear uses the `exit` fallback), `command` (runs the named project command), or `pr-checks` (waits on PR checks and polls until pass, fail, or unclear).
 - **Decisions and fallbacks:** a `decision` block evaluates its `rule` (or the real plan importer for `plancheck`); an undecided rule or a block without a rule uses `decisions.<point>.fallback` (or the point's default): `send-to-owner` (parks a decision card), `escalate`, or `hold`. `team-lead` applies to Stage exit checks only; a decision block with `by: "lead"` or a `team-lead` fallback resolves to `send-to-owner`.
-- **Rework limit:** counters and extra rounds are qualified per `<workstream>/<block>`. The base limit is the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop past the limit escalates instead of looping; an owner Retry adds one extra round and one start bypass without raising the base limit. Owner gate `changes` is counted and never blocked.
+- **Rework limit:** counters and extra rounds are qualified per `<workstream>/<block>`. The base limit is the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop past the limit escalates instead of looping; an owner Retry adds one extra round and one start bypass without raising the base limit. Owner gate `changes` is counted and never blocked. See [Gates, limits, and pause](#gates-limits-and-pause) for the owner's view.
 - **Queue, concurrency, and pause:** at most one item is in flight per workstream at a time. Routed items queue by entry-visit time then item ID; waiting cross-workstream handoffs compete by enqueue time when destination capacity frees. While a project is paused, no new stages or commands start; Resume durably reconciles held transitions and time floors before admitting new work.
-- **Release gate:** approving the Release gate means the owner merged or released the work themselves and marks the item `shipped` (`conductor/shipped`). `gates.runReleaseStage` defaults to `false`, so an approved Release gate skips an optional Release team stage and ships directly; with `true`, the Release stage runs in verify-and-report-only mode. The factory never merges, pushes, or releases.
+- **Release gate:** approving the Release gate means the owner merged or released the work themselves. The item ships directly only when the approved target is a team stage and `gates.runReleaseStage` is `false`; otherwise the approved edge is followed (Support's Release gate goes on to `End`, a custom edge to a command runs that command), and with `gates.runReleaseStage` set to `true` the Release team stage runs first. The factory never merges, pushes, or releases. See [Gates, limits, and pause](#gates-limits-and-pause) for the owner's view.
 - **Commands:** command blocks and `command` exit checks resolve named command IDs from the project root's `.conductor/factory.json` `commands` (never from a worktree-local file) or run an inline `oneOff` line in the item's worktree in a new Orca terminal.
   - **Modes:** `check` (exit `0` follows `yes`, non-zero follows `no`) and `run` (exit `0` continues).
   - **Failure modes (`run`):** `stop` escalates with `command-stopped` so the owner can Retry; `warn` records `command/warned` and continues.

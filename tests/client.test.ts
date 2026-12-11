@@ -690,10 +690,15 @@ describe("factory settings and workstreams CLI", () => {
     const settings = defaultFactorySettings();
     const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
       paused: true, pausedSince: null, settings, revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
+    const status = { ok: true, projectId: "p1", paused: false, pausedSince: null, heldCount: 0,
+      sweep: { state: "running", pausedReason: "busy" } } as const;
     const list = { ok: true, projectId: "p1", root, flows: [file], bad: [],
       presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed: preset.id === "development" })) } as const;
     const api = {
       factorySettings: async (input: unknown) => (calls.push(["factorySettings", input]), settingsView),
+      factoryStatus: async (input: unknown) => (calls.push(["factoryStatus", input]), status),
+      pause: async (input: unknown) => (calls.push(["pause", input]), { ...status, changed: true, paused: true,
+        pausedSince: "2026-12-01T10:00:00Z", sweep: { state: "waiting", pausedReason: "paused" } }),
       flows: async (input: unknown) => (calls.push(["flows", input]), list),
       workstreams: async (input: unknown) => (calls.push(["workstreams", input]), liveView),
       installFlowPreset: async (input: unknown) => (calls.push(["installFlowPreset", input]), { ...file, ok: true, projectId: "p1", root }),
@@ -756,10 +761,22 @@ describe("factory settings and workstreams CLI", () => {
     expect(calls).toEqual([["workstreams", { workspacePath: cwd }]]);
   });
 
-  it("enforces the read-only shell boundary; the only state-write exception is F9 factory pause", async () => {
+  it("allows only scoped Pause from the ordinary shell factory controls", async () => {
+    const { run, calls } = commands();
+    expect(await run("factory", "status", "--project", "p1")).toMatchObject({
+      isError: false, text: expect.stringContaining("Factory running."), data: { projectId: "p1", paused: false, sweep: { state: "running" } },
+    });
+    expect(await run("factory", "pause", "--project", cwd)).toMatchObject({
+      isError: false, text: expect.stringContaining("Factory paused since 2026-12-01T10:00:00Z."),
+      data: { projectId: "p1", paused: true, changed: true },
+    });
+    expect(calls).toEqual([["factoryStatus", { projectId: "p1" }], ["pause", { workspacePath: cwd }]]);
+  });
+
+  it("refuses direct Resume, all-project Pause and factory configuration writes", async () => {
     const { run, calls } = commands();
     for (const [command, ...args] of [
-      ["factory", "set"], ["factory", "save"], ["factory", "resume"], ["factory", "pause"],
+      ["factory", "set"], ["factory", "save"], ["factory", "resume"], ["factory", "pause", "--all-projects"],
       ["factory", "settings", "--all-projects"], ["factory", "settings", "--settings", "{}"],
       ["workstreams", "save", "development"], ["workstreams", "show", "development", "--all-projects", "--project", "p1"],
       ["workstreams", "install", "development", "--overwrite"], ["workstreams", "check", "--all-projects"],

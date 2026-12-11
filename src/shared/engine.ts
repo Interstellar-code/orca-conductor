@@ -2,8 +2,9 @@ import type { BoardTask, EndReason, RunOutcome } from "./collab";
 import { commandOutcome } from "./command-block";
 import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
-import { planImportSchema, qualifiedBlockKey, resolveReworkLimit, type FlowRecovery, type ItemAwaiting, type ItemFlow,
-  type PendingEngineEffect, type PlanImportProof, type QualifiedBlock } from "./item-flow";
+import { canFollow, escalationWhy, reworkState } from "./gates";
+import { planImportSchema, qualifiedBlockKey, type FlowRecovery, type ItemAwaiting, type ItemFlow,
+  type PendingEngineEffect, type PlanImportProof, type QualifiedBlock, type ReworkContinuation } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
 import { resolveBlockCommand, type FlowProblem } from "./workstream-validate";
@@ -96,6 +97,8 @@ export interface FlowSet {
   /** Locked project snapshot, needed before admitting a handoff or a returning item. */
   items?: readonly WorkItem[];
   queued?: readonly { itemId: string; workstream: string; at: string }[];
+  /** Exact Release disposition captured in an owner receipt, only for its held approved edge. */
+  releaseEndHere?: boolean;
 }
 
 type Move = NonNullable<NonNullable<ItemFlow["held"]>["move"]>;
@@ -106,7 +109,8 @@ function itemStatus(state: ItemFlow | null): WorkItemStatus {
   if (!state || state.takenOver) return "open";
   if (state.awaiting?.kind === "escalation") return "escalated";
   if (state.terminal) return state.terminal;
-  if (state.held || state.pendingHandoff) return "waiting";
+  if (state.held) return "open";
+  if (state.pendingHandoff) return "waiting";
   switch (state.awaiting?.kind) {
     case "route": return state.awaiting.code === "no-rule" ? "needs" : "escalated";
     case "gate": return "needs";
@@ -160,15 +164,18 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   function escalate(code: ItemAwaiting["code"], reason: string, facts: Pick<ItemAwaiting, "continuation" | "round" | "limit"> = {},
     recovery?: FlowRecovery): void {
     const current = edit();
-    event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor",
-      data: { code, reason, blockId: facts.continuation?.target.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null,
+    const awaiting = { kind: "escalation" as const, code, reason, ...facts, ...(recovery && { recovery }) };
+    const target = facts.continuation?.target;
+    const meta = code === "rework-limit" ? escalationWhy({ ...awaiting, at }, target && findBlock(target)?.title) : undefined;
+    event({ kind: "conductor", action: "escalated", text: reason, actor: "conductor", ...(meta && { meta }),
+      data: { code, reason, blockId: target?.block ?? current.block, round: facts.round ?? null, limit: facts.limit ?? null,
         ...(recovery ? encodeRecovery(recovery) : {}) } });
     current.pendingEffect = null;
     current.held = null;
     if (code !== "handoff-capacity-cycle") current.pendingHandoff = null;
     if (current.retry?.startBypass) current.retry = { ...current.retry, startBypass: false };
     // The recovery is persisted with the awaiting state, so a repaired flow replays the exact transition.
-    wait({ kind: "escalation", code, reason, ...facts, ...(recovery && { recovery }) });
+    wait(awaiting);
   }
 
   /** The validator's text for a block, or undefined when the block is usable. */
@@ -277,15 +284,17 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       return;
     }
     const continuation = current.retry?.continuation;
-    const bypass = current.retry?.startBypass && continuation && qualifiedBlockKey(continuation.target) === to
-      && (continuation.kind === "edge" ? continuation.linkId === linkId && qualifiedBlockKey(continuation.source) === from : linkId === null && from === to);
+    const attempt: ReworkContinuation = linkId !== null ? { kind: "edge", source, target, linkId }
+      : { kind: change.spendTry === false ? "command-retry" : "same-stage", target };
+    const bypass = current.retry?.authorized && current.retry.startBypass && continuation?.kind === attempt.kind
+      && qualifiedBlockKey(continuation.target) === to
+      && (continuation.kind === "edge" ? continuation.linkId === linkId && qualifiedBlockKey(continuation.source) === from : from === to);
     if (rework === "machine") {
       current.lastResult = { ...(current.lastResult ?? { outcome: null, note, files: [], planPath: null }), failure: note };
-      const round = current.tries[to] ?? 0;
-      const limit = resolveReworkLimit(link?.max, block.kind === "team" ? block.reworkMax : undefined, settings.gates.reworkLimit);
-      if (!bypass && round >= limit) {
-        escalate("rework-limit", note, { continuation: linkId === null ? { kind: "same-stage", target }
-          : { kind: "edge", source, target, linkId }, round, limit });
+      const blockMax = block.kind === "team" ? block.reworkMax : undefined;
+      if (!canFollow(current, attempt, settings.gates, blockMax, link?.max)) {
+        const { used: round, limit } = reworkState(current, target, settings.gates, blockMax, link?.max);
+        escalate("rework-limit", note, { continuation: attempt, round, limit });
         return;
       }
     }
@@ -294,6 +303,14 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       current.pendingEffect = null;
       wait({ kind: "held", code: "paused", reason: "Factory paused" });
       return;
+    }
+    if (link?.on === "approved" && current.gateOutcome?.decision === "approved" && current.gateOutcome.visit === current.visit
+      && block.kind === "team" && (context.releaseEndHere ?? ((input.type === "gate-resolved" && input.endHere) || !settings.gates.runReleaseStage))) {
+      const gate = findBlock(source);
+      if (gate?.kind === "gate" && gate.purpose === "release") {
+        ship(gate.title, block.team);
+        return;
+      }
     }
     const crossFlow = source.workstream !== target.workstream;
     if (crossFlow && !admitted && linkId !== null) {
@@ -534,15 +551,6 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           || current.visit !== input.visit || current.gateOutcome?.operationId === input.operationId || !input.operationId) return;
         const { decision, operationId, note, approvalId, visit } = input;
         edit().gateOutcome = { decision, operationId, note, visit, ...(approvalId && { approvalId }) };
-        if (decision === "approved" && block.purpose === "release") {
-          const loaded = context.flows[source.workstream];
-          const link = loaded && "flow" in loaded && loaded.flow.links.find(({ from, on }) => from === source.block && on === "approved");
-          const next = link ? findBlock(qualifyFlowTarget(source.workstream, link.to)) : undefined;
-          if (input.endHere || (!settings.gates.runReleaseStage && next?.kind === "team")) {
-            ship(block.title, next?.kind === "team" ? next.team : null);
-            return;
-          }
-        }
         follow(source, decision === "changes" ? "changes" : "approved", note);
         return;
       }
