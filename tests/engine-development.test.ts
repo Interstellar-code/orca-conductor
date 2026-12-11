@@ -148,7 +148,8 @@ async function createHarness(opts: {
     { id: "unit", name: "Unit tests", line: "npm test", timeoutMinutes: 5, scope: null },
     { id: "release", name: "Verify release", line: "npm run typecheck", timeoutMinutes: 5, scope: null },
   ];
-  await writeFile(join(projectRoot, ".conductor/factory.json"), `${JSON.stringify(settings, null, 2)}\n`);
+  const writeSettings = () => writeFile(join(projectRoot, ".conductor/factory.json"), `${JSON.stringify(settings, null, 2)}\n`);
+  await writeSettings();
 
   const project: EngineProject = {
     root: projectRoot,
@@ -375,6 +376,7 @@ async function createHarness(opts: {
     closeRun,
     grantPlanApproval,
     setWorktreeCreated: () => { worktreeCreated = true; },
+    setPlanApproval: async (enabled: boolean) => { settings.gates.planApproval = enabled; await writeSettings(); },
   };
 }
 
@@ -424,7 +426,11 @@ describe("Development preset walk-through", () => {
         planImport: { repo: projectId, canonicalPath: "docs/plans/widget.md", phase: null, digest: digestOf(planText), review: "required-passed" },
       },
     });
-    expect((await log.list({ itemId: item.id, limit: 100 })).events.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    const planEvents = (await log.list({ itemId: item.id, limit: 100 })).events;
+    expect(planEvents.filter((e) => e.action === "gate-waiting")).toMatchObject([
+      { projectId, itemId: item.id, at: currentVisit(atPlanGate)!.at },
+    ]);
+    expect(planEvents.some((e) => e.action === "gate-approved")).toBe(false);
 
     // 2. Owner grants exact Plan approval and worker resolves Plan gate -> Build round 1 starts.
     const grant = await h.grantPlanApproval(item.id, "owner-plan-grant");
@@ -525,10 +531,17 @@ describe("Development preset walk-through", () => {
     expect(qa.res.isError).toBe(false);
     await h.closeRun(qa.run!.id, { note: "QA passed" });
 
-    // Stops at Release gate (`rgate`, status: needs, zero gate events written by F8).
+    // Stops at Release gate after recording the second gate wait, without shipping.
     const atRelease = (await items.get(item.id))!;
     expect(atRelease).toMatchObject({ status: "needs", flow: { block: "rgate", awaiting: { kind: "gate" } } });
-    expect((await log.list({ itemId: item.id, limit: 100 })).events.some((e) => e.action.startsWith("gate-"))).toBe(false);
+    const releaseEvents = (await log.list({ itemId: item.id, limit: 100 })).events;
+    const waits = releaseEvents.filter((e) => e.action === "gate-waiting");
+    expect(waits).toHaveLength(2);
+    expect(waits).toEqual(expect.arrayContaining([
+      expect.objectContaining({ projectId, itemId: item.id, at: atRelease.visits.find(({ stage }) => stage === "pgate")!.at }),
+      expect.objectContaining({ projectId, itemId: item.id, at: currentVisit(atRelease)!.at }),
+    ]));
+    expect(releaseEvents.some((e) => e.action === "shipped")).toBe(false);
 
     // Approve Release gate with runReleaseStage=false -> shipped immediately without entering `rel` or running `release` command.
     advance(30);
@@ -547,7 +560,7 @@ describe("Development preset walk-through", () => {
   });
 
   it("preserves a skipped Plan gate's board and digest across pause and restart without a grant, and refuses an approved visit missing its grant", async () => {
-    const h1 = await createHarness({ planApproval: false });
+    const h1 = await createHarness();
     const item = await h1.routeManual("Skip plan gate");
 
     advance(10);
@@ -561,18 +574,10 @@ describe("Development preset walk-through", () => {
     advance(10);
     await h1.engine.tick(); // pcheck -> pgate
 
-    // Pause before resolving skipped Plan gate.
+    // Disable Plan approval only after Pause has won while an exact gate visit is open.
     await state.setPaused(projectId, true, nowIso());
     const atGate = (await items.get(item.id))!;
-    await h1.engine.handle(item.id, {
-      type: "gate-resolved",
-      authority: "worker",
-      visit: atGate.flow!.visit!,
-      operationId: "skip-plan-1",
-      decision: "skipped",
-      note: "Plan approval disabled",
-    });
-    expect(await items.get(item.id)).toMatchObject({ status: "waiting", flow: { held: { reason: "paused" } } });
+    expect(atGate).toMatchObject({ status: "needs", flow: { block: "pgate", awaiting: { code: "gate-waiting" } } });
 
     // Simulate worker restart with fresh WorkItems and Store.
     const items2 = new WorkItems(namespace, { stateRoot: root });
@@ -580,11 +585,14 @@ describe("Development preset walk-through", () => {
     await runs2.load();
     const h2 = await createHarness({ planApproval: false, workItems: items2, store: runs2 });
     h2.setWorktreeCreated();
+    await h2.engine.tick();
+    expect(await items2.get(item.id)).toMatchObject({ status: "needs", flow: { visit: atGate.flow!.visit, block: "pgate", held: null } });
 
     advance(30);
     await h2.engine.resume(projectId, "resume-after-skip");
     advance(10);
     await h2.engine.tick();
+    expect(await items2.get(item.id)).toMatchObject({ flow: { gateOutcome: { decision: "skipped", visit: atGate.flow!.visit } } });
 
     const build = await h2.kickoffCurrent(item.id);
     expect(build.res.isError).toBe(false);
@@ -598,6 +606,7 @@ describe("Development preset walk-through", () => {
     expect(await h2.approvals.readApprovalRecords()).toEqual([]);
 
     // Separate check: an approved Plan visit missing its approvalId fails closed (StageRunner refuses and engine escalates).
+    await h2.setPlanApproval(true);
     const itemMissing = await h2.routeManual("Missing grant");
     const first = (await items2.get(item.id))!;
     await items2.setFlowState(item.id, { ...first.flow!, takenOver: { at: nowIso(), worktreePath } }, "open", nowIso());
