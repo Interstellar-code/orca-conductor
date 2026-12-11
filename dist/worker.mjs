@@ -38351,7 +38351,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         return;
       }
       const effect = flow?.pendingEffect;
-      if (flow?.awaiting?.code === "stage-time" && input2.type !== "block-removed") return item;
+      if (flow?.awaiting?.code === "stage-time" && input2.type !== "block-removed" && input2.type !== "stage-closed") return item;
       if (pause.paused && input2.type === "decision" && input2.by !== "owner" && effect?.type === "decide" && !effect.started) return item;
       if (admission || input2.type === "retry" || input2.type === "gate-resolved" || input2.type === "rejected-plan" || input2.type === "decision" && input2.by === "owner") {
         const fresh = selected.reload ? await selected.reload() : selected;
@@ -38494,6 +38494,11 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         result.state = { ...result.state, clockFrom: floor };
       }
       if (result.state === item.flow && !result.events.length && !result.visit) return item;
+      if (input2.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result.state !== flow) {
+        const finished = result.events.find((event) => event.kind === "team" && event.action === "finished");
+        if (finished) finished.meta = "Arrived after the Escalate-after limit; the escalation was cleared.";
+        if (result.state) result.state = { ...result.state, clockFrom: at3 };
+      }
       if (result.state?.held && !flow?.held) {
         const { next: next2 } = result.state.held;
         result.events.push({
@@ -38669,7 +38674,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
   async function observation(snapshot, selected) {
     let active = snapshot;
     const flow = snapshot.item.flow;
-    if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated") return null;
+    if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time") return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
       const admitted = await items.withFlowLock(async (save) => {
         const fresh = await items.routeSnapshot(snapshot.item.id);
