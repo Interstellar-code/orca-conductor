@@ -37842,7 +37842,7 @@ var CommandRunner = class {
       if (exitCode === null && alive && !timedOut) return null;
       result = { exitCode, timedOut, durationMs };
     } catch (error62) {
-      await this.adapter.closeTerminal(terminalId);
+      if (commandTimedOut(Math.max(0, this.now() - startedAt), timeoutMinutes)) await this.adapter.closeTerminal(terminalId);
       throw error62;
     }
     await this.adapter.closeTerminal(terminalId);
@@ -38682,18 +38682,21 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
     return done;
   }
   async function sweep() {
-    await recover();
-    let all = await items.all();
-    const projects = /* @__PURE__ */ new Map();
-    for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
-      const reconcile2 = await prepareReconcile?.(projectId);
-      projects.set(projectId, reconcile2 ? await items.withFlowLock(reconcile2) : prepareReconcile ? null : await project3(projectId));
-    }
-    if (prepareReconcile) {
-      await mirror();
-      all = await items.all();
-    }
     const errors = [];
+    try {
+      await sweepFactory(errors);
+    } catch (error62) {
+      errors.push(error62);
+    }
+    try {
+      await runTickHooks();
+    } catch (error62) {
+      errors.push(error62);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Workstream tick had failures.");
+  }
+  async function sweepFactory(errors) {
     async function attempt(action2) {
       try {
         await action2();
@@ -38702,6 +38705,20 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         errors.push(error62);
         return false;
       }
+    }
+    if (!await attempt(recover)) return;
+    let all = await items.all();
+    const projects = /* @__PURE__ */ new Map();
+    for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
+      await attempt(async () => {
+        const reconcile2 = await prepareReconcile?.(projectId);
+        projects.set(projectId, reconcile2 ? await items.withFlowLock(reconcile2) : prepareReconcile ? null : await project3(projectId));
+      });
+      if (!projects.has(projectId)) projects.set(projectId, null);
+    }
+    if (prepareReconcile) {
+      await mirror();
+      all = await items.all();
     }
     const interrupted = /* @__PURE__ */ new Set();
     for (const { id: id8, projectId, flow } of all) {
@@ -38726,7 +38743,10 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
       });
     }
     const controls = await state.readFactoryState();
-    if (!controls.ok) throw new StartHoldError(controls.error.path, controls.error.message);
+    if (!controls.ok) {
+      errors.push(new StartHoldError(controls.error.path, controls.error.message));
+      return;
+    }
     for (const [projectId, { resume: pending }] of Object.entries(controls.state.projects)) {
       if (pending) await attempt(async () => {
         const result = await resume(projectId, pending.operationId, false);
@@ -38765,9 +38785,6 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
       });
     }
     await mirror();
-    await attempt(runTickHooks);
-    if (errors.length === 1) throw errors[0];
-    if (errors.length) throw new AggregateError(errors, "Workstream tick had failures.");
   }
   return {
     handle,

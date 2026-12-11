@@ -86,10 +86,22 @@ describe("CommandRunner", () => {
     expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
   });
 
-  it("closes the terminal and propagates an output transport failure", async () => {
+  it("propagates an output transport failure but leaves a live command running for the next poll", async () => {
     const { runner, adapter } = setup();
     const command = await runner.start({ path, projectRoot, commandId: "verify" });
+    adapter.readTerminal.mockRejectedValueOnce(new Error("output unavailable"));
+    await expect(runner.poll(command)).rejects.toThrow("output unavailable");
+    expect(adapter.closeTerminal).not.toHaveBeenCalled();
+    adapter.readTerminal.mockResolvedValue(["[conductor:cmd:" + command.token + "] exit 0"]);
+    expect(await runner.poll(command)).toMatchObject({ exitCode: 0, timedOut: false });
+    expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
+  });
+
+  it("closes the terminal when its output stays unreadable past the time limit", async () => {
+    const { runner, adapter, advance } = setup();
+    const command = await runner.start({ path, projectRoot, commandId: "verify" });
     adapter.readTerminal.mockRejectedValue(new Error("output unavailable"));
+    advance(60_000);
     await expect(runner.poll(command)).rejects.toThrow("output unavailable");
     expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
   });

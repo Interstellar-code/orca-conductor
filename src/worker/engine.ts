@@ -529,19 +529,24 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     return done;
   }
 
+  /** One failure never skips the tick hooks: they also end dead leads, close orphaned runs and archive. */
   async function sweep() {
-    await recover();
-    let all = await items.all();
-    const projects = new Map<string, EngineProject | null>();
-    for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
-      const reconcile = await prepareReconcile?.(projectId);
-      projects.set(projectId, reconcile ? await items.withFlowLock(reconcile) : prepareReconcile ? null : await project(projectId));
-    }
-    if (prepareReconcile) {
-      await mirror();
-      all = await items.all();
-    }
     const errors: unknown[] = [];
+    try {
+      await sweepFactory(errors);
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      await runTickHooks();
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Workstream tick had failures.");
+  }
+
+  async function sweepFactory(errors: unknown[]) {
     async function attempt(action: () => Promise<void>): Promise<boolean> {
       try {
         await action();
@@ -550,6 +555,20 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         errors.push(error);
         return false;
       }
+    }
+    if (!await attempt(recover)) return;
+    let all = await items.all();
+    const projects = new Map<string, EngineProject | null>();
+    for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
+      await attempt(async () => {
+        const reconcile = await prepareReconcile?.(projectId);
+        projects.set(projectId, reconcile ? await items.withFlowLock(reconcile) : prepareReconcile ? null : await project(projectId));
+      });
+      if (!projects.has(projectId)) projects.set(projectId, null);
+    }
+    if (prepareReconcile) {
+      await mirror();
+      all = await items.all();
     }
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {
@@ -575,7 +594,11 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       });
     }
     const controls = await state.readFactoryState();
-    if (!controls.ok) throw new StartHoldError(controls.error.path, controls.error.message);
+    if (!controls.ok) {
+      // Starts and resumes stay blocked; the caller still runs the tick hooks.
+      errors.push(new StartHoldError(controls.error.path, controls.error.message));
+      return;
+    }
     for (const [projectId, { resume: pending }] of Object.entries(controls.state.projects)) {
       if (pending) await attempt(async () => {
         const result = await resume(projectId, pending.operationId, false);
@@ -614,9 +637,6 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       });
     }
     await mirror();
-    await attempt(runTickHooks);
-    if (errors.length === 1) throw errors[0];
-    if (errors.length) throw new AggregateError(errors, "Workstream tick had failures.");
   }
 
   return {
