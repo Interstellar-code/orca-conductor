@@ -67,7 +67,9 @@ export class CommandRunner {
       if (exitCode === null && alive && !timedOut) return null;
       result = { exitCode, timedOut, durationMs };
     } catch (error) {
-      await this.adapter.closeTerminal(terminalId);
+      // A live terminal that cannot be read right now is still running its command: leave it for the next poll.
+      // Past the time limit nothing more can be learned from it, so it is closed like any other timed-out command.
+      if (commandTimedOut(Math.max(0, this.now() - startedAt), timeoutMinutes)) await this.adapter.closeTerminal(terminalId);
       throw error;
     }
     await this.adapter.closeTerminal(terminalId);

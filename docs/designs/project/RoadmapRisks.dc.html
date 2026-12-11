@@ -62,9 +62,9 @@ a{color:#6d8cff}a:hover{color:#8fa6ff}
 <span style="color:#c9cfd6;font-size:12.5px">Confirm the limit phrases for each CLI. Fallback signal: Orca reports the agent failed right after start, twice on the same model.</span>
 </article>
 <article style="background:#161a20;border:1px solid #2a2f37;border-left:3px solid #f5a524;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px">
-<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R5</b><b style="font-weight:650;flex:1;min-width:0">Creating Orca automations from the plugin is unchecked</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">check by Dec 10</span></div>
+<div style="display:flex;align-items:baseline;gap:8px"><b class="mono" style="color:#f5a524">R5</b><b style="font-weight:650;flex:1;min-width:0">Creating Orca automations from the plugin: not possible, owner sets them up</b><span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap">checked Dec 10</span></div>
 <span style="font-size:12px"><span style="color:#9aa3ad">Affects </span><span class="mono">F6, F17, F18</span></span>
-<span style="color:#c9cfd6;font-size:12.5px">Check in M1 whether the worker can create them through the orca CLI; if not, the conductor creates them once at setup.</span>
+<span style="color:#c9cfd6;font-size:12.5px">Checked in the S0 spike (Dec 10): the worker cannot create them itself, so the owner creates them once from <span class="mono">intake automations</span>. Event triggers (label, <span class="mono">ci_passed</span>, <span class="mono">pr_merged</span>) need a bot with a GitHub connector and fire a full bot agent session, not a bare command, so F8 hand-off relies on the liveness pass.</span>
 </article>
 </section>
 </div>

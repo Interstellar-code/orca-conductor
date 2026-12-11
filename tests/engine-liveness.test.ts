@@ -244,3 +244,26 @@ it.each(["malformed", "semantic"])("reads metadata before locking and defers new
   expect(calls).toContainEqual(["observe", false]);
   expect(calls.filter(([, inside]) => inside)).toEqual([]);
 });
+
+it("runs the tick hooks, and still blocks starts, when factory-state.json is unreadable", async () => {
+  const id = await route();
+  const { engine, start } = driver(runs);
+  const hook = vi.fn(async () => {});
+  engine.onTick("liveness", hook);
+  await writeFile(join(root, "factory-state.json"), "{ not json");
+  await expect(engine.tick()).rejects.toThrow("Factory state is unreadable");
+  expect(hook).toHaveBeenCalledTimes(1);
+  expect(start).not.toHaveBeenCalled();
+  expect((await items.get(id))?.flow).toBeNull();
+});
+
+it("runs the tick hooks when recovery fails and reports both failures", async () => {
+  const { engine } = driver(runs);
+  const hook = vi.fn(async () => { throw new Error("hook failed"); });
+  engine.onTick("liveness", hook);
+  vi.spyOn(items, "replayFlowEvents").mockRejectedValue(new Error("audit unreadable"));
+  const failure = await engine.tick().catch((error: unknown) => error);
+  expect(hook).toHaveBeenCalledTimes(1);
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect((failure as AggregateError).errors.map(String)).toEqual(["Error: audit unreadable", "Error: hook failed"]);
+});
