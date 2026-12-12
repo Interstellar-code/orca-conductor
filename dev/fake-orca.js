@@ -70,6 +70,22 @@
   // Session tab scenarios: ?session=none (no leads) or ?session=all-ended (ended leads in other worktrees only).
   const session = params.get("session");
   const approval = params.get("approval");
+  const sidebar = params.get("sidebar");
+  const sidebarFixtures = window.__SIDEBAR_FIXTURES;
+  const sidebarRows = sidebar ? [...sidebarFixtures.runs] : [];
+  const sidebarRequests = [];
+  const sidebarActions = [];
+  window.__runsRequests = sidebarRequests;
+  window.__sidebarActions = sidebarActions;
+  const sidebarFaults = new Set();
+  const launched = [];
+  const endedLeads = new Set();
+  let confirmed = false;
+  const modes = new Map();
+  let releaseState;
+  let stateHold;
+  window.__holdSidebarState = () => { stateHold = new Promise((resolve) => { releaseState = resolve; }); };
+  window.__releaseSidebarState = () => { stateHold = undefined; releaseState?.(); };
   const approvalFixtures = window.__APPROVAL_FIXTURES;
   let phase = approval === "unphased" ? null : approvalFixtures?.pendingBrief.plan.phase;
   // Change the worker's pending scope without delivering the panel's refresh yet.
@@ -141,6 +157,93 @@
       pluginReady: { cli: true, problems: [] },
     };
   };
+  const sidebarRun = (row) => {
+    const run = fixtures[row.id] ?? fixtures["outcome-active"];
+    return { ...run, ...row, tasks: run.tasks, members: run.members };
+  };
+  const sidebarState = async () => {
+    const base = sessionState();
+    const focused = sidebar === "runs-no-project" ? null : base.focused;
+    const runName = params.get("run") || (sidebar === "runs-ended-pinned" ? "outcome-done" : "outcome-active");
+    const row = sidebarRows.find((candidate) => candidate.id === runName);
+    const detail = row ? sidebarRun(row) : fixtures[runName];
+    const main = base.focused?.projectId === "project" && focus === "main";
+    const leads = [];
+    if (stateOf && detail) {
+      const fixtureLead = stateOf(detail).leads[0];
+      const lead = (terminalId, workspaceId, path, title, run, projectId = "project") => ({
+        ...fixtureLead, terminalId, workspaceId, workspaceName: workspaceId, path, teamTitle: title, projectId, run, runCount: run ? 1 : 0,
+        ended: endedLeads.has(terminalId), override: modes.get(terminalId) ?? null, effective: modes.get(terminalId) ?? fixtureLead.effective,
+      });
+      const current = lead("sidebar-lead", "main", "/project/settings", "web", sidebar === "runs-brief" ? null : fixtureLead.run);
+      if (sidebar === "runs-brief") {
+        current.locked = null;
+        current.pendingBrief = { ...sidebarFixtures.brief, confirmed };
+      } else if (params.get("locked") !== "true") current.locked = null;
+      if (!["runs-none", "runs-no-project", "shell-stubs"].includes(sidebar)) leads.push(current);
+      if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", null));
+      if (sidebar === "runs-all") {
+        leads.push(lead("sidebar-sibling", "feature", "/project/feature", "web", stateOf(sidebarRun(sidebarRows[1])).leads[0].run));
+        leads.push(lead("sidebar-other", "other", "/project/other", "support", stateOf(sidebarRun(sidebarRows[2])).leads[0].run, "other-project"));
+      }
+      for (const launch of launched) leads.push(lead(launch.terminalId, launch.workspaceId, launch.path, "web", stateOf(launch.run).leads[0].run));
+    }
+    const projects = [
+      { id: "project", name: "web", path: "/project/settings", kind: "git", hostId: "fake", teams: [] },
+      { id: "other-project", name: "support", path: "/project/other", kind: "git", hostId: "fake", teams: [] },
+    ];
+    const state = {
+      ...base, leads, projects,
+      presets: params.get("teams") === "none" ? [] : [{ id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" }],
+      pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
+      focused: focused && {
+        ...focused,
+        name: params.get("workspace") === "long" ? "feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit" : focused.name,
+        projectName: projects.find((project) => project.id === focused.projectId)?.name,
+        agents: main && params.get("agents") !== "none" ? [{ terminalId: "loose-agent", title: "Explore keyboard shortcuts", agent: "claude", state: "working", role: null }] : [],
+      },
+    };
+    if (params.get("state") === "error" && !sidebarFaults.has("state")) {
+      sidebarFaults.add("state");
+      throw new Error("The sidebar state did not answer.");
+    }
+    if (stateHold) await stateHold;
+    return state;
+  };
+  const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
+  const sidebarPage = async (input) => {
+    sidebarRequests.push({ ...input });
+    const kind = input.endedAfter === undefined ? "active" : "ended";
+    if (sidebar === "runs-loading") return new Promise(() => {});
+    if (sidebar === "runs-error" && !sidebarFaults.has(kind)) {
+      sidebarFaults.add(kind);
+      throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
+    }
+    const offset = input.cursor === undefined ? 0 : Number(input.cursor);
+    if (!Number.isInteger(offset) || offset < 0 || input.limit !== 50) throw new Error("fake orca: invalid sidebar page request");
+    let source = sidebarRows;
+    if (sidebar === "runs-none") source = source.filter((entry) => entry.status === "closed");
+    if (sidebar === "runs-ended-pinned") source = source.filter((entry) => entry.id !== "outcome-active");
+    if (sidebar === "runs-ended-many" && kind === "ended") {
+      const example = sidebarRows.find((entry) => entry.id === "outcome-done");
+      source = Array.from({ length: 56 }, (_, index) => {
+        const date = new Date(Date.parse(example.endedAt) - index * 60_000).toISOString();
+        return { ...example, id: `sidebar-ended-${index}`, title: `Completed run ${index + 1}`, createdAt: date, updatedAt: date, endedAt: date };
+      });
+    }
+    const boundary = input.endedAfter === undefined ? null : Date.parse(input.endedAfter);
+    if (Number.isNaN(boundary)) throw new Error("fake orca: invalid endedAfter");
+    const entries = source.filter((entry) =>
+      (!input.status || entry.status === input.status) &&
+      (!input.projectId || entry.projectId === input.projectId) &&
+      (input.scope !== "live" || !entry.archived) &&
+      (input.scope !== "archived" || entry.archived) &&
+      (boundary === null || (entry.endedAt !== null && Date.parse(entry.endedAt) >= boundary)));
+    entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const next = offset + input.limit;
+    return { entries: entries.slice(offset, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
+  };
+
   const archiveRows = () => rows ??= archiveFixtures();
   const archivePage = async (input) => {
     archiveRequests.push({ ...input });
@@ -185,7 +288,32 @@
           if (typeof input.allProjects === "boolean") localStorage.setItem("fake.panelScope", String(input.allProjects));
           return localStorage.getItem("fake.panelScope") === "true";
         }
-        if (name === "api.runs") return archivePage(input);
+        if (name === "api.runs") return sidebar && (input.status === "active" || input.endedAfter !== undefined) ? sidebarPage(input) : archivePage(input);
+        if (sidebar) {
+          if (name === "api.state") return sidebarState();
+          if (name === "api.teamFiles") {
+            if (params.get("teams") === "none") return [];
+            return [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
+          }
+          if (["api.start", "api.adopt", "api.setMode", "api.confirmBrief", "api.endSession", "api.openReport", "api.focus"].includes(name)) {
+            sidebarActions.push({ name, input });
+          }
+          if (name === "api.start" || name === "api.adopt") {
+            if (params.get("launch") === "error") throw new Error("Could not launch the team.");
+            if (params.get("launch") === "pending") return new Promise(() => {});
+            const workspaceId = name === "api.adopt" ? input.workspaceId : input.newWorkspace?.name ?? focus;
+            const terminalId = input.terminalId ?? `sidebar-launched-${launched.length + 1}`;
+            const path = input.workspacePath ?? input.path ?? `/project/${workspaceId}`;
+            const run = { ...fixtures["outcome-active"], id: `run-${terminalId}`, title: input.request || "Adopted agent", leadAgentId: terminalId };
+            launched.push({ terminalId, workspaceId, path, run });
+            changed();
+            return name === "api.adopt" ? { ok: true } : { terminalId, workspaceId, path };
+          }
+          if (name === "api.confirmBrief") { confirmed = true; changed(); return { ok: true, notified: true }; }
+          if (name === "api.setMode") { modes.set(input.terminalId, input.mode); changed(); return { ok: true }; }
+          if (name === "api.endSession") { endedLeads.add(input.terminalId); changed(); return { ok: true }; }
+          if (name === "api.openReport") return { ok: true };
+        }
         if (name === "api.state" && (session || approval)) return sessionState();
         if (name === "api.pendingGrants") return pendingGrant ? [pendingGrant] : [];
         if (name === "api.denyGrantRequest") {

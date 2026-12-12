@@ -1,6 +1,7 @@
 // The panel's Teams tab at sidebar width, against a fake worker: one team file and two presets. Rename the file's team
 // with window.__renameFile("New name") to see the list follow without a reload; presets rename through the real UI.
-// Real panel: ?run=outcome-done selects Session; ?archive=next-error selects Archive worker fixtures (see fake-orca.js).
+// Real panel: ?run=outcome-done selects Session; ?archive=next-error selects History worker fixtures.
+// ?sidebar= selects the separately staged sidebar, with scenarios served by fake-orca.js.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppState, RunDetail } from "../src/shared/views";
@@ -25,7 +26,7 @@ const stateOf = (run: RunDetail): AppState => {
   return {
     focused: { workspaceId: "workspace", name: "settings", branch: "main", path, projectId: "project", projectPath: path, projectName: "Settings", projectKind: "git", agents: [] },
     leads: [{
-      terminalId: run.leadAgentId, workspaceId: "workspace", workspaceName: "settings", path,
+      terminalId: run.leadAgentId, workspaceId: "workspace", workspaceName: "settings", projectId: "project", path,
       teamTitle: "Settings team", source: "inline", team: { ...team("Settings team"), mode: "team" },
       configured: "team", override: null, locked: "team", effective: "team", state: run.status === "active" ? "working" : "done",
       ended: false, createdAt: run.createdAt, roles: [],

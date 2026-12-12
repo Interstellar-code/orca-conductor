@@ -24,13 +24,31 @@ const panelFile = resolve("dev/panel-harness.html");
  * answers, a next page held until the key "g" is pressed, and three runs where one's workspace is gone. */
 export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "hold-error" | "workspace-missing";
 
-/** Opens the panel at sidebar width (480 px) and switches to its History tab. */
-export async function openArchive(page: Page, scenario: ArchiveScenario = "paged"): Promise<void> {
+export const SIDEBAR_NOW = new Date("2026-12-08T17:00:00Z");
+export const SIDEBAR_WIDTHS = [400, 480, 560] as const;
+
+export async function openSidebar(page: Page, {
+  tab = "Runs", scenario = "runs-none", width = 480, theme = "dark", params = {}, waitUntilReady = true,
+}: { tab?: "Overview" | "Inbox" | "Approvals" | "Runs" | "Teams" | "History"; scenario?: string; width?: number; theme?: "dark" | "light"; params?: Record<string, string>; waitUntilReady?: boolean } = {}): Promise<void> {
   if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
-  await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
-  await page.setViewportSize({ width: 480, height: 1000 });
-  await page.goto(`${pathToFileURL(panelFile).href}?archive=${scenario}`);
-  await page.getByRole("tab", { name: "History" }).click();
+  await page.clock.setFixedTime(SIDEBAR_NOW);
+  await page.setViewportSize({ width, height: 1000 });
+  const url = pathToFileURL(panelFile);
+  url.search = new URLSearchParams({ ...params, sidebar: scenario, theme }).toString();
+  await page.goto(url.href);
+  if (!waitUntilReady) return;
+  await expect(page.getByRole("heading", { name: "Conductor Software Factory" })).toBeVisible();
+  if (tab === "Teams" || tab === "History") {
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: tab }).click();
+  } else {
+    await page.getByRole("tab", { name: new RegExp(`^${tab}(?:\\s|$)`) }).click();
+  }
+}
+
+/** Opens History through the staged sidebar's More menu. */
+export async function openArchive(page: Page, scenario: ArchiveScenario = "paged", width = 480): Promise<void> {
+  await openSidebar(page, { tab: "History", scenario: "shell-stubs", width, params: { archive: scenario } });
 }
 
 export type SessionScenario = "none" | "all-ended" | "scope" | "scope-paged" | "sibling";
