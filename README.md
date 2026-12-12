@@ -62,6 +62,18 @@ More designs (every factory tab, the sidebar tabs, the design system and the roa
   and it becomes the lead of the team `web` (a team file or preset name; optional when the project has one team), in the given mode (optional). Turn it off in Settings → Plugins → Conductor.
 - **Status bar**: active runs, working members and briefs waiting for you; click to open the latest run report.
 
+#### Staged sidebar preview (not released)
+
+The released panel still uses Session, Start, Teams and History. To preview the staged sidebar with sample data:
+
+```sh
+npm run build
+node dev/build-harness.mjs
+node dev/build-teams-harness.mjs
+```
+
+Open `dev/panel-harness.html?sidebar=runs` in a browser. The preview has **Overview**, **Inbox**, **Approvals** and **Runs**, with **Teams** and **History** under **More**. Overview, Inbox and Approvals are placeholders. **Start a run** starts or adopts a session; **This workspace** pins the selected lead's run. Use **Open full report** for its data-flow diagram. **Factory runs** and **All runs** show scoped active runs below the pin. **Ended today** counts runs that closed since local midnight, including the pinned run if it closed today, and shows up to 50. The harness uses fixtures; it does not take live Orca actions.
+
 ### Drive it from other agents (`orca-conductor`)
 
 Any agent or shell on the same host, inside Orca or not, can run tasks through a team with `orca-conductor`. Run **Conductor: Install the orca-conductor command** in Orca's command palette: it writes `~/.local/bin/orca-conductor`. The launcher follows the active Conductor installation after updates.

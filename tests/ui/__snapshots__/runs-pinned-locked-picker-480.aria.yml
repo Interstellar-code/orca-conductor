@@ -1,0 +1,29 @@
+- region "This workspace":
+  - heading "This workspace" [level=2]
+  - text: Lead session
+  - combobox "Lead session":
+    - option "Keyboard shortcuts help" [selected]
+    - option "Second team's run"
+  - heading "Keyboard shortcuts help" [level=3]
+  - text: web · lead claude/opus · ad hoc working
+  - button "Show lead terminal"
+  - group "Collaboration mode":
+    - text: Collaboration mode locked
+    - tablist:
+      - tab "Auto" [disabled]
+      - tab "Team" [disabled] [selected]
+      - tab "Delegation" [disabled]
+      - tab "None" [disabled]
+    - text: Auto settled on Team for this session; start a new session to choose again.
+  - heading "Members · 3" [level=2]
+  - text: api#7C20 working
+  - 'button "Show terminal: api#7C20"'
+  - text: tester#3B9E idle
+  - 'button "Show terminal: tester#3B9E"'
+  - text: ui#D402 needs you
+  - 'button "Show terminal: ui#D402"'
+  - text: Tasks 2 in progress · 1 to do · 2 done
+  - progressbar "Tasks"
+  - button "Open full report"
+  - button "End"
+  - text: Forgets the session; agents keep running.

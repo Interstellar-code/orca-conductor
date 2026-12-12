@@ -1,0 +1,14 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - text: web · main
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox" [selected]
+    - tab "Approvals"
+    - tab "Runs 7"
+  - button "More"
+- main:
+  - tabpanel "Inbox": Inbox is not available yet.

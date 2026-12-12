@@ -1,0 +1,15 @@
+- region "Ended today":
+  - heading "Ended today · 3" [level=2]
+  - button "Hide" [expanded]
+  - link /Export the run report web · Dec 8, \d+:\d+ AMArchived Partly done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ AM/
+    - text: ""
+  - link /Polish the settings page web · Dec 8, \d+:\d+ PMpinned above Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Replace the old navigation web · Dec 8, \d+:\d+ AM Cancelled/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ AM/
+    - text: ""

@@ -1,0 +1,37 @@
+- region "This workspace":
+  - heading "This workspace" [level=2]
+  - heading "web" [level=3]
+  - text: web · lead claude/opus · ad hoc working
+  - button "Show lead terminal"
+  - text: /Waiting for your confirmation Reply in its chat to confirm or correct it; the team starts after you confirm\. · \d+[hmsp]+ ago/
+  - heading "Ship the settings page" [level=3]
+  - text: Goal
+  - paragraph: Build and verify the accepted plan.
+  - text: Requirements · 2
+  - list:
+    - listitem: Support keyboard navigation
+    - listitem: Use existing controls
+  - text: Acceptance criteria · 2
+  - list:
+    - listitem: Keyboard focus is visible
+    - listitem: Shortcuts work in the sidebar
+  - text: Task plan · 3
+  - list:
+    - listitem: Design keyboard shortcuts · ui
+    - listitem: Implement shortcut handling · ui
+    - listitem: Verify keyboard navigation · tester
+  - text: "Roles: ui, tester · Rounds: 2"
+  - button "Confirm and start"
+  - text: Or reply in the lead's chat to confirm or correct it.
+  - group "Collaboration mode":
+    - text: ""
+    - tablist:
+      - tab "Auto"
+      - tab "Team" [selected]
+      - tab "Delegation"
+      - tab "None"
+    - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
+  - heading "Members · 0" [level=2]
+  - text: No members started yet.
+  - button "End"
+  - text: Forgets the session; agents keep running.

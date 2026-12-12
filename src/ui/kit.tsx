@@ -1,12 +1,15 @@
 // Small building blocks shared by the panel, the team editor and the run report.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clientMark, hasIds, modelMark, withIdSuffix, type Mark } from "../shared/agent-marks";
+import { countBadgeText } from "./strings";
 
 // Lucide icons (MIT), the few the plugin draws, as path data on a 24 grid.
 const ICONS: Record<string, string> = {
   bot: "M12 8V4H8|M4 8h16v12H4z|M2 14h2|M20 14h2|M15 13v2|M9 13v2",
   users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2|M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z|M22 21v-2a4 4 0 0 0-3-3.87|M16 3.13a4 4 0 0 1 0 7.75",
   play: "M6 3l14 9-14 9V3z",
+  pause: "M6 4h4v16H6z|M14 4h4v16h-4z",
+  more: "M12 12h.01|M19 12h.01|M5 12h.01",
   check: "M20 6 9 17l-5-5",
   x: "M18 6 6 18|M6 6l12 12",
   plus: "M12 5v14|M5 12h14",
@@ -129,9 +132,9 @@ export function Segmented<T extends string>({ value, options, onChange, disabled
   );
 }
 
-export function Chip({ children, on, onClick, color, disabled, title }: { children: ReactNode; on?: boolean; onClick?: () => void; color?: string; disabled?: boolean; title?: string }) {
+export function Chip({ children, on, onClick, color, disabled, title, pressed }: { children: ReactNode; on?: boolean; onClick?: () => void; color?: string; disabled?: boolean; title?: string; pressed?: boolean }) {
   return (
-    <button type="button" className={`chip${on ? " on" : ""}`} style={color ? ({ "--chip": color } as CSSProperties) : undefined} onClick={onClick} disabled={disabled} title={title}>
+    <button type="button" className={`chip${on ? " on" : ""}`} style={color ? ({ "--chip": color } as CSSProperties) : undefined} onClick={onClick} disabled={disabled} title={title} aria-pressed={pressed}>
       {children}
     </button>
   );
@@ -139,6 +142,104 @@ export function Chip({ children, on, onClick, color, disabled, title }: { childr
 
 export function Badge({ children, tone }: { children: ReactNode; tone?: string }) {
   return <span className="badge" style={tone ? ({ "--tone": tone } as CSSProperties) : undefined}>{children}</span>;
+}
+
+type CountTone = "muted" | "warn" | "primary";
+
+export function CountBadge({ count, tone = "muted" }: { count: number; tone?: CountTone }) {
+  const text = countBadgeText(count);
+  return text === null ? null : <span className={`count-badge ${tone}`}>{text}</span>;
+}
+
+export function TabBar<T extends string>({ value, options, onChange, label, panelId }: {
+  value: T | null;
+  options: readonly { value: T; label: string; badge?: { count: number; tone: CountTone } | null }[];
+  onChange(value: T): void;
+  label: string;
+  panelId: string;
+}) {
+  const selected = options.findIndex((option) => option.value === value);
+  return (
+    <div className="tabs tab-bar" role="tablist" aria-label={label}>
+      {options.map((option, index) => (
+        <button key={option.value} id={`${panelId}-${option.value}`} type="button" role="tab" aria-selected={index === selected}
+          aria-controls={index === selected ? panelId : undefined} tabIndex={index === Math.max(0, selected) ? 0 : -1}
+          className={index === selected ? "on" : ""} onClick={() => onChange(option.value)}
+          onKeyDown={(event) => {
+            const last = options.length - 1;
+            const next = event.key === "ArrowRight" ? (index + 1) % options.length
+              : event.key === "ArrowLeft" ? (index + last) % options.length
+                : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+            if (next === null) return;
+            event.preventDefault();
+            (event.currentTarget.parentElement?.children[next] as HTMLButtonElement | undefined)?.focus();
+            onChange(options[next]!.value);
+          }}>
+          {option.label}{option.badge ? <CountBadge {...option.badge} /> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SectionHeader({ label, count, action }: { label: string; count?: number; action?: ReactNode }) {
+  return <div className="row between"><h2 className="label section-heading">{label}{count !== undefined ? ` · ${count}` : null}</h2>{action}</div>;
+}
+
+const CHIP_STATES = {
+  working: { label: "working", tone: "var(--ok)" },
+  needs: { label: "needs you", tone: "var(--warn)" },
+  idle: { label: "idle", tone: "var(--muted-fg)" },
+  paused: { label: "paused", tone: "var(--warn)" },
+  done: { label: "done", tone: "var(--ok)" },
+  waiting: { label: "waiting", tone: "var(--primary)" },
+  escalated: { label: "escalated", tone: "var(--bad)" },
+} as const;
+
+export function StateChip({ state }: { state: keyof typeof CHIP_STATES }) {
+  const { label, tone } = CHIP_STATES[state];
+  return <Badge tone={tone}>{label}</Badge>;
+}
+
+export function ListRow({ title, meta, state, badge, age, onOpen }: {
+  title: string; meta: ReactNode; state?: keyof typeof CHIP_STATES; badge?: ReactNode; age?: ReactNode; onOpen(): void;
+}) {
+  return (
+    <button type="button" role="link" className="card click row kit-list-row" onClick={onOpen} title={title}>
+      {state ? <Dot tone={CHIP_STATES[state].tone} /> : null}
+      <span className="grow">
+        <span className="strong ellipsis">{title}</span>
+        <span className="mono tiny muted ellipsis">{meta}</span>
+      </span>
+      {badge ?? (state ? <StateChip state={state} /> : null)}
+      {age !== undefined ? <span className="tiny muted kit-list-age">{age}</span> : null}
+      <Icon name="right" />
+    </button>
+  );
+}
+
+export function StatusStrip({ figures }: { figures: readonly { label: string; value: ReactNode }[] }) {
+  return <dl className="status-strip">{figures.map(({ label, value }) => (
+    <div key={label} className="card stack"><dt className="label">{label}</dt><dd className="h2">{value}</dd></div>
+  ))}</dl>;
+}
+
+export function FilterPills<T extends string>({ value, options, onChange }: {
+  value: T; options: readonly { value: T; label: ReactNode }[]; onChange(value: T): void;
+}) {
+  return <div className="row wrap">{options.map((option) => (
+    <Chip key={option.value} on={option.value === value} pressed={option.value === value} onClick={() => onChange(option.value)}>{option.label}</Chip>
+  ))}</div>;
+}
+
+export function Banner({ tone, children, action }: { tone: "info" | "warn" | "error"; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className={`callout row kit-banner ${tone}`} role={tone === "error" ? "alert" : "status"}>
+      <Icon name={tone === "info" ? "info" : "alert"} />
+      <div className="grow">{children}</div>
+      {action}
+    </div>
+  );
 }
 
 export function Dot({ tone, live }: { tone?: string; live?: boolean }) {

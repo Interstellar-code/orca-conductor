@@ -4,7 +4,7 @@
   "boards": {
     "DesignSystem.dc.html": {
       "expand": "fill",
-      "h": 3050,
+      "h": 4480,
       "page": "system",
       "title": "Design system",
       "w": 1400,
@@ -73,7 +73,7 @@
       "x": 1680,
       "y": 0,
       "w": 480,
-      "h": 1100,
+      "h": 6300,
       "page": "sidebar-factory",
       "title": "Sidebar · Runs tab (480 px)"
     },
@@ -141,6 +141,7 @@
     "factoryNote",
     "sfTitle",
     "sfWidth",
+    "sfHidden",
     "rmTitle",
     "rmDash",
     "outcomeNote"
@@ -156,7 +157,7 @@
     },
     "panelNote": {
       "page": "panel",
-      "text": "Recreated from src/ui/panel.tsx, panel/session.tsx, start.tsx, teams.tsx and styles.css (dark theme, Orca fallback tokens). Data is the README demo run. PanelSession.dc.html and PanelArchive.dc.html add the run outcome, the end time and the Archive tab (M1 F2).",
+      "text": "Released Orca panel: Session, Start, Teams and History. PanelSession shows the run outcome and end time; PanelArchive shows History and paging (M1 F2). These references remain in place. The separate Software Factory sidebar page is the F11.1 staged preview, not the released panel.",
       "w": 320,
       "x": 1440,
       "y": 0
@@ -173,7 +174,7 @@
     "sfTitle": {
       "kind": "title1",
       "page": "sidebar-factory",
-      "text": "Conductor Software Factory sidebar (proposal)",
+      "text": "Conductor Software Factory sidebar (F11.1 staged preview)",
       "x": 0,
       "y": -260,
       "w": 240,
@@ -185,7 +186,15 @@
       "x": 2240,
       "y": 0,
       "w": 340,
-      "text": "Proposal. Four tabs named after the factory's: Overview, Inbox, Approvals, Runs. Workstreams, Teams, Activity, Settings and Archive stay in the full factory (Open factory). Session folds into Runs (this workspace's run is pinned and expanded); Start is the ad-hoc 'Start a run' card in Runs, with a shortcut on Overview.\n\nWidth: drawn at 480 px, the recommended default. 400 px (today) stays the minimum: three action buttons per approval and the four-figure status strip start to squeeze below that. Above ~560 px the single column gets too long a line, so that is the useful maximum. Sample data only; not wired to code."
+      "text": "F11.1 staged preview: Overview, Inbox and Approvals are quiet; Runs holds Start a run, the pinned workspace run, scoped active runs and Ended today. Teams and History are under More. All projects applies across the shell. The released panel is unchanged. Preview with dev/panel-harness.html?sidebar=runs; the harness uses sample data.\n\nWidth: shown at 480 px, the recommended default. 400 px is the minimum; 560 px is the useful maximum for the single column. Browser checks cover all three widths. See Sidebar header on the Design system board for the shared controls."
+    },
+    "sfHidden": {
+      "page": "sidebar-factory",
+      "fill": "blue",
+      "x": 2240,
+      "y": 360,
+      "w": 340,
+      "text": "Not in the F11.1 staged sidebar:\n• Open factory and full-board links (F12).\n• Pause and factory-state text in the header (F11.4).\n• Round and waiting-on-checks text on run rows (F11.5).\n• Code-free grant badge and Approvals terminal request card (F11.2); the released Session request card stays where it is.\n\nThe Factory concept board keeps its future controls."
     },
     "rmTitle": {
       "kind": "title1",

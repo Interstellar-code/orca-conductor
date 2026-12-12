@@ -1,4 +1,8 @@
 // UI strings, English only. Generated from the Paseo plugin's messages plus the Orca app's own strings.
+export function countBadgeText(count: number): string | null {
+  return count > 99 ? "99+" : count > 0 ? String(count) : null;
+}
+
 export const STRINGS = {
  "en": {
   "editor": {
@@ -589,6 +593,71 @@ export const STRINGS = {
    "metricCollected": "Collected",
    "matrixHint": "→ wrote into it · ← received from it",
    "total": "Total"
+  },
+  "runs": {
+   "workspace": "This workspace",
+   "locating": "Waiting for the new lead…",
+   "list": {
+    "factory": "Factory runs",
+    "all": "All runs",
+    "ended": "Ended today",
+    "show": "Show",
+    "hide": "Hide",
+    "showing": "Showing {{shown}} of {{total}}",
+    "activeError": "Could not load active runs: {{error}}",
+    "endedError": "Could not load ended runs: {{error}}",
+    "activeLoading": "Loading active runs…",
+    "endedLoading": "Loading ended runs…",
+    "noFactory": "No factory runs yet.",
+    "noActive": "No active runs yet.",
+    "noEnded": "No runs ended today.",
+    "pinnedAbove": "pinned above"
+   },
+   "pinned": {
+    "empty": "No team run in this workspace.",
+    "picker": "Lead session",
+    "lead": "lead",
+    "adHoc": "ad hoc",
+    "focusLead": "Show lead terminal",
+    "focusMember": "Show terminal: {{name}}",
+    "briefConfirmed": "Brief confirmed",
+    "briefHint": "Reply in its chat to confirm or correct it; the team starts after you confirm.",
+    "confirmFailed": "Could not confirm this brief.",
+    "reportFailed": "Could not open the run report.",
+    "tasks": "Tasks",
+    "taskCounts": "{{doing}} in progress · {{todo}} to do · {{done}} done",
+    "end": "End",
+    "endHint": "Forgets the session; agents keep running."
+   },
+   "start": {
+    "title": "Start a run",
+    "adHoc": "ad hoc, outside a workstream",
+    "request": "What should the team do?",
+    "teamDefault": "Team's",
+    "delegation": "Deleg.",
+    "here": "Here",
+    "projectTeams": "Project teams",
+    "launch": "Start run",
+    "adopt": "Adopt agents",
+    "noAgents": "No loose agents in this workspace.",
+    "noWorkspace": "Focus a workspace to start or adopt agents."
+   }
+  },
+  "sidebar": {
+   "title": "Conductor Software Factory",
+   "refresh": "Refresh",
+   "more": "More",
+   "back": "Back",
+   "unavailable": "{{tab}} is not available yet.",
+   "tabs": {
+    "label": "Factory sidebar",
+    "overview": "Overview",
+    "inbox": "Inbox",
+    "approvals": "Approvals",
+    "runs": "Runs",
+    "teams": "Teams",
+    "history": "History"
+   }
   },
   "app": {
    "title": "Conductor",

@@ -1,0 +1,16 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - checkbox "All projects" [disabled]
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox"
+    - tab "Approvals"
+    - tab "Runs"
+  - button "More"
+- main:
+  - status: Loading…
+  - region "History":
+    - button "Back"
+    - heading "History" [level=2]

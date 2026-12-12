@@ -1,0 +1,7 @@
+- region "All runs":
+  - heading "All runs · 4" [level=2]
+  - button "Factory runs"
+  - link /#\d+ Login loop on Safari web · Support › Triage working \d+ min/
+  - link /#\d+ Dark mode toggle web · Development › Build working 2 h/
+  - link /Review keyboard navigation web working \d+ h/
+  - link /Triage login reports support working \d+ h/

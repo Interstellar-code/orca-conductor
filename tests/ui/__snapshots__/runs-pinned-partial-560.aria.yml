@@ -1,0 +1,29 @@
+- region "This workspace":
+  - heading "This workspace" [level=2]
+  - heading "Export the run report" [level=3]
+  - text: web · lead claude/opus · ad hoc
+  - button "Show lead terminal"
+  - text: Partly done Ended
+  - time: /Dec 8, \d+:\d+ AM/
+  - group "Collaboration mode":
+    - text: ""
+    - tablist:
+      - tab "Auto"
+      - tab "Team" [selected]
+      - tab "Delegation"
+      - tab "None"
+    - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
+  - heading "Members · 4" [level=2]
+  - text: api working
+  - 'button "Show terminal: api"'
+  - text: ui idle
+  - 'button "Show terminal: ui"'
+  - text: tester working
+  - 'button "Show terminal: tester"'
+  - text: ui 2 working
+  - 'button "Show terminal: ui 2"'
+  - text: Tasks 2 in progress · 1 to do · 2 done
+  - progressbar "Tasks"
+  - button "Open full report"
+  - button "End"
+  - text: Forgets the session; agents keep running.

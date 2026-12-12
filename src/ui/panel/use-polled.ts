@@ -1,0 +1,55 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { onChanged } from "../orca";
+
+export const RefreshEpoch = createContext(0);
+/** Aborted synchronously on focus or scope change, before readers render with the next selector. */
+export const ScopeLease = createContext<AbortSignal | null>(null);
+
+export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>, interval: number) {
+  const epoch = useContext(RefreshEpoch);
+  const lease = useContext(ScopeLease);
+  const reader = useRef(read);
+  reader.current = read;
+  const [result, setResult] = useState<{ key: string; lease: AbortSignal | null; value: T | null; error: string | null } | null>(null);
+  const load = useRef<(() => void) | null>(null);
+  const retry = useCallback(() => load.current?.(), []);
+  useEffect(() => {
+    if (key === null) return;
+    const controller = new AbortController();
+    const signal = lease ? AbortSignal.any([controller.signal, lease]) : controller.signal;
+    let pending = false;
+    let again = false;
+    const readScope = reader.current;
+    const poll = async () => {
+      if (signal.aborted) return;
+      if (pending) { again = true; return; }
+      pending = true;
+      try {
+        const value = await readScope(signal);
+        if (!signal.aborted) setResult({ key, lease, value, error: null });
+      } catch (reason) {
+        if (!signal.aborted) setResult((old) => ({
+          key, lease, value: old?.key === key && old.lease === lease ? old.value : null,
+          error: reason instanceof Error ? reason.message : String(reason),
+        }));
+      } finally {
+        pending = false;
+        if (!signal.aborted && again) { again = false; void poll(); }
+      }
+    };
+    const request = () => { void poll(); };
+    load.current = request;
+    request();
+    const unsubscribe = onChanged(request);
+    const timer = setInterval(request, interval);
+    return () => { controller.abort(); load.current = null; unsubscribe(); clearInterval(timer); };
+  }, [key, interval, lease]);
+  const priorEpoch = useRef(epoch);
+  useEffect(() => {
+    if (priorEpoch.current === epoch) return;
+    priorEpoch.current = epoch;
+    retry();
+  }, [epoch, retry]);
+  const current = result?.key === key && result.lease === lease ? result : null;
+  return { value: current?.value ?? null, error: current?.error ?? null, retry };
+}

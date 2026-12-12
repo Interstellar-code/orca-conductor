@@ -1,0 +1,17 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox"
+    - tab "Approvals"
+    - tab "Runs" [selected]
+  - button "More"
+- main:
+  - tabpanel "Runs":
+    - region "Start a run":
+      - heading "Start a run" [level=2]
+      - text: ad hoc, outside a workstream Focus a workspace to start or adopt agents.
+    - text: No project is focused. Focus a project or select All projects.

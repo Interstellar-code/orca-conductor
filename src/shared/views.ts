@@ -483,6 +483,8 @@ export type RunScope = "live" | "archived" | "all";
 export interface RunListQuery {
   scope?: RunScope;
   status?: "active" | "closed";
+  /** Inclusive ISO end-time boundary; entries without an end time do not match. */
+  endedAfter?: string;
   waitingOn?: "checks";
   /** Outcomes to match; "unknown" is a closed run with no outcome. */
   outcome?: (RunOutcome | "unknown")[];

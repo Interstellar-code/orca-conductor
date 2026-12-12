@@ -1,0 +1,3 @@
+- region "Start a run":
+  - heading "Start a run" [level=2]
+  - text: ad hoc, outside a workstream Focus a workspace to start or adopt agents.
