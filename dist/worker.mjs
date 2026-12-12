@@ -34455,7 +34455,9 @@ var routingFacts = external_exports.object({
 function routingFailure(code, message, path = "") {
   return { ok: false, error: { code, path, message } };
 }
-function runView(run, memberOf2 = () => void 0, factory) {
+var COMPACT_EVENTS = 18;
+function runView(run, memberOf2 = () => void 0, factory, size = "full") {
+  const compact = size === "compact";
   return {
     id: run.id,
     itemId: run.itemId ?? null,
@@ -34481,10 +34483,11 @@ function runView(run, memberOf2 = () => void 0, factory) {
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired, agent: record2?.agent ?? null, model: record2?.model ?? null };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
-    posts: run.posts.slice(-40).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
+    posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
     postCount: run.posts.length,
     claims: run.claims.map((claim2) => ({ role: claim2.role, path: claim2.path || "." })),
-    events: run.events.slice(-60),
+    events: run.events.slice(compact ? -COMPACT_EVENTS : -60).map((event) => event.note.length > 240 ? { ...event, note: excerpt(event.note, 240) } : event),
+    eventCount: run.events.length,
     batches: run.batches.map((batch) => ({ round: batch.round, title: excerpt(batch.title, 120), packets: batch.taskIds.length, warnings: batch.warnings.length, followUp: batch.followUp, summarized: batch.summaryAt !== null }))
   };
 }
@@ -34542,11 +34545,25 @@ function pendingView(lead) {
   };
 }
 var sourceText = (lead) => lead.source.kind === "file" ? lead.source.file : lead.source.kind === "preset" ? "preset" : "inline";
+var FULL_SESSIONS = 12;
+var STATE_BUDGET_BYTES = 640 * 1024;
+function fitState(state, budget = STATE_BUDGET_BYTES) {
+  const size = (value) => Buffer.byteLength(JSON.stringify(value));
+  if (size(state) <= budget) return state;
+  let low = 0;
+  let high = state.leads.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (size({ ...state, leads: state.leads.slice(0, middle) }) <= budget) low = middle;
+    else high = middle - 1;
+  }
+  return { ...state, leads: state.leads.slice(0, low), trimmed: { leads: state.leads.length - low } };
+}
 function workspaceProjectId(workspaceId) {
   const at3 = workspaceId?.indexOf("::") ?? -1;
   return workspaceId && at3 > 0 ? workspaceId.slice(0, at3) : null;
 }
-async function leadView(deps, lead, describe3) {
+async function leadView(deps, lead, describe3, size = "full") {
   const { team, source } = await teamOfLead(deps.adapter.orca, lead);
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown";
@@ -34559,7 +34576,8 @@ async function leadView(deps, lead, describe3) {
     path: lead.path,
     teamTitle: teamTitle(team, source),
     source: sourceText(lead),
-    team,
+    // Role instructions and candidate notes can run to several KB per session; the panel only shows these three.
+    team: { mode: team.mode, lead: team.lead, ...team.preset && { preset: team.preset } },
     configured: team.mode,
     override: lead.mode,
     locked: lead.locked,
@@ -34569,8 +34587,9 @@ async function leadView(deps, lead, describe3) {
     ended: lead.endedAt !== null,
     roles: lead.roles.map((role2) => ({ name: role2.name, candidate: role2.candidate, agent: role2.agent, model: role2.model })),
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
-    pendingBrief: pendingView(lead),
-    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe3(run)) : null,
+    // A compact (older) session that has ended no longer waits on its brief.
+    pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
+    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe3(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
   };
 }
@@ -34963,10 +34982,14 @@ function createApi(deps) {
     const recentIds = new Set(recent.map((lead) => lead.terminalId));
     const focusedLeads = focusedProjectId ? resolved.filter((lead) => lead.projectId === focusedProjectId && !recentIds.has(lead.terminalId)).slice(0, 40) : [];
     const describe3 = runDescriptions();
-    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead, describe3)));
+    const picked = [...recent, ...focusedLeads];
+    const inFocusPath = (lead) => focusedPath ? lead.path === focusedPath : false;
+    const order = [...picked].sort((a, b) => Number(inFocusPath(b)) - Number(inFocusPath(a)) || Number(!!a.endedAt) - Number(!!b.endedAt) || b.createdAt.localeCompare(a.createdAt));
+    const fullIds = new Set(order.slice(0, FULL_SESSIONS).map((lead) => lead.terminalId));
+    const leads = await Promise.all(picked.map((lead) => leadView({ ...deps, live: liveState }, lead, describe3, fullIds.has(lead.terminalId) ? "full" : "compact")));
     const inFocus = (lead) => focusedPath ? lead.path === focusedPath : false;
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
-    return {
+    return fitState({
       focused: context ? {
         workspaceId: focusedId,
         name: context.displayName,
@@ -34984,7 +35007,7 @@ function createApi(deps) {
       presets: await readPresets(orca2),
       settings,
       pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() }
-    };
+    });
   }
   function notInWsl(path) {
     if ((deps.platform ?? process.platform) === "win32" && isWslPath(path)) throw new Error("Agent teams can't run in a WSL workspace yet: its agents can't reach the plugin. Pick a Windows workspace.");
@@ -38369,7 +38392,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         return;
       }
       const effect = flow?.pendingEffect;
-      if (flow?.awaiting?.code === "stage-time" && input2.type !== "block-removed") return item;
+      if (flow?.awaiting?.code === "stage-time" && input2.type !== "block-removed" && input2.type !== "stage-closed") return item;
       if (pause.paused && input2.type === "decision" && input2.by !== "owner" && effect?.type === "decide" && !effect.started) return item;
       if (admission || input2.type === "retry" || input2.type === "gate-resolved" || input2.type === "rejected-plan" || input2.type === "decision" && input2.by === "owner") {
         const fresh = selected.reload ? await selected.reload() : selected;
@@ -38512,6 +38535,11 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         result.state = { ...result.state, clockFrom: floor };
       }
       if (result.state === item.flow && !result.events.length && !result.visit) return item;
+      if (input2.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result.state !== flow) {
+        const finished = result.events.find((event) => event.kind === "team" && event.action === "finished");
+        if (finished) finished.meta = "Arrived after the Escalate-after limit; the escalation was cleared.";
+        if (result.state) result.state = { ...result.state, clockFrom: at3 };
+      }
       if (result.state?.held && !flow?.held) {
         const { next: next2 } = result.state.held;
         result.events.push({
@@ -38687,7 +38715,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
   async function observation(snapshot, selected) {
     let active = snapshot;
     const flow = snapshot.item.flow;
-    if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated") return null;
+    if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time") return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
       const admitted = await items.withFlowLock(async (save) => {
         const fresh = await items.routeSnapshot(snapshot.item.id);

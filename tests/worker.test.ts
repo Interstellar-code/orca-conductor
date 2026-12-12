@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
-import { createApi, createApprovalReads } from "../src/worker/api";
+import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
@@ -22,6 +22,7 @@ import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir } from "../src/shared/paths";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
+import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
@@ -365,6 +366,72 @@ it("projects repository identity for state and live and archived runs without ch
   expect((await api.runs({ scope: "all", projectPath: "/repo/tree" })).entries.map((entry) => entry.leadAgentId).sort()).toEqual(["legacy", "tree", "unknown"]);
   expect((await api.session({ terminalId: "deleted" }))?.projectId).toBe("project-a");
   expect((await api.runs({ scope: "all", projectId: "project-b" })).entries.map((entry) => entry.leadAgentId)).toEqual(["other"]);
+});
+
+describe("the panel state stays under the host's answer limit", () => {
+  /** A factory-style session: a team with long role instructions and a run with a long event trail. */
+  async function addSessions(count: number, ended: boolean, tasks = 0) {
+    const heavy = checkTeam({
+      version: 1, name: "ui-build", mode: "team", lead: { agent: "claude", model: "opus" },
+      roles: ["planner", "builder", "reviewer"].map((name) => ({ name, agent: "claude", model: "haiku", instructions: `${name}: ${"Follow the stage brief closely. ".repeat(100)}` })),
+      candidates: [{ name: "helper", agent: "codex", notes: "Good at small fixes. ".repeat(100) }],
+    });
+    if (!heavy.ok) throw new Error(heavy.errors.join("\n"));
+    for (let index = 0; index < count; index += 1) {
+      const terminalId = `${ended ? "old" : "live"}-${String(index).padStart(3, "0")}`;
+      await store.setLead({ ...lead("team"), terminalId, workspaceId: "w-main", path: "/repo/main", team: heavy.team,
+        createdAt: new Date(Date.UTC(2026, 11, 1, 0, ended ? index : 1000 + index)).toISOString(), endedAt: ended ? "2026-12-02T00:00:00Z" : null });
+      let run = createRun({ id: `R${ended ? "1" : "2"}${String(index).padStart(7, "0")}`, leadAgentId: terminalId, workspaceId: "w-main", mode: "team", title: terminalId, now: "2026-12-01T00:00:00Z" });
+      run = logEvents(run, Array.from({ length: 80 }, (_, event) => ({ component: "tasks" as const, action: "notify" as const, direction: "out" as const, from: "plugin" as const, to: ["lead"], subject: `T${event}`, note: "A long trace note. ".repeat(20) })), "2026-12-01T00:01:00Z");
+      if (tasks) run = addTasks(run, Array.from({ length: tasks }, (_, task) => ({ title: `Task ${task}: ${"detail ".repeat(20)}` })), "lead", "2026-12-01T00:02:00Z").run;
+      await store.create(run);
+    }
+  }
+  const mainWorkspace: WorkspaceRow = { id: "w-main", kind: "folder", name: "main", project: "a", projectId: "project-a", path: "/repo/main", branch: null, hostId: null };
+
+  beforeEach(() => {
+    vi.spyOn(fake, "listWorkspaces").mockResolvedValue([mainWorkspace]);
+    vi.spyOn(worker.host, "call").mockImplementation(async <T,>() => ({ projects: [] }) as T);
+    vi.spyOn(fake, "focusedWorkspace").mockResolvedValue(null);
+  });
+
+  it("sends only the team facts the panel shows and a compact run for older sessions", async () => {
+    await addSessions(2, false);
+    await addSessions(30, true);
+    const state = await factoryApi().api.state();
+    expect(state.leads).toHaveLength(32);
+    expect(state.trimmed).toBeUndefined();
+    expect(state.leads[0]!.team).toEqual({ mode: "team", lead: { agent: "claude", model: "opus" } });
+    expect(JSON.stringify(state)).not.toContain("Follow the stage brief");
+    const full = state.leads.find((entry) => entry.terminalId === "live-000")!.run!;
+    const old = state.leads.find((entry) => entry.terminalId === "old-000")!.run!;
+    expect(full.events).toHaveLength(60);
+    expect(old.events).toHaveLength(18);
+    expect(old.eventCount).toBe(full.eventCount);
+    expect(old.eventCount).toBeGreaterThan(18);
+    expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThan(STATE_BUDGET_BYTES);
+  });
+
+  it("drops the oldest sessions and says how many when the list would still be too big", async () => {
+    await addSessions(1, false);
+    await addSessions(60, true, 200);
+    const { api } = factoryApi();
+    const state = await api.state();
+    expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThan(STATE_BUDGET_BYTES);
+    expect(state.leads[0]!.terminalId).toBe("live-000");
+    // The list already holds at most the 40 newest sessions; the budget trims from those.
+    expect(state.trimmed!.leads).toBeGreaterThan(0);
+    expect(state.leads.length + state.trimmed!.leads).toBe(40);
+  });
+
+  it("fitState keeps a state that fits and trims from the end of the list when it does not", () => {
+    const row = (index: number) => ({ terminalId: `t${index}`, workspaceName: "x".repeat(1000) }) as never;
+    const state = { leads: Array.from({ length: 10 }, (_, index) => row(index)), planners: [], projects: [], presets: [], settings: { directive: true, defaultTeam: "" }, pluginReady: { cli: true, problems: [] }, focused: null };
+    expect(fitState(state, 1_000_000)).toBe(state);
+    const fit = fitState(state, 4500);
+    expect(fit.leads.map((entry) => entry.terminalId)).toEqual(["t0", "t1", "t2", "t3"]);
+    expect(fit.trimmed).toEqual({ leads: 6 });
+  });
 });
 
 it("resolves archived rows without their lead from workspace paths", async () => {

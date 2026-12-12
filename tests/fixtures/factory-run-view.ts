@@ -20,7 +20,7 @@ const runBody = {
   itemId: runWaitingOnChecks.itemId, round: 1, rounds: 1, planApproval: false, brief: null, members: [], tasks: [], posts: [],
   claims: [], events: [], batches: [], derivedOutcome: "done" as const, outcomeNote: "PR opened; checks are still running.", supersededBy: null,
 };
-export const closedStageRunView: RunView = { ...run, ...runBody, postCount: 0 };
+export const closedStageRunView: RunView = { ...run, ...runBody, postCount: 0, eventCount: 0 };
 export const closedStageRunDetail: RunDetail = {
   ...run, ...runBody,
   archived: false, leadAgentId: "qa-lead", reason: "", plan: null, signals: null, leadReadSeq: 0,
