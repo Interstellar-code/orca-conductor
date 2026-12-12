@@ -95,6 +95,11 @@
   window.__advanceApprovalPhase = () => { phase = 2; };
   const changeListeners = new Set();
   const changed = () => { for (const listener of changeListeners) listener({ runs: [] }); };
+  const closedSidebarLeads = new Map();
+  window.__closeSidebarLead = (terminalId) => {
+    closedSidebarLeads.set(terminalId, new Date().toISOString());
+    changed();
+  };
   let grant = approval ? ({
     granted: approvalFixtures.grant,
     expired: { ...approvalFixtures.grant, expiresAt: "2026-12-08T14:01:00Z", state: "expired" },
@@ -161,7 +166,7 @@
     };
   };
   const sidebarRun = (row) => {
-    const run = fixtures[row.id] ?? fixtures["outcome-active"];
+    const run = row.id === "outcome-active" ? sidebarFixtures.active : fixtures[row.id] ?? fixtures["outcome-active"];
     return { ...run, ...row, tasks: run.tasks, members: run.members };
   };
   const sidebarState = async () => {
@@ -174,17 +179,23 @@
     const leads = [];
     if (stateOf && detail) {
       const fixtureLead = stateOf(detail).leads[0];
-      const lead = (terminalId, workspaceId, path, title, run, projectId = "project") => ({
-        ...fixtureLead, terminalId, workspaceId, workspaceName: workspaceId, path, teamTitle: title, projectId, run, runCount: run ? 1 : 0,
-        ended: endedLeads.has(terminalId), override: modes.get(terminalId) ?? null, effective: modes.get(terminalId) ?? fixtureLead.effective,
-      });
+      const lead = (terminalId, workspaceId, path, title, run, projectId = "project") => {
+        const endedAt = closedSidebarLeads.get(terminalId);
+        if (run && endedAt) run = { ...run, status: "closed", endedAt, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin", derivedOutcome: "done" };
+        return {
+          ...fixtureLead, terminalId, workspaceId, workspaceName: workspaceId, path, teamTitle: title, projectId, run, runCount: run ? 1 : 0,
+          state: run && endedAt ? "done" : fixtureLead.state, team: sidebarTeam, ended: endedLeads.has(terminalId),
+          override: modes.get(terminalId) ?? null, effective: modes.get(terminalId) ?? fixtureLead.effective,
+        };
+      };
       const current = lead("sidebar-lead", "main", "/project/settings", "web", sidebar === "runs-brief" ? null : fixtureLead.run);
       if (sidebar === "runs-brief") {
         current.locked = null;
+        current.members = [];
         current.pendingBrief = { ...sidebarFixtures.brief, confirmed };
       } else if (params.get("locked") !== "true") current.locked = null;
       if (!["runs-none", "runs-no-project", "shell-stubs"].includes(sidebar)) leads.push(current);
-      if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", null));
+      if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", { ...fixtureLead.run, id: "sidebar-second-run", title: "Second team's run", leadAgentId: "sidebar-second" }));
       if (sidebar === "runs-all") {
         leads.push(lead("sidebar-sibling", "feature", "/project/feature", "web", stateOf(sidebarRun(sidebarRows[1])).leads[0].run));
         leads.push(lead("sidebar-other", "other", "/project/other", "support", stateOf(sidebarRun(sidebarRows[2])).leads[0].run, "other-project"));

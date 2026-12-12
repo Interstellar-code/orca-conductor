@@ -165,6 +165,13 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .sidebar-start-options .stack { --gap: 4px; }
 .sidebar-start-options .seg button { padding-inline: 3px; }
 .sidebar-start .textarea { min-height: auto; }
+.sidebar-pinned { --gap: 12px; }
+.sidebar-pinned-title { --gap: 2px; }
+.sidebar-pinned-brief { --tone: var(--c-brief); overflow-wrap: anywhere; }
+.sidebar-brief-list, .sidebar-pinned-members, .sidebar-pinned-tasks { --gap: 4px; }
+.sidebar-brief-list :is(p, ul, ol) { margin: 0; }
+.sidebar-brief-list :is(ul, ol) { padding-inline-start: 18px; }
+.sidebar-member + .sidebar-member { border-top: 1px solid var(--border); }
 .empty { padding: 22px 12px; text-align: center; color: var(--muted-fg); }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--fg) 25%, transparent); border-top-color: var(--primary); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }

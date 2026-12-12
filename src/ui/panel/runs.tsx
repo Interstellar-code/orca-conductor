@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { t } from "../i18n";
-import { Empty, SectionHeader } from "../kit";
+import { Empty, Field, SectionHeader } from "../kit";
+import { PinnedRun } from "./pinned-run";
 import { StartCard, type LaunchIdentity } from "./start-card";
 import type { TabProps, UseTabBadge } from "./tabs";
 
@@ -58,8 +59,17 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: Ta
       {!scope.allProjects && scope.projectId === null ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : (
         <section className="stack" aria-label={t("runs.workspace")}>
           <SectionHeader label={t("runs.workspace")} />
-          {lead ? <div className="card strong">{lead.run?.title ?? lead.teamTitle}</div>
-            : <Empty icon="users">{t(pinValid ? "runs.locating" : "app.noSession")}</Empty>}
+          {localLeads.length > 1 ? <Field label={t("runs.pinned.picker")}>
+            <select className="select" value={lead?.terminalId ?? ""} onChange={(event) => {
+              const selected = localLeads.find((entry) => entry.terminalId === event.target.value);
+              if (selected) setPin({ launch: { terminalId: selected.terminalId, workspaceId: selected.workspaceId, path: selected.path }, source: null, seen: true });
+            }}>
+              {!localLeads.some((entry) => entry.terminalId === lead?.terminalId) ? <option value={lead?.terminalId ?? ""} disabled>{lead?.teamTitle ?? t("runs.locating")}</option> : null}
+              {localLeads.map((entry) => <option key={entry.terminalId} value={entry.terminalId}>{entry.run?.title ?? entry.teamTitle}</option>)}
+            </select>
+          </Field> : null}
+          {lead ? <PinnedRun key={lead.terminalId} lead={lead} refresh={refresh} onEnd={() => setPin(null)} />
+            : <Empty icon="users">{t(pinValid ? "runs.locating" : "runs.pinned.empty")}</Empty>}
         </section>
       )}
     </div>

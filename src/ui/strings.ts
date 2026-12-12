@@ -593,6 +593,22 @@ export const STRINGS = {
   "runs": {
    "workspace": "This workspace",
    "locating": "Waiting for the new lead…",
+   "pinned": {
+    "empty": "No team run in this workspace.",
+    "picker": "Lead session",
+    "lead": "lead",
+    "adHoc": "ad hoc",
+    "focusLead": "Show lead terminal",
+    "focusMember": "Show terminal: {{name}}",
+    "briefConfirmed": "Brief confirmed",
+    "briefHint": "Reply in its chat to confirm or correct it; the team starts after you confirm.",
+    "confirmFailed": "Could not confirm this brief.",
+    "reportFailed": "Could not open the run report.",
+    "tasks": "Tasks",
+    "taskCounts": "{{doing}} in progress · {{todo}} to do · {{done}} done",
+    "end": "End",
+    "endHint": "Forgets the session; agents keep running."
+   },
    "start": {
     "title": "Start a run",
     "adHoc": "ad hoc, outside a workstream",
