@@ -468,11 +468,23 @@ export const STRINGS = {
    "reason": {
     "lead-closed": "Closed by the lead",
     "lead-gone": "The lead is gone",
-    "replaced": "Replaced by a new run"
+    "replaced": "Replaced by a new run",
+    "taken-over": "Taken over by you"
    },
    "override": "(set by the lead)",
    "noteLabel": "Note from the lead",
    "derived": "Derived from the board: {{outcome}}"
+  },
+  "factory": {
+   "workItem": "Work item",
+   "where": "Where",
+   "round": "Round {{round}} of {{limit}}",
+   "roundPast_one": "Round {{round}}, one past the limit",
+   "roundPast_other": "Round {{round}}, {{pastWord}} past the limit",
+   "roundTitle": "Each stage may try {{limit}} times; the retry limit is set per stage",
+   "roundPastTitle": "Stage retry limit: {{limit}}.",
+   "waitingOnChecks": "waiting on checks",
+   "rowLabel": "{{fields}}"
   },
   "archive": {
    "loading": "Loading history…",
