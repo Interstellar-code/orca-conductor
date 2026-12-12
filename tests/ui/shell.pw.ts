@@ -28,6 +28,14 @@ async function openMoreAboveStart(page: Page) {
   await expect(trigger).toBeFocused();
   await trigger.click();
   await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(trigger).toBeFocused();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Shift+Tab");
+  await expect(tabs.getByRole("tab", { name: "Runs" })).toBeFocused();
+  await expect(menu).toBeHidden();
+  await trigger.click();
+  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
   return menu;
 }
 
