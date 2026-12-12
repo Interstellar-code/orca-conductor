@@ -153,6 +153,7 @@ export function overviewOf(run: RunDetail): RunView {
     postCount: run.posts.length,
     claims: run.claims.map((claim) => ({ role: claim.role, path: claim.path })),
     events: run.events,
+    eventCount: run.events.length,
     batches: run.batches.map((batch) => ({ round: batch.round, title: batch.title, packets: batch.taskIds.length, warnings: batch.warnings.length, followUp: batch.followUp, summarized: batch.summaryAt !== null })),
   };
 }

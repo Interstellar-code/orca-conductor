@@ -46,9 +46,9 @@ export function RunOverview({ run, pending, onOpen, onFocusAgent }: { run: RunVi
         ) : (
           <div className="r-empty-line">{t("flow.none")}</div>
         )}
-        {run.events.length ? (
+        {run.eventCount ? (
           <button type="button" className="r-link" onClick={() => onOpen("flow")}>
-            {t("flow.viewAll", { count: run.events.length })} <Icon name="arrow-right" size={12} />
+            {t("flow.viewAll", { count: run.eventCount })} <Icon name="arrow-right" size={12} />
           </button>
         ) : null}
       </section>
