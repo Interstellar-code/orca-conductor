@@ -24627,7 +24627,7 @@ import { promisify } from "node:util";
 var boards = {
   "DesignSystem.dc.html": {
     expand: "fill",
-    h: 3050,
+    h: 4480,
     page: "system",
     title: "Design system",
     w: 1400,
@@ -24696,7 +24696,7 @@ var boards = {
     x: 1680,
     y: 0,
     w: 480,
-    h: 1100,
+    h: 6300,
     page: "sidebar-factory",
     title: "Sidebar · Runs tab (480 px)"
   },
@@ -31940,6 +31940,8 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
   const projectId = readText(query.projectId, "projectId");
+  const endedAfter = query.endedAfter === void 0 ? void 0 : Date.parse(readText(query.endedAfter, "endedAfter"));
+  if (Number.isNaN(endedAfter)) throw new Error(`Invalid endedAfter "${query.endedAfter}": use an ISO date.`);
   const limit = readLimit(query.limit);
   const cursor = query.cursor === void 0 ? null : decodeCursor(readText(query.cursor, "cursor"));
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
@@ -31964,6 +31966,7 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   }
   const matching = entries.filter((entry) => {
     if (status && entry.status !== status) return false;
+    if (endedAfter !== void 0 && !(entry.endedAt !== null && Date.parse(entry.endedAt) >= endedAfter)) return false;
     if (outcomes && outcomes.length > 0) {
       if (entry.status !== "closed") return false;
       if (!outcomes.includes(entry.outcome ?? "unknown")) return false;
