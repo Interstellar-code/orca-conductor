@@ -590,6 +590,23 @@ export const STRINGS = {
    "matrixHint": "→ wrote into it · ← received from it",
    "total": "Total"
   },
+  "runs": {
+   "workspace": "This workspace",
+   "locating": "Waiting for the new lead…",
+   "start": {
+    "title": "Start a run",
+    "adHoc": "ad hoc, outside a workstream",
+    "request": "What should the team do?",
+    "teamDefault": "Team's",
+    "delegation": "Deleg.",
+    "here": "Here",
+    "projectTeams": "Project teams",
+    "launch": "Start run",
+    "adopt": "Adopt agents",
+    "noAgents": "No loose agents in this workspace.",
+    "noWorkspace": "Focus a workspace to start or adopt agents."
+   }
+  },
   "sidebar": {
    "title": "Conductor Software Factory",
    "refresh": "Refresh",

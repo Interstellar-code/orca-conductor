@@ -159,6 +159,12 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .sidebar-menu > button { justify-content: flex-start; }
 .sidebar-body { --gap: 16px; padding: 14px; }
 .sidebar-body > .empty.row { justify-content: center; }
+.sidebar-runs { --gap: 16px; }
+.sidebar-start { --gap: 10px; border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+.sidebar-start-options { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); gap: 8px; }
+.sidebar-start-options .stack { --gap: 4px; }
+.sidebar-start-options .seg button { padding-inline: 3px; }
+.sidebar-start .textarea { min-height: auto; }
 .empty { padding: 22px 12px; text-align: center; color: var(--muted-fg); }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--fg) 25%, transparent); border-top-color: var(--primary); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }

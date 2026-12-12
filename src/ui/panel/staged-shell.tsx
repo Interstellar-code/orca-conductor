@@ -119,6 +119,8 @@ export function StagedSidebar() {
   const project = focused && [...new Set([focused.projectName, focused.name, focused.branch].filter(Boolean))].join(" · ");
   const Content = TABS[tab].component;
   const delivered = !more && hint?.target === tab ? hint : null;
+  const Runs = TABS.runs.component;
+  const showingRuns = !more && tab === "runs";
   const pending = !scope.ready && !error;
   const selector = selectorOf(scope);
 
@@ -181,7 +183,11 @@ export function StagedSidebar() {
                 : selector ? <ArchiveTab key={`${generation}:${epoch}`} projectId={"projectId" in selector ? selector.projectId : null} allProjects={"allProjects" in selector} />
                   : <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : null}
             </section> : null}
-            {state ? <div id={PANEL_ID} role="tabpanel" aria-labelledby={`${PANEL_ID}-${tab}`} hidden={more !== null}>
+            {state ? <div id={showingRuns ? PANEL_ID : undefined} role="tabpanel" aria-labelledby={`${PANEL_ID}-runs`} hidden={!showingRuns}>
+              <Runs scope={scope} state={state} refresh={refresh} goTo={goTo} hint={showingRuns ? delivered?.value ?? null : null}
+                hintId={showingRuns ? delivered?.id ?? null : null} consumeHint={consumeHint} />
+            </div> : null}
+            {state && !more && tab !== "runs" ? <div id={PANEL_ID} role="tabpanel" aria-labelledby={`${PANEL_ID}-${tab}`}>
               <Content scope={scope} state={state} refresh={refresh} goTo={goTo} hint={delivered?.value ?? null} hintId={delivered?.id ?? null} consumeHint={consumeHint} />
             </div> : null}
           </main>

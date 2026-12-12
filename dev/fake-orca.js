@@ -82,6 +82,8 @@
   const endedLeads = new Set();
   let confirmed = false;
   const modes = new Map();
+  let releaseLaunch;
+  window.__releaseSidebarLaunch = () => releaseLaunch?.();
   let releaseState;
   let stateHold;
   window.__holdSidebarState = () => { stateHold = new Promise((resolve) => { releaseState = resolve; }); };
@@ -201,7 +203,8 @@
         ...focused,
         name: params.get("workspace") === "long" ? "feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit" : focused.name,
         projectName: projects.find((project) => project.id === focused.projectId)?.name,
-        agents: main && params.get("agents") !== "none" ? [{ terminalId: "loose-agent", title: "Explore keyboard shortcuts", agent: "claude", state: "working", role: null }] : [],
+        agents: main && params.get("agents") !== "none" && !launched.some((launch) => launch.terminalId === "loose-agent")
+          ? [{ terminalId: "loose-agent", title: "Explore keyboard shortcuts", agent: "claude", state: "working", role: null }] : [],
       },
     };
     if (params.get("state") === "error" && !sidebarFaults.has("state")) {
@@ -305,9 +308,11 @@
             const workspaceId = name === "api.adopt" ? input.workspaceId : input.newWorkspace?.name ?? focus;
             const terminalId = input.terminalId ?? `sidebar-launched-${launched.length + 1}`;
             const path = input.workspacePath ?? input.path ?? `/project/${workspaceId}`;
+            if (params.get("launch") === "held") await new Promise((resolve) => { releaseLaunch = resolve; });
             const run = { ...fixtures["outcome-active"], id: `run-${terminalId}`, title: input.request || "Adopted agent", leadAgentId: terminalId };
             launched.push({ terminalId, workspaceId, path, run });
             changed();
+            window.__sidebarLaunchCompleted = true;
             return name === "api.adopt" ? { ok: true } : { terminalId, workspaceId, path };
           }
           if (name === "api.confirmBrief") { confirmed = true; changed(); return { ok: true, notified: true }; }
