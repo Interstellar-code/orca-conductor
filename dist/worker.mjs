@@ -24697,7 +24697,7 @@ var boards = {
     x: 1680,
     y: 0,
     w: 480,
-    h: 6300,
+    h: 7e3,
     page: "sidebar-factory",
     title: "Sidebar · Runs tab (480 px)"
   },
@@ -24742,7 +24742,7 @@ var boards = {
     y: 0
   },
   "RunReportOutcome.dc.html": {
-    h: 2287,
+    h: 4100,
     page: "report",
     title: "Run report · outcome, end time and read-only",
     w: 900,
