@@ -116,6 +116,21 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .chip.on { border-color: var(--chip, var(--primary)); background: color-mix(in srgb, var(--chip, var(--primary)) 16%, transparent); font-weight: 600; }
 .chip:disabled { cursor: default; opacity: .55; }
 .badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--tone, var(--muted-fg)) 16%, transparent); color: var(--tone, var(--muted-fg)); white-space: nowrap; }
+.count-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 17px; height: 17px; padding-inline: 5px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: color-mix(in srgb, var(--tone, var(--muted-fg)) 22%, transparent); color: var(--tone, var(--muted-fg)); }
+.count-badge.warn, .kit-banner.warn { --tone: var(--warn); }
+.count-badge.primary { --tone: var(--primary); }
+.kit-banner.error { --tone: var(--bad); }
+.kit-banner.warn { color: inherit; }
+.kit-banner > svg { color: var(--tone, var(--primary)); }
+.kit-banner .grow { overflow-wrap: anywhere; }
+.section-heading { margin: 0; }
+.kit-list-row { width: 100%; padding-block: 9px; text-align: left; }
+.kit-list-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.kit-list-row .ellipsis { display: block; }
+.kit-list-row > .badge, .kit-list-age { flex: none; }
+.kit-list-row > svg { color: var(--muted-fg); }
+.status-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.status-strip .card { --gap: 3px; padding: 8px; overflow-wrap: anywhere; }
 .run-end-override { border: 0; background: transparent; padding: 1px 6px; border-radius: calc(var(--radius) - 3px); cursor: pointer; }
 .run-end-override:hover, .run-end-override:focus-visible { background: var(--muted); color: var(--fg); }
 .run-end-override:focus-visible { outline: 2px solid var(--ring); }
@@ -131,6 +146,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
 .tabs button { border: 0; background: transparent; padding: 8px 10px; cursor: pointer; color: var(--muted-fg); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button.on { color: var(--fg); border-color: var(--primary); }
+.tab-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .empty { padding: 22px 12px; text-align: center; color: var(--muted-fg); }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--fg) 25%, transparent); border-top-color: var(--primary); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
