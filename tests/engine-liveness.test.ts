@@ -95,6 +95,29 @@ it("the observer and sweep emit one team closure for the final successor and lin
   expect(await items.get(id)).toMatchObject({ status: "needs", visits: [expect.objectContaining({ runId: last.id }), expect.objectContaining({ stage: "release" })] });
 });
 
+it("the observer picks up a stage that closes after the Escalate-after limit and moves the item on (#138)", async () => {
+  const id = await route();
+  const { engine } = driver(runs);
+  await engine.tick();
+  const run = await runs.create(linkedRun(id, "R00000001"));
+  await engine.tick();
+  const running = (await items.get(id))!;
+  expect(running.flow?.awaiting?.runId).toBe(run.id);
+  now = next;
+  const reason = "Build has been open for more than 4 hours.";
+  await items.setFlowState(id, { ...running.flow!, awaiting: { kind: "escalation", code: "stage-time", reason, at: next, runId: run.id } }, "escalated", next);
+  await engine.tick();
+  expect(await items.get(id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+  await runs.mutate(run.id, (current) => endRun(current, { endReason: "lead-closed", now, lead: { outcome: "done", note: "Finished late" } }));
+  await engine.tick();
+  await engine.tick();
+  const after = (await items.get(id))!;
+  expect(after.status).not.toBe("escalated");
+  expect(after.flow?.awaiting?.code).not.toBe("stage-time");
+  const events = (await log.list({ itemId: id })).events;
+  expect(events.filter(({ action }) => action === "finished")).toEqual([expect.objectContaining({ runId: run.id, meta: expect.stringContaining("after the Escalate-after limit") })]);
+});
+
 it("recovers a closure recorded while the worker was down without a second stage launch", async () => {
   const id = await route();
   await driver(runs).engine.tick();

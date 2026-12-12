@@ -233,6 +233,27 @@ it("does not accept stale or direct Retry against a stage-time escalation", asyn
   expect(await items.get(item.id)).toEqual(escalated);
 });
 
+it("observes a stage that closes after the Escalate-after limit and clears the escalation (#138)", async () => {
+  const item = await enter("team");
+  const effect = item.flow!.pendingEffect!;
+  const flow = { ...item.flow!, pendingEffect: { ...effect, started: true },
+    awaiting: { kind: "escalation", code: "stage-time", reason: "Work has been open for more than 4 hours.", at: later, runId: "R00000001" } } as const;
+  await items.setFlowState(item.id, flow, "escalated", later);
+  const engine = driver();
+  await engine.handle(item.id, { type: "stage-closed", effectId: effect.id, visit: item.flow!.visit!, runId: "R00000001", outcome: "done", by: "lead",
+    endReason: "lead-closed", tasks: { total: 1, done: 1, dropped: 0, open: 0 } as never, note: "Finished late", at: later });
+  const after = await items.get(item.id);
+  expect(after?.status).not.toBe("escalated");
+  expect(after?.flow?.awaiting).toMatchObject({ kind: "exit-check", runId: "R00000001" });
+  expect(after?.flow?.lastResult).toMatchObject({ outcome: "done", note: "Finished late" });
+  const finished = (await log.list({ itemId: item.id })).events.find(({ action }) => action === "finished");
+  expect(finished?.meta).toMatch(/after the Escalate-after limit/);
+  // Any other input is still ignored while the escalation stands.
+  const stale = await items.setFlowState(item.id, flow, "escalated", later);
+  await engine.handle(item.id, { type: "retry", authorizationId: "direct" });
+  expect(await items.get(item.id)).toEqual(stale);
+});
+
 it("automatically skips a disabled Plan gate while running without issuing a grant", async () => {
   const plan = await enter("plan");
   current.settings.gates.planApproval = false;

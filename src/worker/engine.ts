@@ -221,7 +221,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const effect = flow?.pendingEffect;
-      if (flow?.awaiting?.code === "stage-time" && input.type !== "block-removed") return item;
+      // A stage that closes after the Escalate-after limit is observed normally and clears the escalation (#138).
+      if (flow?.awaiting?.code === "stage-time" && input.type !== "block-removed" && input.type !== "stage-closed") return item;
       if (pause.paused && input.type === "decision" && input.by !== "owner" && effect?.type === "decide" && !effect.started) return item;
       if (admission || input.type === "retry" || input.type === "gate-resolved" || input.type === "rejected-plan"
         || (input.type === "decision" && input.by === "owner")) {
@@ -324,6 +325,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         result.state = { ...result.state, clockFrom: floor };
       }
       if (result.state === item.flow && !result.events.length && !result.visit) return item;
+      if (input.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result.state !== flow) {
+        const finished = result.events.find((event) => event.kind === "team" && event.action === "finished");
+        if (finished) finished.meta = "Arrived after the Escalate-after limit; the escalation was cleared.";
+        // The stage's time is spent; give the exit check its own window, or the next tick would escalate the same visit again.
+        if (result.state) result.state = { ...result.state, clockFrom: at };
+      }
       if (result.state?.held && !flow?.held) {
         const { next } = result.state.held;
         result.events.push({ kind: "conductor", action: "held", actor: "conductor", operationId: `held:${id}:${result.state.seq}`, at,
@@ -469,7 +476,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   async function observation(snapshot: NonNullable<Awaited<ReturnType<WorkItems["routeSnapshot"]>>>, selected: EngineProject) {
     let active = snapshot;
     const flow = snapshot.item.flow;
-    if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated") return null;
+    if (!observe || !flow?.pendingEffect || (snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time")) return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
       const admitted = await items.withFlowLock(async (save) => {
         const fresh = await items.routeSnapshot(snapshot.item.id);
