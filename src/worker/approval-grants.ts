@@ -1,3 +1,4 @@
+import { type LockoutPersistence } from "./owner-lockout";
 import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
@@ -150,6 +151,9 @@ interface RegistryDeps {
     previewRules?(project: FactoryProject, item: RouteSnapshot["item"]): Promise<RouteOutcome>;
   };
   actions?: { [K in EffectName]?: InjectedAction<K> };
+  /** Keeps the wrong-code lockout across a worker restart; without it the lockout is in memory only. */
+  lockout?: LockoutPersistence;
+  log?: (message: string) => void;
 }
 
 interface PreparedAction {
@@ -222,7 +226,27 @@ export class OwnerRegistry {
   private lastLockAt = 0;
   private lastFailureAt = 0;
 
-  constructor(private readonly deps: RegistryDeps) {}
+  constructor(private readonly deps: RegistryDeps) {
+    const loaded = deps.lockout?.load();
+    if (!loaded) return;
+    const now = Date.now();
+    if ("damaged" in loaded) {
+      // Unreadable lockout state fails closed: treat it as a fresh full lockout rather than as no lockout.
+      deps.log?.(`owner lockout: ${loaded.damaged}; owner requests are locked for ${LOCK_MAX_MS / 60_000} minutes.`);
+      this.lockLevel = 1;
+      this.lastLockAt = now;
+      this.lockedUntil = now + LOCK_MAX_MS;
+      return;
+    }
+    const state = loaded.state;
+    if (!state) return;
+    this.failures = state.failures;
+    this.lockLevel = state.lockLevel;
+    this.lastLockAt = Math.min(state.lastLockAt, now);
+    this.lastFailureAt = Math.min(state.lastFailureAt, now);
+    // A far-future time from a damaged or edited file must not lock the owner out for good.
+    this.lockedUntil = Math.min(state.lockedUntil, now + LOCK_MAX_MS);
+  }
 
   registerPanels(panels: { handle(name: string, handler: (input: unknown, context: unknown) => unknown): { dispose(): void } }): void {
     const handle = (name: keyof OwnerApi, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
@@ -357,13 +381,22 @@ export class OwnerRegistry {
     // A slow trickle of typos over time is not an attack; failures count only while they stay close together.
     if (now - this.lastFailureAt > LOCK_MAX_MS) this.failures = 0;
     this.lastFailureAt = now;
-    if (++this.failures < FAILURE_LIMIT) return false;
+    if (++this.failures < FAILURE_LIMIT) {
+      this.persistLockout();
+      return false;
+    }
     this.failures = 0;
     this.lockLevel += 1;
     this.lastLockAt = now;
     this.lockedUntil = now + Math.min(LOCK_BASE_MS * 2 ** (this.lockLevel - 1), LOCK_MAX_MS);
+    this.persistLockout();
     for (const requestId of [...this.pending.keys()]) this.close(requestId);
     return true;
+  }
+
+  private persistLockout(): void {
+    this.deps.lockout?.save({ failures: this.failures, lockLevel: this.lockLevel, lockedUntil: this.lockedUntil,
+      lastLockAt: this.lastLockAt, lastFailureAt: this.lastFailureAt });
   }
 
   private close(requestId: string): boolean {
