@@ -3,9 +3,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { emptySignals } from "../src/shared/plan-signals";
 import { t } from "../src/ui/i18n";
+import { END_REASON_TEXT, endReasonText } from "../src/ui/run/end-reason";
 import { PlanSignalsPanel } from "../src/ui/run/plan-signals";
 
 describe("t", () => {
+  it("resolves every mapped end reason rather than showing its key", () => {
+    for (const key of Object.values(END_REASON_TEXT)) {
+      expect(t(key)).not.toBe(key);
+      expect(t(key).trim()).not.toBe("");
+    }
+    expect(endReasonText("taken-over")).toBe("Taken over by you");
+  });
+
   it("answers in English without a window.orca", () => {
     expect((globalThis as { window?: { orca?: unknown } }).window?.orca).toBeUndefined();
     expect(t("report.title")).toBe("Run report");
