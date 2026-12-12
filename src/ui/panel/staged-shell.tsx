@@ -153,7 +153,7 @@ export function StagedSidebar() {
               </label>
             </div>
             {scope.ready ? <HeaderBanner>{header.banner}</HeaderBanner> : null}
-            <div className="row between sidebar-nav">
+            <div className="sidebar-nav">
               <TabBar value={more ? null : tab} options={options} label={t("sidebar.tabs.label")} panelId={PANEL_ID} onChange={goTo} />
               <div className="sidebar-more" onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setMenu(false);

@@ -1,6 +1,36 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_NOW, SIDEBAR_WIDTHS } from "./harness";
 
+async function openMoreAboveStart(page: Page) {
+  const trigger = page.getByRole("button", { name: "More" });
+  const tabs = page.getByRole("tablist", { name: "Factory sidebar" });
+  const menu = page.getByRole("menu");
+  const start = page.getByRole("region", { name: "Start a run" });
+  await expect(start).toBeVisible();
+  const closed = { trigger: (await trigger.boundingBox())!, tabs: (await tabs.boundingBox())! };
+
+  await trigger.click();
+  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
+  expect(await trigger.boundingBox()).toEqual(closed.trigger);
+  expect(await tabs.boundingBox()).toEqual(closed.tabs);
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeCloseTo(closed.trigger.x + closed.trigger.width);
+  expect(bounds.y).toBeGreaterThanOrEqual(Math.max(closed.tabs.y + closed.tabs.height, closed.trigger.y + closed.trigger.height));
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual((await start.boundingBox())!.y);
+  await expectNoSideScroll(page);
+
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "History" })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
+  return menu;
+}
+
 for (const width of SIDEBAR_WIDTHS) {
   test(`${width}px shell, stubs, More and shared scope`, async ({ page }) => {
     await openSidebar(page, { scenario: "shell-stubs", width, params: { workspace: "long", setup: "problem" } });
@@ -21,8 +51,9 @@ for (const width of SIDEBAR_WIDTHS) {
       await expect(panel).toMatchAriaSnapshot({ name: `shell-${tab.toLowerCase()}-${width}.aria.yml` });
       await expectLook(page, body, `shell-${tab.toLowerCase()}-${width}.png`);
     }
-    await page.getByRole("button", { name: "More" }).click();
-    await expect(page.getByRole("menu")).toMatchAriaSnapshot({ name: `shell-menu-${width}.aria.yml` });
+    await page.getByRole("tab", { name: "Runs" }).click();
+    const menu = await openMoreAboveStart(page);
+    await expect(menu).toMatchAriaSnapshot({ name: `shell-menu-${width}.aria.yml` });
     await expectLook(page, body, `shell-menu-${width}.png`);
     await page.getByRole("menuitem", { name: "Teams" }).click();
     await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
@@ -34,7 +65,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await expectLook(page, body, `shell-teams-${width}.png`);
     await expect(scope).toBeChecked();
     await page.getByRole("button", { name: "Back" }).click();
-    await expect(page.getByRole("tab", { name: "Approvals" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
     await expect(scope).toBeChecked();
     await page.getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "History" }).click();
@@ -50,6 +81,13 @@ for (const width of SIDEBAR_WIDTHS) {
       await page.mouse.move(0, 0);
       await expect(page).toHaveScreenshot(`shell-history-${width}.png`);
     }
+  });
+
+  test(`${width}px light More stays above Start`, async ({ page }) => {
+    await openSidebar(page, { scenario: "shell-stubs", width, theme: "light" });
+    const menu = await openMoreAboveStart(page);
+    await menu.getByRole("menuitem", { name: "History" }).click();
+    await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
   });
 
   test(`${width}px bootstrap, error and no focused workspace`, async ({ page }) => {

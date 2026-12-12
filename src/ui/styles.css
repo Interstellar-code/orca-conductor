@@ -151,11 +151,11 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .sidebar-header { --gap: 8px; padding: 10px 14px 0; border-bottom: 1px solid var(--border); }
 .sidebar-project { flex: 1; min-width: 0; }
 .sidebar-scope { --gap: 4px; flex: none; }
-.sidebar-nav { --gap: 2px; }
-.sidebar-nav .tabs { flex: 1; border-bottom: none; min-width: 0; }
+.sidebar-nav { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
+.sidebar-nav .tabs { border-bottom: none; min-width: 0; }
 .sidebar-nav .tabs button { margin-bottom: 0; }
-.sidebar-more { position: relative; flex: none; }
-.sidebar-menu { position: absolute; z-index: 1; top: 100%; right: 0; --gap: 2px; padding: 4px; background: var(--pop); }
+.sidebar-more { display: contents; }
+.sidebar-menu { grid-column: 1 / -1; justify-self: end; --gap: 2px; margin-bottom: 8px; padding: 4px; background: var(--pop); }
 .sidebar-menu > button { justify-content: flex-start; }
 .sidebar-body { --gap: 16px; padding: 14px; }
 .sidebar-body > .empty.row { justify-content: center; }
