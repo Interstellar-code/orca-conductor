@@ -293,10 +293,20 @@ describe("approval-bound kickoff", () => {
 
   it("still activates when startup recovery meets an unreadable approval store, and logs the typed failure", async () => {
     await mkdir(join(namespace, "approval-transitions"), { recursive: true, mode: 0o700 });
-    await writeFile(join(namespace, "approval-transitions", "notes.json"), "{}", { mode: 0o600 });
+    await writeFile(join(namespace, "approval-transitions", "APR-0badf00d.json"), "{}", { mode: 0o600 });
     vi.mocked(fakeOrca.log).mockClear();
     await expect(activate(fakeOrca, { cliPath: "/fake/orca" })).resolves.toBeUndefined();
     expect(vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n")).toMatch(/Factory recovery failed at startup: The approval could not be verified/);
+  });
+
+  it("starts and reports by name a stray file in the approval journal folder instead of failing recovery (#122)", async () => {
+    await mkdir(join(namespace, "approval-transitions"), { recursive: true, mode: 0o700 });
+    await writeFile(join(namespace, "approval-transitions", "notes.json"), "{}", { mode: 0o600 });
+    vi.mocked(fakeOrca.log).mockClear();
+    await expect(activate(fakeOrca, { cliPath: "/fake/orca" })).resolves.toBeUndefined();
+    const logged = vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n");
+    expect(logged).toContain('approvals: skipped "notes.json" in approval-transitions');
+    expect(logged).not.toMatch(/Factory recovery failed at startup: The approval could not be verified/);
   });
 
   it("adopts a matching durable run despite edited bytes, and never creates an absent run from changed bytes", async () => {

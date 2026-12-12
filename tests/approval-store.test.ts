@@ -88,13 +88,34 @@ describe("private approval store", () => {
     await expect(lstat(key)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("fails closed on a foreign file without deleting it", async () => {
+  it("skips a foreign file by name without deleting it, so one stray file cannot block every approval (#122)", async () => {
+    const reported: string[] = [];
+    store = new ApprovalStore(dir, { stateRoot: root, log: (message) => reported.push(message) });
     await save();
     const foreign = join(folder, "undo.json");
     await writeFile(foreign, "foreign");
+    expect((await list()).map(({ id }) => id)).toEqual([record.id]);
+    expect((await get())?.id).toBe(record.id);
+    await store.withLock((locked) => locked.write({ ...record, id: "APR-feedface" }));
+    expect((await list()).map(({ id }) => id).sort()).toEqual(["APR-deadbeef", "APR-feedface"]);
+    expect(await readFile(foreign, "utf8")).toBe("foreign");
+    expect(store.skipped()).toEqual(["undo.json: is not an approval record"]);
+    expect(reported).toEqual(['approvals: skipped "undo.json", it is not an approval record.']);
+  });
+
+  it("still fails closed on a record-named file that was edited", async () => {
+    await save();
+    await writeFile(file, (await readFile(file, "utf8")).replace('"granted"', '"used"'));
     await expect(list()).rejects.toMatchObject(unreadable);
     await expect(get()).rejects.toMatchObject(unreadable);
-    expect(await readFile(foreign, "utf8")).toBe("foreign");
+  });
+
+  it("reports a busy work lock as its own error, not as a damaged store (#122)", async () => {
+    const busy = new ApprovalStore(dir, { stateRoot: root, sleep: async () => undefined });
+    await save();
+    await store.withLock(async () => {
+      await expect(busy.withLock(async () => undefined)).rejects.toMatchObject({ code: "APPROVAL_LOCK_BUSY" });
+    });
   });
 
   it("rejects a valid record transplanted from another namespace", async () => {

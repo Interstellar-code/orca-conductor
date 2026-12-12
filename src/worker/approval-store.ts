@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ApprovalError, ApprovalRecordSchema, canonicalJson, type ApprovalRecord, type ApprovalKind } from "../shared/approvals";
 import { validateFactoryPaths, validateStateFile, workLockDir } from "../shared/paths";
 import { writeAtomic } from "./atomic-write";
-import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+import { acquireWorkLock, WorkLockBusyError, type WorkLockOptions } from "./work-lock";
 import { holdsFlowLease, type FlowLease } from "./work-items";
 
 const recordName = /^APR-[0-9a-f]{8}\.json$/;
@@ -29,7 +29,9 @@ export interface LockedApprovalStore {
 async function checked<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
-  } catch {
+  } catch (error) {
+    // A busy lock is not damage: say so, so the owner retries instead of inspecting the store (#122).
+    if (error instanceof WorkLockBusyError) throw new ApprovalError("APPROVAL_LOCK_BUSY");
     // Never return file paths, parse errors, key material or unauthenticated record fields.
     throw new ApprovalError("APPROVAL_UNREADABLE");
   }
@@ -93,14 +95,29 @@ export class ApprovalStore {
     };
   }
 
+  private readonly reported = new Map<string, string>();
+
+  /** Files the store has skipped, as "name: why", for the panel and tests. */
+  skipped(): string[] {
+    return [...this.reported].map(([name, why]) => `${name}: ${why}`).sort();
+  }
+
+  private skip(name: string, why: string): void {
+    if (this.reported.get(name) === why) return;
+    this.reported.set(name, why);
+    this.lockOptions.log?.(`approvals: skipped ${JSON.stringify(name)}, it ${why}.`);
+  }
+
   private async names(): Promise<string[]> {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
     const stat = await lstat(this.folder);
     if (!stat.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
     checkPrivate(stat, 0o700);
+    // A file that is not an approval record (a stray .DS_Store, an editor backup) is reported by name and skipped:
+    // it can never grant anything, because a record is trusted only after its MAC verifies (#122).
     const names = await readdir(this.folder);
-    if (names.some((name) => !recordName.test(name))) throw new ApprovalError("APPROVAL_UNREADABLE");
-    return names;
+    for (const name of names) if (!recordName.test(name)) this.skip(name, "is not an approval record");
+    return names.filter((name) => recordName.test(name));
   }
 
   private async key(hasRecords: boolean, create: boolean): Promise<Buffer | undefined> {
@@ -139,6 +156,7 @@ export class ApprovalStore {
     const names = await this.names();
     const key = await this.key(names.length > 0, false);
     const records: ApprovalRecord[] = [];
+    // A record-named file that fails its checks stays an error: that is tampering or damage, not a stray file.
     if (key) for (const name of names) records.push(await this.read(name, key));
     return records;
   }
