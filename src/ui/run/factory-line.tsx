@@ -16,3 +16,14 @@ export function FactoryBadges({ round, roundKind, roundTitle, checks }: {
     {checks ? <Badge tone="var(--info)"><Icon name="clock" size={11} />{checks}</Badge> : null}
   </>;
 }
+
+export function FactoryRowMeta({ project, team, where, round, roundTitle }: {
+  project: string | null; team: string | null; where: string | null; round: string | null; roundTitle: string | null;
+}) {
+  return <span className="factory-row-meta">
+    {project ? <span className="factory-row-label"><span className="ellipsis" title={project}>{project}</span></span> : null}
+    {team ? <span className="factory-row-label"><span className="ellipsis" title={team}>{team}</span></span> : null}
+    {where ? <span className="factory-row-label"><span className="ellipsis" title={where}>{where}</span></span> : null}
+    {round ? <span className="factory-row-label"><span className="factory-row-round" title={roundTitle ?? undefined}>{round}</span></span> : null}
+  </span>;
+}

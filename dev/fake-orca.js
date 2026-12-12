@@ -558,7 +558,7 @@
       }
     }
     const fault = badge ? "active-badge" : kind;
-    if (sidebar === "runs-error" && !sidebarFaults.has(fault)) {
+    if (sidebar === "runs-error" && kind !== "checks" && !sidebarFaults.has(fault)) {
       sidebarFaults.add(fault);
       throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
     }

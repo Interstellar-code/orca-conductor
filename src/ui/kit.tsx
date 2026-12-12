@@ -203,11 +203,11 @@ export function StateChip({ state }: { state: keyof typeof CHIP_STATES }) {
   return <Badge tone={tone}>{label}</Badge>;
 }
 
-export function ListRow({ title, meta, state, badge, age, onOpen }: {
-  title: string; meta: ReactNode; state?: keyof typeof CHIP_STATES; badge?: ReactNode; age?: ReactNode; onOpen(): void;
+export function ListRow({ title, meta, state, badge, age, ariaLabel, onOpen }: {
+  title: string; meta: ReactNode; state?: keyof typeof CHIP_STATES; badge?: ReactNode; age?: ReactNode; ariaLabel?: string; onOpen(): void;
 }) {
   return (
-    <button type="button" role="link" className="card click row kit-list-row" onClick={onOpen} title={title}>
+    <button type="button" role="link" className="card click row kit-list-row" onClick={onOpen} title={title} aria-label={ariaLabel}>
       {state ? <Dot tone={CHIP_STATES[state].tone} /> : null}
       <span className="grow">
         <span className="strong ellipsis">{title}</span>

@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
 import type { RunListEntry, RunListQuery } from "../../shared/views";
 import { t } from "../i18n";
-import { Banner, Button, Empty, Field, Icon, ListRow, SectionHeader, Spinner, useNow } from "../kit";
+import { Badge, Banner, Button, Empty, Field, Icon, ListRow, SectionHeader, Spinner, useNow } from "../kit";
 import { call } from "../orca";
+import { FactoryRowMeta } from "../run/factory-line";
+import { factoryParts } from "../run/factory-text";
 import { RunEndTime, RunOutcomeBadge } from "../run/run-end";
 import { PinnedRun } from "./pinned-run";
-import { age, collectActiveRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday } from "./runs-model";
+import { age, collectActiveRuns, collectFactoryRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday } from "./runs-model";
 import { StartCard, type LaunchIdentity } from "./start-card";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { usePolled } from "./use-polled";
@@ -122,7 +124,9 @@ function RunsLists({ projectId, pinnedId, allRuns, toggleAll, showEnded, toggleE
 }) {
   const now = useNow(MINUTE_MS);
   const key = projectId ?? "";
-  const active = usePolled(key, (signal) => collectActiveRuns(readRuns, projectId, signal), RUNS_POLL_MS);
+  const active = usePolled(`${allRuns ? "all" : "factory"}:${key}`, (signal) => (
+    allRuns ? collectActiveRuns(readRuns, projectId, signal) : collectFactoryRuns(readRuns, projectId, signal)
+  ), RUNS_POLL_MS);
   const ended = usePolled(key, () => readRuns({
     scope: "all", status: "closed", limit: RUNS_PAGE_SIZE, endedAfter: startOfToday(Date.now()), ...(projectId ? { projectId } : {}),
   }), MINUTE_MS);
@@ -147,8 +151,23 @@ function RunsLists({ projectId, pinnedId, allRuns, toggleAll, showEnded, toggleE
       {active.error ? <RunListError message={t("runs.list.activeError", { error: active.error })} retry={active.retry} /> : null}
       {!group && !active.error ? <Loading>{t("runs.list.activeLoading")}</Loading> : null}
       {group?.total === 0 ? <Empty icon="layers">{t(allRuns ? "runs.list.noActive" : "runs.list.noFactory")}</Empty> : null}
-      {group?.entries.map((entry) => <ListRow key={entry.id} title={entry.factory ? `${entry.factory.itemLabel} ${entry.factory.itemTitle}` : entry.title}
-        meta={<RunRowMeta entry={entry} allProjects={projectId === undefined} />} state={rowState(entry)} age={age(entry.createdAt, now)} onOpen={() => openReport(entry.id)} />)}
+      {group?.entries.map((entry) => {
+        const state = rowState(entry);
+        const rowAge = age(entry.createdAt, now);
+        const onOpen = () => openReport(entry.id);
+        if (!allRuns && entry.factory) {
+          const parts = factoryParts(entry.factory);
+          const title = parts.rowTitle ?? entry.title;
+          const project = projectId === undefined && entry.projectName !== entry.team ? entry.projectName : null;
+          const status = parts.checks ?? t(state === "needs" ? "app.state.blocked" : state === "idle" ? "app.state.waiting" : "app.state.working");
+          const ariaLabel = t("factory.rowLabel", { fields: [title, project, entry.team, parts.where, parts.round, status, rowAge].filter(Boolean).join(", ") });
+          return <ListRow key={entry.id} title={title} meta={<FactoryRowMeta project={project} team={entry.team} {...parts} />}
+            state={state} badge={parts.checks ? <Badge tone="var(--info)"><span className="factory-row-checks">{parts.checks}</span></Badge> : undefined}
+            age={rowAge} ariaLabel={ariaLabel} onOpen={onOpen} />;
+        }
+        return <ListRow key={entry.id} title={entry.factory ? `${entry.factory.itemLabel} ${entry.factory.itemTitle}` : entry.title}
+          meta={<RunRowMeta entry={entry} allProjects={projectId === undefined} />} state={state} age={rowAge} onOpen={onOpen} />;
+      })}
       {group && group.total > group.entries.length ? <span className="tiny muted">{t("runs.list.showing", { shown: group.entries.length, total: group.total })}</span> : null}
     </section>
     <section className="stack" aria-label={t("runs.list.ended")}>

@@ -57,6 +57,7 @@ for (const width of SIDEBAR_WIDTHS) {
     const calls = await requests(page);
     expect(calls).toContainEqual({ scope: "live", status: "active", limit: 1, projectId: "project" });
     expect(calls).toContainEqual({ scope: "live", status: "active", limit: 50, projectId: "project" });
+    expect(calls).toContainEqual({ scope: "live", status: "closed", waitingOn: "checks", limit: 50, projectId: "project" });
     const midnight = await page.evaluate(() => { const date = new Date(); date.setHours(0, 0, 0, 0); return date.toISOString(); });
     expect(calls).toContainEqual({ scope: "all", status: "closed", limit: 50, endedAfter: midnight, projectId: "project" });
   });
