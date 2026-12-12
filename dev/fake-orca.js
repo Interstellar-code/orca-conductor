@@ -24,7 +24,7 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
-    if (id.startsWith("outcome-") && run.status === "closed") continue;
+    if (id.startsWith("factory-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
@@ -71,6 +71,14 @@
   const session = params.get("session");
   const approval = params.get("approval");
   const sidebar = params.get("sidebar");
+  const factoryLine = sidebar === "runs-factory-line";
+  const factoryCase = params.get("factoryCase");
+  const checksId = "factory-round-2-checks";
+  const detailRequests = [];
+  window.__runDetailRequests = detailRequests;
+  let checksSettled = false;
+  let checksFault = factoryCase === "initial-error";
+  let checksHold;
   const sidebarFixtures = window.__SIDEBAR_FIXTURES;
   const baseSidebarRows = sidebar ? sidebarFixtures.runs : [];
   const primaryRow = baseSidebarRows.find((row) => row.id === "outcome-active");
@@ -84,6 +92,33 @@
     if (sidebar === "runs-ended-pinned" && row === primaryRow) return false;
     return row !== siblingRow || sidebar === "runs-all";
   });
+  if (factoryLine) {
+    const samples = sidebarFixtures.factoryLineRows;
+    const checks = samples.find((row) => row.id === checksId);
+    sidebarRows.splice(0, sidebarRows.length, primaryRow, ...samples.filter((row) => row.id !== "factory-long-names" || factoryCase === "long"));
+    sidebarRows.push(
+      { ...checks, id: "factory-wrong-visit", factory: { ...checks.factory, itemLabel: "#99", itemTitle: "Old checks visit" } },
+      { ...checks, id: "factory-other-project", projectId: "other-project", projectName: "support", factory: { ...checks.factory, itemLabel: "#88", itemTitle: "Other project checks" } },
+    );
+    if (factoryCase === "transition") {
+      const index = sidebarRows.indexOf(checks);
+      sidebarRows[index] = { ...checks, status: "active", endedAt: null, outcome: null, outcomeBy: null, endReason: null,
+        factory: { ...checks.factory, waitingOn: null }, members: { ...checks.members, working: 1 } };
+    }
+    if (factoryCase === "cutoff") {
+      sidebarRows[0] = { ...primaryRow, factory: { ...checks.factory, waitingOn: null } };
+      for (const [kind, example] of [["active", samples[0]], ["checks", checks]]) {
+        for (let rank = 1; rank <= 101; rank++) {
+          const label = `${kind} ${rank}`;
+          sidebarRows.push({
+            ...example, id: `factory-${kind}-${rank}`, title: label,
+            createdAt: new Date(Date.parse("2026-12-08T16:00:00Z") - rank * 60_000).toISOString(),
+            factory: { ...example.factory, itemId: label, itemLabel: "", itemTitle: "" },
+          });
+        }
+      }
+    }
+  }
   if (sidebar === "runs-multi-lead") sidebarRows.push(secondRow);
   if (sidebar === "runs-factory") {
     sidebarRows.push(...Array.from({ length: 51 }, (_, index) => ({
@@ -134,6 +169,24 @@
   let holdApprovalChanges = false;
   const changed = () => {
     if (!holdApprovalChanges) for (const listener of changeListeners) listener({ runs: [] });
+  };
+  window.__settleFactoryChecks = () => {
+    checksSettled = true;
+    changed();
+  };
+  window.__failFactoryChecks = () => {
+    checksFault = true;
+    changed();
+  };
+  window.__holdFactoryChecks = () => {
+    let release;
+    const wait = new Promise((resolve) => { release = resolve; });
+    checksHold = { wait, release };
+  };
+  window.__releaseFactoryChecks = () => {
+    const hold = checksHold;
+    checksHold = undefined;
+    hold?.release();
   };
   const closedSidebarLeads = new Map();
   const closedRun = (run, endedAt) => ({ ...run, status: "closed", updatedAt: endedAt, endedAt, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin" });
@@ -493,9 +546,17 @@
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const sidebarPage = async (input) => {
     sidebarRequests.push({ ...input });
-    const kind = input.endedAfter === undefined ? "active" : "ended";
+    const kind = input.waitingOn === "checks" ? "checks" : input.endedAfter === undefined ? "active" : "ended";
     const badge = kind === "active" && input.limit === 1;
     if (sidebar === "runs-loading" && !badge) return new Promise(() => {});
+    if (kind === "checks") {
+      if (input.scope !== "live" || input.status !== "closed") throw new Error("fake orca: invalid checks selector");
+      if (factoryLine && checksHold && input.projectId === "project") await checksHold.wait;
+      if (factoryLine && checksFault) {
+        checksFault = false;
+        throw new Error("Checks runs did not answer.");
+      }
+    }
     const fault = badge ? "active-badge" : kind;
     if (sidebar === "runs-error" && !sidebarFaults.has(fault)) {
       sidebarFaults.add(fault);
@@ -514,6 +575,7 @@
     const boundary = input.endedAfter === undefined ? null : Date.parse(input.endedAfter);
     if (Number.isNaN(boundary)) throw new Error("fake orca: invalid endedAfter");
     const entries = source.filter((entry) =>
+      (kind !== "checks" || (factoryLine && entry.factory?.waitingOn === "checks" && entry.id !== "factory-wrong-visit" && !(checksSettled && entry.id === checksId))) &&
       (!input.status || entry.status === input.status) &&
       (!input.projectId || entry.projectId === input.projectId) &&
       (input.scope !== "live" || !entry.archived) &&
@@ -523,7 +585,12 @@
     const next = offset + input.limit;
     // Simulate a row repeated across two different active-list cursors.
     const start = sidebar === "runs-factory" && kind === "active" && !badge && offset === 50 ? offset - 1 : offset;
-    return { entries: entries.slice(start, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
+    const page = { entries: entries.slice(start, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
+    if (factoryLine && factoryCase === "transition" && kind === "active" && !badge && page.nextCursor === null) {
+      const index = sidebarRows.findIndex((entry) => entry.id === checksId && entry.status === "active");
+      if (index >= 0) sidebarRows[index] = sidebarFixtures.factoryLineRows.find((entry) => entry.id === checksId);
+    }
+    return page;
   };
 
   const archiveRows = () => rows ??= archiveFixtures();
@@ -614,7 +681,7 @@
           if (typeof input.allProjects === "boolean") localStorage.setItem("fake.panelScope", String(input.allProjects));
           return localStorage.getItem("fake.panelScope") === "true";
         }
-        if (name === "api.runs") return sidebar && (input.status === "active" || input.endedAfter !== undefined) ? sidebarPage(input) : archivePage(input);
+        if (name === "api.runs") return sidebar && (input.status === "active" || input.endedAfter !== undefined || input.waitingOn === "checks") ? sidebarPage(input) : archivePage(input);
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
@@ -683,8 +750,12 @@
           return { ...state, leads: state.leads.map((lead) => ({ projectId: state.focused?.projectId ?? null, ...lead })) };
         }
         if (name === "api.runDetail") {
+          detailRequests.push({ ...input });
           if (input.runId.startsWith("RARC")) return archiveDetail(input.runId);
-          return fixtures[input.runId] ? JSON.parse(JSON.stringify(fixtures[input.runId])) : null;
+          const detail = fixtures[input.runId];
+          if (!detail) return null;
+          if (checksSettled && input.runId === checksId) return { ...detail, factory: { ...detail.factory, waitingOn: null } };
+          return JSON.parse(JSON.stringify(detail));
         }
         if (name === "api.openReport") {
           if (archive === "workspace-missing" && input.runId === "RARC003") return { ok: false, error: "This run's workspace no longer exists." };
