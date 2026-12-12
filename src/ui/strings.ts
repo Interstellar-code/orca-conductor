@@ -590,6 +590,22 @@ export const STRINGS = {
    "matrixHint": "→ wrote into it · ← received from it",
    "total": "Total"
   },
+  "sidebar": {
+   "title": "Conductor Software Factory",
+   "refresh": "Refresh",
+   "more": "More",
+   "back": "Back",
+   "unavailable": "{{tab}} is not available yet.",
+   "tabs": {
+    "label": "Factory sidebar",
+    "overview": "Overview",
+    "inbox": "Inbox",
+    "approvals": "Approvals",
+    "runs": "Runs",
+    "teams": "Teams",
+    "history": "History"
+   }
+  },
   "app": {
    "title": "Conductor",
    "tabs": {

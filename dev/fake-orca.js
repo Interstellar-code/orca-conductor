@@ -86,6 +86,7 @@
   let stateHold;
   window.__holdSidebarState = () => { stateHold = new Promise((resolve) => { releaseState = resolve; }); };
   window.__releaseSidebarState = () => { stateHold = undefined; releaseState?.(); };
+  if (sidebar && params.get("state") === "held") window.__holdSidebarState();
   const approvalFixtures = window.__APPROVAL_FIXTURES;
   let phase = approval === "unphased" ? null : approvalFixtures?.pendingBrief.plan.phase;
   // Change the worker's pending scope without delivering the panel's refresh yet.
@@ -312,7 +313,7 @@
           if (name === "api.confirmBrief") { confirmed = true; changed(); return { ok: true, notified: true }; }
           if (name === "api.setMode") { modes.set(input.terminalId, input.mode); changed(); return { ok: true }; }
           if (name === "api.endSession") { endedLeads.add(input.terminalId); changed(); return { ok: true }; }
-          if (name === "api.openReport") return { ok: true };
+          if (name === "api.openReport" && !input.runId.startsWith("RARC")) return { ok: true };
         }
         if (name === "api.state" && (session || approval)) return sessionState();
         if (name === "api.pendingGrants") return pendingGrant ? [pendingGrant] : [];

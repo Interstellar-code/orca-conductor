@@ -9,6 +9,7 @@ import type { Team } from "../src/shared/team";
 import { overviewOf } from "../src/ui/run/common";
 import { PresetEditor } from "../src/ui/panel/preset-editor";
 import { TeamsTab } from "../src/ui/panel/teams";
+import { StagedSidebar } from "../src/ui/panel/staged-shell";
 
 const team = (name: string): Team => ({ version: 1, name, goal: "", mode: "auto", lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [{ name: "claude", agent: "claude", model: "sonnet", effort: undefined, notes: "" }] });
 const store = {
@@ -96,6 +97,9 @@ function App() {
 
 if (harness.__setPanelRun) {
   harness.__setPanelRun(stateOf);
+  if (new URLSearchParams(location.search).has("sidebar")) {
+    createRoot(document.getElementById("root")!).render(<StagedSidebar />);
+  }
 } else {
   Object.assign(window, { orca: teamsHost });
   createRoot(document.getElementById("root")!).render(<App />);

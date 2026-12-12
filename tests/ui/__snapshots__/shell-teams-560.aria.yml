@@ -1,0 +1,32 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - text: web · feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit · main
+  - checkbox "All projects" [checked]
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox"
+    - tab "Approvals"
+    - tab "Runs"
+  - button "More"
+  - alert:
+    - strong: Setup problems
+    - text: The Conductor CLI could not be installed.
+- main:
+  - region "Teams":
+    - button "Back"
+    - heading "Teams" [level=2]
+    - text: Teams in web
+    - button "web Team · Lead claude/opus .conductor/teams/web.team.json"
+    - textbox "Name of the new team"
+    - button "Create" [disabled]
+    - text: Plan a team with AI An agent reads this project, checks which agent CLIs you have, and writes a team file that opens in the team editor.
+    - textbox "Leave empty to let it work out the goal from the project."
+    - textbox "Name of the new team"
+    - button "Plan"
+    - text: Presets Teams kept by the plugin, usable in every project. Workspace preset Team Team · Lead claude/opus
+    - button "Edit"
+    - button "Copy to project"
+    - button "Rename"
+    - button "Delete"
