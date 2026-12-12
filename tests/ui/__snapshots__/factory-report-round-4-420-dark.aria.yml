@@ -1,0 +1,19 @@
+- banner:
+  - heading "Reviewer effort not passed to the OMP agent" [level=1]
+  - text: /Team · MA-\d+ Active Round 4, two past the limit plans need approval Updated just now/
+  - button "Refresh"
+  - term: Run
+  - definition: factory-round-4
+  - term: Work item
+  - definition: /#\d+/
+  - term: Where
+  - definition: Support › QA
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Dec 8, \d+:\d+ PM/
+  - term: Last change
+  - definition: /\d+[hmsp]+ ago/
+  - term: Running for
+  - definition: 3 h

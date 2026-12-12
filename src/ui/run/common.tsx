@@ -132,6 +132,7 @@ export function overviewOf(run: RunDetail): RunView {
   return {
     id: run.id,
     itemId: run.itemId ?? null,
+    factory: run.factory,
     mode: run.mode,
     title: run.title,
     status: run.status,

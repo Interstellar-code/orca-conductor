@@ -10,9 +10,9 @@ const harnessFile = resolve("dev/run-harness.html");
 export const NOW = new Date("2026-11-16T12:00:00Z");
 
 /** Opens one fixture run in the report and waits until it has loaded. */
-export async function openRun(page: Page, run: string, theme: "dark" | "light" = "dark"): Promise<void> {
+export async function openRun(page: Page, run: string, theme: "dark" | "light" = "dark", clock = NOW): Promise<void> {
   if (!existsSync(harnessFile)) throw new Error("dev/run-harness.html is missing: run npm run test:ui, which builds it first.");
-  await page.clock.setFixedTime(NOW);
+  await page.clock.setFixedTime(clock);
   await page.goto(`${pathToFileURL(harnessFile).href}?run=${encodeURIComponent(run)}&theme=${theme}`);
   await expect(page.getByText("Loading the run")).toHaveCount(0);
 }

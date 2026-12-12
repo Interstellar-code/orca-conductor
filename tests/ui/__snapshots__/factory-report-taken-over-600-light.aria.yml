@@ -1,0 +1,22 @@
+- banner:
+  - heading "Reviewer effort not passed to the OMP agent" [level=1]
+  - text: /Team · MA-\d+ Closed Round 2 of 2 plans need approval Cancelled Updated just now/
+  - button "Refresh"
+  - term: Run
+  - definition: factory-taken-over
+  - term: Work item
+  - definition: /#\d+/
+  - term: Where
+  - definition: Support › QA
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Dec 8, \d+:\d+ PM/
+  - term: Ended
+  - definition:
+    - time: /Dec 8, \d+:\d+ PM/
+  - term: End reason
+  - definition: Taken over by you
+  - term: Lasted
+  - definition: 2 h

@@ -1,0 +1,24 @@
+- banner:
+  - heading "Reviewer effort not passed to the OMP agent" [level=1]
+  - text: /Team · MA-\d+ Closed Round 2 of 2 plans need approval Done/
+  - button "(set by the lead)"
+  - text: Updated just now
+  - button "Refresh"
+  - term: Run
+  - definition: factory-historical
+  - term: Work item
+  - definition: /#\d+/
+  - term: Where
+  - definition: Support › Original QA
+  - term: Lead
+  - definition:
+    - button "Orchestrator"
+  - term: Created
+  - definition: /Dec 8, \d+:\d+ PM/
+  - term: Ended
+  - definition:
+    - time: /Dec 8, \d+:\d+ PM/
+  - term: End reason
+  - definition: Closed by the lead
+  - term: Lasted
+  - definition: 2 h
