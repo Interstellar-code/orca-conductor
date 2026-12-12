@@ -1067,7 +1067,7 @@ html.light .te-avatar, html.light .te-section-icon, html.light .te-mode-icon { b
 <!-- State 9 · legacy run without an end timestamp -->
 <div id="state-9" style="padding:16px 28px 6px;display:flex;flex-direction:column;gap:2px;max-width:900px">
 <span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 9 · legacy run without an end timestamp</span>
-<span style="font-size:11.5px;color:#9aa3ad">A closed run written before the outcome fields existed. The badge says <span class="mono">Unknown</span>; there is no end time and no end reason, and the duration falls back to the last change, as it always did.</span>
+<span style="font-size:11.5px;color:#9aa3ad">A closed run written before the outcome fields existed. The badge says <span class="mono">Unknown</span>; there is no end time and no end reason, and the duration falls back to the last change, as it always did. Legacy and one-off runs have no factory line.</span>
 </div>
 
 <div style="padding:0 28px 16px;max-width:900px">
@@ -1097,9 +1097,117 @@ html.light .te-avatar, html.light .te-section-icon, html.light .te-mode-icon { b
 </div>
 </div>
 
+<style>
+.rr-factory-state { padding: 16px 28px; max-width: 900px; }
+.rr-factory-state > h2 { margin: 0 0 6px; color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.rr-factory-state .r-root { padding: 0; max-width: none; }
+.rr-factory-state .r-root.narrow { width: 420px; padding: 12px; }
+.rr-factory-state .r-head-facts > div { max-width: 100%; }
+</style>
+<section class="rr-factory-state" id="state-10">
+<h2>State 10 · Active factory run</h2>
+<div class="r-root"><header class="r-head">
+<h1 class="r-title">Reviewer effort not passed to the OMP agent</h1>
+<div class="r-head-badges">
+<span class="badge" style="--tone:var(--c-tasks)">Team · QA</span>
+<span class="r-status"><span class="dot" style="--tone:var(--ok)"></span>Active</span>
+<span class="badge" title="Each stage may try 2 times; the retry limit is set per stage">Round 1 of 2</span>
+</div>
+<dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd>#46</dd></div>
+<div><dt>Where</dt><dd>Support › QA</dd></div>
+<div><dt>Created</dt><dd>Dec 8, 14:00</dd></div>
+<div><dt>Running for</dt><dd>3 h</dd></div>
+</dl>
+</header></div>
+</section>
+<section class="rr-factory-state" id="state-11">
+<h2>State 11 · Closed, waiting on checks</h2>
+<div class="r-root"><header class="r-head">
+<h1 class="r-title">Reviewer effort not passed to the OMP agent</h1>
+<div class="r-head-badges">
+<span class="badge" style="--tone:var(--c-tasks)">Team · QA</span>
+<span class="r-status"><span class="dot" style="--tone:var(--muted-fg)"></span>Closed</span>
+<span class="badge" title="Each stage may try 2 times; the retry limit is set per stage">Round 2 of 2</span>
+<span class="badge" style="--tone:var(--info)"><span aria-hidden="true">◷</span> waiting on checks</span>
+<span class="badge" style="--tone:var(--ok)">Done</span>
+</div>
+<dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd>#46</dd></div>
+<div><dt>Where</dt><dd>Support › QA</dd></div>
+<div><dt>Created</dt><dd>Dec 8, 14:00</dd></div>
+<div><dt>Ended</dt><dd>Dec 8, 16:00</dd></div>
+<div><dt>End reason</dt><dd>Closed by the lead</dd></div>
+<div><dt>Lasted</dt><dd>2 h</dd></div>
+</dl>
+</header></div>
+</section>
+<section class="rr-factory-state" id="state-12">
+<h2>State 12 · Past the base retry limit</h2>
+<div class="r-root"><header class="r-head">
+<h1 class="r-title">Reviewer effort not passed to the OMP agent</h1>
+<div class="r-head-badges">
+<span class="badge" style="--tone:var(--c-tasks)">Team · QA</span>
+<span class="r-status"><span class="dot" style="--tone:var(--ok)"></span>Active</span>
+<span class="badge" style="--tone:var(--warn)" title="Stage retry limit: 2.">Round 3, one past the limit</span>
+</div>
+<dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd>#46</dd></div>
+<div><dt>Where</dt><dd>Support › QA</dd></div>
+</dl>
+</header></div>
+</section>
+<section class="rr-factory-state" id="state-13">
+<h2>State 13 · Taken over</h2>
+<div class="r-root"><header class="r-head">
+<h1 class="r-title">Reviewer effort not passed to the OMP agent</h1>
+<div class="r-head-badges">
+<span class="badge" style="--tone:var(--c-tasks)">Team · QA</span>
+<span class="r-status"><span class="dot" style="--tone:var(--muted-fg)"></span>Closed</span>
+<span class="badge" title="Each stage may try 2 times; the retry limit is set per stage">Round 2 of 2</span>
+<span class="badge" style="--tone:var(--muted-fg)">Cancelled</span>
+</div>
+<dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd>#46</dd></div>
+<div><dt>Where</dt><dd>Support › QA</dd></div>
+<div><dt>Ended</dt><dd>Dec 8, 16:00</dd></div>
+<div><dt>End reason</dt><dd>Taken over by you</dd></div>
+<div><dt>Lasted</dt><dd>2 h</dd></div>
+</dl>
+</header></div>
+</section>
+<section class="rr-factory-state" id="state-14">
+<h2>State 14 · Long factory labels · 420 px</h2>
+<div class="r-root narrow"><header class="r-head">
+<h1 class="r-title">Reviewer effort not passed to the OMP agent</h1>
+<div class="r-head-badges">
+<span class="badge" style="--tone:var(--c-tasks)">Team · QA</span>
+<span class="r-status"><span class="dot" style="--tone:var(--ok)"></span>Active</span>
+<span class="badge" style="--tone:var(--warn)" title="Stage retry limit: 2.">Round 4, two past the limit</span>
+</div>
+<dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd class="ellipsis" title="Support intake escalation reference #46 with a long label">Support intake escalation reference #46 with a long label</dd></div>
+<div><dt>Where</dt><dd class="ellipsis" title="Support escalations and customer engineering › Quality assurance and release verification">Support escalations and customer engineering › Quality assurance and release verification</dd></div>
+</dl>
+</header></div>
+</section>
+<section class="rr-factory-state" id="state-15">
+<h2>State 15 · Where link: ships with F12, not drawn in the product</h2>
+<div class="r-root"><header class="r-head"><dl class="r-head-facts">
+<div><dt>Run</dt><dd class="mono">R00000046</dd></div>
+<div><dt>Work item</dt><dd>#46</dd></div>
+<div><dt>Where</dt><dd>Support › QA →</dd></div>
+</dl></header></div>
+</section>
+
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":2287}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":4100}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

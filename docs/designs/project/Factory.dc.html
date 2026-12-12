@@ -1858,7 +1858,7 @@ const ap = st.apDone || {};
 return ["ui52", "plan53", "esc46"].filter((k) => !ap[k]).length;
 }
 runsUi(st) {
-const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "#22d3ee", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad" };
+const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "var(--info)", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad" };
 const labels = { needs: "needs you", working: "working", waiting: "waiting on checks", escalated: "escalated", shipped: "shipped", ended: "ended" };
 const icons = { needs: "!", working: "▶", waiting: "◷", escalated: "▲", shipped: "✓", ended: "■" };
 const all = this.runList(st);

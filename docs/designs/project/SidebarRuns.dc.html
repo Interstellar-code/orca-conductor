@@ -57,6 +57,45 @@ button{font:inherit;color:inherit}
 <div id="state-13" style="padding:20px 14px 8px;display:flex;flex-direction:column;gap:4px"><span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 13 · All projects off</span><span style="font-size:11.5px;color:#9aa3ad">Focused project and its worktrees; the choice is remembered.</span></div><div style="padding:4px 14px 12px"><div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px"><div>web · main <label style="float:right;color:#9aa3ad"><input type="checkbox"> All projects</label></div><p style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Factory runs · 2</p><div>#57 Login loop on Safari</div><div>#142 Dark mode toggle</div></div></div>
 <div id="state-14" style="padding:20px 14px 8px;display:flex;flex-direction:column;gap:4px"><span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 14 · All projects on</span><span style="font-size:11.5px;color:#9aa3ad">Runs across projects; All runs includes 4.</span></div><div style="padding:4px 14px 12px"><div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px"><div>web · main <label style="float:right;color:#9aa3ad"><input type="checkbox" checked> All projects</label></div><p style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">All runs · 4</p><div>#57 Login loop on Safari</div><div>#142 Dark mode toggle</div><div>Review keyboard navigation</div><div>Run in another project</div></div></div>
 <div id="state-15" style="padding:20px 14px 8px;display:flex;flex-direction:column;gap:4px"><span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 15 · no focused project</span><span style="font-size:11.5px;color:#9aa3ad">With All projects off, focus a project or select All projects.</span></div><div style="padding:4px 14px 12px"><div style="background:#161a20;border:1px solid #2a2f37;border-radius:8px;padding:12px"><label style="float:right;color:#9aa3ad"><input type="checkbox"> All projects</label><strong>Start a run</strong><p style="color:#9aa3ad">Focus a workspace to start or adopt agents.</p><p style="color:#9aa3ad">No project is focused. Focus a project or select All projects.</p></div></div>
+<style>
+.sf-run-factory { --info:#3e8ef7; --muted:#9aa3ad; --surface:#161a20; --border:#2a2f37; --accent:#6d8cff; --warn:#f5a524; --bad:#e5484d; padding:14px; }
+.sf-run-factory h2 { margin:0 0 8px; color:var(--accent); font-size:11px; text-transform:uppercase; }
+.sf-run-factory h3 { margin:0 0 6px; color:var(--muted); font-size:11px; text-transform:uppercase; }
+.sf-run-factory h3 a { float:right; text-transform:none; }
+.sf-run-factory article { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:start; gap:8px; padding:8px 10px; margin-bottom:5px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.sf-run-factory article > div { min-width:0; }
+.sf-run-factory .row-title,.sf-run-factory .row-where { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sf-run-factory .row-meta { display:flex; flex-wrap:wrap; gap:0 5px; color:var(--muted); font-size:11.5px; }
+.sf-run-factory .row-where { min-width:0; }
+.sf-run-factory .row-state { text-align:right; color:var(--warn); font-size:11.5px; }
+.sf-run-factory .row-age { display:block; color:var(--muted); }
+.sf-run-factory .checks { color:var(--info); }
+.sf-run-factory .retry { padding:8px 10px; border:1px solid var(--bad); border-radius:8px; background:var(--surface); }
+.sf-run-factory .retry button { float:right; }
+</style>
+<section class="sf-run-factory" id="state-16">
+<h2>State 16 · Factory runs · active, checks and past the limit</h2>
+<h3>Factory runs · 4 <a>All runs ›</a></h3>
+<article><span aria-hidden="true">•</span><div><strong class="row-title">#46 Reviewer effort not passed to the OMP agent</strong><div class="row-meta"><span class="mono">support</span><span class="row-where">· Support › QA</span><span>· Round 1 of 2</span></div></div><div class="row-state">working<span class="row-age">3 h</span></div></article>
+<article><span class="checks" aria-hidden="true">•</span><div><strong class="row-title">#46 Reviewer effort not passed to the OMP agent</strong><div class="row-meta"><span class="mono">support</span><span class="row-where">· Support › QA</span><span>· Round 2 of 2</span></div></div><div class="row-state checks">waiting on checks<span class="row-age">3 h</span></div></article>
+<article><span aria-hidden="true">•</span><div><strong class="row-title">#46 Reviewer effort not passed to the OMP agent</strong><div class="row-meta"><span class="mono">support</span><span class="row-where">· Support › QA</span><span title="Stage retry limit: 2.">· Round 3, one past the limit</span></div></div><div class="row-state">working<span class="row-age">3 h</span></div></article>
+<article><span aria-hidden="true">•</span><div><strong class="row-title">#46 Reviewer effort not passed to the OMP agent</strong><div class="row-meta"><span class="mono">support</span><span class="row-where">· Support › QA</span><span title="Stage retry limit: 2.">· Round 4, two past the limit</span></div></div><div class="row-state">working<span class="row-age">3 h</span></div></article>
+</section>
+<section class="sf-run-factory" id="state-17" style="width:400px;max-width:100%">
+<h2>State 17 · Long factory labels · 400 px</h2>
+<h3>Factory runs · 1 <a>All runs ›</a></h3>
+<article><span aria-hidden="true">•</span><div><strong class="row-title" title="#46 Reviewer effort not passed to the OMP agent">#46 Reviewer effort not passed to the OMP agent</strong><div class="row-meta"><span class="mono">support</span><span class="row-where" title="Support escalations and customer engineering › Quality assurance and release verification">· Support escalations and customer engineering › Quality assurance and release verification</span><span title="Stage retry limit: 2.">· Round 4, two past the limit</span></div></div><div class="row-state">working<span class="row-age">3 h</span></div></article>
+</section>
+<section class="sf-run-factory" id="state-18">
+<h2>State 18 · One-off run in All runs</h2>
+<h3>All runs · 1 <a>Factory runs ›</a></h3>
+<article><span aria-hidden="true">•</span><div><strong class="row-title">Review keyboard navigation</strong><div class="row-meta"><span class="mono">web</span></div></div><div class="row-state">working<span class="row-age">3 h</span></div></article>
+</section>
+<section class="sf-run-factory" id="state-19">
+<h2>State 19 · Initial checks read error</h2>
+<h3>Factory runs <a>All runs ›</a></h3>
+<div class="retry" role="alert">Couldn’t load active runs. <button type="button">Retry</button></div>
+</section>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":480,"height":6300}}'>
