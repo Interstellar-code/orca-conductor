@@ -1,8 +1,6 @@
 import type { RunFactory } from "../../shared/views";
 import { t } from "../i18n";
 
-const NUMBER_WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-
 function positiveInteger(value: number | null): value is number {
   return value !== null && Number.isInteger(value) && value > 0;
 }
@@ -19,7 +17,7 @@ export function factoryParts(factory: RunFactory) {
   const past = round - limit;
   return past > 0 ? {
     rowTitle, item, where, checks,
-    round: t("factory.roundPast", { round, count: past, pastWord: NUMBER_WORDS[past] ?? past }),
+    round: t("factory.roundPast", { round, count: past, pastWord: past <= 10 ? t(`factory.pastWord.${past}`) : past }),
     roundKind: "past" as const,
     roundTitle: t("factory.roundPastTitle", { limit }),
   } : {
