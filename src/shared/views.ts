@@ -371,7 +371,9 @@ export interface RunView extends RunEndFields {
   posts: { seq: number; round: number; author: string; kind: string; text: string; to: string[]; at: string }[];
   postCount: number;
   claims: { role: string; path: string }[];
+  /** The latest events; `eventCount` is how many the run has kept. */
   events: RunEvent[];
+  eventCount: number;
   batches: { round: number; title: string; packets: number; warnings: number; followUp: boolean; summarized: boolean }[];
 }
 
@@ -703,6 +705,9 @@ export interface PendingBriefView {
   confirmed: boolean;
 }
 
+/** The part of a lead's team the panel shows: its mode, lead runtime and preset. Role instructions stay in the worker. */
+export type LeadTeamView = Pick<Team, "mode" | "lead" | "preset">;
+
 /** A lead session as the panel lists it. */
 export interface LeadView {
   terminalId: string;
@@ -713,7 +718,7 @@ export interface LeadView {
   path: string;
   teamTitle: string;
   source: string;
-  team: Team;
+  team: LeadTeamView;
   configured: TeamMode;
   override: TeamMode | null;
   locked: CollabMode | null;
@@ -755,6 +760,8 @@ export interface AppState {
   presets: Preset[];
   settings: { directive: boolean; defaultTeam: string };
   pluginReady: { cli: boolean; problems: string[] };
+  /** Set when older sessions were left out so the answer stays under the host's 1 MiB limit. */
+  trimmed?: { leads: number };
 }
 
 export interface StartInput {

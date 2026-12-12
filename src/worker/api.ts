@@ -91,7 +91,13 @@ function routingFailure(code: string, message: string, path = ""): RoutingFailur
   return { ok: false, error: { code, path, message } };
 }
 
-export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined, factory?: RunFactory | null): RunView {
+/** How much of a run the panel's session list carries; `compact` is for older sessions, whose full run opens on demand. */
+export type RunViewSize = "full" | "compact";
+/** Events the flow diagram draws; a compact run keeps only these. */
+const COMPACT_EVENTS = 18;
+
+export function runView(run: Run, memberOf: (agentId: string) => { agent: string; model?: string } | undefined = () => undefined, factory?: RunFactory | null, size: RunViewSize = "full"): RunView {
+  const compact = size === "compact";
   return {
     id: run.id,
     itemId: run.itemId ?? null,
@@ -117,10 +123,11 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired, agent: record?.agent ?? null, model: record?.model ?? null };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
-    posts: run.posts.slice(-40).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
+    posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
     postCount: run.posts.length,
     claims: run.claims.map((claim) => ({ role: claim.role, path: claim.path || "." })),
-    events: run.events.slice(-60),
+    events: run.events.slice(compact ? -COMPACT_EVENTS : -60).map((event) => (event.note.length > 240 ? { ...event, note: excerpt(event.note, 240) } : event)),
+    eventCount: run.events.length,
     batches: run.batches.map((batch) => ({ round: batch.round, title: excerpt(batch.title, 120), packets: batch.taskIds.length, warnings: batch.warnings.length, followUp: batch.followUp, summarized: batch.summaryAt !== null })),
   };
 }
@@ -182,12 +189,35 @@ function pendingView(lead: LeadSession): PendingBriefView | null {
 
 const sourceText = (lead: LeadSession) => (lead.source.kind === "file" ? lead.source.file : lead.source.kind === "preset" ? "preset" : "inline");
 
+/** Sessions the panel list carries in full: the focused workspace's and the live ones first, then the newest, up to this many. */
+const FULL_SESSIONS = 12;
+/** The host refuses a plugin answer over 1 MiB; stay well under it so a state that grows a little still loads. */
+export const STATE_BUDGET_BYTES = 640 * 1024;
+
+/**
+ * Keeps the panel's state under the host's answer limit. The list is ordered with what matters first (focused, live,
+ * newest), so the oldest sessions go first and the number left out is reported in `trimmed`.
+ */
+export function fitState(state: AppState, budget = STATE_BUDGET_BYTES): AppState {
+  const size = (value: AppState) => Buffer.byteLength(JSON.stringify(value));
+  if (size(state) <= budget) return state;
+  // Binary search for the most sessions that fit; the rest of the state is not trimmed.
+  let low = 0;
+  let high = state.leads.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (size({ ...state, leads: state.leads.slice(0, middle) }) <= budget) low = middle;
+    else high = middle - 1;
+  }
+  return { ...state, leads: state.leads.slice(0, low), trimmed: { leads: state.leads.length - low } };
+}
+
 function workspaceProjectId(workspaceId: string | null): string | null {
   const at = workspaceId?.indexOf("::") ?? -1;
   return workspaceId && at > 0 ? workspaceId.slice(0, at) : null;
 }
 
-async function leadView(deps: ApiDeps & { live: (terminalId: string) => string | null }, lead: LeadSession, describe: (run: Run) => Promise<RunFactory | null>): Promise<LeadView> {
+async function leadView(deps: ApiDeps & { live: (terminalId: string) => string | null }, lead: LeadSession, describe: (run: Run) => Promise<RunFactory | null>, size: RunViewSize = "full"): Promise<LeadView> {
   const { team, source } = await teamOfLead(deps.adapter.orca, lead);
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = (lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown") as LeadView["state"];
@@ -200,7 +230,8 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
     path: lead.path,
     teamTitle: teamTitle(team, source),
     source: sourceText(lead),
-    team,
+    // Role instructions and candidate notes can run to several KB per session; the panel only shows these three.
+    team: { mode: team.mode, lead: team.lead, ...(team.preset && { preset: team.preset }) },
     configured: team.mode,
     override: lead.mode,
     locked: lead.locked,
@@ -210,8 +241,9 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
     ended: lead.endedAt !== null,
     roles: lead.roles.map((role) => ({ name: role.name, candidate: role.candidate, agent: role.agent, model: role.model })),
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: (deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown")) as LeadView["state"] })),
-    pendingBrief: pendingView(lead),
-    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe(run)) : null,
+    // A compact (older) session that has ended no longer waits on its brief.
+    pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
+    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length,
   };
 }
@@ -601,10 +633,15 @@ export function createApi(deps: ApiDeps) {
     const recentIds = new Set(recent.map((lead) => lead.terminalId));
     const focusedLeads = focusedProjectId ? resolved.filter((lead) => lead.projectId === focusedProjectId && !recentIds.has(lead.terminalId)).slice(0, 40) : [];
     const describe = runDescriptions();
-    const leads = await Promise.all([...recent, ...focusedLeads].map((lead) => leadView({ ...deps, live: liveState }, lead, describe)));
+    const picked = [...recent, ...focusedLeads];
+    const inFocusPath = (lead: { path: string }) => (focusedPath ? lead.path === focusedPath : false);
+    // The panel shows one session in full; the rest of the list needs a title, a state and a flow sketch.
+    const order = [...picked].sort((a, b) => Number(inFocusPath(b)) - Number(inFocusPath(a)) || Number(!!a.endedAt) - Number(!!b.endedAt) || b.createdAt.localeCompare(a.createdAt));
+    const fullIds = new Set(order.slice(0, FULL_SESSIONS).map((lead) => lead.terminalId));
+    const leads = await Promise.all(picked.map((lead) => leadView({ ...deps, live: liveState }, lead, describe, fullIds.has(lead.terminalId) ? "full" : "compact")));
     const inFocus = (lead: LeadView) => (focusedPath ? lead.path === focusedPath : false);
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
-    return {
+    return fitState({
       focused: context ? {
         workspaceId: focusedId,
         name: context.displayName,
@@ -622,7 +659,7 @@ export function createApi(deps: ApiDeps) {
       presets: await readPresets(orca),
       settings,
       pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() },
-    };
+    });
   }
 
   /** Refuses a workspace in WSL: the plugin leaves its agents' launches alone, so they have no `agent-team`. */
