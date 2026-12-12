@@ -9,7 +9,14 @@ const actions = (page: Page) => page.evaluate(() => {
 });
 async function snapshot(page: Page, name: string, width: number) {
   await expectNoSideScroll(page);
-  expect(await start(page).locator(".seg").evaluateAll((controls) => controls.every((node) => node.scrollWidth <= node.clientWidth))).toBe(true);
+  const clipped = await start(page).locator(".seg button").evaluateAll((buttons) => buttons.flatMap((button) => {
+    const control = button.closest(".seg")!.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    const label = text.getBoundingClientRect();
+    return label.left < control.left + 2 || label.right > control.right - 2 ? [button.textContent] : [];
+  }));
+  expect(clipped, "segment labels should fit between the padded control edges").toEqual([]);
   await expect(start(page)).toMatchAriaSnapshot({ name: `runs-start-${name}-${width}.aria.yml` });
   await expectLook(page, start(page), `runs-start-${name}-${width}.png`);
 }

@@ -20,6 +20,22 @@ async function snapshot(page: Page, target: Locator, name: string) {
 }
 
 for (const width of SIDEBAR_WIDTHS) {
+  test(`${width}px light sidebar shows the Start, pinned, factory and ended sections`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs", width, theme: "light" });
+    await expect(page.getByRole("region", { name: "Start a run" }).getByRole("combobox", { name: "Team" })).toHaveValue("file:.conductor/teams/web.team.json");
+    await expect(page.getByRole("region", { name: "This workspace" })).toContainText("Keyboard shortcuts help");
+    await expect(factory(page).getByRole("heading")).toHaveText("Factory runs · 2");
+    await ended(page).getByRole("button", { name: "Show" }).click();
+    await expect(ended(page).getByText("Archived", { exact: true })).toBeVisible();
+    await expectNoSideScroll(page);
+    await expect(page.locator("body")).toMatchAriaSnapshot({ name: `runs-light-${width}.aria.yml` });
+    if (process.platform === "darwin") {
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(page).toHaveScreenshot(`runs-light-${width}.png`, { fullPage: true });
+    }
+  });
+
   test(`${width}px scoped factory runs and report links`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs", width });
     const region = factory(page);
