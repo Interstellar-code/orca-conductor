@@ -1,6 +1,7 @@
 // Small building blocks shared by the panel, the team editor and the run report.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clientMark, hasIds, modelMark, withIdSuffix, type Mark } from "../shared/agent-marks";
+import { countBadgeText } from "./strings";
 
 // Lucide icons (MIT), the few the plugin draws, as path data on a 24 grid.
 const ICONS: Record<string, string> = {
@@ -146,7 +147,8 @@ export function Badge({ children, tone }: { children: ReactNode; tone?: string }
 type CountTone = "muted" | "warn" | "primary";
 
 export function CountBadge({ count, tone = "muted" }: { count: number; tone?: CountTone }) {
-  return count > 0 ? <span className={`count-badge ${tone}`}>{count > 99 ? "99+" : count}</span> : null;
+  const text = countBadgeText(count);
+  return text === null ? null : <span className={`count-badge ${tone}`}>{text}</span>;
 }
 
 export function TabBar<T extends string>({ value, options, onChange, label, panelId }: {

@@ -1,0 +1,72 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - text: web · main
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox"
+    - tab "Approvals"
+    - tab "Runs" [selected]
+  - button "More"
+- main:
+  - tabpanel "Runs":
+    - region "Start a run":
+      - heading "Start a run" [level=2]
+      - text: ad hoc, outside a workstream Team
+      - combobox "Team"
+      - text: What should the team do?
+      - textbox "What should the team do?"
+      - group "Mode":
+        - text: ""
+        - tablist:
+          - tab "Team's" [selected]
+          - tab "Auto"
+          - tab "Team"
+          - tab "Deleg."
+      - group "Where":
+        - text: ""
+        - tablist:
+          - tab "Here" [selected]
+          - tab "New worktree"
+      - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
+      - button "Start run"
+      - button "Adopt agents"
+    - region "This workspace":
+      - heading "This workspace" [level=2]
+      - heading "Keyboard shortcuts help" [level=3]
+      - text: web · lead claude/opus · ad hoc working
+      - button "Show lead terminal"
+      - group "Collaboration mode":
+        - text: ""
+        - tablist:
+          - tab "Auto"
+          - tab "Team" [selected]
+          - tab "Delegation"
+          - tab "None"
+        - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
+      - heading "Members · 3" [level=2]
+      - text: api#7C20 working
+      - 'button "Show terminal: api#7C20"'
+      - text: tester#3B9E idle
+      - 'button "Show terminal: tester#3B9E"'
+      - text: ui#D402 needs you
+      - 'button "Show terminal: ui#D402"'
+      - text: Tasks 2 in progress · 1 to do · 2 done
+      - progressbar "Tasks"
+      - button "Open full report"
+      - button "End"
+      - text: Forgets the session; agents keep running.
+    - region "Factory runs":
+      - heading "Factory runs" [level=2]
+      - button "All runs"
+      - alert:
+        - text: "Could not load active runs: Active runs did not answer."
+        - button "Retry"
+    - region "Ended today":
+      - heading "Ended today" [level=2]
+      - button "Show"
+      - alert:
+        - text: "Could not load ended runs: Ended runs did not answer."
+        - button "Retry"

@@ -1,0 +1,204 @@
+- region "Ended today":
+  - heading /Ended today · \d+/ [level=2]
+  - button "Hide" [expanded]
+  - link /Completed run 1 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 2 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 3 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 4 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 5 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 6 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 7 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 8 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run 9 web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - link /Completed run \d+ web · Dec 8, \d+:\d+ PM Done/:
+    - text: ""
+    - time: /Dec 8, \d+:\d+ PM/
+    - text: ""
+  - text: /Showing \d+ of \d+/

@@ -13,7 +13,7 @@ import { PresetEditor } from "./preset-editor";
 import { DEFAULT_TAB, selectorOf, TAB_IDS, TABS, type GoToHint, type MoreId, type PanelScope, type TabBadge, type TabId } from "./tabs";
 import { reloadTeamFiles } from "./team-files";
 import { TeamsTab } from "./teams";
-import { RefreshEpoch } from "./use-polled";
+import { RefreshEpoch, ScopeLease } from "./use-polled";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const focusId = (state: AppState) => state.focused?.workspaceId ?? state.focused?.path ?? null;
@@ -23,6 +23,7 @@ function useSidebarState() {
   const [generation, setGeneration] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const current = useRef(0);
+  const lease = useRef<AbortController | null>(null);
   const resolved = useRef<number | null>(null);
   const stateRef = useRef<AppState | null>(null);
   const scopeWrite = useRef<Promise<boolean> | null>(null);
@@ -31,6 +32,8 @@ function useSidebarState() {
 
   const resolveScope = useCallback((allProjects?: boolean) => {
     const request = ++current.current;
+    lease.current?.abort();
+    lease.current = new AbortController();
     resolved.current = null;
     setGeneration(request);
     setError(null);
@@ -76,25 +79,28 @@ function useSidebarState() {
     const off = onChanged(refresh);
     const timer = setInterval(refresh, 5000);
     const focus = orca().on("workspace.changed", () => resolveScope());
-    return () => { ++current.current; off(); clearInterval(timer); focus.dispose(); };
+    return () => { ++current.current; lease.current?.abort(); off(); clearInterval(timer); focus.dispose(); };
   }, [refresh, resolveScope]);
 
   const ready = snapshot?.generation === generation;
   const focused = ready ? snapshot.state.focused : null;
   const scope: PanelScope = { ready, allProjects: snapshot?.allProjects ?? false, projectId: focused?.projectId ?? null, workspacePath: focused?.path ?? null };
-  return { state: snapshot?.state ?? null, focused, scope, generation, error, refresh, resolveScope };
+  return { state: snapshot?.state ?? null, focused, scope, generation, error, refresh, resolveScope, lease: lease.current?.signal ?? null };
 }
 
 const PANEL_ID = "sidebar-panel";
 
 export function StagedSidebar() {
-  const { state, focused, scope, generation, error, refresh: refreshState, resolveScope } = useSidebarState();
+  const { state, focused, scope, generation, error, refresh: refreshState, resolveScope, lease } = useSidebarState();
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<TabId>(DEFAULT_TAB);
   const [more, setMore] = useState<MoreId | null>(null);
   const [menu, setMenu] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (menu) menuRef.current?.querySelector("button")?.focus();
+  }, [menu]);
   const [preset, setPreset] = useState<Preset | null>(null);
   const hintSequence = useRef(0);
   const [hint, setHint] = useState<{ target: TabId; value: GoToHint; id: number } | null>(null);
@@ -125,7 +131,7 @@ export function StagedSidebar() {
   const selector = selectorOf(scope);
 
   return (
-    <RefreshEpoch.Provider value={epoch}>
+    <ScopeLease.Provider value={lease}><RefreshEpoch.Provider value={epoch}>
       <SidebarBadges scope={scope}>{(options) => (
         <div className="stack staged-sidebar">
           <header className="stick stack sidebar-header">
@@ -166,7 +172,7 @@ export function StagedSidebar() {
                   <Icon name="more" />
                 </button>
                 {menu ? <div ref={menuRef} role="menu" className="card stack sidebar-menu" aria-label={t("sidebar.more")}>
-                  {(["teams", "history"] as const).map((id, index) => <button key={id} type="button" role="menuitem" className="btn ghost sm" ref={index === 0 ? (node) => { node?.focus(); } : undefined} onClick={() => goTo(id)}>{t(`sidebar.tabs.${id}`)}</button>)}
+                  {(["teams", "history"] as const).map((id) => <button key={id} type="button" role="menuitem" className="btn ghost sm" onClick={() => goTo(id)}>{t(`sidebar.tabs.${id}`)}</button>)}
                 </div> : null}
               </div>
             </div>
@@ -184,7 +190,7 @@ export function StagedSidebar() {
                   : <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : null}
             </section> : null}
             {state ? <div id={showingRuns ? PANEL_ID : undefined} role="tabpanel" aria-labelledby={`${PANEL_ID}-runs`} hidden={!showingRuns}>
-              <Runs scope={scope} state={state} refresh={refresh} goTo={goTo} hint={showingRuns ? delivered?.value ?? null : null}
+              <Runs scope={scope} state={state} refresh={refresh} goTo={goTo} visible={showingRuns} hint={showingRuns ? delivered?.value ?? null : null}
                 hintId={showingRuns ? delivered?.id ?? null : null} consumeHint={consumeHint} />
             </div> : null}
             {state && !more && tab !== "runs" ? <div id={PANEL_ID} role="tabpanel" aria-labelledby={`${PANEL_ID}-${tab}`}>
@@ -193,7 +199,7 @@ export function StagedSidebar() {
           </main>
         </div>
       )}</SidebarBadges>
-    </RefreshEpoch.Provider>
+    </RefreshEpoch.Provider></ScopeLease.Provider>
   );
 }
 

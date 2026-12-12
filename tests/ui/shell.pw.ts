@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_WIDTHS } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_NOW, SIDEBAR_WIDTHS } from "./harness";
 
 for (const width of SIDEBAR_WIDTHS) {
   test(`${width}px shell, stubs, More and shared scope`, async ({ page }) => {
@@ -28,7 +28,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
     await scope.check();
     await expect(scope).toBeEnabled();
-    await expect(page.getByText("Workspace preset", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Teams" }).getByText("Workspace preset", { exact: true })).toBeVisible();
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `shell-teams-${width}.aria.yml` });
     await expectLook(page, body, `shell-teams-${width}.png`);
@@ -108,4 +108,30 @@ test("focus invalidation hides old History until the replacement scope resolves"
   ]);
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(async () => (await historyRequests(page)).length).toBe(3);
+});
+
+test("End unpins the session without closing the active run", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs" });
+  const workspace = page.getByRole("region", { name: "This workspace" });
+  await expect(workspace).toContainText("Keyboard shortcuts help");
+  await page.getByRole("button", { name: "All runs", exact: true }).click();
+  const active = page.getByRole("region", { name: "All runs" });
+  await expect(active.getByRole("link", { name: /Keyboard shortcuts help/ })).toHaveCount(0);
+  await workspace.getByRole("button", { name: "End", exact: true }).click();
+  await expect(workspace.getByText("No team run in this workspace.")).toBeVisible();
+  await expect(active.getByRole("link", { name: /Keyboard shortcuts help/ })).toBeVisible();
+});
+
+test("the minute refresh rolls Ended today over at local midnight", async ({ page }) => {
+  await page.clock.install({ time: SIDEBAR_NOW });
+  await openSidebar(page, { scenario: "runs" });
+  const ended = page.getByRole("region", { name: "Ended today" });
+  await expect(ended.getByRole("heading")).toHaveText("Ended today · 3");
+  await page.clock.setFixedTime(new Date("2026-12-09T00:00:01Z"));
+  await page.clock.fastForward(61_000);
+  await expect(ended.getByRole("heading")).toHaveText("Ended today · 0");
+  expect(await page.evaluate(() => {
+    if (!("__runsRequests" in window) || !Array.isArray(window.__runsRequests)) throw new Error("Missing Runs request recorder.");
+    return window.__runsRequests.filter((query) => query.endedAfter !== undefined).at(-1);
+  })).toEqual({ scope: "all", status: "closed", projectId: "project", limit: 50, endedAfter: "2026-12-09T00:00:00.000Z" });
 });

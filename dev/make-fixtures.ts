@@ -10,7 +10,7 @@ import {
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../src/shared/flow";
 import { conductorStateRoot, validateStateFile, validateStorePaths } from "../src/shared/paths";
 import { emptySignals, type PlanSignals } from "../src/shared/plan-signals";
-import type { ApprovalView, GrantRequestView, PendingBriefView, RunDetail, RunListEntry } from "../src/shared/views";
+import type { ApprovalView, GrantRequestView, PendingBriefView, RunDetail, RunFactory, RunListEntry } from "../src/shared/views";
 
 const T0 = Date.parse("2026-11-16T09:00:00.000Z");
 let clock = 0;
@@ -368,11 +368,17 @@ const sidebarActive: RunDetail = {
     ...task, state: (["doing", "doing", "todo", "done", "done"] as const)[index]!,
   })),
 };
+const sidebarFactories: RunFactory[] = [
+  { itemId: "item-142", itemLabel: "#142", itemTitle: "Dark mode toggle", itemStatus: "working", workstreamId: "development", workstreamName: "Development", workstreamColor: "#576deb", blockId: "build", blockTitle: "Build", stageNumber: "1", round: 1, limit: 3, extra: 0, waitingOn: null },
+  { itemId: "item-57", itemLabel: "#57", itemTitle: "Login loop on Safari", itemStatus: "working", workstreamId: "support", workstreamName: "Support", workstreamColor: "#e69649", blockId: "triage", blockTitle: "Triage", stageNumber: "1", round: 1, limit: 3, extra: 0, waitingOn: null },
+];
 const sidebarRuns = [
   sidebarRow("outcome-active", sidebarActive, { createdAt: "2026-12-08T14:00:00Z" }),
   sidebarRow("sidebar-sibling", active, { title: "Review keyboard navigation", leadAgentId: "sidebar-sibling", projectPath: "/project/feature" }),
   sidebarRow("sidebar-other", active, { title: "Triage login reports", leadAgentId: "sidebar-other", projectId: "other-project", projectPath: "/project/other", projectName: "support", team: "support" }),
-  sidebarRow("outcome-done", closed, { title: "Polish the settings page", endedAt: "2026-12-08T13:00:00Z" }),
+  sidebarRow("factory-dark", active, { title: "#142 Dark mode toggle", factory: sidebarFactories[0], leadAgentId: "factory-dark-lead", createdAt: "2026-12-08T15:00:00Z", members: { total: 1, working: 1, attention: 0, failed: 0 } }),
+  sidebarRow("factory-login", active, { title: "#57 Login loop on Safari", factory: sidebarFactories[1], leadAgentId: "factory-login-lead", createdAt: "2026-12-08T16:35:00Z", members: { total: 1, working: 1, attention: 0, failed: 0 } }),
+  sidebarRow("outcome-done", closed, { title: "Polish the settings page", endedAt: "2026-12-08T14:32:00Z" }),
   sidebarRow("outcome-partial", outcomes.partial!, { title: "Export the run report", endedAt: "2026-12-08T11:00:00Z", archived: true }),
   sidebarRow("outcome-cancelled", outcomes.cancelled!, { title: "Replace the old navigation", endedAt: "2026-12-08T00:00:00Z" }),
   sidebarRow("outcome-failed", outcomes.failed!, { title: "Yesterday's failed run", endedAt: "2026-12-07T23:59:00Z" }),

@@ -72,7 +72,44 @@
   const approval = params.get("approval");
   const sidebar = params.get("sidebar");
   const sidebarFixtures = window.__SIDEBAR_FIXTURES;
-  const sidebarRows = sidebar ? [...sidebarFixtures.runs] : [];
+  const baseSidebarRows = sidebar ? sidebarFixtures.runs : [];
+  const primaryRow = baseSidebarRows.find((row) => row.id === "outcome-active");
+  const siblingRow = baseSidebarRows.find((row) => row.id === "sidebar-sibling");
+  const otherRow = baseSidebarRows.find((row) => row.id === "sidebar-other");
+  const secondRow = primaryRow && { ...primaryRow, id: "sidebar-second-run", title: "Second team's run", leadAgentId: "sidebar-second" };
+  const firstFactoryRow = baseSidebarRows.find((row) => row.id === "factory-dark");
+  const sidebarRows = baseSidebarRows.filter((row) => {
+    if (row.status === "closed") return true;
+    if (["runs-none", "shell-stubs", "shell-badges"].includes(sidebar)) return false;
+    if (sidebar === "runs-ended-pinned" && row === primaryRow) return false;
+    return row !== siblingRow || sidebar === "runs-all";
+  });
+  if (sidebar === "runs-multi-lead") sidebarRows.push(secondRow);
+  if (sidebar === "runs-factory") {
+    sidebarRows.push(...Array.from({ length: 51 }, (_, index) => ({
+      ...primaryRow, id: `sidebar-cursor-${index + 1}`, title: `Ad hoc run ${index + 1}`,
+      leadAgentId: `sidebar-cursor-lead-${index + 1}`,
+      createdAt: new Date(Date.parse(primaryRow.createdAt) - (index + 1) * 60_000).toISOString(),
+    })));
+    sidebarRows.push({
+      ...firstFactoryRow, id: "factory-later", title: "#199 Later page factory match", leadAgentId: "factory-later-lead",
+      createdAt: "2026-12-08T12:00:00Z",
+      factory: { ...firstFactoryRow.factory, itemId: "item-199", itemLabel: "#199", itemTitle: "Later page factory match" },
+    });
+  }
+  if (sidebar === "runs-row-states") {
+    sidebarRows.push(
+      { ...firstFactoryRow, id: "sidebar-needs", members: { total: 2, working: 1, attention: 1, failed: 0 }, factory: { ...firstFactoryRow.factory, itemId: "item-needs", itemLabel: "#201", itemTitle: "Review keyboard navigation" } },
+      { ...firstFactoryRow, id: "sidebar-idle", members: { total: 1, working: 0, attention: 0, failed: 0 }, factory: { ...firstFactoryRow.factory, itemId: "item-idle", itemLabel: "#202", itemTitle: "Review sidebar keyboard shortcuts and navigation when the workspace has a very long name" } },
+    );
+  }
+  let sidebarBadgeRows = [];
+  window.__setSidebarBadgeCount = (count) => {
+    sidebarBadgeRows = Array.from({ length: count }, (_, index) => ({
+      ...primaryRow, id: `sidebar-badge-${index + 1}`, title: `Badge run ${index + 1}`, leadAgentId: `sidebar-badge-lead-${index + 1}`,
+    }));
+  };
+  if (sidebar === "shell-badges") window.__setSidebarBadgeCount(120);
   const sidebarRequests = [];
   const sidebarActions = [];
   window.__runsRequests = sidebarRequests;
@@ -96,8 +133,15 @@
   const changeListeners = new Set();
   const changed = () => { for (const listener of changeListeners) listener({ runs: [] }); };
   const closedSidebarLeads = new Map();
+  const closedRun = (run, endedAt) => ({ ...run, status: "closed", updatedAt: endedAt, endedAt, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin" });
   window.__closeSidebarLead = (terminalId) => {
-    closedSidebarLeads.set(terminalId, new Date().toISOString());
+    const endedAt = new Date().toISOString();
+    closedSidebarLeads.set(terminalId, endedAt);
+    const index = sidebarRows.findIndex((row) => row.leadAgentId === terminalId && row.status === "active");
+    if (index !== -1) {
+      const row = sidebarRows[index];
+      sidebarRows[index] = { ...closedRun(row, endedAt), members: { ...row.members, working: 0, attention: 0 } };
+    }
     changed();
   };
   let grant = approval ? ({
@@ -167,7 +211,7 @@
   };
   const sidebarRun = (row) => {
     const run = row.id === "outcome-active" ? sidebarFixtures.active : fixtures[row.id] ?? fixtures["outcome-active"];
-    return { ...run, ...row, tasks: run.tasks, members: run.members };
+    return { ...run, ...row, itemId: row.factory?.itemId ?? null, tasks: run.tasks, members: run.members };
   };
   const sidebarState = async () => {
     const base = sessionState();
@@ -181,7 +225,7 @@
       const fixtureLead = stateOf(detail).leads[0];
       const lead = (terminalId, workspaceId, path, title, run, projectId = "project") => {
         const endedAt = closedSidebarLeads.get(terminalId);
-        if (run && endedAt) run = { ...run, status: "closed", endedAt, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin", derivedOutcome: "done" };
+        if (run && endedAt) run = { ...closedRun(run, endedAt), derivedOutcome: "done" };
         return {
           ...fixtureLead, terminalId, workspaceId, workspaceName: workspaceId, path, teamTitle: title, projectId, run, runCount: run ? 1 : 0,
           state: run && endedAt ? "done" : fixtureLead.state, team: sidebarTeam, ended: endedLeads.has(terminalId),
@@ -194,13 +238,13 @@
         current.members = [];
         current.pendingBrief = { ...sidebarFixtures.brief, confirmed };
       } else if (params.get("locked") !== "true") current.locked = null;
-      if (!["runs-none", "runs-no-project", "shell-stubs"].includes(sidebar)) leads.push(current);
-      if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", { ...fixtureLead.run, id: "sidebar-second-run", title: "Second team's run", leadAgentId: "sidebar-second" }));
+      if (!["runs-none", "runs-no-project", "shell-stubs", "shell-badges"].includes(sidebar)) leads.push(current);
+      if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", stateOf(sidebarRun(secondRow)).leads[0].run));
       if (sidebar === "runs-all") {
-        leads.push(lead("sidebar-sibling", "feature", "/project/feature", "web", stateOf(sidebarRun(sidebarRows[1])).leads[0].run));
-        leads.push(lead("sidebar-other", "other", "/project/other", "support", stateOf(sidebarRun(sidebarRows[2])).leads[0].run, "other-project"));
+        leads.push(lead("sidebar-sibling", "feature", "/project/feature", "web", stateOf(sidebarRun(siblingRow)).leads[0].run));
+        leads.push(lead("sidebar-other", "other", "/project/other", "support", stateOf(sidebarRun(otherRow)).leads[0].run, "other-project"));
       }
-      for (const launch of launched) leads.push(lead(launch.terminalId, launch.workspaceId, launch.path, "web", stateOf(launch.run).leads[0].run));
+      for (const launch of launched) leads.push(lead(launch.terminalId, launch.workspaceId, launch.path, "web", stateOf(launch.run).leads[0].run, launch.projectId));
     }
     const projects = [
       { id: "project", name: "web", path: "/project/settings", kind: "git", hostId: "fake", teams: [] },
@@ -229,16 +273,16 @@
   const sidebarPage = async (input) => {
     sidebarRequests.push({ ...input });
     const kind = input.endedAfter === undefined ? "active" : "ended";
-    if (sidebar === "runs-loading") return new Promise(() => {});
-    if (sidebar === "runs-error" && !sidebarFaults.has(kind)) {
-      sidebarFaults.add(kind);
+    const badge = kind === "active" && input.limit === 1;
+    if (sidebar === "runs-loading" && !badge) return new Promise(() => {});
+    const fault = badge ? "active-badge" : kind;
+    if (sidebar === "runs-error" && !sidebarFaults.has(fault)) {
+      sidebarFaults.add(fault);
       throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
     }
     const offset = input.cursor === undefined ? 0 : Number(input.cursor);
-    if (!Number.isInteger(offset) || offset < 0 || input.limit !== 50) throw new Error("fake orca: invalid sidebar page request");
-    let source = sidebarRows;
-    if (sidebar === "runs-none") source = source.filter((entry) => entry.status === "closed");
-    if (sidebar === "runs-ended-pinned") source = source.filter((entry) => entry.id !== "outcome-active");
+    if (!Number.isInteger(offset) || offset < 0 || (!badge && input.limit !== 50)) throw new Error("fake orca: invalid sidebar page request");
+    let source = sidebar === "shell-badges" ? sidebarRows.concat(sidebarBadgeRows) : sidebarRows;
     if (sidebar === "runs-ended-many" && kind === "ended") {
       const example = sidebarRows.find((entry) => entry.id === "outcome-done");
       source = Array.from({ length: 56 }, (_, index) => {
@@ -256,7 +300,9 @@
       (boundary === null || (entry.endedAt !== null && Date.parse(entry.endedAt) >= boundary)));
     entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const next = offset + input.limit;
-    return { entries: entries.slice(offset, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
+    // Simulate a row repeated across two different active-list cursors.
+    const start = sidebar === "runs-factory" && kind === "active" && !badge && offset === 50 ? offset - 1 : offset;
+    return { entries: entries.slice(start, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
   };
 
   const archiveRows = () => rows ??= archiveFixtures();
@@ -320,8 +366,14 @@
             const terminalId = input.terminalId ?? `sidebar-launched-${launched.length + 1}`;
             const path = input.workspacePath ?? input.path ?? `/project/${workspaceId}`;
             if (params.get("launch") === "held") await new Promise((resolve) => { releaseLaunch = resolve; });
-            const run = { ...fixtures["outcome-active"], id: `run-${terminalId}`, title: input.request || "Adopted agent", leadAgentId: terminalId };
-            launched.push({ terminalId, workspaceId, path, run });
+            const now = new Date().toISOString();
+            const run = { ...fixtures["outcome-active"], id: `run-${terminalId}`, title: input.request || "Adopted agent", leadAgentId: terminalId, createdAt: now, updatedAt: now };
+            const projectId = focus === "other" ? "other-project" : "project";
+            launched.push({ terminalId, workspaceId, path, projectId, run });
+            sidebarRows.push({
+              ...primaryRow, id: run.id, title: run.title, leadAgentId: terminalId, createdAt: now, updatedAt: now, projectId, projectPath: path,
+              projectName: projectId === "project" ? "web" : "support",
+            });
             changed();
             window.__sidebarLaunchCompleted = true;
             return name === "api.adopt" ? { ok: true } : { terminalId, workspaceId, path };

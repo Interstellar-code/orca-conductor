@@ -1,11 +1,28 @@
 import { useRef, useState } from "react";
+import type { RunListEntry, RunListQuery } from "../../shared/views";
 import { t } from "../i18n";
-import { Empty, Field, SectionHeader } from "../kit";
+import { Banner, Button, Empty, Field, Icon, ListRow, SectionHeader, Spinner, useNow } from "../kit";
+import { call } from "../orca";
+import { RunEndTime, RunOutcomeBadge } from "../run/run-end";
 import { PinnedRun } from "./pinned-run";
+import { age, collectActiveRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday } from "./runs-model";
 import { StartCard, type LaunchIdentity } from "./start-card";
-import type { TabProps, UseTabBadge } from "./tabs";
+import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
+import { usePolled } from "./use-polled";
 
-export const useRunsBadge: UseTabBadge = () => null;
+const RUNS_POLL_MS = 15_000;
+const MINUTE_MS = 60_000;
+const readRuns = (query: RunListQuery) => call("runs", query);
+
+export const useRunsBadge: UseTabBadge = (scope) => {
+  const selector = selectorOf(scope);
+  const projectId = selector && "projectId" in selector ? selector.projectId : undefined;
+  const { value } = usePolled(selector ? projectId ?? "" : null, async () => {
+    const page = await readRuns({ scope: "live", status: "active", limit: 1, ...(projectId ? { projectId } : {}) });
+    return page.total;
+  }, RUNS_POLL_MS);
+  return value === null ? null : { count: value, tone: "primary" };
+};
 
 type Workspace = { workspaceId: string | null; path: string | null };
 const inWorkspace = (a: Workspace | null, b: Workspace | null) => {
@@ -21,7 +38,7 @@ interface RunPin {
   seen: boolean;
 }
 
-export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: TabProps) {
+export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visible = true }: TabProps & { visible?: boolean }) {
   const focused = scope.ready ? state.focused : null;
   const focus = useRef<{ workspace: Workspace | null; generation: number }>({ workspace: null, generation: 0 });
   if (scope.ready && !inWorkspace(focused, focus.current.workspace)) {
@@ -29,6 +46,8 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: Ta
   }
   const origin = focus.current;
   const [pin, setPin] = useState<RunPin | null>(null);
+  const [allRuns, setAllRuns] = useState(false);
+  const [showEnded, setShowEnded] = useState(false);
   const openLeads = state.leads.filter((lead) => !lead.ended);
   const localLeads = focused ? openLeads.filter((lead) => inWorkspace(focused, lead)) : [];
   const pinnedLead = pin ? openLeads.find((lead) => lead.terminalId === pin.launch.terminalId) : undefined;
@@ -42,6 +61,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: Ta
   }
   const lead = pinValid ? pinnedLead : localLeads[0];
   if (!scope.ready) return null;
+  const selector = selectorOf(scope);
 
   const onLaunched = (launch: LaunchIdentity) => {
     const latest = focus.current;
@@ -56,7 +76,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: Ta
     <div className="stack sidebar-runs">
       <StartCard key={focused?.path ?? focused?.workspaceId ?? "no-workspace"} focused={focused} presets={state.presets} onLaunched={onLaunched}
         hintId={hint === "start-run" ? hintId : null} consumeHint={consumeHint} />
-      {!scope.allProjects && scope.projectId === null ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : (
+      {!selector ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : (
         <section className="stack" aria-label={t("runs.workspace")}>
           <SectionHeader label={t("runs.workspace")} />
           {localLeads.length > 1 ? <Field label={t("runs.pinned.picker")}>
@@ -72,6 +92,82 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint }: Ta
             : <Empty icon="users">{t(pinValid ? "runs.locating" : "runs.pinned.empty")}</Empty>}
         </section>
       )}
+      {selector && visible ? <RunsLists projectId={"projectId" in selector ? selector.projectId : undefined}
+        pinnedId={lead?.run?.id ?? null} allRuns={allRuns} toggleAll={() => setAllRuns(!allRuns)}
+        showEnded={showEnded} toggleEnded={() => setShowEnded(!showEnded)} /> : null}
     </div>
   );
+}
+
+function Loading({ children }: { children: string }) {
+  return <div className="row sidebar-runs-loading" role="status"><Spinner />{children}</div>;
+}
+
+function RunListError({ message, retry }: { message: string; retry(): void }) {
+  return <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{message}</Banner>;
+}
+
+function RunRowMeta({ entry, allProjects }: { entry: RunListEntry; allProjects: boolean }) {
+  const stage = [entry.factory?.workstreamName, entry.factory?.blockTitle].filter(Boolean).join(" › ");
+  return [allProjects && entry.projectName !== entry.team ? entry.projectName : null, entry.team, stage].filter(Boolean).join(" · ");
+}
+
+function RunsLists({ projectId, pinnedId, allRuns, toggleAll, showEnded, toggleEnded }: {
+  projectId: string | undefined;
+  pinnedId: string | null;
+  allRuns: boolean;
+  toggleAll(): void;
+  showEnded: boolean;
+  toggleEnded(): void;
+}) {
+  const now = useNow(MINUTE_MS);
+  const key = projectId ?? "";
+  const active = usePolled(key, (signal) => collectActiveRuns(readRuns, projectId, signal), RUNS_POLL_MS);
+  const ended = usePolled(key, () => readRuns({
+    scope: "all", status: "closed", limit: RUNS_PAGE_SIZE, endedAfter: startOfToday(Date.now()), ...(projectId ? { projectId } : {}),
+  }), MINUTE_MS);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const group = active.value ? splitRuns(active.value, allRuns, pinnedId) : null;
+  const viewLabel = t(allRuns ? "runs.list.all" : "runs.list.factory");
+  const openReport = (runId: string) => {
+    setReportError(null);
+    void call("openReport", { runId }).then((result) => {
+      if (!result.ok) setReportError(result.error ?? t("runs.pinned.reportFailed"));
+    }, (reason: unknown) => setReportError(String(reason)));
+  };
+
+  return <>
+    {reportError ? <Banner tone="error">{reportError}</Banner> : null}
+    <section className="stack" aria-label={viewLabel}>
+      <SectionHeader label={viewLabel} count={group?.total} action={
+        <button type="button" className="btn ghost sm sidebar-list-toggle" onClick={toggleAll}>
+          {t(allRuns ? "runs.list.factory" : "runs.list.all")}<Icon name="right" />
+        </button>
+      } />
+      {active.error ? <RunListError message={t("runs.list.activeError", { error: active.error })} retry={active.retry} /> : null}
+      {!group && !active.error ? <Loading>{t("runs.list.activeLoading")}</Loading> : null}
+      {group?.total === 0 ? <Empty icon="layers">{t(allRuns ? "runs.list.noActive" : "runs.list.noFactory")}</Empty> : null}
+      {group?.entries.map((entry) => <ListRow key={entry.id} title={entry.factory ? `${entry.factory.itemLabel} ${entry.factory.itemTitle}` : entry.title}
+        meta={<RunRowMeta entry={entry} allProjects={projectId === undefined} />} state={rowState(entry)} age={age(entry.createdAt, now)} onOpen={() => openReport(entry.id)} />)}
+      {group && group.total > group.entries.length ? <span className="tiny muted">{t("runs.list.showing", { shown: group.entries.length, total: group.total })}</span> : null}
+    </section>
+    <section className="stack" aria-label={t("runs.list.ended")}>
+      <SectionHeader label={t("runs.list.ended")} count={ended.value?.total} action={
+        <button type="button" className="btn ghost sm sidebar-list-toggle" aria-expanded={showEnded} onClick={toggleEnded}>
+          {t(showEnded ? "runs.list.hide" : "runs.list.show")}<Icon name={showEnded ? "up" : "right"} />
+        </button>
+      } />
+      {ended.error ? <RunListError message={t("runs.list.endedError", { error: ended.error })} retry={ended.retry} /> : null}
+      {!ended.value && !ended.error ? <Loading>{t("runs.list.endedLoading")}</Loading> : null}
+      {showEnded && ended.value ? <>
+        {ended.value.total === 0 ? <Empty icon="clock">{t("runs.list.noEnded")}</Empty> : null}
+        {ended.value.entries.map((entry) => <ListRow key={entry.id} title={entry.title} badge={<RunOutcomeBadge outcome={entry.outcome} />}
+          meta={<><RunRowMeta entry={entry} allProjects={projectId === undefined} />{entry.endedAt ? <> · <RunEndTime endedAt={entry.endedAt} /></> : null}
+            {entry.archived ? <span className="archive-tag">{t("archive.archivedTag")}</span> : null}
+            {entry.id === pinnedId ? <span className="archive-tag">{t("runs.list.pinnedAbove")}</span> : null}</>}
+          onOpen={() => openReport(entry.id)} />)}
+        {ended.value.total > ended.value.entries.length ? <span className="tiny muted">{t("runs.list.showing", { shown: ended.value.entries.length, total: ended.value.total })}</span> : null}
+      </> : null}
+    </section>
+  </>;
 }

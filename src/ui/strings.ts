@@ -1,4 +1,8 @@
 // UI strings, English only. Generated from the Paseo plugin's messages plus the Orca app's own strings.
+export function countBadgeText(count: number): string | null {
+  return count > 99 ? "99+" : count > 0 ? String(count) : null;
+}
+
 export const STRINGS = {
  "en": {
   "editor": {
@@ -593,6 +597,22 @@ export const STRINGS = {
   "runs": {
    "workspace": "This workspace",
    "locating": "Waiting for the new lead…",
+   "list": {
+    "factory": "Factory runs",
+    "all": "All runs",
+    "ended": "Ended today",
+    "show": "Show",
+    "hide": "Hide",
+    "showing": "Showing {{shown}} of {{total}}",
+    "activeError": "Could not load active runs: {{error}}",
+    "endedError": "Could not load ended runs: {{error}}",
+    "activeLoading": "Loading active runs…",
+    "endedLoading": "Loading ended runs…",
+    "noFactory": "No factory runs yet.",
+    "noActive": "No active runs yet.",
+    "noEnded": "No runs ended today.",
+    "pinnedAbove": "pinned above"
+   },
    "pinned": {
     "empty": "No team run in this workspace.",
     "picker": "Lead session",
