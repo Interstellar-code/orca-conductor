@@ -112,6 +112,8 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
   const projectId = readText(query.projectId, "projectId");
+  const endedAfter = query.endedAfter === undefined ? undefined : Date.parse(readText(query.endedAfter, "endedAfter"));
+  if (Number.isNaN(endedAfter)) throw new Error(`Invalid endedAfter "${query.endedAfter}": use an ISO date.`);
   const limit = readLimit(query.limit);
   const cursor = query.cursor === undefined ? null : decodeCursor(readText(query.cursor, "cursor"));
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
@@ -139,6 +141,7 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
 
   const matching = entries.filter((entry) => {
     if (status && entry.status !== status) return false;
+    if (endedAfter !== undefined && !(entry.endedAt !== null && Date.parse(entry.endedAt) >= endedAfter)) return false;
     if (outcomes && outcomes.length > 0) {
       // An outcome filter only matches closed runs: an active run has none yet.
       if (entry.status !== "closed") return false;

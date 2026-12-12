@@ -124,6 +124,33 @@ describe("the runs list", () => {
     expect(listRuns(live, archived, leads, { scope: "archived", projectId: "project-a" }).entries[0]).toMatchObject({ id: runId(5), projectId: "project-a" });
   });
 
+  it("filters by inclusive end time before paginating across live and archived runs", () => {
+    const live = [
+      closedRun(runId(1), { createdAt: T, endedAt: "2026-12-02T00:01:00Z" }),
+      closedRun(runId(2), { endedAt: "2026-12-01T23:59:00Z" }),
+      closedRun(runId(3), { endedAt: null }),
+      liveRun(runId(4)),
+      closedRun(runId(5), { leadAgentId: "other" }),
+    ];
+    const archived = [archivedRow({ id: runId(6), endedAt: T2 })];
+    const leads = [leadSession(), leadSession({ terminalId: "other", projectId: "project-b" })];
+    const query = { scope: "all", status: "closed", projectId: "project-a", endedAfter: T2, limit: 1 } as const;
+
+    const first = listRuns(live, archived, leads, query);
+    expect(first.entries.map(({ id }) => id)).toEqual([runId(6)]);
+    expect(first.nextCursor).not.toBeNull();
+    const second = listRuns(live, archived, leads, { ...query, cursor: first.nextCursor! });
+    expect(second.entries.map(({ id }) => id)).toEqual([runId(1)]);
+    expect(second.nextCursor).toBeNull();
+    expect([first.total, second.total]).toEqual([2, 2]);
+    expect(listRuns(live, archived, leads, { endedAfter: T2, status: "active" }).entries).toEqual([]);
+  });
+
+  it("rejects an unparsable end-time filter", () => {
+    const query = { endedAfter: "not a date" };
+    expect(() => listRuns([], [], [], query)).toThrow('Invalid endedAfter "not a date": use an ISO date.');
+  });
+
   it("resolves orphaned archive paths only when their workspace project is unambiguous", () => {
     const rows = [
       archivedRow({ id: runId(1), leadAgentId: "missing", projectPath: "/code/app" }),
