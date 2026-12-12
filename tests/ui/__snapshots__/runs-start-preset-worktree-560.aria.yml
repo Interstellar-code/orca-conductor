@@ -1,0 +1,24 @@
+- region "Start a run":
+  - heading "Start a run" [level=2]
+  - text: ad hoc, outside a workstream Team
+  - combobox "Team"
+  - text: What should the team do?
+  - textbox "What should the team do?": Explore the new worktree
+  - group "Mode":
+    - text: ""
+    - tablist:
+      - tab "Team's"
+      - tab "Auto"
+      - tab "Team"
+      - tab "Deleg." [selected]
+  - group "Where":
+    - text: ""
+    - tablist:
+      - tab "Here"
+      - tab "New worktree" [selected]
+  - text: "/Delegation \\(MA-\\d+\\): the orchestrator splits each request; members work alone and report only to it\\. Worktree name/"
+  - textbox "Worktree name":
+    - /placeholder: explore-the-new-worktree
+    - text: keyboard-review
+  - button "Start run"
+  - button "Adopt agents"

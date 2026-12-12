@@ -1,0 +1,20 @@
+- region "Start a run":
+  - heading "Start a run" [level=2]
+  - text: ad hoc, outside a workstream Team This project has no team yet. Create one in Teams, or start from a preset. What should the team do?
+  - textbox "What should the team do?"
+  - group "Mode":
+    - text: ""
+    - tablist:
+      - tab "Team's" [selected]
+      - tab "Auto"
+      - tab "Team"
+      - tab "Deleg."
+  - group "Where":
+    - text: ""
+    - tablist:
+      - tab "Here" [selected]
+      - tab "New worktree"
+  - text: The orchestrator picks team or delegation mode for each request.
+  - button "Start run" [disabled]
+  - button "Adopt agents" [expanded]
+  - text: Turns an agent already running in this workspace into the team's lead, keeping its conversation. No loose agents in this workspace. From Orca's own new-agent box @team web auto Add a dark mode toggle to the settings page

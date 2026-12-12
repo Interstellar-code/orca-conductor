@@ -1,0 +1,17 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Refresh"
+  - text: web · feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit · main
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview"
+    - tab "Inbox"
+    - tab "Approvals"
+    - tab "Runs" [selected]
+  - button "More"
+  - alert:
+    - strong: Setup problems
+    - text: The Conductor CLI could not be installed.
+- main:
+  - tabpanel "Runs"
