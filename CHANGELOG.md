@@ -4,6 +4,28 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.0] - 2026-12-13
+### Added
+- **M3 sidebar shell and live Runs tab (F11.1):** Staged the sidebar shell and live Runs tab ([#171](https://github.com/Interstellar-code/orca-conductor/pull/171), `docs/plans/M3F11.1-SidebarShellRuns.md`).
+- **Sidebar activation and Approvals tab (F11.2):** Activated the sidebar and added the Approvals tab ([#178](https://github.com/Interstellar-code/orca-conductor/pull/178), `docs/plans/M3F11.2-ApprovalsTab.md`).
+- **Read-only Inbox sidebar tab (F11.3):** Staged the read-only Inbox sidebar tab ([#180](https://github.com/Interstellar-code/orca-conductor/pull/180), `docs/plans/M3F11.3-InboxTab.md`). Production Inbox intake is read-only (Add, Send, Resume, and Sweep are disabled in Orca); this release does not claim M3 exit.
+- **Sidebar Overview tab and factory controls (F11.4):** Added the sidebar Overview tab and factory pause/resume controls ([#181](https://github.com/Interstellar-code/orca-conductor/pull/181), `docs/plans/M3F11.4-OverviewTabPause.md`).
+- **Factory context in run reports and Runs (F11.5):** Showed Factory context in run reports and Runs ([#179](https://github.com/Interstellar-code/orca-conductor/pull/179), `docs/plans/M3F11.5-RunReportFactoryLine.md`).
+### Fixed
+- Close factory stage runs without waiting for user acceptance ([#161](https://github.com/Interstellar-code/orca-conductor/pull/161)).
+- Stop `tests/updates.test.ts` leaking `ECONNRESET` errors ([#162](https://github.com/Interstellar-code/orca-conductor/pull/162)).
+- Keep the factory summary working when one project's `factory.json` is unreadable ([#163](https://github.com/Interstellar-code/orca-conductor/pull/163)).
+- Count a timed-out gate's age from its gate visit ([#164](https://github.com/Interstellar-code/orca-conductor/pull/164)).
+- Accept a stage result that arrives after the Escalate-after limit ([#165](https://github.com/Interstellar-code/orca-conductor/pull/165)).
+- Report why the engine skips a project instead of stalling it silently ([#166](https://github.com/Interstellar-code/orca-conductor/pull/166)).
+- Retry a stage launch that failed before the host saw it ([#167](https://github.com/Interstellar-code/orca-conductor/pull/167)).
+- Skip a stray file in the approval folders and report a busy lock separately ([#168](https://github.com/Interstellar-code/orca-conductor/pull/168)).
+- Keep the owner-code lockout across worker restarts ([#169](https://github.com/Interstellar-code/orca-conductor/pull/169)).
+- Keep `api.state` under the host's 1 MiB limit ([#170](https://github.com/Interstellar-code/orca-conductor/pull/170)).
+### Changed
+- Factory settings and workstreams for the M2 exit walk ([#158](https://github.com/Interstellar-code/orca-conductor/pull/158)).
+See the [0.11.0 release notes](docs/releases/0.11.0.md).
+
 ## [0.10.1] - 2026-12-11
 ### Fixed
 - Approvals: a failed owner action releases its hold instead of blocking later approvals, a stuck approvals journal no longer stops the queue, one bad approval file no longer stops the engine or plugin start, and Undo of a try now refunds the rework try ([#155](https://github.com/Interstellar-code/orca-conductor/pull/155)).
