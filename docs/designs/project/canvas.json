@@ -53,6 +53,14 @@
       "page": "sidebar-factory",
       "title": "Sidebar · Overview tab (480 px)"
     },
+    "SidebarOverviewPaused.dc.html": {
+      "x": 2640,
+      "y": 0,
+      "w": 480,
+      "h": 1100,
+      "page": "sidebar-factory",
+      "title": "Sidebar · Overview paused and failure (480 px)"
+    },
     "SidebarInbox.dc.html": {
       "x": 560,
       "y": 0,
@@ -194,7 +202,7 @@
       "x": 2240,
       "y": 360,
       "w": 340,
-      "text": "Not in the F11.1 staged sidebar:\n• Open factory and full-board links (F12).\n• Pause and factory-state text in the header (F11.4).\n• Round and waiting-on-checks text on run rows (F11.5).\n• Code-free grant badge and Approvals terminal request card (F11.2); the released Session request card stays where it is.\n\nNot in the staged Inbox:\n• Duplicate check; Jev text and chips.\n• Open factory; Activity, Workstreams and Settings links.\n\nThe Factory concept board keeps its future controls."
+      "text": "Hidden from the staged sidebar and Overview:\n• Open factory, Workstreams and Activity links; Jev text, chips and events.\n• Round and waiting-on-checks text on run rows (F11.5).\n\nThe focused project's confirmed factory status and direct Pause/Resume controls are shared across tabs. The Inbox remains read-only in production; fixture examples do not grant authority. The Factory concept board keeps its future controls."
     },
     "rmTitle": {
       "kind": "title1",
@@ -229,6 +237,7 @@
     "DesignSystem.dc.html",
     "Factory.dc.html",
     "SidebarOverview.dc.html",
+    "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",
     "SidebarApprovals.dc.html",
     "SidebarRuns.dc.html",
