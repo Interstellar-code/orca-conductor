@@ -24677,6 +24677,14 @@ var boards = {
     page: "sidebar-factory",
     title: "Sidebar · Overview tab (480 px)"
   },
+  "SidebarOverviewPaused.dc.html": {
+    x: 2640,
+    y: 0,
+    w: 480,
+    h: 1100,
+    page: "sidebar-factory",
+    title: "Sidebar · Overview paused and failure (480 px)"
+  },
   "SidebarInbox.dc.html": {
     x: 560,
     y: 0,
