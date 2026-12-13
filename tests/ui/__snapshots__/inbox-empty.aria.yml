@@ -1,0 +1,43 @@
+- tabpanel "Inbox":
+  - region "Add a request":
+    - heading "Add a request" [level=2]
+    - paragraph: "Manual intake: an idea, a feature or a bug you noticed"
+    - text: Title
+    - textbox "Title"
+    - text: Details
+    - textbox "Details"
+    - group "Kind":
+      - text: ""
+      - tablist:
+        - tab "Feature" [selected]
+        - tab "Bug"
+        - tab "Chore"
+    - text: Goes to
+    - combobox "Goes to":
+      - option "Auto" [selected]
+      - option "Development › Planning"
+      - option "Support › Triage"
+    - text: Also open a GitHub issue
+    - paragraph: Title and details go to acme/web and are visible to people with issue access.
+    - switch "Also open a GitHub issue"
+    - button "Add request" [disabled]
+  - region "Import GitHub issues":
+    - heading "Import GitHub issues" [level=2]
+    - paragraph: Send open issues to the factory’s next sweep.
+    - text: Repository
+    - combobox "Repository" [disabled]:
+      - option "acme/web" [selected]
+    - text: Search open issues
+    - textbox "Search open issues"
+    - group "Filter issues":
+      - button "Not in factory (0)" [pressed]
+      - button "In factory (0)"
+      - button "All open (0)"
+    - text: No open issues outside the factory.
+    - paragraph: 0 selected
+    - button "Send to factory" [disabled]
+  - region "Waiting for the next sweep":
+    - heading "Waiting for the next sweep · 0" [level=2]
+    - button "Sweep now"
+    - text: No requests waiting for the next sweep.
+    - status: "Sweep estimate: in 4 min · every 5 min"

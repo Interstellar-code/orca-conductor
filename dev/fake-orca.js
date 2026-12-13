@@ -356,6 +356,9 @@
         }))
       : structuredClone(inboxFixtures.issues);
   let inboxSettingsReads = 0;
+  let inboxPendingReads = 0;
+  let inboxFault = null;
+  window.__setInboxFault = (fault) => { inboxFault = fault; };
   const inboxStatus = () => ({
     manual: { enabled: !["manual-off", "intake-off"].includes(inbox) },
     github: {
@@ -365,7 +368,7 @@
         : inbox === "github-missing" ? { code: "no-repository", message: "No GitHub repository is configured." } : null,
     },
     paused: inbox === "paused", pausedReason: inbox === "paused" ? "paused" : inbox === "intake-off" ? "intake-off" : null,
-    sweepMinutes: 5, lastSweepAt: new Date(Date.now() - 60_000).toISOString(),
+    sweepMinutes: 5, lastSweepAt: inbox === "no-last" ? null : new Date(Date.now() - 60_000).toISOString(),
     nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
   });
   const inboxKey = (input, id) => `fake.inbox/${inbox}/${input.projectId}/${id}`;
@@ -374,9 +377,45 @@
   const inboxRequest = async (name, input) => {
     inboxRequests.push({ name, input });
     if (!inbox) throw new Error("Intake is not available in this worker.");
-    if (name === "api.intakeStatus") return input.allProjects
-      ? [{ ...inboxStatus(), projectId: "project", projectName: "web" }, { ...inboxStatus(), projectId: "other-project", projectName: "support" }]
-      : inboxStatus();
+    if (name === "api.intakeStatus") {
+      if (inbox === "unknown") throw new Error("Intake status did not answer.");
+      return input.allProjects
+        ? [{ ...inboxStatus(), projectId: "project", projectName: "web" }, { ...inboxStatus(), projectId: "other-project", projectName: "support" }]
+        : inboxStatus();
+    }
+    if (name === "api.intakePending") {
+      if (inboxFault === "pending") { inboxFault = null; throw new Error("Pending requests did not answer."); }
+      const expired = inbox === "slow" && ++inboxPendingReads === 1;
+      if (expired) await new Promise((resolve) => { releaseInbox = resolve; });
+      const current = inboxStatus();
+      const row = { ...inboxFixtures.waiting.manual, createdAt: new Date(Date.now() - 90_000).toISOString() };
+      const remote = { ...inboxFixtures.waiting.github };
+      const blockedRow = { ...inboxFixtures.waiting.blocked, since: row.createdAt };
+      const supportRow = { ...row, requestId: "I00000004", title: "Support request", projectId: "other-project", projectName: "support" };
+      const supportBlocked = { ...blockedRow, title: "Support issue blocked", projectId: "other-project", projectName: "support" };
+      let manual = expired ? [{ ...row, title: "Old lease request" }] : input.projectId === "other-project" ? [supportRow] : [row];
+      let github = ["github-error", "github-off"].includes(inbox) ? [] : [remote];
+      let blocked = ["blocked", "production", "blocked-recovery"].includes(inbox) ? [blockedRow] : [];
+      if (["blocked", "empty", "intake-off"].includes(inbox)) { manual = []; github = []; }
+      if (inbox === "long") github = [{ ...remote, title: "A very long issue title that must wrap everywhere " + "unbroken".repeat(18) }];
+      if (input.allProjects) {
+        manual = [...manual.map((entry) => ({ ...entry, projectId: "project", projectName: "web" })), supportRow];
+        github = github.map((entry) => ({ ...entry, projectId: "project", projectName: "web" }));
+        blocked = [...blocked.map((entry) => ({ ...entry, projectId: "project", projectName: "web" })),
+          supportBlocked, { ...blockedRow, title: "Missing project tag" }];
+      }
+      const count = manual.length + github.length + (inbox === "unlisted" ? 2 : 0);
+      return { manual, github, blocked, count, work: count > 0, paused: current.paused, pausedReason: current.pausedReason,
+        githubError: inbox === "github-error" ? current.github.error.message : null };
+    }
+    if (name === "api.intakeSweep") {
+      if (inbox === "sweep-rejected") throw new Error("Sweep reply was lost.");
+      if (inbox === "sweep-pending") await new Promise((resolve) => { releaseInbox = resolve; });
+      const skipped = { "sweep-busy": "busy", "sweep-unwired": "receipt-unwired" }[inbox] ?? null;
+      const errors = inbox === "sweep-partial" ? [{ source: "sweep", code: "receipt", message: "Receipt failed" }] : [];
+      const claimed = ["sweep-partial", "sweep-pending"].includes(inbox) ? [{ itemId: "one", source: "manual", title: "Fixture claim", issue: null }] : [];
+      return { ran: !skipped, skipped, errors, claimed, routed: 0, at: new Date().toISOString(), nextAt: null };
+    }
     if (name === "api.routeTargets") return { ok: true, projectId: input.projectId, options: inboxFixtures.options };
     if (name === "api.factorySettings") {
       const current = inboxStatus();
@@ -442,7 +481,7 @@
     if (name === "api.intakeAdd") {
       const request = { id: "I00000001", title: input.title, kind: input.kind, goesTo: input.goesTo, issue: null, createdAt: new Date().toISOString() };
       if (inbox === "add-pending") await new Promise((resolve) => { releaseInbox = resolve; });
-      if (inbox === "add-incomplete") {
+      if (["add-incomplete", "blocked-recovery"].includes(inbox)) {
         const incomplete = { code: "network", message: "GitHub create is incomplete.", requestId: request.id };
         storeInbox(input, input.attemptId, { state: "incomplete", ...incomplete });
         storeInbox(input, request.id, { attemptId: input.attemptId, request });
