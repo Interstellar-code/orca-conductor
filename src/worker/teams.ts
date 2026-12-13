@@ -71,40 +71,78 @@ const presetWrites = new WeakMap<OrcaWorker["storage"], Promise<unknown>>();
 function unpackPresets(value: unknown): { presets: readonly unknown[]; seeded: readonly string[] } {
   if (value == null) return { presets: [], seeded: [] };
   if (Array.isArray(value)) return { presets: value, seeded: [] };
-  return StoredPresets.parse(value);
+  const parsed = StoredPresets.safeParse(value);
+  if (parsed.success) return parsed.data;
+  if (typeof value === "object" && "version" in value && typeof value.version === "number" && value.version !== 1) {
+    throw new Error(`The preset store uses unsupported version ${value.version}. Update Conductor to a version that supports it.`);
+  }
+  const fields = parsed.error.issues.map(({ path, message }) => path.length ? `${path.join(".")}: ${message}` : message).join("; ");
+  throw new Error(`The preset store is malformed (${fields}). Restore it from a backup before editing presets.`);
+}
+
+function storedPresetId(entry: unknown): string | undefined {
+  return entry !== null && typeof entry === "object" && "id" in entry && typeof entry.id === "string" ? entry.id : undefined;
 }
 
 export async function readPresets(orca: OrcaWorker): Promise<Preset[]> {
-  try {
-    const { presets } = unpackPresets(await orca.storage.get(PRESETS_KEY));
-    return presets.flatMap((entry) => {
-      const parsed = PresetSchema.safeParse(entry);
-      return parsed.success ? [parsed.data] : [];
-    });
-  } catch {
-    return [];
-  }
+  const { presets } = unpackPresets(await orca.storage.get(PRESETS_KEY));
+  return presets.flatMap((entry) => {
+    const parsed = PresetSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
 }
 
-/** Serialize the entire strict read, transform and write for this worker's plugin storage. */
+/** Serialize reads and writes; keep raw entries the current schema cannot edit. */
 export function mutatePresets<T>(
   orca: OrcaWorker,
-  transform: (presets: readonly Preset[], seeded: readonly string[]) => { result: T; presets?: readonly Preset[] },
+  transform: (presets: readonly Preset[], seeded: readonly string[], damagedIds: ReadonlySet<string>) => {
+    result: T; presets?: readonly Preset[]; deleteId?: string;
+  },
 ): Promise<T> {
   const { storage } = orca;
   const change = async () => {
     const stored = unpackPresets(await storage.get(PRESETS_KEY));
-    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
-    const update = transform(presets, stored.seeded);
-    if (update.presets) {
+    const presets: Preset[] = [];
+    const originals = new Map<Preset, unknown>();
+    const damaged = new Map<number, unknown>();
+    const damagedIds = new Set<string>();
+    for (const [index, raw] of stored.presets.entries()) {
+      const parsed = PresetSchema.safeParse(raw);
+      if (parsed.success) {
+        presets.push(parsed.data);
+        originals.set(parsed.data, raw);
+      } else {
+        damaged.set(index, raw);
+        const id = storedPresetId(raw);
+        if (id !== undefined) damagedIds.add(id);
+      }
+    }
+    const update = transform(presets, stored.seeded, damagedIds);
+    const { deleteId } = update;
+    const deleted = deleteId !== undefined && (damagedIds.has(deleteId) || presets.some(({ id }) => id === deleteId));
+    if (update.presets || deleted) {
+      const updated = update.presets ?? presets;
+      const remaining = deleted ? updated.filter(({ id }) => id !== deleteId) : updated;
       const seeded = new Set(stored.seeded);
-      const originals = new Map(presets.map((preset, index) => [preset, stored.presets[index]]));
-      // Remember built-ins both before and after the edit, including a deletion from a legacy array.
+      // Remember built-ins even when a deleted legacy entry no longer passes validation.
       for (const { id } of presets) if (PRESET_TEAM_IDS.includes(id)) seeded.add(id);
-      const entries = update.presets.map((preset) => {
+      for (const id of damagedIds) if (PRESET_TEAM_IDS.includes(id)) seeded.add(id);
+      const entries: unknown[] = [];
+      const next = remaining.values();
+      const push = (preset: Preset) => {
         if (PRESET_TEAM_IDS.includes(preset.id)) seeded.add(preset.id);
-        return originals.get(preset) ?? PresetSchema.parse(preset);
-      });
+        entries.push(originals.get(preset) ?? PresetSchema.parse(preset));
+      };
+      for (let index = 0; index < stored.presets.length; index += 1) {
+        if (damaged.has(index)) {
+          const raw = damaged.get(index);
+          if (deleteId === undefined || storedPresetId(raw) !== deleteId) entries.push(raw);
+        } else {
+          const preset = next.next();
+          if (!preset.done) push(preset.value);
+        }
+      }
+      for (const preset of next) push(preset);
       await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
     }
     return update.result;
@@ -120,10 +158,10 @@ export function mutatePresets<T>(
 }
 
 export function seedPresets(orca: OrcaWorker): Promise<void> {
-  return mutatePresets(orca, (presets, seeded) => {
+  return mutatePresets(orca, (presets, seeded, damagedIds) => {
     const present = new Set(presets.map(({ id }) => id));
     const unseeded = PRESET_TEAMS.filter(({ id }) => !seeded.includes(id));
-    const additions = unseeded.filter(({ id }) => !present.has(id));
+    const additions = unseeded.filter(({ id }) => !present.has(id) && !damagedIds.has(id));
     if (additions.length) {
       const updatedAt = new Date().toISOString();
       return { result: undefined, presets: [...presets, ...additions.map((preset) => ({ ...preset, updatedAt }))] };

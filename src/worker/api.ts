@@ -941,7 +941,8 @@ export function createApi(deps: ApiDeps) {
       return { terminalId, file };
     },
     createTeam: async ({ root, name, presetId }: { root: string; name: string; presetId?: string }) => {
-      const preset = presetId ? (await readPresets(orca)).find((entry) => entry.id === presetId) : undefined;
+      const preset = presetId === undefined ? undefined : (await readPresets(orca)).find((entry) => entry.id === presetId);
+      if (presetId !== undefined && !preset) throw new Error(`Preset ${JSON.stringify(presetId)} was not found. Choose an existing preset.`);
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
       const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
       const file = await saveTeamFile(root, team, { slug });
@@ -1181,10 +1182,8 @@ export function createApi(deps: ApiDeps) {
         return { result: { ok: true }, presets };
       });
     },
-    deletePreset: async ({ id }: { id: string }) => mutatePresets(orca, (list) => {
-      const presets = list.filter((item) => item.id !== id);
-      return { result: { ok: true }, presets: presets.length === list.length ? undefined : presets };
-    }),
+    deletePreset: async ({ id }: { id: string }) =>
+      mutatePresets(orca, () => ({ result: { ok: true }, deleteId: id })),
   };
 }
 

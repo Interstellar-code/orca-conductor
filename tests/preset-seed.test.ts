@@ -187,19 +187,18 @@ describe("a stored preset value", () => {
     expect(ids).toContain("docs-write");
   });
 
-  it("writes nothing when the stored value is rejected, and leaves the presets unreadable", async () => {
-    const { orca, stored, writes } = fakeStorage({ version: 2, presets: [], seeded: [] });
-    await expect(seedPresets(orca)).rejects.toThrow();
+  it.each([
+    { value: { version: 2, presets: [], seeded: [] }, error: /preset store.*version 2.*update Conductor/i },
+    { value: { version: 1, presets: {}, seeded: [] }, error: /preset store.*malformed.*presets.*backup/i },
+    { value: "not a preset value", error: /preset store.*malformed.*backup/i },
+  ])("rejects unreadable preset storage without overwriting it ($value)", async ({ value, error }) => {
+    const { orca, stored, writes } = fakeStorage(value);
+    const { api } = apiFor(orca, "invalid-envelope");
+    await expect(api.presets()).rejects.toThrow(error);
+    await expect(api.savePreset({ preset: { team: draft("Valid team") } })).rejects.toThrow(error);
+    await expect(seedPresets(orca)).rejects.toThrow(error);
     expect(writes).toHaveLength(0);
-    expect(stored.get(PRESETS_KEY)).toEqual({ version: 2, presets: [], seeded: [] });
-    expect(await readPresets(orca)).toEqual([]);
-  });
-
-  it("writes nothing when the stored value is invalid", async () => {
-    const { orca, stored, writes } = fakeStorage("not a preset value");
-    await expect(seedPresets(orca)).rejects.toThrow();
-    expect(writes).toHaveLength(0);
-    expect(stored.get(PRESETS_KEY)).toBe("not a preset value");
+    expect(stored.get(PRESETS_KEY)).toEqual(value);
   });
 
   it("writes nothing when the read itself fails", async () => {
@@ -212,6 +211,35 @@ describe("a stored preset value", () => {
 });
 
 describe("what the user changed", () => {
+  it("edits and saves valid presets without rewriting unrelated raw entries", async () => {
+    const invalid = { id: "broken", team: { version: 99 }, extra: { raw: true } };
+    const kept = { id: "p-kept", team: draft("Kept"), updatedAt: "then", extra: "keep me" };
+    const { orca, stored } = fakeStorage([invalid, kept, null, { id: "p-target", team: draft("Target"), updatedAt: "then" }]);
+    const { api } = apiFor(orca, "mixed-presets");
+
+    expect(await api.updatePreset({ id: "p-target", team: draft("Edited") })).toMatchObject({ ok: true });
+    expect(await api.renamePreset({ id: "p-target", name: "Renamed" })).toEqual({ ok: true });
+    expect(await api.savePreset({ preset: { team: draft("Added") } })).toMatchObject({ ok: true });
+    expect(await api.deletePreset({ id: "p-target" })).toEqual({ ok: true });
+
+    expect((await api.presets()).map(({ team }) => team.name)).toEqual(["Kept", "Added"]);
+    expect(canonical(stored)!.presets).toEqual([
+      invalid, JSON.parse(JSON.stringify(kept)), null, expect.objectContaining({ team: expect.objectContaining({ name: "Added" }) }),
+    ]);
+  });
+
+  it("deletes a damaged legacy built-in by ID and remembers the deletion", async () => {
+    const other = { id: "untouched", team: false };
+    const { orca, stored } = fakeStorage([{ id: "docs-write", team: false }, other]);
+    const { api } = apiFor(orca, "delete-damaged");
+    expect(await api.deletePreset({ id: "docs-write" })).toEqual({ ok: true });
+    expect(canonical(stored)).toEqual({ version: 1, presets: [other], seeded: ["docs-write"] });
+
+    await seedPresets(orca);
+    expect((await api.presets()).map(({ id }) => id)).toEqual(SLUGS.filter((id) => id !== "docs-write"));
+    expect(canonical(stored)!.presets).toContainEqual(other);
+  });
+
   it("keeps an edited built-in across a restart", async () => {
     const { orca, stored } = fakeStorage();
     await seedPresets(orca);
@@ -416,6 +444,17 @@ function apiFor(orca: OrcaWorker, name: string) {
 }
 
 describe("copying a built-in preset to a project", () => {
+  it.each(["removed-preset", ""])("rejects explicit missing preset ID %j without creating a team file", async (presetId) => {
+    const { orca } = fakeStorage();
+    const { api } = apiFor(orca, "missing-copy");
+    const root = join(dir, "project");
+    await mkdir(root);
+    const result = await api.createTeam({ root, name: "New team", presetId }).catch((error: unknown) => error);
+    expect(await readdir(root)).toEqual([]);
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toMatch(/preset.*not found/i);
+  });
+
   it("writes the slug file, which parses and resolves by slug", async () => {
     const { orca } = fakeStorage();
     await seedPresets(orca);
