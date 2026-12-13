@@ -1,7 +1,8 @@
 - banner:
   - heading "Conductor Software Factory" [level=1]
+  - button "Pause the factory"
   - button "Refresh"
-  - text: web · main
+  - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
   - tablist "Factory sidebar":

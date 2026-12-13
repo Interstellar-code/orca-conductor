@@ -1,0 +1,32 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Pause the factory"
+  - button "Refresh"
+  - text: web · main · factory running
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview" [selected]
+    - tab "Inbox 2"
+    - tab "Approvals"
+    - tab "Runs"
+  - button "More"
+- main:
+  - tabpanel "Overview":
+    - button "Start a run"
+    - button "Add to inbox"
+    - term: Intake
+    - definition: "0"
+    - term: In flight
+    - definition: "0"
+    - term: Shipped · 7 d
+    - definition: "0"
+    - term: Escalations
+    - definition: "0"
+    - heading "Waiting on you · 0" [level=2]
+    - button "Approvals"
+    - text: Nothing waiting on you
+    - heading "Live by team" [level=2]
+    - text: No teams are in use yet.
+    - heading "Recent activity" [level=2]
+    - text: No recent activity.

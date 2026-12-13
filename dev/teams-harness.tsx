@@ -218,7 +218,8 @@ if (harness.__setPanelRun) {
   const params = new URLSearchParams(location.search);
   const grantCutover = params.get("grantCutover") === "1";
   const approvalHint = params.get("approvalHintDriver") === "1";
-  const inboxScenario = !grantCutover && !approvalHint && params.has("sidebar") ? params.get("inbox") : null;
+  const inboxScenario = params.has("overview") ? "production"
+    : !grantCutover && !approvalHint && params.has("sidebar") ? params.get("inbox") : null;
   if (inboxScenario && fixtureInboxWrites.has(inboxScenario)) {
     harness.__panelDriverMounted = true;
     const root = createRoot(document.getElementById("root")!);

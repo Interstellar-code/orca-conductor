@@ -1,7 +1,8 @@
 - banner:
   - heading "Conductor Software Factory" [level=1]
+  - button "Pause the factory"
   - button "Refresh"
-  - text: web · feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit · main
+  - text: web · feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit · main · factory running
   - checkbox "All projects"
   - text: All projects
   - tablist "Factory sidebar":
@@ -14,4 +15,35 @@
     - strong: Setup problems
     - text: The Conductor CLI could not be installed.
 - main:
-  - tabpanel "Runs"
+  - tabpanel "Runs":
+    - region "Start a run":
+      - heading "Start a run" [level=2]
+      - text: ad hoc, outside a workstream Team
+      - combobox "Team"
+      - text: What should the team do?
+      - textbox "What should the team do?"
+      - group "Mode":
+        - text: ""
+        - tablist:
+          - tab "Team's" [selected]
+          - tab "Auto"
+          - tab "Team"
+          - tab "Deleg."
+      - group "Where":
+        - text: ""
+        - tablist:
+          - tab "Here" [selected]
+          - tab "New worktree"
+      - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
+      - button "Start run"
+      - button "Adopt agents"
+    - region "This workspace":
+      - heading "This workspace" [level=2]
+      - text: No team run in this workspace.
+    - region "Factory runs":
+      - heading "Factory runs · 0" [level=2]
+      - button "All runs"
+      - text: No factory runs yet.
+    - region "Ended today":
+      - heading "Ended today · 3" [level=2]
+      - button "Show"

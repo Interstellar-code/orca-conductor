@@ -1,0 +1,36 @@
+- banner:
+  - heading "Conductor Software Factory" [level=1]
+  - button "Pause the factory"
+  - button "Refresh"
+  - text: web · main · factory running
+  - checkbox "All projects"
+  - text: All projects
+  - tablist "Factory sidebar":
+    - tab "Overview" [selected]
+    - tab "Inbox 2"
+    - tab "Approvals 4"
+    - tab "Runs"
+  - button "More"
+- main:
+  - tabpanel "Overview":
+    - button "Start a run"
+    - button "Add to inbox"
+    - term: Intake
+    - definition: "4"
+    - term: In flight
+    - definition: "3"
+    - term: Shipped · 7 d
+    - definition: /\d+/
+    - term: Escalations
+    - definition: "1"
+    - heading "Waiting on you" [level=2]
+    - button "Approvals"
+    - alert:
+      - text: "Could not load Waiting on you: The response is incomplete."
+      - button "Retry"
+    - heading "Live by team" [level=2]
+    - alert:
+      - text: "Could not load Live by team: Unknown live state: Development / Build"
+      - button "Retry"
+    - heading "Recent activity" [level=2]
+    - text: "/#\\d+ Shipped the export fix 3 min #\\d+ Started Build \\d+ min #\\d+ Waiting for a UI check \\d+ min #\\d+ Routed to Support \\d+ min/"

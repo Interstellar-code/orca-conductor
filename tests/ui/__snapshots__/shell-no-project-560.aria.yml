@@ -4,10 +4,10 @@
   - checkbox "All projects"
   - text: All projects
   - tablist "Factory sidebar":
-    - tab "Overview"
+    - tab "Overview" [selected]
     - tab "Inbox"
     - tab "Approvals"
-    - tab "Runs" [selected]
+    - tab "Runs"
   - button "More"
 - main:
-  - tabpanel "Runs": No project is focused. Focus a project or select All projects.
+  - tabpanel "Overview": No project is focused. Focus a project or select All projects.

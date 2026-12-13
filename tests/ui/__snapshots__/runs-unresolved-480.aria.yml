@@ -4,10 +4,10 @@
   - checkbox "All projects" [disabled]
   - text: All projects
   - tablist "Factory sidebar":
-    - tab "Overview"
+    - tab "Overview" [selected]
     - tab "Inbox"
     - tab "Approvals"
-    - tab "Runs" [selected]
+    - tab "Runs"
   - button "More"
 - main:
   - status: Loading…
