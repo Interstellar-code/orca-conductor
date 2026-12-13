@@ -9,12 +9,14 @@ import { overviewOf } from "../src/ui/run/common";
 import { PresetEditor } from "../src/ui/panel/preset-editor";
 import { TeamsTab } from "../src/ui/panel/teams";
 import { StagedSidebar } from "../src/ui/panel/staged-shell";
+import { InboxTab, useInboxBadge } from "../src/ui/panel/inbox";
+import { createInboxActions, InboxActionsContext, productionInboxActions } from "../src/ui/panel/inbox-data";
 import { ApprovalCard as ApprovalCardView, ApprovalCardCompact, type ApprovalPolicy } from "../src/ui/panel/approval-card";
 import { ApprovalActions, ApprovalResultNotice, type ActionOutcome } from "../src/ui/panel/approval-actions";
 import { ApprovalsTab } from "../src/ui/panel/approvals";
 import { readApprovals } from "../src/ui/panel/approvals-data";
 import { GrantRequestContext, GrantRequestList, useGrantRequests } from "../src/ui/panel/grant-card";
-import type { PanelScope } from "../src/ui/panel/tabs";
+import type { GoToHint, PanelScope } from "../src/ui/panel/tabs";
 import { RefreshEpoch, ScopeLease } from "../src/ui/panel/use-polled";
 import { call } from "../src/ui/orca";
 
@@ -110,6 +112,43 @@ function App() {
   );
 }
 
+const inboxScope: PanelScope = { ready: true, allProjects: false, projectId: "project", workspacePath: "/project/settings" };
+const fixtureInboxWrites = new Set([
+  "board", "paused", "intake-off", "github-error", "empty", "in-factory", "blocked", "unlisted", "unknown", "long", "no-last", "slow",
+  "add-pending", "add-not-seen", "add-lookup-error", "add-incomplete", "add-committed", "add-drift", "add-storage",
+  "manual-off", "github-off", "github-unknown", "github-missing", "import-cap", "import-loading", "import-drift",
+  "import-partial", "import-uncertain", "import-lost-middle", "blocked-recovery", "sweep-empty", "sweep-busy",
+  "sweep-unwired", "sweep-partial", "sweep-rejected", "sweep-pending", "hint",
+]);
+
+function HintInboxBody({ state, hint, hintId, consumeHint, runs, refresh }: {
+  state: AppState; hint: GoToHint | null; hintId: number | null; consumeHint(id: number): void; runs: number; refresh(): void;
+}) {
+  useInboxBadge(inboxScope);
+  return <InboxTab key={runs} scope={inboxScope} state={state} hint={hint} hintId={hintId}
+    refresh={refresh} consumeHint={consumeHint} goTo={() => {}} />;
+}
+
+function HintInbox() {
+  const [state, setState] = useState<AppState | null>(null);
+  const [id, setId] = useState<number | null>(null);
+  const [consumed, setConsumed] = useState<number[]>([]);
+  const [runs, setRuns] = useState(0);
+  const [epoch, setEpoch] = useState(0);
+  const [lease] = useState(() => new AbortController());
+  useEffect(() => { void call("state").then(setState); }, []);
+  const refresh = () => setEpoch((value) => value + 1);
+  return <ScopeLease.Provider value={lease.signal}><RefreshEpoch.Provider value={epoch}>
+    <div className="row wrap">
+      <button onClick={() => setId(41)}>Set hint 41</button><button onClick={() => setId(99)}>Set hint 99</button>
+      <button onClick={() => setId(null)}>Clear hint</button><button onClick={() => setRuns((value) => value + 1)}>Remount Inbox</button>
+      <button onClick={refresh}>Refresh Inbox</button><output aria-label="Consumed hints">{consumed.join(",")}</output>
+    </div>
+    {state ? <HintInboxBody state={state} hint={id === null ? null : "add-request"} hintId={id} runs={runs} refresh={refresh}
+      consumeHint={(consumedId) => { setConsumed((values) => [...values, consumedId]); setId((current) => current === consumedId ? null : current); }} /> : null}
+  </RefreshEpoch.Provider></ScopeLease.Provider>;
+}
+
 function SessionDriver({ mountSidebar }: { mountSidebar(): void }) {
   const grants = useGrantRequests();
   return <section aria-label="Session" className="stack pad">
@@ -177,7 +216,37 @@ function PolicyExample({ card, scope, onResult }: { card: ApprovalCard; scope: P
 if (harness.__setPanelRun) {
   harness.__setPanelRun(stateOf);
   const params = new URLSearchParams(location.search);
-  if (params.get("grantCutover") === "1") {
+  const grantCutover = params.get("grantCutover") === "1";
+  const approvalHint = params.get("approvalHintDriver") === "1";
+  const inboxScenario = !grantCutover && !approvalHint && params.has("sidebar") ? params.get("inbox") : null;
+  if (inboxScenario && fixtureInboxWrites.has(inboxScenario)) {
+    harness.__panelDriverMounted = true;
+    const root = createRoot(document.getElementById("root")!);
+    const storage = inboxScenario === "add-storage" ? { getItem: () => { throw new Error("Fixture storage disabled"); }, setItem() {}, removeItem() {} } : window.localStorage;
+    const actions = createInboxActions({
+      intakeStatus: (input) => call("intakeStatus", input),
+      factorySettings: (input) => call("factorySettings", input),
+      intakeAdd: (input) => call("intakeAdd", input),
+      intakeAddOutcome: (input) => call("intakeAddOutcome", input),
+      intakeResume: (input) => call("intakeResume", input),
+      intakeSend: (input) => call("intakeSend", input),
+      intakeSendOutcome: (input) => call("intakeSendOutcome", input),
+      intakeSweep: (input) => call("intakeSweep", input),
+    }, storage);
+    root.render(<InboxActionsContext.Provider value={actions}>{inboxScenario === "hint" ? <HintInbox /> : <StagedSidebar />}</InboxActionsContext.Provider>);
+  } else if (inboxScenario === "production") {
+    Object.assign(window, { __inboxBoundary: async () => {
+      const selector = { projectId: "project" };
+      const actions = productionInboxActions;
+      const outcomes = await Promise.allSettled([
+        actions.add(selector, { title: "Fixture", details: "", kind: "chore", goesTo: null, openIssue: false }, null),
+        actions.send(selector, { repository: "acme/web", label: "factory" }, [1]),
+        actions.resume(selector, "I00000001"),
+        actions.sweep(selector),
+      ]);
+      return outcomes.map((result) => result.status === "rejected");
+    } });
+  } else if (grantCutover) {
     harness.__panelDriverMounted = true;
     const element = document.getElementById("root")!;
     const session = createRoot(element);
@@ -188,7 +257,7 @@ if (harness.__setPanelRun) {
     };
     harness.__mountSidebar = mountSidebar;
     session.render(<SessionDriver mountSidebar={mountSidebar} />);
-  } else if (params.get("approvalHintDriver") === "1") {
+  } else if (approvalHint) {
     harness.__panelDriverMounted = true;
     createRoot(document.getElementById("root")!).render(<ApprovalHintDriver />);
   }

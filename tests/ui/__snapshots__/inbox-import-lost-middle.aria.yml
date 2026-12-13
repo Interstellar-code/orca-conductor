@@ -1,0 +1,159 @@
+- tabpanel "Inbox 2":
+  - region "Add a request":
+    - heading "Add a request" [level=2]
+    - paragraph: "Manual intake: an idea, a feature or a bug you noticed"
+    - text: Title
+    - textbox "Title"
+    - text: Details
+    - textbox "Details"
+    - group "Kind":
+      - text: ""
+      - tablist:
+        - tab "Feature" [selected]
+        - tab "Bug"
+        - tab "Chore"
+    - text: Goes to
+    - combobox "Goes to":
+      - option "Auto" [selected]
+      - option "Development › Planning"
+      - option "Support › Triage"
+    - text: Also open a GitHub issue
+    - paragraph: Title and details go to acme/web and are visible to people with issue access.
+    - switch "Also open a GitHub issue"
+    - button "Add request" [disabled]
+  - region "Import GitHub issues":
+    - heading "Import GitHub issues" [level=2]
+    - paragraph: Send open issues to the factory’s next sweep.
+    - text: Repository
+    - combobox "Repository" [disabled]:
+      - option "acme/web" [selected]
+    - text: Search open issues
+    - textbox "Search open issues": c-group
+    - group "Filter issues":
+      - button /Not in factory \(\d+\)/ [pressed]
+      - button "In factory (0)"
+      - button /All open \(\d+\)/
+    - list:
+      - listitem:
+        - checkbox /#\d+ c-group fixture issue \d+/ [disabled]
+        - text: /#\d+ c-group fixture issue \d+/
+    - heading "Send results" [level=3]
+    - alert: The middle reply was lost.
+    - list:
+      - listitem: "#1 · Labelled"
+      - listitem: "#2 · Labelled"
+      - listitem: "#3 · Labelled"
+      - listitem: "#4 · Labelled"
+      - listitem: "#5 · Labelled"
+      - listitem: "#6 · Labelled"
+      - listitem: "#7 · Labelled"
+      - listitem: "#8 · Labelled"
+      - listitem: "#9 · Labelled"
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+      - listitem: /#\d+ · Labelled/
+    - paragraph: "/Unresolved: #\\d+/"
+    - paragraph: "/Not dispatched: #\\d+/"
+    - button "Check status"
+    - button "Acknowledge results" [disabled]
+    - paragraph: 0 selected
+    - button "Send to factory" [disabled]
+  - region "Waiting for the next sweep":
+    - heading "Waiting for the next sweep · 2" [level=2]
+    - button "Sweep now"
+    - list:
+      - listitem:
+        - strong: Polish keyboard shortcuts
+        - paragraph: 2 min ago
+        - text: Chore
+      - listitem:
+        - strong: /#\d+ · Rerun the slow integration tests/
+        - paragraph: Age unknown
+    - status: "Sweep estimate: in 4 min · every 5 min"
