@@ -204,7 +204,7 @@ describe("approval reads and owner confirmation", () => {
   const projectId = "queue-project";
   const at = "2026-12-08T15:00:00.000Z";
   const now = "2026-12-08T17:00:00.000Z";
-  const panelContext = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+  const panelContext = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
 
   function sources() {
     const workItems = new WorkItems(store.dir);
@@ -255,7 +255,7 @@ describe("approval reads and owner confirmation", () => {
       const input = { projectId, cardId: card.id, revision: card.revision };
       for (const action of OWNER_ACTION_NAMES) expect(source.api).not.toHaveProperty(action);
       for (const raw of ["gateDecide", "retry", "reopen"]) expect(handlers.has(`api.${raw}`)).toBe(false);
-      expect(await confirm(input, { caller: { surface: "panel", contributionId: "another-panel" } })).toMatchObject({ ok: false, error: "not-owner" });
+      expect(await confirm(input, { panel: { surface: "panel", contributionId: "another-panel" } })).toMatchObject({ ok: false, error: "not-owner" });
       expect(store.lead("lead1")?.brief?.confirmedBy).toBeUndefined();
       expect(await confirm(input)).toMatchObject({ ok: true, briefConfirmation: { saved: true, notified: false, started: false }, last: { undoable: false } });
       expect(store.lead("lead1")?.brief?.confirmedBy).toBe("panel");

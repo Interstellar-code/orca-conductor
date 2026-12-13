@@ -846,7 +846,7 @@ describe("factory settings and workstreams CLI", () => {
 describe("approvals CLI", () => {
   const projectId = "queue-project";
   const at = "2026-12-08T17:00:00.000Z";
-  const context = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+  const context = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
 
   it("refuses an actual non-TTY approval action before contacting a worker", () => {
     const root = mkdtempSync(join(tmpdir(), "conductor-approvals-cli-"));
