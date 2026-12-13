@@ -69,11 +69,10 @@ Build the panel and local harness:
 
 ```sh
 npm run build
-node dev/build-harness.mjs
 node dev/build-teams-harness.mjs
 ```
 
-Open `dev/panel-harness.html?sidebar=runs` in a browser. **Factory runs** and **All runs** show scoped active runs below the pin. **Ended today** counts runs that closed since local midnight, including the pinned run if it closed today, and shows up to 50. **Teams** and **History** are under **More**. **Overview** and **Inbox** are placeholders. To preview Approvals, add `&approvals=worker:factory` for worker fixtures or `&approvals=design:sidebar` for design examples, including a UI-check card. The harness does not take live Orca actions.
+Open `dev/panel-harness.html?sidebar=runs` in a browser. **Factory runs** and **All runs** show scoped active runs below the pin. **Ended today** counts runs that closed since local midnight, including the pinned run if it closed today, and shows up to 50. **Teams** and **History** are under **More**. **Overview** is a placeholder. To preview Approvals, add `&approvals=worker:factory` for worker fixtures or `&approvals=design:sidebar` for design examples, including a UI-check card. To preview Inbox, open `dev/panel-harness.html?sidebar=shell-stubs&inbox=board`; mutations there use offline fixtures. In Orca, Inbox reads are available, but Add, Send, Resume, and Sweep are disabled.
 
 ### Drive it from other agents (`orca-conductor`)
 

@@ -216,7 +216,9 @@ function PolicyExample({ card, scope, onResult }: { card: ApprovalCard; scope: P
 if (harness.__setPanelRun) {
   harness.__setPanelRun(stateOf);
   const params = new URLSearchParams(location.search);
-  const inboxScenario = params.has("sidebar") ? params.get("inbox") : null;
+  const grantCutover = params.get("grantCutover") === "1";
+  const approvalHint = params.get("approvalHintDriver") === "1";
+  const inboxScenario = !grantCutover && !approvalHint && params.has("sidebar") ? params.get("inbox") : null;
   if (inboxScenario && fixtureInboxWrites.has(inboxScenario)) {
     harness.__panelDriverMounted = true;
     const root = createRoot(document.getElementById("root")!);
@@ -244,7 +246,7 @@ if (harness.__setPanelRun) {
       ]);
       return outcomes.map((result) => result.status === "rejected");
     } });
-  } else if (params.get("grantCutover") === "1") {
+  } else if (grantCutover) {
     harness.__panelDriverMounted = true;
     const element = document.getElementById("root")!;
     const session = createRoot(element);
@@ -255,7 +257,7 @@ if (harness.__setPanelRun) {
     };
     harness.__mountSidebar = mountSidebar;
     session.render(<SessionDriver mountSidebar={mountSidebar} />);
-  } else if (params.get("approvalHintDriver") === "1") {
+  } else if (approvalHint) {
     harness.__panelDriverMounted = true;
     createRoot(document.getElementById("root")!).render(<ApprovalHintDriver />);
   }
