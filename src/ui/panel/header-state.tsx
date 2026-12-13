@@ -2,7 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import type { FactoryStatusView } from "../../shared/views";
 import { t } from "../i18n";
 import { Banner, Button, Icon } from "../kit";
-import { call, callOwner, onChanged } from "../orca";
+import { call, callOwner } from "../orca";
+import { onSidebarChanged } from "./changed";
 import { age } from "./runs-model";
 
 interface FactoryHeader {
@@ -59,7 +60,7 @@ export function useFactoryHeader(projectId: string | null, lease?: AbortSignal |
     };
     lease.addEventListener("abort", releaseReadback, { once: true });
     poll();
-    const unsubscribe = onChanged(poll);
+    const unsubscribe = onSidebarChanged(poll);
     const interval = setInterval(poll, 15_000);
     return () => {
       current.current = null;

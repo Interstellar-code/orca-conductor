@@ -32,6 +32,42 @@ const exportCard = (page: Page) => panel(page).getByRole("button", { name: /#131
 const status = (paused: boolean, pausedSince: string | null, heldCount: number) => ({
   ok: true, projectId: "project", paused, pausedSince, heldCount, sweep: { state: "off", pausedReason: paused ? "paused" : null },
 });
+test("Worker change bursts stay within the Orca frame budget and refresh the final change", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    // Match the Orca bridge's sliding window. Rejected calls do not spend budget.
+    const admitted: number[] = [];
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(host: Window["orca"]) {
+        const request = host.plugin.request.bind(host.plugin);
+        host.plugin.request = async function<T>(name: string, input?: unknown, options?: { timeoutMs?: number }) {
+          const now = performance.now();
+          while (admitted.length && admitted[0]! <= now - 10_000) admitted.shift();
+          if (admitted.length >= 120) throw new Error("Too many requests.");
+          admitted.push(now);
+          return request<T>(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: host });
+      },
+    });
+  });
+  await openOverview(page, "targets");
+  await expect(exportCard(page)).toBeVisible();
+  for (let i = 0; i < 20; i++) {
+    await changes(page);
+    await page.clock.runFor(400);
+  }
+  await expect(page.getByText(/Too many requests\./)).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = window as unknown as OverviewHost;
+    host.__removeOverviewCard("escalation:W00000131:2026-12-08T14:00:00.000Z");
+    host.__overviewChanged();
+  });
+  await page.clock.runFor(2_100);
+  await expect(exportCard(page)).toHaveCount(0);
+});
+
 const scenes = ["board", "quiet", "long-text", "no-project", "all-projects", "paused", "pause-fails", "resume-fails", "status-unreadable",
   "project-switch", "section-errors", "loading", "hung-section", "activity-pages", "incomplete", "targets", "actionable-cap", "card-variants",
   "duplicate-project-teams", "pending-brief", "combined-header", "shortcuts"] as const;

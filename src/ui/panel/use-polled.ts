@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { onChanged } from "../orca";
+import { onSidebarChanged } from "./changed";
 
 export const RefreshEpoch = createContext(0);
 /** Aborted synchronously on focus or scope change, before readers render with the next selector. */
@@ -42,7 +42,7 @@ export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => 
     const request = () => { void poll(); };
     load.current = request;
     request();
-    const unsubscribe = onChanged(request);
+    const unsubscribe = onSidebarChanged(request);
     const timer = setInterval(request, interval);
     return () => { controller.abort(); load.current = null; unsubscribe(); clearInterval(timer); };
   }, [key, interval, lease, generation, catchUp]);
