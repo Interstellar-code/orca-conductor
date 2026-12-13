@@ -184,6 +184,9 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .sidebar-header { --gap: 8px; padding: 10px 14px 0; border-bottom: 1px solid var(--border); }
 .sidebar-project { flex: 1; min-width: 0; }
 .sidebar-scope { --gap: 4px; flex: none; }
+.factory-pause-banner { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.factory-pause-banner .grow { flex-basis: min(100%, 12rem); min-width: 0; }
+.factory-pause-meta { display: block; }
 .sidebar-nav { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
 .sidebar-nav .tabs { border-bottom: none; min-width: 0; }
 .sidebar-nav .tabs button { margin-bottom: 0; }
