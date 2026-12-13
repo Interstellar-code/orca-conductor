@@ -230,6 +230,7 @@ export const CARD_ACTIONS: Record<Exclude<ApprovalCard["kind"], "escalation" | "
   "command-stopped": retry,
   "stage-time": takeOver,
   "lead-never-started": takeOver,
+  "approval-missing": takeOver,
   "handoff-capacity-cycle": takeOver,
   "flow-problems": { actions: [], links: ["item"] },
   decision: { actions: ["answer-yes", "answer-no"], links: ["run", "run-report", "item"] },

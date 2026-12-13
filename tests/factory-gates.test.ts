@@ -263,7 +263,7 @@ describe("Retry of a stopped command across Pause, restart and Resume", () => {
     await restarted.tick();
     expect(starts).toHaveLength(1);
     now = new Date(Date.parse(initial) + 2 * HOUR).toISOString();
-    await restarted.resume(projectId, "resume-after-retry");
+    await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume-after-retry"))!);
     await restarted.tick();
     expect(starts).toHaveLength(2);
     const relaunched = starts[1]!.effect;
@@ -289,9 +289,11 @@ describe("Retry of a stopped command across Pause, restart and Resume", () => {
 describe("project pause and resume events", () => {
   it("writes exactly one project-only event per actual change, idempotently", async () => {
     const pause = async () => { await state.setPaused(projectId, true, now); await state.recoverAudit(); };
+    let resumeId: string;
     const resume = async () => {
-      await state.beginResume(projectId, "resume-1", now);
-      await state.finishResume(projectId, "resume-1", now);
+      resumeId ??= (await state.prepareResumeId(projectId, "resume-1"))!;
+      await state.beginResume(projectId, resumeId, now);
+      await state.finishResume(projectId, resumeId, now);
       await state.recoverAudit();
     };
     await pause();
@@ -300,9 +302,8 @@ describe("project pause and resume events", () => {
     await resume();
     const projectRows = (await log.list({ limit: 50 })).events.filter(({ action }) => action === "paused" || action === "resumed");
     expect(projectRows.map(({ action }) => action).sort()).toEqual(["paused", "resumed"]);
-    for (const row of projectRows) {
-      expect(row).toMatchObject({ projectId, itemId: null, actor: "user" });
-    }
+    expect(projectRows.find(({ action }) => action === "paused")).toMatchObject({ projectId, itemId: null, kind: "conductor", actor: "socket" });
+    expect(projectRows.find(({ action }) => action === "resumed")).toMatchObject({ projectId, itemId: null, kind: "you", actor: "user" });
   });
 
   it("writes the same single project-only event for an empty project", async () => {
@@ -310,6 +311,6 @@ describe("project pause and resume events", () => {
     await state.recoverAudit();
     await state.recoverAudit();
     const rows = (await log.list({ limit: 50 })).events.filter(({ action }) => action === "paused");
-    expect(rows).toEqual([expect.objectContaining({ projectId, itemId: null, data: { heldCount: 0 } })]);
+    expect(rows).toEqual([expect.objectContaining({ projectId, itemId: null, data: expect.objectContaining({ heldCount: 0 }) })]);
   });
 });

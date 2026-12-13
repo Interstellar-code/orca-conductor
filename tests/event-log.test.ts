@@ -67,6 +67,36 @@ describe("factory event log", () => {
     expect(parseEventLine(JSON.stringify({ ...legacy, data: { nested: [] } }))).toBeNull();
   });
 
+  it("waits for a replacement automation backfill before resolving overlapping summary times", async () => {
+    await events.append({ kind: "automation", action: "sweep-ran", text: "Early", actor: "automation", projectId: "a" }, T1);
+    await events.append({ kind: "automation", action: "sweep-ran", text: "Late", actor: "automation", projectId: "a" }, T3);
+    const target = events as unknown as { lines(month: string): Promise<{ lines: string[]; separator: string }> };
+    const lines = target.lines.bind(events);
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    let secondStarted!: () => void;
+    const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const second = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    const started = new Promise<void>((resolve) => { secondStarted = resolve; });
+    vi.spyOn(target, "lines").mockImplementationOnce(async (month) => { await first; return lines(month); })
+      .mockImplementationOnce(async (month) => { secondStarted(); await second; return lines(month); });
+    const middle = events.latestAutomations(T2);
+    const earlier = events.latestAutomations(T1);
+    const later = events.latestAutomations(T3);
+    releaseFirst();
+    await started;
+    releaseSecond();
+    expect((await middle).map(({ text }) => text)).toEqual(["Early"]);
+    expect((await earlier).map(({ text }) => text)).toEqual(["Early"]);
+    expect((await later).map(({ text }) => text)).toEqual(["Late"]);
+  });
+
+  it("accepts a valid cursor older than the since boundary", async () => {
+    const old = await events.append(eventInput(), T1);
+    await events.append(eventInput(), NEXT_MONTH);
+    expect(await events.list({ before: old.id, since: NEXT_MONTH })).toEqual({ events: [], nextBefore: null });
+  });
+
   it("preserves original event positions on duplicate retries across months and restart", async () => {
     const first = await events.appendOnce("operation#0", eventInput({ text: "First row" }), T1);
     const second = await events.appendOnce("operation#1", eventInput({ text: "Second row" }), T2);

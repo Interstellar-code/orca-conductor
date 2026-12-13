@@ -65,6 +65,20 @@ afterEach(async () => {
 });
 
 describe("routing worker receipts", () => {
+  it("uses the configured repository for both preview and persisted routing", async () => {
+    const { items, routing, project } = services();
+    await writeFile(factory, JSON.stringify({ version: 1, intake: { github: { repository: "example/project" } },
+      routing: { rules: [{ id: "ui", when: { filesUnder: ["src/ui"] }, goesTo: target }] } }));
+    const own = await items.create({ kind: "chore", title: "https://github.com/example/project/blob/main/src/ui/panel.tsx",
+      source: "manual", projectId }, original);
+    const other = await items.create({ kind: "chore", title: "https://github.com/other/project/blob/main/src/ui/panel.tsx",
+      source: "manual", projectId }, original);
+    expect(await routing.previewRules(project, own)).toMatchObject({ outcome: "routed", target });
+    expect(await routing.previewRules(project, other)).toMatchObject({ outcome: "needs" });
+    expect((await routing.routeIntake(own.id, projectId, "own")).outcome).toMatchObject({ outcome: "routed", target });
+    expect((await routing.routeIntake(other.id, projectId, "other")).outcome).toMatchObject({ outcome: "needs" });
+  });
+
   it.each([
     ["intake", "before append"], ["intake", "after append"],
     ["owner pick", "before append"], ["owner pick", "after append"],

@@ -286,9 +286,12 @@ async function createHarness(opts: {
       item: (id) => activeItems.get(id),
       refreshGate: () => undefined,
       consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
+      refusePlanStart: async (id, effectId, visit, code) => {
+        await engine.handle(id, { type: "plan-approval-refused", effectId, visit, detail: new ApprovalError(code).message });
+      },
       rejectContinuation: async (id, effectId, code) => {
         if (["APPROVAL_DIGEST_MISMATCH", "APPROVAL_PLAN_UNREADABLE", "APPROVAL_UNREADABLE", "APPROVAL_EXPIRED",
-          "APPROVAL_REVOKED", "APPROVAL_NOT_FOUND"].includes(code)) {
+          "APPROVAL_REVOKED"].includes(code)) {
           await engine.handle(id, { type: "rejected-plan", effectId, detail: new ApprovalError(code).message });
         }
       },
@@ -589,7 +592,7 @@ describe("Development preset walk-through", () => {
     expect(await items2.get(item.id)).toMatchObject({ status: "needs", flow: { visit: atGate.flow!.visit, block: "pgate", held: null } });
 
     advance(30);
-    await h2.engine.resume(projectId, "resume-after-skip");
+    await h2.engine.resume(projectId, (await state.prepareResumeId(projectId, "resume-after-skip"))!);
     advance(10);
     await h2.engine.tick();
     expect(await items2.get(item.id)).toMatchObject({ flow: { gateOutcome: { decision: "skipped", visit: atGate.flow!.visit } } });
@@ -627,7 +630,40 @@ describe("Development preset walk-through", () => {
     });
     advance(10);
     await h2.engine.tick();
-    expect(await items2.get(itemMissing.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "lead-never-started" } } });
+    const reason = "Build requires the exact approval from the Plan visit.";
+    expect(await items2.get(itemMissing.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "approval-missing", reason } } });
+    expect((await log.list({ itemId: itemMissing.id })).events).toContainEqual(expect.objectContaining({
+      action: "escalated", data: expect.objectContaining({ code: "approval-missing", reason }),
+    }));
+  });
+
+  it("escalates a Build kickoff when the named Plan approval is absent from the store", async () => {
+    const h = await createHarness();
+    const item = await h.routeManual("Missing named grant");
+    advance(10);
+    await h.engine.tick();
+    const plan = makePlan("missing-grant");
+    await writeFile(join(worktreePath, "docs/plans/absent.md"), plan);
+    await writeFile(join(worktreePath, "docs/plans/absent.review.jsonl"), `${verdictRow("egm", plan)}\n${verdictRow("readiness", plan)}\n`);
+    const planning = await h.kickoffCurrent(item.id);
+    await h.closeRun(planning.run!.id, { note: "Plan done" });
+    advance(10);
+    await h.engine.tick();
+    const gate = (await items.get(item.id))!;
+    await h.engine.handle(item.id, {
+      type: "gate-resolved", authority: "worker", visit: gate.flow!.visit!, operationId: "approve-missing-grant",
+      decision: "approved", approvalId: "APR-00000000", note: "Plan approved",
+    });
+    advance(10);
+    await h.engine.tick();
+
+    const kickoff = await h.kickoffCurrent(item.id);
+    expect(kickoff.res).toMatchObject({ isError: true, data: { code: "APPROVAL_NOT_FOUND" } });
+    const reason = new ApprovalError("APPROVAL_NOT_FOUND").message;
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "approval-missing", reason } } });
+    expect((await log.list({ itemId: item.id })).events).toContainEqual(expect.objectContaining({
+      action: "escalated", data: expect.objectContaining({ code: "approval-missing", reason }),
+    }));
   });
 
   it("refuses changed plan bytes at kickoff, invalidates the continuation under lock, and opens a fresh waiting Plan visit or takes bounded rework", async () => {

@@ -7,8 +7,9 @@ import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FlowSchema } from "../src/shared/workstream-flow";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
-import { OWNER_ACTION_NAMES, type OwnerApi } from "../src/worker/approval-grants";
-import type { ClientDeps } from "../src/worker/client";
+import { CONDUCTOR_PANEL_CONTRIBUTION_ID, OWNER_ACTION_NAMES, createOwnerRegistry, type OwnerApi } from "../src/worker/approval-grants";
+import { ApprovalService } from "../src/worker/approvals";
+import { handleOwnerAction, type ClientDeps } from "../src/worker/client";
 import { createEngine, type EngineDeps } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
@@ -82,6 +83,52 @@ async function activity() {
   return (await events.list({})).events.filter(({ action }) => action === "paused" || action === "resumed");
 }
 
+it("records the trusted pause entry point through audit recovery", async () => {
+  vi.spyOn(writer, "recordOnce").mockRejectedValueOnce(new Error("interrupted"));
+  expect(await api().pause(project, "panel")).toMatchObject({ ok: false, error: { code: "event_failed" } });
+  restart();
+  await state.recoverAudit();
+  expect(await activity()).toMatchObject([{ kind: "you", actor: "user", action: "paused", text: "Factory paused", data: { source: "panel" } }]);
+});
+
+it("identifies an unverified socket pause without attributing it to the owner", async () => {
+  expect(await api().pause(project)).toMatchObject({ ok: true, paused: true });
+  expect(await activity()).toMatchObject([
+    { kind: "conductor", actor: "socket", action: "paused", text: "Factory paused by an unverified socket request", data: { source: "socket" } },
+  ]);
+});
+
+it("audits opt-in CLI pause as an owner action only after the panel challenge is redeemed", async () => {
+  const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
+  const factory = api();
+  const registry = createOwnerRegistry({
+    approvals: new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now, openVisit: async () => null }),
+    store: new Store(namespace),
+    workspace: async () => ({ ok: true, projectId, root: checkout }),
+    resolveTeam: async () => null, notify: async () => false, changed: () => undefined,
+    actions: { pauseAsOwner: { execute: async (_, { projectId, principal }) => ({ ...await factory.pause({ projectId }, principal.via) }) } },
+  });
+  registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() {} }; } });
+  try {
+    const client = { client: true, cwd: checkout, terminalId: null, workspaceId: null, userDataPath: null };
+    expect(await handleOwnerAction({
+      ...client, command: "owner-action-request", input: { verb: "factory-pause", args: ["pause", "--owner", "--project", projectId] },
+    }, registry)).toMatchObject({ isError: false, data: { action: "pauseAsOwner", target: projectId } });
+    expect(await factory.factoryStatus(project)).toMatchObject({ ok: true, paused: false });
+    expect(await activity()).toEqual([]);
+    const [{ requestId, code }] = await handlers.get("api.pendingGrants")!({}, {
+      panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID },
+    }) as [{ requestId: string; code: string }];
+    expect(await handleOwnerAction({ ...client, command: "owner-action-redeem", input: { requestId, code } }, registry))
+      .toMatchObject({ isError: false, data: { paused: true } });
+    expect(await activity()).toMatchObject([
+      { kind: "you", actor: "user", action: "paused", text: "Factory paused from the CLI", data: { source: "cli" } },
+    ]);
+  } finally {
+    registry.dispose();
+  }
+});
+
 it("reports corrupt pause state as a typed failure rather than an owner Pause", async () => {
   await writeFile(join(root, "factory-state.json"), "{broken");
   expect(await api().factoryStatus(project)).toEqual({ ok: false, error: { code: "state_unreadable",
@@ -107,8 +154,8 @@ it("replays a Pause committed before append once with the persisted timestamp, i
   expect(await state.recoverAudit()).toEqual({ ok: true });
   expect(await state.recoverAudit()).toEqual({ ok: true });
   expect(await api().pause(project)).toMatchObject({ ok: true, changed: false, paused: true, pausedSince: saved.since, heldCount: 0 });
-  expect(await activity()).toMatchObject([{ kind: "you", actor: "user", action: "paused", at: saved.since,
-    projectId, itemId: null, data: { heldCount: 0 } }]);
+  expect(await activity()).toMatchObject([{ kind: "conductor", actor: "socket", action: "paused", at: saved.since,
+    projectId, itemId: null, data: { heldCount: 0, source: "socket" } }]);
 });
 
 it("replays Resume after clearance and deduplicates an append that succeeded before its acknowledgment", async () => {
@@ -116,7 +163,8 @@ it("replays Resume after clearance and deduplicates an append that succeeded bef
   const record = writer.recordOnce.bind(writer);
   vi.spyOn(writer, "recordOnce").mockRejectedValueOnce(new Error("crash before Resume audit append"));
   now = resumed;
-  await expect(engine().resume(projectId, "resume-operation")).rejects.toThrow("crash before Resume audit append");
+  const resumeId = (await state.prepareResumeId(projectId, "resume-operation"))!;
+  await expect(engine().resume(projectId, resumeId)).rejects.toThrow("crash before Resume audit append");
   expect(await state.isPaused(projectId)).toMatchObject({ paused: false, resume: null });
   expect((await activity()).map(({ action }) => action)).toEqual(["paused"]);
   vi.spyOn(writer, "recordOnce").mockImplementationOnce(async (...args) => {
@@ -127,7 +175,7 @@ it("replays Resume after clearance and deduplicates an append that succeeded bef
   restart();
   await state.recoverAudit();
   await state.recoverAudit();
-  expect(await engine().resume(projectId, "resume-operation")).toMatchObject({ ok: true, changed: false });
+  expect(await engine().resume(projectId, resumeId)).toMatchObject({ ok: true, changed: false });
   const rows = await activity();
   expect(rows).toHaveLength(2);
   expect(rows.filter(({ action }) => action === "resumed")).toMatchObject([{ projectId, itemId: null, kind: "you", actor: "user",
@@ -185,7 +233,7 @@ it("recovers interrupted clock stamping without losing an occupied handoff or la
   const interrupted = vi.spyOn(items, "withFlowLock").mockImplementation((apply) => save((write, lease) =>
     apply(async (...args) => { await write(...args); throw new Error("crash after a clock stamp"); }, lease)));
   now = resumed;
-  await expect(engine(selected, start).resume(projectId, "resume-occupied")).rejects.toThrow("crash after a clock stamp");
+  await expect(engine(selected, start).resume(projectId, (await state.prepareResumeId(projectId, "resume-occupied"))!)).rejects.toThrow("crash after a clock stamp");
   interrupted.mockRestore();
   expect(await state.isPaused(projectId)).toMatchObject({ paused: true });
   expect(admitted).toEqual([]);
@@ -215,7 +263,8 @@ it("fences a new command during persisted Resume and admits it once across overl
     { expectedRevision: 0, openVisit: { workstream: "delivery", stage: "command" } });
   await state.setPaused(projectId, true, started);
   now = resumed;
-  await state.beginResume(projectId, "resume-concurrent", resumed);
+  const resumeId = (await state.prepareResumeId(projectId, "resume-concurrent"))!;
+  await state.beginResume(projectId, resumeId, resumed);
   restart();
 
   const clearing = latch();
@@ -238,7 +287,7 @@ it("fences a new command during persisted Resume and admits it once across overl
   const recovery = driver.tick();
   try {
     await Promise.race([clearing.wait, recovery.then(() => { throw new Error("Tick returned without recovering Resume"); })]);
-    expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: "resume-concurrent" } });
+    expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: resumeId } });
     expect(await items.get(item.id)).toMatchObject({ flow: { clockFrom: resumed } });
     expect((await items.routeSnapshot(item.id))?.launch).toBeUndefined();
     expect(start).not.toHaveBeenCalled();

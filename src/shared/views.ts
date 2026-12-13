@@ -27,7 +27,11 @@ export type WorkstreamsSelector = ProjectSelector & { allProjects?: boolean };
 export type ApprovalLookup = ApprovalSelector & ({ planPath: string; phase: number | null } | { itemId: string; blockId: string; visitAt: string });
 export type ApprovalView = {
   [K in ApprovalRecord["kind"]]: Omit<Extract<ApprovalRecord, { kind: K }>, "mac" | "history" | "principal">;
-}[ApprovalRecord["kind"]] & { state: ApprovalState; principal: Pick<ApprovalRecord["principal"], "type" | "via"> };
+}[ApprovalRecord["kind"]] & {
+  state: ApprovalState;
+  principal: Pick<ApprovalRecord["principal"], "type" | "via">;
+  kickoffStatus?: "pending" | "failed";
+};
 
 export type OwnerResult<T extends object = Record<never, never>> = ({ ok: true } & T) | { ok: false; code: ApprovalErrorCode; error: string };
 
@@ -502,7 +506,7 @@ export interface RunListQuery {
 
 export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "decision" | "route";
 export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
-export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
+export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;

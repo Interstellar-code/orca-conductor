@@ -149,13 +149,28 @@ it.each([false, true])("retries the same reserved ID after process restart (gran
   expect(consume).toHaveBeenCalledTimes(consumed ? 1 : 2);
 });
 
+it("keeps the factory continuation if run publication cannot be checked", async () => {
+  const { approvals, grant, adapter, kickoff } = await setup();
+  const reject = vi.fn(async () => undefined);
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", { ...kickoff, rejectContinuation: reject });
+  vi.spyOn(runs, "readReservedRun").mockRejectedValueOnce(new Error("Run file temporarily unavailable"));
+  expect(await start()).toMatchObject({ isError: true, data: { code: "APPROVAL_UNREADABLE" } });
+  expect(reject).not.toHaveBeenCalled();
+  expect(await approvals.readApprovalRecords(true)).toMatchObject([{ id: grant!.id, kickoffStatus: "pending" }]);
+  expect(await start()).toMatchObject({ isError: false });
+  expect(runs.allRuns()).toEqual([expect.objectContaining({ approvalId: grant!.id })]);
+});
+
 it("does not adopt a grant consumed by an unrelated kickoff", async () => {
-  const { approvals, grant } = await setup();
+  const { approvals, grant, adapter, kickoff, effect, item } = await setup();
+  const refused = vi.fn(async () => undefined);
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", { ...kickoff, refusePlanStart: refused });
   const consume = vi.spyOn(approvals, "consumePlanApproval").mockRejectedValueOnce(new Error("interrupted before grant consumption"));
   expect(await start()).toMatchObject({ isError: true });
   const expected = consume.mock.calls[0]![0];
   await approvals.consumePlanApproval({ ...expected, run: { ...expected.run, id: "R00000001", leadAgentId: "unrelated" } });
   expect(await start()).toMatchObject({ isError: true, data: { code: "APPROVAL_USED" } });
+  expect(refused).toHaveBeenCalledWith(item.id, effect.id, effect.visit, "APPROVAL_USED");
   expect(runs.allRuns()).toEqual([]);
   expect((await approvals.readApprovalRecords()).find(({ id }) => id === grant!.id)?.usedBy).toMatchObject({ runId: "R00000001" });
 });

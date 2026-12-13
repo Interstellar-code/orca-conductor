@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -213,6 +213,40 @@ describe("isPlanCandidatePath", () => {
 });
 
 describe("Decider plan check integration", () => {
+  it("preserves selections saved concurrently by separate deciders", async () => {
+    const project = makeProject({ development: { flow: devPreset } });
+    const engine = createEngine({ items, state, writer, clock: () => now, project: async () => project, start: async () => startStage() });
+    const first = await routeItem("development");
+    const atCheck = await advanceToPlanCheck(engine, first.id);
+    const second = await routeItem("development");
+    const path = "docs/plans/feature.md";
+    await writeFile(join(repoDir, path), validPlan());
+    const deps = { dir: namespace, resolveTeam, baselineFor: async () => baseline };
+    await Promise.all([
+      new Decider(deps).decide(atCheck, project),
+      new Decider(deps).decide({ ...atCheck, id: second.id }, project),
+    ]);
+    const { selections } = JSON.parse(await readFile(join(namespace, "plan-decisions.json"), "utf8"));
+    for (const { id } of [first, second]) {
+      expect(selections[`${id}:development`]).toEqual({ workspacePath: repoDir, baseline, selectedPath: path });
+    }
+  });
+
+  it.each(["{", '{"version":2,"selections":{}}', '{"version":1,"selections":{"item":null}}'])("reports and preserves damaged selection data: %s", async (contents) => {
+    const project = makeProject({ development: { flow: devPreset } });
+    const engine = createEngine({ items, state, writer, clock: () => now, project: async () => project, start: async () => startStage() });
+    const item = await routeItem("development");
+    const atCheck = await advanceToPlanCheck(engine, item.id);
+    const file = join(namespace, "plan-decisions.json");
+    await writeFile(file, contents);
+    await writeFile(join(repoDir, "docs/plans/feature.md"), validPlan());
+    const decider = new Decider({ dir: namespace, resolveTeam, baselineFor: async () => baseline });
+    expect(await decider.decide(atCheck, project)).toMatchObject({
+      type: "decision", answer: null, by: "plan-check", detail: expect.stringContaining("plan-decisions.json"),
+    });
+    expect(await readFile(file, "utf8")).toBe(contents);
+  });
+
   it("uses fallback for zero or multiple candidates before any header check, ignoring review artifacts and gitignored files", async () => {
     const project = makeProject({ development: { flow: devPreset } }, { plancheckFallback: "send-to-owner" });
     const decider = new Decider({ dir: namespace, resolveTeam, baselineFor: async () => baseline });
@@ -387,6 +421,12 @@ describe("Decider rules and fallbacks", () => {
     const byFile = await runRoute({ title: "Fix src/ui/panel.tsx crash" });
     expect(byFile.flow?.block).toBe("ui");
 
+    project.settings.intake.github.repository = "owner/project";
+    const ownLink = await runRoute({ details: "https://github.com/owner/project/blob/main/src/ui/panel.tsx" });
+    expect(ownLink.flow?.block).toBe("ui");
+    const externalLink = await runRoute({ details: "https://github.com/other/project/blob/main/src/ui/panel.tsx" });
+    expect(externalLink.flow?.block).toBe("tri");
+
     const noSignal = await runRoute({ title: "API returns 500 on empty body" });
     expect(noSignal.flow?.block).toBe("tri");
   });
@@ -452,7 +492,7 @@ describe("PR checks port", () => {
     expect(parsePrChecksOutput(JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }, { name: "lint", bucket: "skipping", state: "SKIPPED" }]))).toMatchObject({ status: "pass" });
     expect(parsePrChecksOutput(JSON.stringify([{ name: "ci", bucket: "pass" }, { name: "e2e", bucket: "fail", state: "FAILURE" }]))).toMatchObject({ status: "fail", detail: expect.stringContaining("e2e") });
     expect(parsePrChecksOutput(JSON.stringify([{ name: "ci", bucket: "pass" }, { name: "build", bucket: "pending", state: "IN_PROGRESS" }]))).toMatchObject({ status: "pending", detail: expect.stringContaining("build") });
-    expect(parsePrChecksOutput("[]")).toMatchObject({ status: "unclear" });
+    expect(parsePrChecksOutput("[]")).toMatchObject({ status: "absent" });
     expect(parsePrChecksOutput("not-json")).toMatchObject({ status: "unclear" });
   });
 
@@ -532,10 +572,22 @@ describe("PR checks port", () => {
     await engine.handle(item.id, passInput!);
     expect(await items.get(item.id)).toMatchObject({ status: "shipped", flow: { block: "end" } });
 
-    // 3. Runner error (no PR found) -> unclear -> exit-result unclear
-    runner.mockRejectedValueOnce(Object.assign(new Error("no pull requests found for branch"), { stderr: "no pull requests found" }));
-    const unclearInput = await pollPrChecks(prChecks, waiting2);
-    expect(unclearInput).toMatchObject({ type: "exit-result", result: "unclear", detail: expect.stringContaining("No open pull request") });
+    const since = Date.parse(waiting2.flow!.awaiting!.at);
+    for (const [response, detail] of [
+      [[], "No pull request checks were reported."],
+      [new Error("no checks reported on the 'feature' branch"), "No pull request checks were reported."],
+      [new Error("no pull requests found for branch"), "No open pull request found for this branch."],
+    ] as const) {
+      if (response instanceof Error) runner.mockRejectedValueOnce(response).mockRejectedValueOnce(response);
+      else {
+        const json = JSON.stringify(response);
+        runner.mockResolvedValueOnce(json).mockResolvedValueOnce(json);
+      }
+      expect(await pollPrChecks(prChecks, waiting2, since + 119_999)).toBeNull();
+      expect(await pollPrChecks(prChecks, waiting2, since + 120_000)).toMatchObject({ type: "exit-result", result: "unclear", detail });
+    }
+    runner.mockResolvedValueOnce("not-json");
+    expect(await pollPrChecks(prChecks, waiting2, since)).toMatchObject({ type: "exit-result", result: "unclear", detail: "gh pr checks returned invalid JSON." });
 
     // 4. Exit code 8 (pending) with no JSON stdout stays pending -> poll returns null
     runner.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 8, stderr: "" }));
@@ -571,7 +623,7 @@ process.exit(1);
     expect(await pendingEmptyPort.check(repoDir)).toEqual({ status: "pending", detail: "Waiting on PR checks." });
 
     const noPrPort = createPrChecks({ binary: script, env: { ...process.env, FAKE_GH_MODE: "nopr" } });
-    expect(await noPrPort.check(repoDir)).toEqual({ status: "unclear", detail: "No open pull request found for this branch." });
+    expect(await noPrPort.check(repoDir)).toEqual({ status: "absent", detail: "No open pull request found for this branch." });
 
     const missingGhPort = createPrChecks({ binary: join(root, "nonexistent-gh-bin") });
     expect(await missingGhPort.check(repoDir)).toEqual({ status: "unclear", detail: "GitHub CLI (gh) is not installed." });

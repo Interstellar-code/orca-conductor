@@ -207,7 +207,8 @@ const scenarios: Record<Scenario, Sources> = {
 
 function fixtureWorker(sources: Sources) {
   const items = sources.items ?? [];
-  const events: ApprovalQueueDeps["events"] = {
+  const events: ApprovalQueueDeps["events"] & { latestAutomations(at: string): Promise<FactoryEvent[]> } = {
+    latestAutomations: async (time) => (sources.events ?? []).filter((row) => row.kind === "automation" && Date.parse(row.at) <= Date.parse(time)),
     list: async ({ scope, kind, since } = {}) => ({
       events: (sources.events ?? []).filter((row) =>
         (!scope || scope.allProjects || row.projectId === scope.projectId) && (!kind || kind.includes(row.kind))

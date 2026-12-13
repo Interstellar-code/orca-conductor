@@ -315,7 +315,7 @@ async function main() {
   const verb = command.trim().toLowerCase();
   const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
   const approvalsAction = verb === "approvals" && ["approve", "send-back", "retry", "take-over", "undo", "answer", "route"].includes(args[0]);
-  const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
+  const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "factory" && args[0] === "pause" && args.includes("--owner") ? "factory-pause" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
   if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
     const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
     process.stderr.write(json ? `${JSON.stringify(refusal.data)}

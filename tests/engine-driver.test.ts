@@ -186,10 +186,11 @@ it("does not start while paused or during Resume and allows only an already admi
   await state.setPaused(projectId, true, initial);
   await engine.tick();
   expect(start).not.toHaveBeenCalled();
-  await state.beginResume(projectId, "resume-1", later);
+  const resumeId = (await state.prepareResumeId(projectId, "resume-1"))!;
+  await state.beginResume(projectId, resumeId, later);
   await engine.tick();
   expect(start).not.toHaveBeenCalled();
-  await engine.resume(projectId, "resume-1");
+  await engine.resume(projectId, resumeId);
   start.mockImplementationOnce(async () => {
     await state.setPaused(projectId, true, later);
     return launched("run-command");
@@ -210,7 +211,7 @@ it("reconciles a held Retry and its time floor durably before reserving the next
   await engine.handle(item.id, { type: "retry", authorizationId: "owner-held-retry" });
   expect(await items.get(item.id)).toMatchObject({ status: "open", flow: { held: { reason: "paused" } } });
   now = later;
-  await state.beginResume(projectId, "held-resume", later);
+  await state.beginResume(projectId, (await state.prepareResumeId(projectId, "held-resume"))!, later);
   const restarted = createEngine(deps({ items: new WorkItems(namespace, { stateRoot: root }), start }));
   await restarted.tick();
   expect(start).toHaveBeenCalledTimes(1);

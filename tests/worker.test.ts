@@ -269,6 +269,28 @@ describe("approval reads and owner confirmation", () => {
     }
   });
 
+  it("attributes a verified terminal brief confirmation to the CLI", async () => {
+    const source = sources();
+    const { registry, notify, handlers } = ownerRegistry(source);
+    try {
+      await pendingBrief();
+      const [card] = (await source.api.approvals({ projectId })).cards;
+      await expect(registry.request({
+        action: "confirmBriefCard", input: { projectId, cardId: card.id, revision: card.revision },
+      })).resolves.toMatchObject({ ok: true });
+      const [challenge] = await handlers.get("api.pendingGrants")!({}, panelContext) as { requestId: string; code: string }[];
+      await expect(registry.redeem({ requestId: challenge.requestId, code: challenge.code })).resolves.toMatchObject({ ok: true });
+      expect(store.pendingBrief("lead1")?.confirmedBy).toBe("cli");
+      expect(notify).toHaveBeenCalledWith("lead1", expect.stringContaining("confirmed via CLI"));
+      expect((await source.eventLog.list({ scope: { projectId }, kind: ["you"] })).events).toContainEqual(expect.objectContaining({
+        action: "brief-confirmed", data: expect.objectContaining({ via: "cli" }),
+      }));
+    } finally {
+      registry.dispose();
+      source.host.mockRestore();
+    }
+  });
+
   it.each(["changed", "factory"] as const)("refuses a prepared brief that becomes %s inside the index mutation", async (change) => {
     const source = sources();
     const { registry, confirm, notify } = ownerRegistry(source);

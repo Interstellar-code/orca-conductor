@@ -52,6 +52,25 @@ for (const [scenario, copy] of [
   });
 }
 
+for (const [status, copy] of [
+  ["failed", "Approval spent; no run start was confirmed. Approve again to retry."],
+  ["pending", "Approval spent; run start is pending recovery. Restart Conductor to retry recovery."],
+] as const) {
+  test(`spent approval with ${status} kickoff does not claim a run started`, async ({ page }) => {
+    await open(page, `kickoff-${status}`, 400);
+    const card = page.getByRole("region", { name: "Plan approval" });
+    await expect(card.getByRole("status")).toHaveText(copy);
+    await expectNoSideScroll(page);
+    const approve = card.getByRole("button", { name: "Approve plan", exact: true });
+    if (status === "pending") {
+      await expect(approve).toHaveCount(0);
+    } else {
+      await approve.click();
+      await expect(card.getByText("Approved for sha256:ab12cd34 · expires 14:02")).toBeVisible();
+    }
+  });
+}
+
 test("a typed refusal does not turn a changed revision into an approval", async ({ page }) => {
   await open(page, "error");
   await page.getByRole("button", { name: "Approve plan", exact: true }).click();

@@ -28,18 +28,20 @@ const fold = (text: string): string => text.trim().toLowerCase();
 
 export function normalizeRepoPath(path: string): string | null {
   const trimmed = path.trim();
-  if (/^(?:\/|[a-z][a-z0-9+.-]*:)|[\\\x00-\x1f]/i.test(trimmed)) return null;
-  const segments = trimmed.split("/");
+  if (/^(?:[\\/]|[a-z][a-z0-9+.-]*:)|[\x00-\x1f]/i.test(trimmed)) return null;
+  const segments = trimmed.replace(/\\/g, "/").split("/");
   if (segments.includes("..")) return null;
   return segments.filter((part) => part !== "" && part !== ".").join("/") || null;
 }
 
-export function extractFiles(text: string): string[] {
+export function extractFiles(text: string, repository?: string | null): string[] {
   const files = new Set<string>();
   for (const [token, quoted] of text.matchAll(/`([^`\r\n]+)`|[^\s`<>()\[\]{}"',;]+/g)) {
     const mention = quoted ?? token.replace(/[.!?]+$/, "");
-    if (!mention.includes("/")) continue;
-    const normalized = normalizeRepoPath(mention);
+    if (!/[\\/]/.test(mention)) continue;
+    const github = mention.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|tree)\/[^/]+\/([^?#]+)(?:[?#].*)?$/i);
+    if (github && github[1].toLowerCase() !== repository?.toLowerCase()) continue;
+    const normalized = normalizeRepoPath(github ? github[2] : mention);
     if (normalized) files.add(normalized);
   }
   return [...files];
@@ -49,11 +51,12 @@ export function routeFacts(
   item: Pick<WorkItem, "kind" | "labels" | "title" | "details" | "projectId" | "goesTo">,
   request: RouteRequest,
   fallback: DecisionFallback,
+  repository?: string | null,
 ): RouteFacts {
   return {
     kind: item.kind,
     labels: item.labels,
-    files: extractFiles(`${item.title}\n${item.details}`),
+    files: extractFiles(`${item.title}\n${item.details}`, repository),
     projectKnown: item.projectId !== null,
     request: request.mode === "use-stored-target" ? { ...request, storedTarget: item.goesTo } : request,
     fallback,

@@ -18,7 +18,11 @@ import type { LaunchLookup, LaunchReceipt, LaunchRequest } from "./engine";
 import { newLaunchId, type FactoryLaunch, type LeadSession, type Store, type TeamSource } from "./store";
 import { resolveNamedTeam, teamFiles } from "./teams";
 
-export class StageRefused extends Error {}
+export class StageRefused extends Error {
+  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" = "lead-never-started") {
+    super(message);
+  }
+}
 
 /** How many pre-launch failures of one stage start the engine retries before it escalates. */
 export const PRE_LAUNCH_ATTEMPTS = 3;
@@ -177,7 +181,7 @@ export class StageRunner {
     if (planGate) {
       if (!plan || plan.repo !== item.projectId || !approvedVisit || !gate?.visit.endsWith(`:${effect.workstream}/${planGate.id}`)
         || (gate.decision !== "approved" && gate.decision !== "skipped")) {
-        throw new StageRefused("Reviewed Plan provenance and an approved or skipped Plan visit are required for Build.");
+        throw new StageRefused("Reviewed Plan provenance and an approved or skipped Plan visit are required for Build.", "approval-missing");
       }
       if (gate.decision === "skipped") authority = { kind: "skip" };
       else if (gate.approvalId) {
@@ -192,7 +196,7 @@ export class StageRunner {
           break;
         }
       }
-      else throw new StageRefused("Build requires the exact approval from the Plan visit.");
+      else throw new StageRefused("Build requires the exact approval from the Plan visit.", "approval-missing");
     }
     const resolved = await this.team(project.root, block.team);
     const planning = await this.planning(flow, block, project.root);
@@ -241,7 +245,7 @@ export class StageRunner {
     const launchId = newLaunchId();
     const sourceLabel = resolved.source.kind === "file" ? resolved.source.file : teamTitle(resolved.team);
     const prompt = delegation ? `${briefText(full)}\n\n${brief.requirements[0]}\nWait until the worker registers the Release run, then verify and close it with your result.`
-      : `${P.leadStartPrompt(team, sourceLabel, item.title)}\n\nThis factory stage has a worker-held brief. Do not record a new brief or wait for an owner quote. Run agent-team kickoff with no arguments to start the stage. No person accepts a stage result: when the round is integrated and checked, run agent-team close yourself with the honest outcome.\n\n${briefText(full)}`;
+      : `${P.leadStartPrompt(team, sourceLabel, brief.title)}\n\nThis factory stage has a worker-held brief. Do not record a new brief or wait for an owner quote. Run agent-team kickoff with no arguments to start the stage. No person accepts a stage result: when the round is integrated and checked, run agent-team close yourself with the honest outcome.\n\n${briefText(full)}`;
     const systemPrompt = delegation ? brief.requirements[0]! : P.orchestratorPrompt(team, sourceLabel);
     await store.addLaunch({ id: launchId, kind: "lead", lead: { ...lead, factory }, factory, prompt, systemPrompt, createdAt: clock() });
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
