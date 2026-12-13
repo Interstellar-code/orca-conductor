@@ -24628,7 +24628,7 @@ import { promisify } from "node:util";
 var boards = {
   "DesignSystem.dc.html": {
     expand: "fill",
-    h: 4480,
+    h: 4520,
     page: "system",
     title: "Design system",
     w: 1400,
@@ -24681,7 +24681,7 @@ var boards = {
     x: 560,
     y: 0,
     w: 480,
-    h: 1100,
+    h: 3700,
     page: "sidebar-factory",
     title: "Sidebar · Inbox tab (480 px)"
   },

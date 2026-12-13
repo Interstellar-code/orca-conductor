@@ -428,6 +428,9 @@
     }
     if (name === "api.intakeIssues") {
       if (inbox === "import-loading") return new Promise(() => {});
+      if (inboxFault === "issues") { inboxFault = null; throw new Error("Issue discovery did not answer."); }
+      const held = inbox === "import-query" && !!input.search;
+      if (held) await new Promise((resolve) => { releaseInbox = resolve; });
       const github = inboxStatus().github;
       if (github.error) throw new Error(github.error.message);
       const all = inboxIssueRows.map((issue) => ({
@@ -437,7 +440,7 @@
       const notIn = all.filter((issue) => issue.state === "not-in-factory");
       const inside = all.filter((issue) => issue.state !== "not-in-factory");
       const selected = input.filter === "all" ? all : input.filter === "in" ? inside : notIn;
-      return { ...inboxFixtures.target, counts: { notIn: notIn.length, in: inside.length, all: all.length },
+      return { ...inboxFixtures.target, counts: { notIn: held && input.search === "dark" ? 99 : notIn.length, in: inside.length, all: all.length },
         issues: selected.filter((issue) => issue.title.toLowerCase().includes((input.search || "").toLowerCase())).slice(0, input.limit || 50) };
     }
     if (name === "api.intakeSend") {
@@ -459,6 +462,12 @@
         label(input.numbers[0]);
         storeInbox(input, input.sendId, { state: "incomplete", results: results.map(({ number }) => ({ number, result: "uncertain" })) });
         return { labelled: 0, results: results.map(({ number }) => ({ number, result: "error", error: "ambiguous label response" })) };
+      }
+      if (inboxFault === "send-tail") {
+        inboxFault = null;
+        const failed = results.map(({ number }) => ({ number, result: "error", error: "tail label refused" }));
+        storeInbox(input, input.sendId, { state: "committed", results: failed });
+        return { labelled: 0, results: failed };
       }
       if (inbox === "import-lost-middle" && inboxSendCount === 2 && !inboxSendResolved()) {
         results.slice(1).forEach(({ number }) => label(number));

@@ -15,21 +15,34 @@ type Filter = typeof filters[number];
 const filterCopy = { "not-in": "notIn", in: "in", all: "all" } as const;
 const emptyCopy = { "not-in": "emptyNotIn", in: "emptyIn", all: "emptyAll" } as const;
 type Selection = { target: InboxTarget; numbers: readonly number[] };
-type Group = "selected" | "unsent" | "failed";
+type RetryGroup = "unsent" | "failed";
+type Group = "selected" | RetryGroup;
 interface ImportView {
   search: string;
   filter: Filter;
   selected: Selection | null;
-  unsent: Selection | null;
-  failed: Selection | null;
+  unsent: readonly Selection[];
+  failed: readonly Selection[];
   summary: InboxSendSummary | null;
   busy: boolean;
   hydrated: boolean;
   storage: boolean;
   error: string | null;
 }
-const initialView: ImportView = { search: "", filter: "not-in", selected: null, unsent: null, failed: null, summary: null,
+const initialView: ImportView = { search: "", filter: "not-in", selected: null, unsent: [], failed: [], summary: null,
   busy: false, hydrated: false, storage: false, error: null };
+
+function retrySelection(groups: readonly Selection[], target: InboxTarget | null) {
+  return groups.find((group) => sameInboxTarget(group.target, target)) ?? null;
+}
+
+function mergeRetry(groups: readonly Selection[], target: InboxTarget, numbers: readonly number[]) {
+  if (!numbers.length) return groups;
+  const previous = retrySelection(groups, target);
+  if (!previous) return [...groups, { target, numbers }];
+  const merged = { target, numbers: [...new Set([...previous.numbers, ...numbers])] };
+  return groups.map((group) => group === previous ? merged : group);
+}
 
 interface Query { filter: Filter; search: string }
 interface QuerySnapshot { query: Query; result: IntakeIssuesResult | null; error: string | null; next: number }
@@ -80,11 +93,11 @@ function importSession(projectId: string, actions: InboxActions) {
     check: () => run(check),
     acknowledge: () => run(async () => {
       const result = await actions.acknowledgeSend(selector);
-      set({ summary: null, unsent: group(result.target, result.unsent) ?? view.unsent,
-        failed: group(result.target, result.failed) ?? view.failed });
+      set({ summary: null, unsent: mergeRetry(view.unsent, result.target, result.unsent),
+        failed: mergeRetry(view.failed, result.target, result.failed) });
     }),
     send: (kind: Group, expected: InboxTarget) => run(async () => {
-      const selection = view[kind];
+      const selection = kind === "selected" ? view.selected : retrySelection(view[kind], expected);
       if (!selection || view.summary || !sameInboxTarget(selection.target, expected)) throw new Error(t("inbox.targetChanged"));
       if (kind !== "selected") {
         const eligible = await fetchIssues({ filter: "not-in", limit: INTAKE_ISSUES_MAX });
@@ -93,7 +106,8 @@ function importSession(projectId: string, actions: InboxActions) {
         if (selection.numbers.some((number) => !allowed.has(number))) throw new Error(t("inbox.notEligible"));
       }
       const summary = await actions.send(selector, selection.target, selection.numbers);
-      set({ summary, [kind]: null });
+      if (kind === "selected") set({ summary, selected: null });
+      else set({ summary, [kind]: view[kind].filter((group) => group !== selection) });
     }),
     fetchIssues,
     current(lease: AbortSignal | null) { return last?.lease === lease ? last.snapshot : null; },
@@ -191,7 +205,12 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
   const ready = actions.enabled && view.hydrated && view.storage && !view.busy && !summary && source.github && !!target && !!issues
     && sameInboxTarget(target, issues) && !state?.error && !settingsError;
   const canSend = (selection: Selection | null) => ready && selection !== null && sameInboxTarget(selection.target, target);
-  const send = (kind: Group) => { if (target && canSend(view[kind])) void session.send(kind, target).then(refresh); };
+  const failed = retrySelection(view.failed, target);
+  const unsent = retrySelection(view.unsent, target);
+  const send = (kind: Group) => {
+    const selection = kind === "selected" ? view.selected : kind === "failed" ? failed : unsent;
+    if (target && canSend(selection)) void session.send(kind, target).then(refresh);
+  };
   const formatNumbers = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
   const discoveryError = state?.error || settingsError;
   const reason = !actions.enabled ? t("inbox.liveDenied") : !view.storage && view.hydrated ? t("inbox.storageUnavailable")
@@ -243,9 +262,9 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
           <Button disabled={view.busy || summary.unresolved.length > 0} onClick={() => void session.acknowledge()}>{t("inbox.acknowledge")}</Button>
         </div>
       </div> : null}
-      {!summary && (view.failed || view.unsent) ? <div className="row wrap">
-        {view.failed ? <Button disabled={!canSend(view.failed)} onClick={() => send("failed")}>{t("inbox.sendRetry")}</Button> : null}
-        {view.unsent ? <Button disabled={!canSend(view.unsent)} onClick={() => send("unsent")}>{t("inbox.sendTail")}</Button> : null}
+      {!summary && (view.failed.length > 0 || view.unsent.length > 0) ? <div className="row wrap">
+        {view.failed.length ? <Button disabled={!canSend(failed)} onClick={() => send("failed")}>{t("inbox.sendRetry")}</Button> : null}
+        {view.unsent.length ? <Button disabled={!canSend(unsent)} onClick={() => send("unsent")}>{t("inbox.sendTail")}</Button> : null}
       </div> : null}
       <footer className="row wrap between">
         <p className="tiny muted">{t("inbox.selected", { count })}</p>

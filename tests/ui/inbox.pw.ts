@@ -143,6 +143,63 @@ for (const scenario of ["github-off", "github-unknown"]) test(`${scenario}: manu
 const importCard = (page: Page) => page.getByRole("region", { name: "Import GitHub issues" });
 const issueSearch = (page: Page) => importCard(page).getByRole("textbox", { name: "Search open issues" });
 const sendButton = (page: Page) => importCard(page).getByRole("button", { name: "Send to factory", exact: true });
+const issueReads = async (page: Page) => (await calls(page)).filter(({ name }) => name === "api.intakeIssues");
+const releaseInbox = (page: Page) => page.evaluate(() => (window as unknown as InboxHarness).__releaseInbox());
+const setInboxFault = (page: Page, fault: string) => page.evaluate((value) => (window as unknown as InboxHarness).__setInboxFault(value), fault);
+
+test("Import discovers once per typing burst and does not publish an older query", async ({ page }) => {
+  await openInbox(page, "import-query");
+  const card = importCard(page);
+  await expect(card.getByRole("checkbox", { name: /Dark mode toggle/ })).toBeVisible();
+  const search = issueSearch(page);
+  const queries = async () => (await issueReads(page)).map(({ input }) => input.search).filter(Boolean);
+  await search.fill("dark");
+  await expect.poll(queries).toEqual(["dark"]);
+  await search.clear();
+  await search.pressSequentially("markdown");
+  await releaseInbox(page);
+  await expect.poll(queries).toEqual(["dark", "markdown"]);
+  await expect(card.getByRole("button", { name: "Not in factory (3)" })).toBeVisible();
+  await expect(card.getByRole("checkbox", { name: /Dark mode toggle/ })).toHaveCount(0);
+  await releaseInbox(page);
+  await expect(card.getByRole("checkbox", { name: /Export reports as Markdown/ })).toBeVisible();
+});
+
+test("Import throttles passive discovery for 60 seconds on success and five minutes on failure", async ({ page }) => {
+  await openInbox(page);
+  const card = importCard(page);
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  const issue = card.getByRole("checkbox", { name: /Dark mode toggle/ });
+  await expect(issue).toBeVisible();
+  const initialReads = (await issueReads(page)).length;
+  const at = (seconds: number) => page.clock.setFixedTime(new Date(Date.UTC(2026, 11, 8, 17) + seconds * 1000));
+  await at(59);
+  await refresh.click();
+  expect(await issueReads(page)).toHaveLength(initialReads);
+
+  await setInboxFault(page, "issues");
+  await at(60);
+  await refresh.click();
+  await expect(card.getByRole("alert")).toContainText("Issue discovery did not answer.");
+  await expect(issue).toBeVisible();
+  expect(await issueReads(page)).toHaveLength(initialReads + 1);
+  await at(359);
+  await refresh.click();
+  await expect(card.getByRole("alert")).toContainText("Issue discovery did not answer.");
+  expect(await issueReads(page)).toHaveLength(initialReads + 1);
+  await at(360);
+  await refresh.click();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await issueReads(page)).toHaveLength(initialReads + 2);
+
+  await setInboxFault(page, "issues");
+  await at(420);
+  await refresh.click();
+  await expect(card.getByRole("alert")).toContainText("Issue discovery did not answer.");
+  await card.getByRole("button", { name: "Retry" }).click();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  expect(await issueReads(page)).toHaveLength(initialReads + 4);
+});
 
 test("Import shows worker counts, preserves selections across queries and never selects in-factory rows", async ({ page }) => {
   await openInbox(page);
@@ -284,6 +341,22 @@ test("Import sends acknowledged retry groups only in separate explicit fresh bat
   const later = (await writes(page)).slice(2);
   expect(later.map(({ input }) => input.numbers)).toEqual([[51], [101]]);
   expect(new Set([...original, ...later.map(({ input }) => input.sendId)]).size).toBe(4);
+});
+
+test("Import keeps existing eligible failures when the never-dispatched tail fails", async ({ page }) => {
+  await loseMiddle(page);
+  const card = importCard(page);
+  const acknowledge = card.getByRole("button", { name: "Acknowledge results" });
+  await page.evaluate(() => (window as unknown as InboxHarness).__resolveInboxSend());
+  await card.getByRole("button", { name: "Check status" }).click();
+  await acknowledge.click();
+  await setInboxFault(page, "send-tail");
+  await card.getByRole("button", { name: "Send remaining issues" }).click();
+  await expect(card).toContainText("#101 · Error: tail label refused");
+  await acknowledge.click();
+  await card.getByRole("button", { name: "Retry eligible failures" }).click();
+  await expect(card).toContainText("#101 · Labelled");
+  expect((await writes(page)).slice(2).map(({ input }) => input.numbers)).toEqual([[101], [51, 101]]);
 });
 
 const waiting = (page: Page) => page.getByRole("region", { name: "Waiting for the next sweep" });
