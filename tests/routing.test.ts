@@ -130,6 +130,28 @@ it("resolves scoped Start and explicit-stage options by ID or title", () => {
   expect(resolveTarget("Docs/Write", routeTargetsByProject["docs-demo"])).toEqual({ workstream: "docs", block: "write" });
 });
 
+it.each([
+  "https://github.com/example/project/blob/main/src/ui/panel.tsx",
+  "https://github.com/example/project/tree/main/src/ui",
+  "src\\ui\\panel.tsx",
+])("routes repository mentions from %s", (mention) => {
+  const input = routeFacts({ kind: "chore", title: "Update interface", details: mention, labels: [], goesTo: null, projectId: "demo" },
+   { mode: "force-rules" }, "send-to-owner", "example/project");
+  expect(routeItem(input, [rule({ filesUnder: ["src/ui"] })], flows)).toMatchObject(byRule(0, support));
+ });
+
+it("ignores GitHub links to other repositories or without a configured repository", () => {
+  const item = { kind: "chore", title: "Update interface", details: "https://github.com/other/project/blob/main/src/ui/panel.tsx",
+    labels: [] as string[], goesTo: null, projectId: "demo" } as const;
+  const table = [rule({ filesUnder: ["src/ui"] })];
+  expect(routeItem(routeFacts(item, { mode: "force-rules" }, "send-to-owner", "example/project"), table, flows)).toEqual(needs);
+  expect(routeItem(routeFacts(item, { mode: "force-rules" }, "send-to-owner"), table, flows)).toEqual(needs);
+});
+
+it("does not route absolute or traversing Windows paths as repository files", () => {
+  expect(extractFiles("C:\\src\\ui\\panel.tsx \\\\server\\src\\ui\\panel.tsx ..\\src\\ui\\panel.tsx")).toEqual([]);
+});
+
 it("collects route facts from an item's title and details", () => {
   expect(routeFacts({ kind: "bug", title: "Fix src/ui/a.tsx", details: "See `src/worker/b.ts`", labels: ["UI"], goesTo: support, projectId: "factory-demo" }, { mode: "use-stored-target" }, "hold")).toEqual({
     kind: "bug", labels: ["UI"], files: ["src/ui/a.tsx", "src/worker/b.ts"], projectKnown: true, request: stored(support), fallback: "hold",

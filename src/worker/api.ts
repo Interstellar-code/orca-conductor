@@ -183,7 +183,7 @@ function pendingView(lead: LeadSession): PendingBriefView | null {
     at: pending.at,
     revision: pendingBriefRevision(pending),
     plan: pending.plan ?? null,
-    confirmed: pending.confirmedBy === "panel",
+    confirmed: pending.confirmedBy === "panel" || pending.confirmedBy === "cli",
   };
 }
 
@@ -466,7 +466,7 @@ export function createApi(deps: ApiDeps) {
     });
   }
 
-  async function factoryControl(selector: ProjectSelector, pause = false): Promise<FactoryStatusResult> {
+  async function factoryControl(selector: ProjectSelector, pause = false, source: "panel" | "cli" | "socket" = "socket"): Promise<FactoryStatusResult> {
     if (!factorySelectorSchema.safeParse(selector).success) {
       return { ok: false, error: { code: "invalid_selector", path: "", message: "Select one factory project." } };
     }
@@ -489,7 +489,7 @@ export function createApi(deps: ApiDeps) {
       };
       const recovered = await replay();
       if (!recovered.ok) return recovered;
-      const result = await factoryState.setPaused(projectId, true, new Date().toISOString());
+      const result = await factoryState.setPaused(projectId, true, new Date().toISOString(), source);
       if (!result.ok) return result;
       change = { changed: result.changed };
       const audited = await replay();
@@ -853,7 +853,7 @@ export function createApi(deps: ApiDeps) {
     if (allProjects && (projectId !== undefined || workspacePath !== undefined)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
     const project = allProjects ? null : await approvalWorkspace(adapter, { projectId, workspacePath });
-    const records = (await deps.approvals.readApprovalRecords()).filter((record) =>
+    const records = (await deps.approvals.readApprovalRecords(true)).filter((record) =>
       (!project || record.scope.repo === project.projectId) && (!matches || matches(record)),
     );
     const roots = new Map<string, Promise<string>>();
@@ -972,7 +972,7 @@ export function createApi(deps: ApiDeps) {
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
     factoryStatus: (selector: ProjectSelector = {}) => factoryControl(selector),
-    pause: (selector: ProjectSelector = {}) => factoryControl(selector, true),
+    pause: (selector: ProjectSelector = {}, source: "panel" | "cli" | "socket" = "socket") => factoryControl(selector, true, source),
     saveFactorySettings: (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
       const { settings, expectedRevision } = input;
       return writeSettings(input, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) =>

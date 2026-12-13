@@ -59,10 +59,11 @@ describe("factory start fence", () => {
     expect(await startHold(state, projectId, now)).toBe("paused");
     expect(await startAllowed(state, projectId, now)).toBe(false);
     expect(await startAllowed(state, "project-b", now)).toBe(true);
-    expect(await state.beginResume(projectId, "resume-1", later)).toMatchObject({ ok: true, changed: true });
+    const resumeId = (await state.prepareResumeId(projectId, "resume-1"))!;
+    expect(await state.beginResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
     const restarted = new FactoryState(root, namespace);
     expect(await startAllowed(restarted, projectId, later)).toBe(false);
-    expect(await restarted.finishResume(projectId, "resume-1", later)).toMatchObject({ ok: true, changed: true });
+    expect(await restarted.finishResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
     expect(await startAllowed(restarted, projectId, later)).toBe(true);
   });
 

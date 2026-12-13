@@ -29,6 +29,7 @@ type EngineObservation = EngineInput
   | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
   | ({ type: "orphaned-stage"; detail: string } & EffectIdentity)
+  | ({ type: "plan-approval-refused"; detail: string } & EffectIdentity)
   | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
   | { type: "rejected-plan"; effectId: string; detail: string; at?: string }
   | { type: "skip-plan-gate"; at?: string };
@@ -254,8 +255,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             data: { from: `${effect.workstream}/${effect.block}`, to: `${effect.workstream}/${check.id}`, link: null },
           } }] });
       }
-      if (input.type === "stage-attached" || input.type === "orphaned-stage") {
-        if (!flow?.awaiting || flow.takenOver || effect?.type !== "start-stage" || !effect.started
+      if (input.type === "stage-attached" || input.type === "orphaned-stage" || input.type === "plan-approval-refused") {
+        if (!flow?.awaiting || flow.takenOver || effect?.type !== "start-stage" || (!effect.started && input.type !== "plan-approval-refused")
           || effect.id !== input.effectId || flow.visit !== input.visit) return item;
         if (input.type === "stage-attached") {
           if ((flow.awaiting.runId ?? undefined) !== input.previous || flow.awaiting.runId === input.runId) return item;
@@ -263,11 +264,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             { expectedRevision: revision, attachRunId: input.runId });
         }
         if (flow.awaiting.runId) return item;
+        const code = input.type === "plan-approval-refused" ? "approval-missing" : "lead-never-started";
         return save(id, { ...flow, seq: flow.seq + 1, pendingEffect: null,
-          awaiting: { kind: "escalation", code: "lead-never-started", reason: input.detail, at } }, "escalated", at,
+          awaiting: { kind: "escalation", code, reason: input.detail, at } }, "escalated", at,
         { expectedRevision: revision, events: [{ operationId: `engine:${id}:${flow.seq + 1}:0`, at, event: {
           kind: "conductor", action: "escalated", text: input.detail, actor: "conductor",
-          data: { code: "lead-never-started", reason: input.detail, blockId: flow.block },
+          data: { code, reason: input.detail, blockId: flow.block },
         } }] });
       }
       const related = admission ? await items.all() : undefined;
@@ -411,6 +413,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const known = reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
       let receipt: LaunchReceipt | undefined;
       let refusal: string | undefined;
+      let stageRefusal: StageRefused["code"] = "lead-never-started";
       if (known.status === "accepted") receipt = known.receipt;
       else if (known.status === "indeterminate") {
         refusal = `Orca launch acceptance is indeterminate for ${effect.type === "start-stage" ? "this stage" : "this command"}; no second launch was attempted.`;
@@ -421,6 +424,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         } catch (error) {
           if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
           refusal = error.message;
+          if (error instanceof StageRefused) stageRefusal = error.code;
         }
       }
       await items.withFlowLock(async (save) => {
@@ -446,7 +450,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             ...(receipt.kind === "stage" && receipt.runId ? { attachRunId: receipt.runId } : {}) });
         } else {
           const reason = refusal ?? "Orca returned a launch receipt for a different effect type.";
-          const code = effect.type === "start-stage" ? "lead-never-started" : "flow-problems";
+          const code = effect.type === "start-stage" ? stageRefusal : "flow-problems";
           const seq = current.seq + 1;
           await save(id, { ...current, seq, pendingEffect: null, awaiting: { kind: "escalation", code, reason, at } }, "escalated", at,
             { expectedRevision: revision, events: [{ operationId: `engine:${id}:${seq}:0`, at,
@@ -507,9 +511,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     await routing?.drain();
   }
 
-  async function resume(projectId: string, operationId: string, notify = true) {
+  async function resume(projectId: string, operationId: string, notify = true, source?: Parameters<FactoryState["beginResume"]>[3]) {
     await (gateRecovery ? gateRecovery.recover() : mirror());
-    const begun = await state.beginResume(projectId, operationId, clock());
+    const begun = await state.beginResume(projectId, operationId, clock(), source);
     if (!begun.ok || begun.state?.resume?.operationId !== operationId) return begun;
     const done = await items.withFlowLock(async (save, lease) => {
       if (!lease) throw new Error("Resume needs the live namespace admission lock.");

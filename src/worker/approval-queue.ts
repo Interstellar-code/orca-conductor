@@ -63,7 +63,7 @@ export type ApprovalSource =
 
 const escalationReasons: Record<EscalationReason, true> = {
   "rework-limit": true, "gate-timeout": true, "stage-time": true, "lead-never-started": true,
-  "flow-problems": true, "command-stopped": true, "handoff-capacity-cycle": true,
+  "approval-missing": true, "flow-problems": true, "command-stopped": true, "handoff-capacity-cycle": true,
 };
 
 function baseCard(at: string, since: string, required: Pick<ApprovalCard, "id" | "revision" | "kind" | "project" | "where" | "item" | "title" | "summary">): ApprovalCard {

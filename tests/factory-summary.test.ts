@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
@@ -99,6 +99,51 @@ describe("factory summary", () => {
     ]));
     expect((await api.factorySummary({ projectId: "b" })).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
     expect((await apiFor().factorySummary()).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
+  });
+
+  it("bounds its event query to this week without missing backfilled events", async () => {
+    await mkdir(join(store.dir, "events"), { recursive: true });
+    const old = Array.from({ length: 2400 }, (_, i) => JSON.stringify({
+      id: `2026-11-${String(i + 1).padStart(6, "0")}`, at: "2026-11-30T12:00:00.000Z",
+      kind: "automation", action: "sweep-ran", text: "Old sweep", actor: "automation",
+      projectId: "a", itemId: null, runId: null, meta: "", data: null,
+    })).join("\n");
+    await writeFile(join(store.dir, "events", "2026-11.jsonl"), `${old}\n`);
+    await automation("a", "sweep-ran", later, "Recent sweep");
+    await automation("a", "sweep-ran", new Date(2026, 11, 6, 16).toISOString(), "Backfilled old sweep");
+    const list = vi.spyOn(events, "list");
+    const result = await apiFor().factorySummary();
+    expect(result.automations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Intake sweep", detail: "Recent sweep" }),
+    ]));
+    const summaryCalls = list.mock.calls.filter(([query]) => query?.kind?.includes("conductor"));
+    expect(summaryCalls).toHaveLength(1);
+    expect(summaryCalls[0]?.[0]).toMatchObject({ since: new Date(2026, 11, 7).toISOString() });
+  });
+
+  it("retains the latest historical automation and handles later backfilled events", async () => {
+    await automation("a", "sweep-ran", new Date(2026, 10, 29, 10).toISOString(), "Old sweep");
+    const api = apiFor();
+    expect((await api.factorySummary()).automations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Intake sweep", detail: "Old sweep" }),
+    ]));
+    await automation("a", "sweep-ran", new Date(2026, 10, 28, 10).toISOString(), "Older backfill");
+    expect((await api.factorySummary()).automations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Intake sweep", detail: "Old sweep" }),
+    ]));
+    await automation("a", "sweep-ran", later, "New sweep");
+    expect((await api.factorySummary()).automations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Intake sweep", detail: "New sweep" }),
+    ]));
+  });
+
+  it("ignores future automation events without losing the latest event before the summary time", async () => {
+    await automation("a", "sweep-ran", later, "Current sweep");
+    await automation("a", "sweep-ran", new Date(2026, 11, 9, 10).toISOString(), "Future sweep");
+    const api = apiFor();
+    expect((await api.factorySummary()).automations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "Intake sweep", detail: "Current sweep" }),
+    ]));
   });
 
   it("reports one project's unreadable factory.json and still counts the others", async () => {

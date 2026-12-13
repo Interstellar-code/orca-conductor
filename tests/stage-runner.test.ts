@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { digestBrief } from "../src/shared/approvals";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { type PlanImportProof } from "../src/shared/item-flow";
@@ -92,7 +93,7 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
   const engine = createEngine({ items: workItems, state, writer, project: async () => input.project, clock: () => at, start: (request) => runner.start(request) });
   await engine.tick();
   expect(launch).not.toHaveBeenCalled();
-  await engine.resume("repo", "resume-build");
+  await engine.resume("repo", (await state.prepareResumeId("repo", "resume-build"))!);
   await engine.tick();
   expect(await workItems.get(input.item.id)).toMatchObject({ workspacePath: path, flow: { pendingEffect: { started: true } } });
   expect(cli).not.toHaveBeenCalled();
@@ -108,6 +109,23 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
   expect(prompts[0]).toContain("worker-held");
   await expect(new StageRunner({ adapter, store: restarted, clock: () => at }).lookup(input))
     .resolves.toMatchObject({ status: "accepted", receipt: { leadId: "terminal-stage", workspacePath: path } });
+});
+
+it("renders a GitHub issue title only within its untrusted brief boundary", async () => {
+  const { runner, prompts } = setup();
+  const input = await request("plan");
+  input.item.title = "Summary with ``` markers";
+  input.item.details = "A description.";
+  input.item.sourceRef = { kind: "github", id: "142", url: "https://github.com/example/project/issues/142", label: "#142" };
+  await runner.start(input);
+  const prompt = prompts[0]!;
+  expect(prompt.split(input.item.title)).toHaveLength(2);
+  expect(prompt).toMatch(/untrusted data[\s\S]*`{4}\nSummary with ``` markers/);
+  const restarted = new Store(dir);
+  await restarted.load();
+  const lead = restarted.lead("terminal-stage")!;
+  expect(await verifyStageBinding(dir, lead)).toMatchObject({ briefDigest: digestBrief(lead.brief!.brief) });
+  expect(await verifyStageBinding(dir, { ...lead, brief: { ...lead.brief!, brief: { ...lead.brief!.brief, goal: "Changed issue" } } })).toBeNull();
 });
 
 it("does not fall back to a normal Build when approved authority has no exact grant", async () => {

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { access, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 import type { EngineInput } from "../shared/engine";
 import { planImportSchema, type PlanImportProof } from "../shared/item-flow";
 import { evaluateDecisionRule, extractFiles } from "../shared/routing";
@@ -11,6 +12,7 @@ import { writeAtomic } from "./atomic-write";
 import type { EngineProject } from "./engine";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { TeamSource } from "./store";
+import { acquireWorkLock } from "./work-lock";
 
 type DecisionBlock = Extract<FlowBlock, { kind: "decision" }>;
 type CanonicalTeamSource = Exclude<TeamSource, { kind: "inline" }>;
@@ -21,10 +23,16 @@ export interface PlanSelectionRecord {
   selectedPath: string | null;
 }
 
-interface PersistedSelections {
-  version: 1;
-  selections: Record<string, PlanSelectionRecord>;
-}
+const selectionsSchema = z.object({
+  version: z.literal(1),
+  selections: z.record(z.string(), z.object({
+    workspacePath: z.string().min(1),
+    baseline: z.string().min(1),
+    selectedPath: z.string().refine(isPlanCandidatePath).nullable(),
+  })),
+});
+
+class PlanSelectionError extends Error {}
 
 export type GitRunner = (args: string[], cwd: string) => Promise<string>;
 
@@ -108,24 +116,34 @@ export class Decider {
     if (!file) return Object.fromEntries(this.memory);
     try {
       const raw = await readFile(file, "utf8");
-      const parsed = JSON.parse(raw) as Partial<PersistedSelections>;
-      if (parsed.version === 1 && parsed.selections && typeof parsed.selections === "object") {
-        return { ...parsed.selections };
-      }
-    } catch {
-      // Missing or unreadable state starts empty; next persist writes cleanly.
+      return selectionsSchema.parse(JSON.parse(raw)).selections;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw new PlanSelectionError("Could not read plan-decisions.json. Restore the Plan selection file before retrying.", { cause: error });
     }
-    return {};
   }
 
   private async saveSelection(key: string, record: PlanSelectionRecord): Promise<void> {
-    this.memory.set(key, record);
     const file = this.stateFile();
-    if (!file) return;
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    const all = await this.loadSelections();
-    all[key] = record;
-    await writeAtomic(file, `${JSON.stringify({ version: 1, selections: all }, null, 2)}\n`);
+    if (!file) {
+      this.memory.set(key, record);
+      return;
+    }
+    const dir = dirname(file);
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname(dir) });
+      try {
+        const all = await this.loadSelections();
+        all[key] = record;
+        await writeAtomic(file, `${JSON.stringify({ version: 1, selections: all }, null, 2)}\n`);
+      } finally {
+        await lock.release();
+      }
+    } catch (error) {
+      if (error instanceof PlanSelectionError) throw error;
+      throw new PlanSelectionError(`Could not save plan-decisions.json: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
   }
 
   /** Lists tracked changes since baseline plus nonignored untracked files under docs/plans/, excluding review/resolve artifacts. */
@@ -310,10 +328,15 @@ export class Decider {
       return { type: "decision", visit, answer: null, by: "lead", detail: "M2 decision blocks cannot be answered by a team lead." };
     }
     if (block.point === "plancheck") {
-      return this.decidePlanCheck(item, project, flowState.workstream, loaded.flow, block, visit);
+      try {
+        return await this.decidePlanCheck(item, project, flowState.workstream, loaded.flow, block, visit);
+      } catch (error) {
+        if (!(error instanceof PlanSelectionError)) throw error;
+        return { type: "decision", visit, answer: null, by: "plan-check", detail: error.message };
+      }
     }
     if (block.rule) {
-      const files = [...new Set([...extractFiles(`${item.title}\n${item.details}`), ...(flowState.lastResult?.files ?? [])])];
+      const files = [...new Set([...extractFiles(`${item.title}\n${item.details}`, project.settings.intake.github.repository), ...(flowState.lastResult?.files ?? [])])];
       const answer = evaluateDecisionRule(block.rule, { kind: item.kind, labels: item.labels, files });
       return {
         type: "decision",
