@@ -91,7 +91,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
     }
   };
 
-  return <div className="stack sidebar-runs">
+  return <div className="stack sidebar-runs sidebar-overview">
     <div className="row wrap">
       {scope.workspacePath ? <Button icon="play" size="sm" onClick={() => navigate("runs", "start-run")}>{t("overview.start")}</Button> : null}
       {projectId !== null ? <Button icon="plus" size="sm" onClick={() => navigate("inbox", "add-request")}>{t("overview.add")}</Button> : null}

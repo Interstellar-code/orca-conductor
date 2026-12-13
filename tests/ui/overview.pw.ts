@@ -108,6 +108,15 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
         await expect(panel(page).getByRole("heading", { name: "Shared", exact: true })).toBeVisible();
         if (scene === "board") {
           await expect(panel(page).locator("dl dd")).toHaveText(["4", "3", "12", "1"]);
+          const tiles = await panel(page).locator("dl dt").evaluateAll((labels) => labels.map((label) => {
+            const tile = label.parentElement!.getBoundingClientRect();
+            const value = label.nextElementSibling!.getBoundingClientRect();
+            const text = document.createRange();
+            text.selectNodeContents(label);
+            return { width: tile.width, height: tile.height, valueOffset: value.top - tile.top, lines: text.getClientRects().length };
+          }));
+          expect(tiles.map(({ lines }) => lines)).toEqual([1, 1, 1, 1]);
+          expect(new Set(tiles.map(({ width, height, valueOffset }) => `${width}:${height}:${valueOffset}`)).size).toBe(1);
           expect(selectReads(await requests(page))).toEqual(expect.arrayContaining([
             { name: "api.factorySummary", input: { projectId: "project" } },
             { name: "api.approvals", input: { projectId: "project", filter: "all", actionableOnly: true, limit: 3 } },
