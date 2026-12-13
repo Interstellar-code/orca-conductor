@@ -1099,6 +1099,90 @@ export const STRINGS = {
    "loading": "Loading…",
    "error": "Something went wrong: {{error}}",
    "retry": "Retry"
+  },
+  "board": {
+   "title": "Software factory",
+   "tabsLabel": "Factory views",
+   "tabs": {
+    "overview": "Overview",
+    "inbox": "Inbox",
+    "approvals": "Approvals",
+    "workstreams": "Workstreams",
+    "teams": "Teams",
+    "runs": "Runs",
+    "archive": "Archive",
+    "activity": "Activity",
+    "settings": "Settings"
+   },
+   "header": {
+    "running": "Running",
+    "paused": "Paused",
+    "inFlight": "{{count}} in flight",
+    "updated": "Updated {{age}} ago",
+    "updating": "Updating…",
+    "waitingOnYou": "Waiting on you · {{count}}",
+    "refresh": "Refresh"
+   },
+   "pause": {
+    "pause": "Pause factory",
+    "resume": "Resume factory",
+    "pauseAll": "Pause all projects",
+    "resumeAll": "Resume all projects",
+    "mixed": "Paused {{paused}} of {{total}}",
+    "failedOne": "Could not {{action}} {{project}}: {{error}}",
+    "failedAll": "Could not {{action}} these projects: {{errors}}",
+    "resumeUnavailable": "Resume is unavailable here.",
+    "resumeAllUnavailable": "Resume all is unavailable here."
+   },
+   "banner": {
+    "paused": "Factory paused.",
+    "mixed": "{{paused}} of {{total}} projects paused.",
+    "note": "Nothing new starts; running teams finish their stage.",
+    "resume": "Resume",
+    "resumeAll": "Resume all"
+   },
+   "back": "Back to {{tab}}",
+   "leave": {
+    "confirm": "Discard your changes?",
+    "keepEditing": "Keep editing",
+    "discard": "Discard"
+   },
+   "scope": {
+    "thisProject": "This project",
+    "allProjects": "All projects"
+   },
+   "strip": {
+    "intake": "Intake",
+    "githubLabel": "GitHub label",
+    "manual": "Manual",
+    "intakeOff": "Intake off",
+    "automations": "Automations",
+    "automationsCount_one": "{{count}} automation",
+    "automationsCount_other": "{{count}} automations",
+    "lastCheck": "last check {{age}} ago",
+    "neverRun": "never run",
+    "paused": "Paused",
+    "inFlight": "In flight",
+    "shipped": "Shipped this week",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "escalations": "Escalations",
+    "escalationsOpen": "{{count}} open"
+   },
+   "error": {
+    "summary": "Could not read the factory: {{error}}",
+    "automation": "{{name}} failed",
+    "retry": "Retry"
+   },
+   "noTabs": "No factory views are available yet.",
+   "badFile": "This file doesn't point to a software factory.",
+   "loading": "Loading the factory…",
+   "projectGone": "Orca no longer knows this project. Switch to All projects to see the other factories.",
+   "open": {
+    "label": "Open factory",
+    "command": "Conductor: Open the factory",
+    "failed": "Could not open the factory: {{error}}"
+   }
   }
  }
 } as const;
