@@ -164,7 +164,7 @@ export function seedPresets(orca: OrcaWorker): Promise<void> {
     const additions = unseeded.filter(({ id }) => !present.has(id) && !damagedIds.has(id));
     if (additions.length) {
       const updatedAt = new Date().toISOString();
-      return { result: undefined, presets: [...presets, ...additions.map((preset) => ({ ...preset, updatedAt }))] };
+      return { result: undefined, presets: [...presets, ...additions.map(({ id, team }) => ({ id, team: structuredClone(team), updatedAt }))] };
     }
     return { result: undefined, presets: unseeded.length ? presets : undefined };
   });

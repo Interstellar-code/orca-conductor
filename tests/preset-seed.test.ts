@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DECISION_POINT_IDS, defaultFactorySettings, type FactoryCommand } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
-import { checkTeam, parseTeam, serializeTeam, type Preset, type Team } from "../src/shared/team";
+import { checkTeam, parseTeam, PresetSchema, serializeTeam, type Preset, type Team } from "../src/shared/team";
 import { validateFlow } from "../src/shared/workstream-validate";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
@@ -97,6 +97,31 @@ describe("seeding the built-in preset teams", () => {
     expect(value!.seeded).toEqual(expect.arrayContaining(SLUGS));
     expect((await readPresets(orca)).map((preset) => preset.id)).toEqual(SLUGS);
     expect(writes).toHaveLength(1);
+  });
+
+  it("isolates nested built-in data before preparing entries for storage", async () => {
+    const { orca } = fakeStorage();
+    const builtin = PRESET_TEAMS.find(({ id }) => id === "bug-fix")!;
+    const originalFolders = [...builtin.team.roles[0]!.folders];
+    const parse = PresetSchema.parse;
+    // Capture the entry before Zod and the storage JSON round trip make their own copies.
+    let queuedTeam: Team | undefined;
+    vi.spyOn(PresetSchema, "parse").mockImplementation((input, options) => {
+      const preset = input as Preset;
+      if (preset.id === "bug-fix") queuedTeam = preset.team;
+      return parse(input, options);
+    });
+    try {
+      await seedPresets(orca);
+      expect(queuedTeam).toBeDefined();
+      queuedTeam!.roles[0]!.folders.push("worktree-specific");
+      const fresh = fakeStorage();
+      await seedPresets(fresh.orca);
+      const seeded = (await readPresets(fresh.orca)).find(({ id }) => id === "bug-fix");
+      expect(seeded?.team.roles[0]?.folders).toEqual(originalFolders);
+    } finally {
+      builtin.team.roles[0]!.folders.splice(0, Infinity, ...originalFolders);
+    }
   });
 
   it("adds nothing on a second or third start", async () => {
