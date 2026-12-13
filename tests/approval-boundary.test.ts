@@ -128,9 +128,9 @@ Q1 — Keep a copy? — blocks: none — pick: yes
 const planPath = "docs/plans/build.md";
 const startedAt = "2026-12-10T12:00:00.000Z";
 const digest = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const panelCaller = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
-const foreignCaller = { caller: { surface: "panel", contributionId: "another-plugin" } };
-const editorCaller = { caller: { surface: "customEditor", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+const panelCaller = { panel: { id: "session-frame", surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID }, signal: new AbortController().signal };
+const foreignCaller = { ...panelCaller, panel: { ...panelCaller.panel, contributionId: "another-plugin" } };
+const editorCaller = { ...panelCaller, panel: { ...panelCaller.panel, surface: "editor" } };
 
 const checked = checkTeam({
   version: 1, mode: "team", name: "Plan Build", lead: { agent: "the assistant" },
@@ -486,6 +486,8 @@ describe("layer 3: the code comes from the verified panel only", () => {
     }
     await expect(panelCall("pendingGrants", {}, foreignCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
     await expect(panelCall("pendingGrants", {}, editorCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panelCall("pendingGrants", {}, { caller: panelCaller.panel })).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panelCall("pendingGrants", { panel: panelCaller.panel }, {})).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
     await expect(panel("denyGrantRequest", { requestId: "req-1" }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
     await expect(panelCall("boardGrantStatus", { projectId: "repo" }, foreignCaller)).resolves.toBeNull();
     expect(await approvals.readApprovalRecords()).toEqual([]);

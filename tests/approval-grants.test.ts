@@ -52,8 +52,8 @@ Q1 — Keep a copy? — blocks: none — pick: yes
 `;
 const planPath = "docs/plans/build.md";
 const startedAt = "2026-12-10T12:00:00.000Z";
-const owner = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
-const foreign = { caller: { surface: "panel", contributionId: "another" } };
+const owner = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+const foreign = { panel: { surface: "panel", contributionId: "another" } };
 const digest = (plan: string) => `sha256:${createHash("sha256").update(plan).digest("hex")}`;
 const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
 const changed = vi.fn();
@@ -125,8 +125,8 @@ async function allFiles(path: string): Promise<string[]> {
 describe("owner panel boundary", () => {
   it("requires host caller proof independently of request fields and exact reviewed bytes", async () => {
     const input = { planPath, expectedDigest: digest(text) };
-    await expect(panel("grantApproval", { ...input, caller: owner.caller }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-    await expect(panel("grantApproval", input, { caller: { ...owner.caller, surface: "customEditor" } })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("grantApproval", { ...input, panel: owner.panel }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("grantApproval", input, { panel: { ...owner.panel, surface: "editor" } })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
     await expect(panel("grantApproval", { ...input, expectedDigest: digest("stale") })).resolves.toMatchObject({ ok: false, code: "GRANT_DIGEST_STALE" });
     const requiresReview = text.replace("Review: optional", "Review: egm-required");
     await writeFile(join(workspace, planPath), requiresReview);

@@ -743,7 +743,7 @@ describe.skipIf(uid === undefined)("owner approval boundary over a real Unix soc
       });
       expect(opened).toMatchObject({ isError: false, data: { ok: true, requestId: expect.any(String) } });
       expect(JSON.stringify(opened)).not.toContain('"code"');
-      const [pending] = await handlers.get("api.pendingGrants")!({}, { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } }) as GrantRequestView[];
+      const [pending] = await handlers.get("api.pendingGrants")!({}, { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } }) as GrantRequestView[];
       expect(pending?.code).toMatch(/^\d{6}$/);
       const redeemed = await sendJson(sock, {
         command: "owner-action-redeem", client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace,

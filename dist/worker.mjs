@@ -28310,9 +28310,9 @@ var requestInput = external_exports.strictObject({ action: external_exports.enum
 var denyInput = external_exports.strictObject({ requestId: id6 });
 var boardInput = external_exports.strictObject({ projectId: id6 });
 function fromPanel(context) {
-  if (!context || typeof context !== "object" || !("caller" in context)) return false;
-  const { caller } = context;
-  return !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "panel" && "contributionId" in caller && caller.contributionId === CONDUCTOR_PANEL_CONTRIBUTION_ID;
+  if (!context || typeof context !== "object" || !("panel" in context)) return false;
+  const { panel } = context;
+  return !!panel && typeof panel === "object" && "surface" in panel && panel.surface === "panel" && "contributionId" in panel && panel.contributionId === CONDUCTOR_PANEL_CONTRIBUTION_ID;
 }
 function approvalView(record2, state = record2.status) {
   const { mac: _mac2, history: _history, principal, ...safe } = record2;

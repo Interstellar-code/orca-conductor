@@ -23,8 +23,8 @@ const separated: Record<Extract<(typeof OWNER_PANEL_NAMES)[number], keyof Api | 
 const projectId = "owner-test-project";
 const terminalId = "term_legacy";
 const at = "2026-12-10T12:00:00.000Z";
-const trusted = { caller: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
-const foreign = { caller: { surface: "panel", contributionId: "foreign-panel" } };
+const trusted = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
+const foreign = { panel: { surface: "panel", contributionId: "foreign-panel" } };
 const support = FLOW_PRESETS.find(({ id }) => id === "support")!.flow;
 const parsedTeam = checkTeam({ version: 1, name: "Test team", mode: "team", lead: { agent: "claude" },
   roles: [{ name: "builder", agent: "claude", folders: [], instructions: "Build" }] });
@@ -127,7 +127,7 @@ describe("approvals owner boundary on the activated worker", () => {
       }
       if (!handle) throw new Error(`Missing verified panel handler: ${name}`);
       // Missing host context cannot be replaced by a proof-shaped input.
-      for (const caller of [undefined, foreign, { caller: { ...trusted.caller, surface: "board" } }]) {
+      for (const caller of [undefined, foreign, { panel: { ...trusted.panel, surface: "editor" } }]) {
         const result = await handle(trusted, caller) as { ok: boolean; code?: string; error?: string };
         expect(result.ok, `${name} accepted an unverified caller`).toBe(false);
         expect(result.code ?? result.error, name).toMatch(/^(GRANT_FORBIDDEN|not-owner)$/);

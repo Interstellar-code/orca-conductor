@@ -183,10 +183,10 @@ const denyInput = z.strictObject({ requestId: id });
 const boardInput = z.strictObject({ projectId: id });
 
 export function fromPanel(context: unknown): boolean {
-  if (!context || typeof context !== "object" || !("caller" in context)) return false;
-  const { caller } = context;
-  return !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "panel"
-    && "contributionId" in caller && caller.contributionId === CONDUCTOR_PANEL_CONTRIBUTION_ID;
+  if (!context || typeof context !== "object" || !("panel" in context)) return false;
+  const { panel } = context;
+  return !!panel && typeof panel === "object" && "surface" in panel && panel.surface === "panel"
+    && "contributionId" in panel && panel.contributionId === CONDUCTOR_PANEL_CONTRIBUTION_ID;
 }
 
 export function approvalView(record: ApprovalRecord, state: ApprovalState = record.status): ApprovalView {
