@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RunListEntry, RunListQuery } from "../../shared/views";
 import { t } from "../i18n";
 import { Badge, Banner, Button, Empty, Field, Icon, ListRow, SectionHeader, Spinner, useNow } from "../kit";
@@ -13,6 +13,7 @@ import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { usePolled } from "./use-polled";
 
 const RUNS_POLL_MS = 15_000;
+const UNSEEN_PIN_TIMEOUT_MS = 30_000;
 const MINUTE_MS = 60_000;
 const readRuns = (query: RunListQuery) => call("runs", query);
 
@@ -53,6 +54,15 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
   const openLeads = state.leads.filter((lead) => !lead.ended);
   const localLeads = focused ? openLeads.filter((lead) => inWorkspace(focused, lead)) : [];
   const pinnedLead = pin ? openLeads.find((lead) => lead.terminalId === pin.launch.terminalId) : undefined;
+  // Follow the same launch across focus changes without restarting its wait.
+  const waitingLaunch = pin && !pin.seen && !pinnedLead ? pin.launch : null;
+  useEffect(() => {
+    if (!waitingLaunch) return;
+    const timer = setTimeout(() => {
+      setPin((current) => current?.launch === waitingLaunch && !current.seen ? null : current);
+    }, UNSEEN_PIN_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waitingLaunch]);
   const atDestination = Boolean(pin && inWorkspace(focused, pin.launch));
   const pinValid = Boolean(pin && (atDestination || (pin.source && inWorkspace(focused, pin.source))) && (!pin.seen || pinnedLead));
   if (scope.ready && pin) {

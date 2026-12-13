@@ -268,6 +268,43 @@ test("pinned Runs picker rejects a stale workspace selection", async ({ page }) 
   await expect(picker).toHaveValue("sidebar-lead");
 });
 
+test("first Runs view pins the focused sibling worktree's lead", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", params: { state: "held" }, waitUntilReady: false });
+  await page.evaluate(() => {
+    const host = window as unknown as { __setFocus(value: string): void; __releaseSidebarState(): void };
+    host.__setFocus("feature");
+    host.__releaseSidebarState();
+  });
+  await page.getByRole("tab", { name: /^Runs/ }).click();
+  const pin = page.getByRole("region", { name: "This workspace" });
+  await expect(pin).toContainText("Review keyboard navigation");
+  await expect(pin).not.toContainText("Keyboard shortcuts help");
+  await expect(pin).not.toContainText("Triage login reports");
+});
+
+test("narrowing Runs scope drops foreign results without changing the workspace lead", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all" });
+  const scope = page.getByRole("checkbox", { name: "All projects" });
+  await scope.check();
+  await page.getByRole("button", { name: "All runs" }).click();
+  const list = page.getByRole("region", { name: "All runs" });
+  const foreign = list.getByRole("link", { name: /Triage login reports/ });
+  await expect(foreign).toBeVisible();
+
+  await setFocus(page, "feature");
+  const pin = page.getByRole("region", { name: "This workspace" });
+  await expect(pin).toContainText("Review keyboard navigation");
+  await expect(foreign).toBeVisible();
+  await scope.uncheck();
+  await expect(list.getByRole("link", { name: /Keyboard shortcuts help/ })).toBeVisible();
+  await expect(foreign).toHaveCount(0);
+  await expect(pin).toContainText("Review keyboard navigation");
+  await expect(pin.getByRole("combobox")).toHaveCount(0);
+  await scope.check();
+  await expect(foreign).toBeVisible();
+  await expect(pin).toContainText("Review keyboard navigation");
+});
+
 const openHints = (page: Page) => openSidebar(page, { params: {
   approvals: "worker:factory", approvalHintDriver: "1", open: "off-page",
 }, waitUntilReady: false });

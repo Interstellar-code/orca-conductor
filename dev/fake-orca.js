@@ -551,7 +551,7 @@
     ];
     const state = {
       ...base, leads, projects,
-      presets: params.get("teams") === "none" ? [] : [{ id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" }],
+      presets: teamsScene === "none" ? [] : [sidebarPreset],
       pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
       focused: focused && {
         ...focused,
@@ -569,6 +569,16 @@
     return state;
   };
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
+  const teamsScene = params.get("teams");
+  let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
+  const mainTeamFiles = [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
+  const projectTeams = new Map([
+    ["/project/settings", mainTeamFiles],
+    ["/project/feature", [{ file: ".conductor/teams/checks.team.json", title: "checks", team: null, errors: ["Invalid JSON in checks.team.json"] }]],
+    ["/project/other", []],
+  ]);
+  const teamOpens = [];
+  if (teamsScene === "board") window.__teamOpens = teamOpens;
   const sidebarPage = async (input) => {
     sidebarRequests.push({ ...input });
     const kind = input.waitingOn === "checks" ? "checks" : input.endedAfter === undefined ? "active" : "ended";
@@ -993,8 +1003,24 @@
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
-            if (params.get("teams") === "none") return [];
-            return [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
+            if (teamsScene === "none") return [];
+            return teamsScene === "board" ? projectTeams.get(input.root) ?? [] : mainTeamFiles;
+          }
+          if (teamsScene === "board") {
+            if (name === "api.openTeamFile") {
+              if (!projectTeams.get(input.root)?.some(({ file }) => file === input.file)) {
+                return { ok: false, error: "No such team file in this checkout." };
+              }
+              teamOpens.push({ root: input.root, file: input.file });
+              return { ok: true };
+            }
+            if (name === "api.updatePreset") {
+              if (input.id !== sidebarPreset.id) return { ok: false, errors: ["No such preset."] };
+              sidebarPreset = { ...sidebarPreset, team: input.team };
+              changed();
+              return { ok: true, preset: sidebarPreset };
+            }
+            if (name === "api.agentModels") return { source: "builtin", listing: false, models: [] };
           }
           if (["api.start", "api.adopt", "api.setMode", "api.confirmBrief", "api.endSession", "api.openReport", "api.focus"].includes(name)) {
             sidebarActions.push({ name, input });
