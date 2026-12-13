@@ -145,6 +145,8 @@ export function StagedSidebar() {
   const delivered = !more && hint?.target === tab && hint.lease === lease && !hint.lease.aborted ? hint : null;
   const Runs = TABS.runs.component;
   const showingRuns = !more && tab === "runs";
+  const [runsMounted, setRunsMounted] = useState(false);
+  if (!runsMounted && showingRuns && state) setRunsMounted(true);
   const pending = !scope.ready && !error;
   const selector = selectorOf(scope);
 
@@ -212,7 +214,7 @@ export function StagedSidebar() {
                     ? <ArchiveTab key={`project:${selector.projectId}:${epoch}`} projectId={selector.projectId} allProjects={false} />
                     : <Empty icon="folder">{t("app.noFocusedProject")}</Empty>)}
             </section> : null}
-            {state ? <div id={showingRuns ? PANEL_ID : undefined} role="tabpanel" aria-labelledby={`${PANEL_ID}-runs`} hidden={!showingRuns}>
+            {state && runsMounted ? <div id={showingRuns ? PANEL_ID : undefined} role="tabpanel" aria-labelledby={`${PANEL_ID}-runs`} hidden={!showingRuns}>
               <Runs scope={scope} state={state} refresh={refresh} goTo={goTo} visible={showingRuns} hint={showingRuns ? delivered?.value ?? null : null}
                 hintId={showingRuns ? delivered?.id ?? null : null} consumeHint={consumeHint} />
             </div> : null}
