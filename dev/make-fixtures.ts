@@ -399,6 +399,13 @@ const sidebarBrief: PendingBriefView = {
 
 const inbox = {
   target: { repository: "acme/web", label: "factory" },
+  issues: [
+    { number: 163, title: "Dark mode toggle", labels: ["feature"], state: "not-in-factory", item: null },
+    { number: 168, title: "Export reports as Markdown", labels: ["documentation"], state: "not-in-factory", item: null },
+    { number: 170, title: "Keyboard shortcuts in the settings panel", labels: [], state: "not-in-factory", item: null },
+    { number: 57, title: "Login loop on Safari", labels: ["factory"], state: "in-factory", item: { id: "fixture-57", status: "needs", stage: "Triage" } },
+    { number: 121, title: "Rerun the slow integration tests", labels: ["factory"], state: "next-sweep", item: null },
+  ],
   options: [
     { workstream: "development", block: null, title: "Development" },
     { workstream: "development", block: "planning", title: "Development › Planning" },
