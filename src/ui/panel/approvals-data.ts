@@ -6,7 +6,7 @@ import { usePolled } from "./use-polled";
 
 const APPROVALS_POLL_MS = 15_000;
 type Selector = { projectId: string } | { allProjects: true };
-type ReadOptions = Pick<ApprovalsQuery, "filter" | "limit" | "cardId">;
+type ReadOptions = Pick<ApprovalsQuery, "filter" | "limit" | "cardId" | "actionableOnly">;
 
 const scopeKey = (selector: Selector) => "allProjects" in selector ? "all" : `project:${selector.projectId}`;
 
