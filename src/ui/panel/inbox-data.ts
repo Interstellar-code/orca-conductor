@@ -8,7 +8,8 @@ import {
 import type { FactorySettingsView, IntakeApi, IntakePendingView, IntakeStatus, ProjectIntakeStatus, RouteTargetsView } from "../../shared/views";
 import { t } from "../i18n";
 import { useNow } from "../kit";
-import { call, onChanged } from "../orca";
+import { call } from "../orca";
+import { onSidebarChanged } from "./changed";
 import { selectorOf, type PanelScope } from "./tabs";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
 
@@ -374,6 +375,6 @@ export function useInboxPendingOwner(scope: PanelScope) {
   const epoch = useContext(RefreshEpoch);
   const now = useNow();
   useEffect(() => { void reader?.refresh(); }, [reader, epoch, now]);
-  useEffect(() => reader ? onChanged(() => { void reader.refresh(); }) : undefined, [reader]);
+  useEffect(() => reader ? onSidebarChanged(() => { void reader.refresh(); }) : undefined, [reader]);
   return data.snapshot;
 }

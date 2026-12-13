@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ApprovalView, GrantRequestView, LeadView, OwnerResult } from "../../shared/views";
 import { t } from "../i18n";
 import { Badge, Button, useNow } from "../kit";
-import { call, callOwner, onChanged, orca } from "../orca";
+import { call, callOwner, orca } from "../orca";
+import { onSidebarChanged } from "./changed";
 
 type PlanGrant = Extract<ApprovalView, { kind: "plan" }>;
 type Plan = NonNullable<NonNullable<LeadView["pendingBrief"]>["plan"]>;
@@ -61,7 +62,7 @@ export function PlanApproval({ lead, plan, canApprove }: { lead: LeadView; plan:
     });
   }, [planPath, phase, path, projectId]);
   useEffect(() => {
-    const unsub = onChanged(read);
+    const unsub = onSidebarChanged(read);
     void read();
     return () => { ++lastRead.current; unsub(); };
   }, [read]);
@@ -147,7 +148,7 @@ export function useGrantRequests(): GrantRequestState {
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    const unsubscribe = onChanged(refresh);
+    const unsubscribe = onSidebarChanged(refresh);
     refresh();
     return () => { controller.abort(); unsubscribe(); };
   }, [refresh]);
