@@ -19,7 +19,7 @@ export interface TabProps {
   consumeHint(id: number): void;
 }
 export type UseTabBadge = (scope: PanelScope) => TabBadge | null;
-export const DEFAULT_TAB: TabId = "runs";
+export const DEFAULT_TAB: TabId = "overview";
 export const TAB_IDS = ["overview", "inbox", "approvals", "runs"] as const;
 export const TABS = {
   overview: { component: OverviewTab, useBadge: useOverviewBadge },

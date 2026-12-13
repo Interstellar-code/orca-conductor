@@ -5,12 +5,14 @@ export const RefreshEpoch = createContext(0);
 /** Aborted synchronously on focus or scope change, before readers render with the next selector. */
 export const ScopeLease = createContext<AbortSignal | null>(null);
 
-export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>, interval: number) {
+export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>, interval: number,
+  { restartOnRefresh = false, catchUp = true }: { restartOnRefresh?: boolean; catchUp?: boolean } = {}) {
   const epoch = useContext(RefreshEpoch);
+  const generation = restartOnRefresh ? epoch : 0;
   const lease = useContext(ScopeLease);
   const reader = useRef(read);
   reader.current = read;
-  const [result, setResult] = useState<{ key: string; lease: AbortSignal | null; value: T | null; error: string | null } | null>(null);
+  const [result, setResult] = useState<{ key: string; lease: AbortSignal | null; generation: number; value: T | null; error: string | null } | null>(null);
   const load = useRef<(() => void) | null>(null);
   const retry = useCallback(() => load.current?.(), []);
   useEffect(() => {
@@ -22,14 +24,14 @@ export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => 
     const readScope = reader.current;
     const poll = async () => {
       if (signal.aborted) return;
-      if (pending) { again = true; return; }
+      if (pending) { again = catchUp; return; }
       pending = true;
       try {
         const value = await readScope(signal);
-        if (!signal.aborted) setResult({ key, lease, value, error: null });
+        if (!signal.aborted) setResult({ key, lease, generation, value, error: null });
       } catch (reason) {
         if (!signal.aborted) setResult((old) => ({
-          key, lease, value: old?.key === key && old.lease === lease ? old.value : null,
+          key, lease, generation, value: old?.key === key && old.lease === lease && old.generation === generation ? old.value : null,
           error: reason instanceof Error ? reason.message : String(reason),
         }));
       } finally {
@@ -43,13 +45,13 @@ export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => 
     const unsubscribe = onChanged(request);
     const timer = setInterval(request, interval);
     return () => { controller.abort(); load.current = null; unsubscribe(); clearInterval(timer); };
-  }, [key, interval, lease]);
+  }, [key, interval, lease, generation, catchUp]);
   const priorEpoch = useRef(epoch);
   useEffect(() => {
     if (priorEpoch.current === epoch) return;
     priorEpoch.current = epoch;
-    retry();
-  }, [epoch, retry]);
-  const current = result?.key === key && result.lease === lease ? result : null;
+    if (!restartOnRefresh) retry();
+  }, [epoch, restartOnRefresh, retry]);
+  const current = !lease?.aborted && result?.key === key && result.lease === lease && result.generation === generation ? result : null;
   return { value: current?.value ?? null, error: current?.error ?? null, retry };
 }

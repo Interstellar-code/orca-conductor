@@ -71,6 +71,9 @@
   const session = params.get("session");
   const approval = params.get("approval");
   const sidebar = params.get("sidebar");
+  const overview = params.get("overview");
+  const overviewFixtures = window.__OVERVIEW_FIXTURES;
+  const overviewQuiet = !overview || overview === "quiet";
   const factoryLine = sidebar === "runs-factory-line";
   const factoryCase = params.get("factoryCase");
   const checksId = "factory-round-2-checks";
@@ -251,7 +254,7 @@
     changed();
     return requestId;
   };
-  const grantScenario = params.get("grant");
+  const grantScenario = params.get("grant") ?? (overview === "combined-header" ? "open" : null);
   if (["open", "two", "long", "expired"].includes(grantScenario)) {
     window.__requestApproval({ action: "sendBackCard", target: grantScenario === "long" ? undefined : "Dark mode toggle",
       detail: grantScenario === "long" ? undefined : "Project project\nNote: Recheck the board.",
@@ -263,10 +266,22 @@
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
   const [approvalsFamily, fixtureKey] = approvalsScenario.split(":");
   const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey;
-  const approvalDataset = approvalsFixtures?.[approvalsFamily]?.[scenarioKey] ?? approvalsFixtures?.worker.empty;
+  const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
+  const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
+  const targets = overview === "targets" || overview === "actionable-cap";
+  const approvalDataset = overview ? { ...approvalsFixtures.worker.empty, cards: [
+    ...(targets ? Array.from({ length: 50 }, (_, index) => ({
+      ...disabledCard(overviewCards[1]), id: `disabled-${index}`, title: `Older read-only card ${index + 1}`,
+      since: "2026-12-07T18:00:00Z",
+    })) : []),
+    ...overviewCards.map((card, index) => overview === "long-text" && index === 1 ? { ...card, title: `${card.title} ${"longtitle".repeat(26)}` } : card),
+  ] } : approvalsFixtures?.[approvalsFamily]?.[scenarioKey] ?? approvalsFixtures?.worker.empty;
   const fail = params.get("fail");
   const open = params.get("open");
   const droppedCards = new Map();
+  const disabledCards = new Set();
+  window.__disableOverviewCard = (id) => disabledCards.add(id);
+  window.__removeOverviewCard = (id) => droppedCards.set(id, true);
   const approvalFaults = new Map();
   let lastApproval = approvalDataset?.last ?? null;
   let lastProject = approvalDataset?.scope.projectId;
@@ -320,7 +335,10 @@
     for (const [id, removed] of droppedCards) {
       cards = removed ? cards.filter((card) => card.id !== id) : cards.some((card) => card.id === id) ? cards : [...cards, approvalsFixtures.worker.factory.cards.find((card) => card.id === id)].filter(Boolean);
     }
-    return cards.map((card) => card.project.id === fixtureProjectId ? { ...card, project: { id: "project", name: "web", path: "/project/settings" } } : card);
+    return cards.map((card) => {
+      if (disabledCards.has(card.id)) card = disabledCard(card);
+      return card.project.id === fixtureProjectId ? { ...card, project: { id: "project", name: "web", path: "/project/settings" } } : card;
+    });
   };
   const orderCards = (a, b) => a.since.localeCompare(b.since) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const approvalCounts = (cards, counts, memberPlans) => {
@@ -483,7 +501,7 @@
   };
   const sidebarState = async () => {
     const base = sessionState();
-    const focused = sidebar === "runs-no-project" || approvalsScenario === "worker:noFocusedProject" ? null : base.focused;
+    const focused = sidebar === "runs-no-project" || overview === "no-project" || approvalsScenario === "worker:noFocusedProject" ? null : base.focused;
     const runName = params.get("run") || (sidebar === "runs-ended-pinned" ? "outcome-done" : "outcome-active");
     const row = sidebarRows.find((candidate) => candidate.id === runName);
     const detail = row ? sidebarRun(row) : fixtures[runName];
@@ -512,7 +530,14 @@
         current.members = [];
         current.pendingBrief = { ...sidebarFixtures.brief, confirmed };
       } else if (params.get("locked") !== "true") current.locked = null;
-      if (planFixture || !["runs-none", "runs-no-project", "shell-stubs", "shell-badges"].includes(sidebar)) leads.push(current);
+      if (overview === "pending-brief") {
+        const mode = params.get("brief") ?? "selected";
+        const pending = { ...sidebarFixtures.brief, confirmed: mode === "confirmed" };
+        if (mode === "nonselected") leads.push(current);
+        leads.push({ ...current, terminalId: mode === "nonselected" ? "second-brief" : current.terminalId,
+          workspaceId: mode === "sibling" ? "feature" : current.workspaceId,
+          ended: mode === "ended", locked: null, members: [], pendingBrief: pending });
+      } else if (planFixture || !["runs-none", "runs-no-project", "shell-stubs", "shell-badges"].includes(sidebar)) leads.push(current);
       if (sidebar === "runs-multi-lead") leads.push(lead("sidebar-second", "main", "/project/settings", "Second team", stateOf(sidebarRun(secondRow)).leads[0].run));
       if (sidebar === "runs-all") {
         leads.push(lead("sidebar-sibling", "feature", "/project/feature", "web", stateOf(sidebarRun(siblingRow)).leads[0].run));
@@ -627,7 +652,7 @@
     const { tasks, members, ...fields } = row;
     return { ...fixtures["outcome-archived"], ...fields, tasks: [], members: [], posts: [], events: [], claims: [], batches: [], derivedOutcome: row.outcome };
   };
-  const inbox = params.get("inbox");
+  const inbox = overview ? "production" : params.get("inbox");
   const inboxFixtures = window.__INBOX_FIXTURES;
   const inboxRequests = [];
   window.__inboxRequests = inboxRequests;
@@ -647,7 +672,7 @@
   let inboxPendingReads = 0;
   let inboxFault = null;
   window.__setInboxFault = (fault) => { inboxFault = fault; };
-  const inboxStatus = () => ({
+  const inboxStatus = (projectId = "project") => ({
     manual: { enabled: !["manual-off", "intake-off"].includes(inbox) },
     github: {
       enabled: !["github-off", "intake-off"].includes(inbox),
@@ -655,7 +680,8 @@
       error: inbox === "github-error" ? { code: "network", message: "GitHub discovery did not answer." }
         : inbox === "github-missing" ? { code: "no-repository", message: "No GitHub repository is configured." } : null,
     },
-    paused: inbox === "paused", pausedReason: inbox === "paused" ? "paused" : inbox === "intake-off" ? "intake-off" : null,
+    paused: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)),
+    pausedReason: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? "paused" : inbox === "intake-off" ? "intake-off" : null,
     sweepMinutes: 5, lastSweepAt: inbox === "no-last" ? null : new Date(Date.now() - 60_000).toISOString(),
     nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
   });
@@ -668,14 +694,14 @@
     if (name === "api.intakeStatus") {
       if (inbox === "unknown") throw new Error("Intake status did not answer.");
       return input.allProjects
-        ? [{ ...inboxStatus(), projectId: "project", projectName: "web" }, { ...inboxStatus(), projectId: "other-project", projectName: "support" }]
-        : inboxStatus();
+        ? [{ ...inboxStatus(), projectId: "project", projectName: "web" }, { ...inboxStatus("other-project"), projectId: "other-project", projectName: "support" }]
+        : inboxStatus(input.projectId);
     }
     if (name === "api.intakePending") {
       if (inboxFault === "pending") { inboxFault = null; throw new Error("Pending requests did not answer."); }
       const expired = inbox === "slow" && ++inboxPendingReads === 1;
       if (expired) await new Promise((resolve) => { releaseInbox = resolve; });
-      const current = inboxStatus();
+      const current = inboxStatus(input.projectId);
       const row = { ...inboxFixtures.waiting.manual, createdAt: new Date(Date.now() - 90_000).toISOString() };
       const remote = { ...inboxFixtures.waiting.github };
       const blockedRow = { ...inboxFixtures.waiting.blocked, since: row.createdAt };
@@ -801,6 +827,103 @@
     }
     throw new Error(`fake orca: no Inbox handler for ${name}`);
   };
+  const overviewRequests = [];
+  window.__overviewRequests = overviewRequests;
+  const overviewHolds = new Map();
+  const overviewFaults = new Set();
+  const initialPaused = ["paused", "resume-fails", "combined-header", "shortcuts", "project-switch"].includes(overview);
+  const pausedProjects = new Map(initialPaused ? [["project", "2026-12-08T16:30:00Z"]] : []);
+  window.__overviewChanged = changed;
+  window.__holdOverview = (method, projectId) => {
+    const id = overviewHolds.size ? Math.max(...overviewHolds.keys()) + 1 : 1;
+    overviewHolds.set(id, { method, projectId, taken: false });
+    return id;
+  };
+  window.__releaseOverview = (id, value) => {
+    const entry = overviewHolds.get(id);
+    if (!entry?.resolve) throw new Error(`Overview hold ${id} did not receive a request.`);
+    overviewHolds.delete(id);
+    entry.resolve(value);
+  };
+  const overviewRead = async (method, input, value) => {
+    if (overview) overviewRequests.push({ name: `api.${method === "preview" ? "approvals" : method}`, input });
+    const projectId = input.projectId ?? input.scope?.projectId;
+    for (const hold of overviewHolds.values()) {
+      if (hold.taken || hold.method !== method || (hold.projectId && hold.projectId !== projectId)) continue;
+      hold.taken = true;
+      const response = await new Promise((resolve) => { hold.resolve = resolve; });
+      if (response !== undefined) return response;
+      break;
+    }
+    if (overviewFaults.delete(method)) throw new Error(`The ${method} read did not answer.`);
+    return value;
+  };
+  const onceHeld = new Set(overview === "loading" ? ["factorySummary", "preview", "workstreams", "events"]
+    : overview === "hung-section" ? ["factorySummary"] : []);
+  for (const method of onceHeld) window.__holdOverview(method);
+  if (overview === "section-errors") for (const method of ["factorySummary", "preview", "workstreams", "events"]) overviewFaults.add(method);
+  if (overview === "hung-section") overviewFaults.add("preview");
+  if (["all-projects", "duplicate-project-teams"].includes(overview) && localStorage.getItem("fake.panelScope") === null) {
+    localStorage.setItem("fake.panelScope", "true");
+  }
+  if (overview === "all-projects" && params.get("focus") === "none") focus = "none";
+  if (overview === "activity-pages" && params.get("activityHold") === "1") window.__holdOverview("events");
+  const statusOf = (projectId) => {
+    const pausedSince = pausedProjects.get(projectId) ?? null;
+    return { ok: true, projectId, paused: pausedSince !== null, pausedSince, heldCount: pausedSince ? 2 : 0,
+      sweep: { state: pausedSince ? "waiting" : "off", pausedReason: pausedSince ? "paused" : null } };
+  };
+  const factoryFailure = (message) => ({ ok: false, error: { code: "state_unreadable", path: "", message } });
+  const overviewEvents = overviewQuiet ? [] : overview === "long-text" ? overviewFixtures.events.map((event) => ({
+    ...event, text: `${event.text} ${"longandunbroken".repeat(18)}`,
+  })) : overviewFixtures.events;
+  const activityRows = overview === "activity-pages" ? [
+    ...Array.from({ length: 1000 }, (_, index) => ({ ...overviewEvents[0], id: `2026-12-${2000 - index}`,
+      text: "Hidden factory event", actor: index % 2 ? "jev" : "conductor", action: index % 2 ? "shipped" : "held" })),
+    ...overviewEvents,
+  ] : params.get("activity") === "sparse" ? [overviewEvents[0], overviewEvents[4]].filter(Boolean) : overviewEvents;
+  const overviewRequest = async (method, input) => {
+    const { projectId } = input;
+    if (["factoryStatus", "pause", "resume"].includes(method)) {
+      if (!["project", "other-project"].includes(projectId) || Object.keys(input).length !== 1) throw new Error("Expected an exact focused project.");
+      if (method === "factoryStatus") {
+        const value = overview === "status-unreadable" && !overviewRequests.some(({ name }) => name === "api.factoryStatus")
+          ? factoryFailure("Stored state is unreadable.") : statusOf(projectId);
+        return overviewRead(method, input, value);
+      }
+      if (!overview) throw new Error("Factory writes are not enabled in this fixture.");
+      if (params.get("write") === "lost") {
+        overviewRequests.push({ name: `api.${method}`, input });
+        throw new Error("The control reply was lost.");
+      }
+      if (method === "pause" && overview === "pause-fails") return overviewRead(method, input, factoryFailure("Pause was refused."));
+      if (method === "resume" && overview === "resume-fails") return overviewRead(method, input, refusal("RESUME_REFUSED", "Resume was refused."));
+      if (method === "pause") pausedProjects.set(projectId, "2026-12-08T16:59:00Z");
+      else pausedProjects.delete(projectId);
+      return overviewRead(method, input, method === "pause" ? statusOf(projectId) : { ok: true });
+    }
+    if (method === "events") {
+      const { scope, limit, before } = input;
+      scopeOf(scope);
+      const scoped = activityRows.filter((event) => scope.allProjects || event.projectId === scope.projectId);
+      const start = before === undefined ? 0 : scoped.findIndex(({ id }) => id === before) + 1;
+      if (before !== undefined && start === 0) throw new Error("Unknown activity cursor.");
+      const events = scoped.slice(start, start + limit);
+      return overviewRead(method, input, { events, nextBefore: start + limit < scoped.length ? events.at(-1).id : null });
+    }
+    const scope = scopeOf(input);
+    if (method === "factorySummary") return overviewRead(method, input, { ...overviewFixtures.summary, scope,
+      ...(overviewQuiet ? { intake: 0, inFlight: 0, shippedThisWeek: 0, escalations: 0, waitingOnYou: 0 } : {}) });
+    const flows = overviewQuiet ? { workstreams: [], teams: [] } : structuredClone(overviewFixtures.flows);
+    if (overview === "incomplete") flows.workstreams[0].blocks[0].live = null;
+    if (overview === "long-text") {
+      const long = "longandunbroken".repeat(18);
+      flows.workstreams[0].running[0].title += ` ${long}`;
+      flows.workstreams[0].running[0].stageTitle += ` ${long}`;
+    }
+    for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => scope.allProjects || row.projectId === scope.projectId);
+    return overviewRead(method, input, flows);
+  };
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
     locale: "en-US",
@@ -811,6 +934,14 @@
           return inboxRequest(name, input);
         }
         const method = name.startsWith("api.") ? name.slice(4) : "";
+        if (sidebar && (["workstreams", "events", "factoryStatus", "pause", "resume"].includes(method) ||
+          (method === "factorySummary" && (overview || !params.has("approvals"))))) return overviewRequest(method, input);
+        if (sidebar && method === "approvals" && input.actionableOnly && input.limit === 3) {
+          if (!overview) return approvalsFor(input, approvalsFixtures.worker.empty);
+          const view = await readApprovals(input);
+          return overviewRead("preview", input, overview === "incomplete" ? { ...view, problems: ["Approval data is incomplete."] } : view);
+        }
+        if (overview && (method === "approvals" || Object.hasOwn(queueAction, method))) overviewRequests.push({ name, input });
         if (method === "approvals" || method === "factorySummary" || method === "openApprovalLink" || method === "openWorktree"
           || method === "pendingGrants" || method === "denyGrantRequest" || Object.hasOwn(queueAction, method)) {
           approvalRequests.push({ name, input });
@@ -891,6 +1022,15 @@
           if (name === "api.setMode") { modes.set(input.terminalId, input.mode); changed(); return { ok: true }; }
           if (name === "api.endSession") { endedLeads.add(input.terminalId); changed(); return { ok: true }; }
           if (name === "api.openReport" && !input.runId.startsWith("RARC")) {
+            if (overview) {
+              overviewRequests.push({ name, input });
+              if (input.runId !== checksId || params.get("report") === "fail") return { ok: false, error: "Orca refused to open the run report." };
+              const report = new URL("run-harness.html", location.href);
+              report.searchParams.set("run", input.runId);
+              report.searchParams.set("theme", theme);
+              location.assign(report.href);
+              return { ok: true };
+            }
             if (params.has("approvals")) approvalRequests.push({ name, input });
             return open === "report-refused" ? { ok: false, error: "Orca refused to open the run report." } : { ok: true };
           }

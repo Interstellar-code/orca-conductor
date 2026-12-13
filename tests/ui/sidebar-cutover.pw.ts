@@ -36,7 +36,7 @@ test("same-worker Session to Approvals cutover preserves request identity", asyn
   await page.getByRole("button", { name: "Mount Sidebar" }).click();
   await expect(page.getByRole("region", { name: "Session", exact: true })).toHaveCount(0);
   await expect(grants(page)).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   await expect(badge(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport({ ratio: 1 });
   await expectNoSideScroll(page);
@@ -62,6 +62,7 @@ test("ordinary panel reload replaces the worker and starts without the old reque
   await expect(grants(page)).toHaveCount(1);
   const before = await worker(page);
   await page.reload();
+  await page.getByRole("tab", { name: /^Runs/ }).click();
   await expect(page.getByRole("region", { name: "This workspace" })).toBeVisible();
   const after = await worker(page);
   expect(after.workerId).not.toBe(before.workerId);
@@ -247,6 +248,7 @@ test("scope preference survives reload on Runs and History", async ({ page }) =>
   await scope.check();
   await expect(scope).toBeEnabled();
   await page.reload();
+  await page.getByRole("tab", { name: /^Runs/ }).click();
   await expect(scope).toBeChecked();
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "History" }).click();

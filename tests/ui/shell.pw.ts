@@ -41,24 +41,24 @@ async function openMoreAboveStart(page: Page) {
 
 for (const width of SIDEBAR_WIDTHS) {
   test(`${width}px shell, stubs, More and shared scope`, async ({ page }) => {
-    await openSidebar(page, { scenario: "shell-stubs", width, params: { workspace: "long", setup: "problem" } });
+    await openSidebar(page, { tab: "Runs", scenario: "shell-stubs", width, params: { workspace: "long", setup: "problem" } });
     const body = page.locator("body");
     const scope = page.getByRole("checkbox", { name: "All projects" });
     await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("The Conductor CLI could not be installed.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a run" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pause the factory" })).toBeVisible();
     const project = page.locator(".sidebar-project");
     expect(await project.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `shell-${width}.aria.yml` });
     await expectLook(page, body, `shell-${width}.png`);
-    for (const tab of ["Overview", "Inbox"]) {
-      await page.getByRole("tab", { name: tab }).click();
-      const panel = page.getByRole("tabpanel", { name: tab });
-      await expect(panel.getByText(/not available yet/i)).toBeVisible();
-      await expect(panel.getByRole("button")).toHaveCount(0);
-      await expect(panel).toMatchAriaSnapshot({ name: `shell-${tab.toLowerCase()}-${width}.aria.yml` });
-      await expectLook(page, body, `shell-${tab.toLowerCase()}-${width}.png`);
-    }
+    await page.getByRole("tab", { name: "Inbox" }).click();
+    const inbox = page.getByRole("tabpanel", { name: "Inbox" });
+    await expect(inbox.getByText(/not available yet/i)).toBeVisible();
+    await expect(inbox.getByRole("button")).toHaveCount(0);
+    await expect(inbox).toMatchAriaSnapshot({ name: `shell-inbox-${width}.aria.yml` });
+    await expectLook(page, body, `shell-inbox-${width}.png`);
     await page.getByRole("tab", { name: "Approvals" }).click();
     await expect(page.getByRole("tabpanel", { name: "Approvals" })
       .getByRole("heading", { name: "Nothing waiting on you" })).toBeVisible();
@@ -105,10 +105,11 @@ for (const width of SIDEBAR_WIDTHS) {
     await openSidebar(page, { scenario: "runs-no-project", width, params: { state: "error" }, waitUntilReady: false });
     const body = page.locator("body");
     await expect(page.getByRole("alert")).toContainText("The sidebar state did not answer.");
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     await expect(body).toMatchAriaSnapshot({ name: `shell-error-${width}.aria.yml` });
     await expectLook(page, body, `shell-error-${width}.png`);
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Overview" }).getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `shell-no-project-${width}.aria.yml` });
     await expectLook(page, body, `shell-no-project-${width}.png`);

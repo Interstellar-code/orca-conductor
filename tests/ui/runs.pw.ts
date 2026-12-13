@@ -183,6 +183,7 @@ for (const width of SIDEBAR_WIDTHS) {
 for (const width of SIDEBAR_WIDTHS) {
   test(`${width}px unresolved focus does not dispatch runs reads`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs", width, params: { state: "held" }, waitUntilReady: false });
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("checkbox", { name: "All projects" })).toBeDisabled();
     expect(await requests(page)).toEqual([]);
     await snapshot(page, page.locator("body"), `runs-unresolved-${width}`);
@@ -190,6 +191,7 @@ for (const width of SIDEBAR_WIDTHS) {
       if ("__releaseSidebarState" in window && typeof window.__releaseSidebarState === "function") window.__releaseSidebarState();
       else throw new Error("Missing sidebar state release.");
     });
+    await page.getByRole("tab", { name: /^Runs/ }).click();
     await expect(factory(page).getByRole("heading", { name: "Factory runs · 2" })).toBeVisible();
   });
 
