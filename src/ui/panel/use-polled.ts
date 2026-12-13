@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { onSidebarChanged } from "./changed";
 
 export const RefreshEpoch = createContext(0);
@@ -11,7 +11,7 @@ export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => 
   const generation = restartOnRefresh ? epoch : 0;
   const lease = useContext(ScopeLease);
   const reader = useRef(read);
-  reader.current = read;
+  useLayoutEffect(() => { reader.current = read; }, [read]);
   const [result, setResult] = useState<{ key: string; lease: AbortSignal | null; generation: number; value: T | null; error: string | null } | null>(null);
   const load = useRef<(() => void) | null>(null);
   const retry = useCallback(() => load.current?.(), []);
@@ -21,13 +21,12 @@ export function usePolled<T>(key: string | null, read: (signal: AbortSignal) => 
     const signal = lease ? AbortSignal.any([controller.signal, lease]) : controller.signal;
     let pending = false;
     let again = false;
-    const readScope = reader.current;
     const poll = async () => {
       if (signal.aborted) return;
       if (pending) { again = catchUp; return; }
       pending = true;
       try {
-        const value = await readScope(signal);
+        const value = await reader.current(signal);
         if (!signal.aborted) setResult({ key, lease, generation, value, error: null });
       } catch (reason) {
         if (!signal.aborted) setResult((old) => ({

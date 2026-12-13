@@ -102,6 +102,35 @@ test("unrelated focus while a new-worktree launch is held supersedes its returne
   await expect(pinned(page)).not.toContainText("An older launch");
 });
 
+test("a launch that never registers stops hiding the workspace lead", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    type Orca = { plugin: { request(name: string, input: unknown): Promise<unknown> } };
+    let shim: Orca;
+    let skipRegistration = true;
+    Object.defineProperty(window, "orca", {
+      get: () => shim,
+      set: (api: Orca) => { shim = { ...api, plugin: { ...api.plugin, request: (name, input) => {
+        if (name !== "api.start" || !skipRegistration) return api.plugin.request(name, input);
+        skipRegistration = false;
+        return Promise.resolve({ terminalId: "unregistered", workspaceId: "main", path: "/project/settings" });
+      } } }; },
+    });
+  });
+  await openSidebar(page, { scenario: "runs-all", clock: null });
+  await expect(pinned(page)).toContainText("Keyboard shortcuts help");
+  await start(page).getByRole("button", { name: "Start run" }).click();
+  await expect(pinned(page)).toContainText("Waiting for the new lead");
+  await page.clock.runFor(31_000);
+  await expect(pinned(page)).toContainText("Keyboard shortcuts help");
+
+  await start(page).getByRole("textbox", { name: "What should the team do?" }).fill("Registered lead");
+  await start(page).getByRole("button", { name: "Start run" }).click();
+  await expect(pinned(page)).toContainText("Registered lead");
+  await page.clock.runFor(31_000);
+  await expect(pinned(page)).toContainText("Registered lead");
+});
+
 async function focus(page: Page, workspace: string) {
   await page.evaluate((value) => {
     const host = window as unknown as { __setFocus(value: string): void };

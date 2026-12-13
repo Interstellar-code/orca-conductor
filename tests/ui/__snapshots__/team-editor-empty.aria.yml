@@ -1,0 +1,41 @@
+- main:
+  - group:
+    - textbox "Name this team"
+    - 'textbox "Goal (optional): what this team is for. The lead reads it before anything else."'
+    - text: Auto claude 0 roles 0 candidates
+    - heading "Collaboration" [level=2]
+    - paragraph: How the lead runs a request. A session can pick another mode when it starts.
+    - radiogroup "Collaboration mode":
+      - radio /Auto The orchestrator picks team or delegation mode for each request\. MA-\d+ · MA-\d+ Picked per request Then kept for the session/ [checked]
+      - radio /Team The orchestrator first works out the requirement with you as the liaison\. Once you confirm the brief, members share a board, claim files and review each other's work\. MA-\d+ Brief agreed first Shared board/
+      - radio /Delegation The orchestrator splits each request; members work alone and report only to it\. MA-\d+ Members work alone Report to the lead/
+      - radio "None No collaboration. The orchestrator works alone and starts no members. No members"
+    - heading "The lead" [level=2]
+    - paragraph: "The orchestrator: the agent you talk to. It works out the request, hands out the work and brings the results together."
+    - text: Agent
+    - combobox "Agent": claude
+    - button "Agent"
+    - text: Model
+    - combobox "Model"
+    - button "Model"
+    - text: Effort
+    - combobox "Effort":
+      - option "Default" [selected]
+      - option "low"
+      - option "medium"
+      - option "high"
+      - option "xhigh"
+      - option "max"
+    - text: Opens as
+    - tablist:
+      - tab "Chat (GUI)" [selected]
+      - tab "Terminal (CLI)"
+    - heading "Fixed roles 0" [level=2]
+    - paragraph: Members with a set job and set folders. The lead starts them when a request needs them.
+    - text: A team needs at least one role or one candidate. No fixed roles. The lead gives all work to candidates.
+    - button "Add role"
+    - heading "Candidate pool 0" [level=2]
+    - paragraph: "Not roles: a pool of agents and models. During a session the lead gives each one work by its description, or by its model when it has none."
+    - text: No candidates. The lead works only with the fixed roles.
+    - button "Add candidate"
+  - text: Edits reach Orca as you type. ⌘S saves the file, ⌘Z undoes in this editor. The Source view shows the JSON.

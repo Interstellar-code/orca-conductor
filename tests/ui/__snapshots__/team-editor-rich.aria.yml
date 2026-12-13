@@ -1,0 +1,189 @@
+- main:
+  - group:
+    - textbox "Name this team": Web app
+    - 'textbox "Goal (optional): what this team is for. The lead reads it before anything else."': "Ship features in the web app end to end: API, UI and tests, with a reviewer checking every change."
+    - text: Auto claude/opus · high 3 roles 2 candidates
+    - heading "Collaboration" [level=2]
+    - paragraph: How the lead runs a request. A session can pick another mode when it starts.
+    - radiogroup "Collaboration mode":
+      - radio /Auto The orchestrator picks team or delegation mode for each request\. MA-\d+ · MA-\d+ Picked per request Then kept for the session/ [checked]
+      - radio /Team The orchestrator first works out the requirement with you as the liaison\. Once you confirm the brief, members share a board, claim files and review each other's work\. MA-\d+ Brief agreed first Shared board/
+      - radio /Delegation The orchestrator splits each request; members work alone and report only to it\. MA-\d+ Members work alone Report to the lead/
+      - radio "None No collaboration. The orchestrator works alone and starts no members. No members"
+    - heading "The lead" [level=2]
+    - paragraph: "The orchestrator: the agent you talk to. It works out the request, hands out the work and brings the results together."
+    - text: Agent
+    - combobox "Agent": claude
+    - button "Agent"
+    - text: Model
+    - combobox "Model": opus
+    - button "Model"
+    - text: Effort
+    - combobox "Effort":
+      - option "Default"
+      - option "low"
+      - option "medium"
+      - option "high" [selected]
+      - option "xhigh"
+      - option "max"
+    - text: Opens as
+    - tablist:
+      - tab "Chat (GUI)" [selected]
+      - tab "Terminal (CLI)"
+    - heading "Fixed roles 3" [level=2]
+    - paragraph: Members with a set job and set folders. The lead starts them when a request needs them.
+    - button "Add role"
+    - article:
+      - img
+      - textbox "Role name":
+        - /placeholder: Role name, e.g. frontend
+        - text: frontend
+      - button "Duplicate role"
+      - button "Remove role"
+      - text: Agent
+      - combobox "Agent": claude
+      - button "Agent"
+      - text: Model
+      - combobox "Model": sonnet
+      - button "Model"
+      - text: Effort
+      - combobox "Effort":
+        - option "Default" [selected]
+        - option "low"
+        - option "medium"
+        - option "high"
+        - option "xhigh"
+        - option "max"
+      - text: Opens as
+      - tablist:
+        - tab "Chat (GUI)" [selected]
+        - tab "Terminal (CLI)"
+      - text: Folders web/src
+      - button "Remove web/src"
+      - text: web/public
+      - button "Remove web/public"
+      - textbox "Folders":
+        - /placeholder: Add another…
+      - text: "Where it works. Empty: the whole project. Instructions"
+      - textbox "What this role does, how it should work, and what it must not touch.": Builds the React UI. Uses the design system in web/src/ui; no new dependencies without asking the lead.
+    - article:
+      - img
+      - textbox "Role name":
+        - /placeholder: Role name, e.g. frontend
+        - text: backend
+      - button "Duplicate role"
+      - button "Remove role"
+      - text: Agent
+      - combobox "Agent": codex
+      - button "Agent"
+      - text: Model
+      - combobox "Model": gpt-5.5-codex
+      - button "Model"
+      - text: Effort
+      - combobox "Effort":
+        - option "Default"
+        - option "low"
+        - option "medium" [selected]
+        - option "high"
+        - option "xhigh"
+        - option "max"
+      - text: Opens as
+      - tablist:
+        - tab "Chat (GUI)" [selected]
+        - tab "Terminal (CLI)"
+      - text: Folders api
+      - button "Remove api"
+      - textbox "Folders":
+        - /placeholder: Add another…
+      - text: "Where it works. Empty: the whole project. Instructions"
+      - textbox "What this role does, how it should work, and what it must not touch.": Owns the HTTP API and the database migrations. Every endpoint gets a test.
+    - article:
+      - img
+      - textbox "Role name":
+        - /placeholder: Role name, e.g. frontend
+        - text: reviewer
+      - button "Duplicate role"
+      - button "Remove role"
+      - text: Agent
+      - combobox "Agent": claude
+      - button "Agent"
+      - text: Model
+      - combobox "Model": opus
+      - button "Model"
+      - text: Effort
+      - combobox "Effort":
+        - option "Default" [selected]
+        - option "low"
+        - option "medium"
+        - option "high"
+        - option "xhigh"
+        - option "max"
+      - text: Opens as
+      - tablist:
+        - tab "Chat (GUI)" [selected]
+        - tab "Terminal (CLI)"
+      - text: Folders
+      - textbox "Folders":
+        - /placeholder: Add a folder, Enter or comma to add
+      - text: "Where it works. Empty: the whole project. Instructions"
+      - textbox "What this role does, how it should work, and what it must not touch."
+      - text: "No instructions: the lead knows only the role's name."
+    - button "Add role"
+    - heading "Candidate pool 2" [level=2]
+    - paragraph: "Not roles: a pool of agents and models. During a session the lead gives each one work by its description, or by its model when it has none."
+    - button "Add candidate"
+    - article:
+      - img
+      - textbox "Handle":
+        - /placeholder: gemini-2.5-flash
+      - button "Duplicate candidate"
+      - button "Remove candidate"
+      - text: Agent
+      - combobox "Agent": gemini
+      - button "Agent"
+      - text: Model
+      - combobox "Model": gemini-2.5-flash
+      - button "Model"
+      - text: Effort
+      - combobox "Effort":
+        - option "Default" [selected]
+        - option "low"
+        - option "medium"
+        - option "high"
+        - option "xhigh"
+        - option "max"
+      - text: Description (optional)
+      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …"':
+        - /placeholder: "Good at / suited for: …\nCost or speed: …\nDo not give it: …"
+        - text: "Good at / suited for: quick research and reading large files Cost or speed: cheap and fast Do not give it: changes to the API"
+    - article:
+      - img
+      - textbox "Handle":
+        - /placeholder: haiku
+        - text: scout
+      - button "Duplicate candidate"
+      - button "Remove candidate"
+      - text: Agent
+      - combobox "Agent": claude
+      - button "Agent"
+      - text: Model
+      - combobox "Model": haiku
+      - button "Model"
+      - text: Effort
+      - combobox "Effort":
+        - option "Default" [selected]
+        - option "low"
+        - option "medium"
+        - option "high"
+        - option "xhigh"
+        - option "max"
+      - text: Opens as
+      - tablist:
+        - tab "Chat (GUI)" [selected]
+        - tab "Terminal (CLI)"
+      - text: Description (optional)
+      - button "Use the template"
+      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …"':
+        - /placeholder: "Good at / suited for: …\nCost or speed: …\nDo not give it: …"
+    - button "Add candidate"
+  - text: Edits reach Orca as you type. ⌘S saves the file, ⌘Z undoes in this editor. The Source view shows the JSON.

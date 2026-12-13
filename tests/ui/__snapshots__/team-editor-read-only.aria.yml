@@ -1,0 +1,8 @@
+- banner:
+  - text: Team Web app Read only
+  - button "Undo" [disabled]
+  - button "Redo" [disabled]
+  - button "Save the file (⌘S)" [disabled]
+  - button "Valid 1 tip"
+  - button "Keep a copy of this team as a preset, for every project"
+  - button "Start a session"
