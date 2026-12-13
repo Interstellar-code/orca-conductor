@@ -1,6 +1,6 @@
 - region "Factory runs":
   - heading "Factory runs · 3" [level=2]
   - button "All runs"
-  - link /#\d+ Login loop on Safari web · Support › Triage working \d+ min/
-  - link /#\d+ Dark mode toggle web · Development › Build working 2 h/
-  - link /#\d+ Later page factory match web · Development › Build working 5 h/
+  - link /#\d+ Login loop on Safari, web, Support › Triage, Round 1 of 3, working, \d+ min/: /#\d+ Login loop on Safari web · Support › Triage · Round 1 of 3 working \d+ min/
+  - link /#\d+ Dark mode toggle, web, Development › Build, Round 1 of 3, working, 2 h/: /#\d+ Dark mode toggle web · Development › Build · Round 1 of 3 working 2 h/
+  - link /#\d+ Later page factory match, web, Development › Build, Round 1 of 3, working, 5 h/: /#\d+ Later page factory match web · Development › Build · Round 1 of 3 working 5 h/

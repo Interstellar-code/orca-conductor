@@ -61,8 +61,8 @@
     - region "Factory runs":
       - heading "Factory runs · 2" [level=2]
       - button "All runs"
-      - link /#\d+ Login loop on Safari web · Support › Triage working \d+ min/
-      - link /#\d+ Dark mode toggle web · Development › Build working 2 h/
+      - link /#\d+ Login loop on Safari, web, Support › Triage, Round 1 of 3, working, \d+ min/: /#\d+ Login loop on Safari web · Support › Triage · Round 1 of 3 working \d+ min/
+      - link /#\d+ Dark mode toggle, web, Development › Build, Round 1 of 3, working, 2 h/: /#\d+ Dark mode toggle web · Development › Build · Round 1 of 3 working 2 h/
     - region "Ended today":
       - heading "Ended today · 3" [level=2]
       - button "Show"

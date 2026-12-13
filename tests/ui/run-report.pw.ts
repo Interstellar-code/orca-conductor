@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectLook, expectNoSideScroll, openRun } from "./harness";
+import { expectLook, expectNoSideScroll, openRun, SIDEBAR_NOW } from "./harness";
 
 // Browser checks of the run report on the static harness (fake Orca, sample runs from dev/make-fixtures.ts).
 // Structure is checked with ARIA snapshots and the look with screenshots; both live in tests/ui/__snapshots__ and are
@@ -79,6 +79,56 @@ test.describe("Run outcome and archive (F2)", () => {
     await openRun(page, "outcome-long-note");
     await expectNoSideScroll(page);
   });
+});
+
+test.describe("Factory report header (F11.5)", () => {
+  const cases = [
+    { suffix: "round-1", width: 600, theme: "dark", text: ["Active", "Round 1 of 2"] },
+    { suffix: "round-2-checks", width: 600, theme: "dark", text: ["Closed", "Round 2 of 2", "waiting on checks"] },
+    { suffix: "round-2-checks", width: 420, theme: "light", text: ["Closed", "Round 2 of 2", "waiting on checks"] },
+    { suffix: "past-limit", width: 600, theme: "dark", text: ["Round 3, one past the limit"], past: true },
+    { suffix: "round-4", width: 420, theme: "dark", text: ["Round 4, two past the limit"], past: true },
+    { suffix: "taken-over", width: 600, theme: "light", text: ["Closed", "Cancelled", "Taken over by you"] },
+    { suffix: "long-names", width: 420, theme: "dark", text: ["Round 4, two past the limit"], past: true },
+    { suffix: "none", width: 600, theme: "dark", text: ["Active"], noFacts: true },
+    { suffix: "archived", width: 420, theme: "dark", text: ["Closed", "Archived · read only", "Round 1 of 1"], noFacts: true },
+    { suffix: "partial", width: 600, theme: "dark", text: ["item-46"], partial: true },
+    { suffix: "historical", width: 600, theme: "dark", text: ["Original QA"] },
+  ] as const;
+  for (const { suffix, width, theme, text, ...flags } of cases) {
+    const name = `factory-report-${suffix}-${width}-${theme}`;
+    test(name, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await openRun(page, `factory-${suffix}`, theme, SIDEBAR_NOW);
+      const header = page.getByRole("banner");
+      for (const value of text) await expect(header).toContainText(value);
+      if ("noFacts" in flags) {
+        await expect(header.getByText("Work item", { exact: true })).toHaveCount(0);
+        await expect(header.getByText("Where", { exact: true })).toHaveCount(0);
+      } else {
+        const item = suffix === "long-names" ? "Support intake escalation reference #46 with a long label" : suffix === "partial" ? "item-46" : "#46";
+        await expect(header.getByText("Work item", { exact: true }).locator("xpath=following-sibling::dd")).toHaveText(item);
+        if ("partial" in flags) {
+          await expect(header.getByText("Where", { exact: true })).toHaveCount(0);
+          await expect(header.getByText(/^Round /)).toHaveCount(0);
+        } else {
+          const where = suffix === "long-names" ? "Support escalations and customer engineering › Quality assurance and release verification" :
+            suffix === "historical" ? "Support › Original QA" : "Support › QA";
+          const fact = header.getByText("Where", { exact: true }).locator("xpath=following-sibling::dd");
+          await expect(fact).toHaveText(where);
+          await expect(fact).toHaveAttribute("title", where);
+          await expect(fact.getByRole("link")).toHaveCount(0);
+          await expect(fact.getByRole("button")).toHaveCount(0);
+          await expect(header.getByText(/^Round /)).toHaveCount(1);
+        }
+      }
+      if ("past" in flags) await expect(header.getByText(text[0], { exact: true })).toHaveAttribute("title", "Stage retry limit: 2.");
+      if (suffix !== "round-2-checks") await expect(header.getByText("waiting on checks")).toHaveCount(0);
+      await expectNoSideScroll(page);
+      await expect(header).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+      await expectLook(page, header, `${name}.png`);
+    });
+  }
 });
 
 test("a missing run shows the not-found message", async ({ page }) => {

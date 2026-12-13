@@ -1,0 +1,6 @@
+- region "Factory runs":
+  - heading "Factory runs" [level=2]
+  - button "All runs"
+  - alert:
+    - text: "Could not load active runs: Checks runs did not answer."
+    - button "Retry"

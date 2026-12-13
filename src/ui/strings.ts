@@ -468,11 +468,40 @@ export const STRINGS = {
    "reason": {
     "lead-closed": "Closed by the lead",
     "lead-gone": "The lead is gone",
-    "replaced": "Replaced by a new run"
+    "replaced": "Replaced by a new run",
+    "taken-over": "Taken over by you"
    },
    "override": "(set by the lead)",
    "noteLabel": "Note from the lead",
    "derived": "Derived from the board: {{outcome}}"
+  },
+  "factory": {
+   "workItem": "Work item",
+   "where": "Where",
+   "round": "Round {{round}} of {{limit}}",
+   "roundPast_one": "Round {{round}}, {{pastWord}} past the limit",
+   "roundPast_other": "Round {{round}}, {{pastWord}} past the limit",
+   "pastWord": {
+    "1": "one",
+    "2": "two",
+    "3": "three",
+    "4": "four",
+    "5": "five",
+    "6": "six",
+    "7": "seven",
+    "8": "eight",
+    "9": "nine",
+    "10": "ten"
+   },
+   "roundTitle": "Each stage may try {{limit}} times; the retry limit is set per stage",
+   "roundPastTitle": "Stage retry limit: {{limit}}.",
+   "waitingOnChecks": "waiting on checks",
+   "rowLabel": "{{fields}}",
+   "pausedReason": {
+    "paused": "The factory is paused, so the sweep waits.",
+    "intake-off": "Intake is off for this project, so there is nothing to sweep.",
+    "busy": "A sweep is already running. Try again in a moment."
+   }
   },
   "archive": {
    "loading": "Loading history…",
@@ -641,13 +670,6 @@ export const STRINGS = {
     "adopt": "Adopt agents",
     "noAgents": "No loose agents in this workspace.",
     "noWorkspace": "Focus a workspace to start or adopt agents."
-   }
-  },
-  "factory": {
-   "pausedReason": {
-    "paused": "The factory is paused, so the sweep waits.",
-    "intake-off": "Intake is off for this project, so there is nothing to sweep.",
-    "busy": "A sweep is already running. Try again in a moment."
    }
   },
   "inbox": {

@@ -10,6 +10,9 @@ import { AgentAvatar, Badge, Button, Empty, Icon, Spinner, TONE, useNow } from "
 import { call, orca } from "./orca";
 import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, memberTone, overviewOf, pageIcon, pageName, PartyTag, SectionTitle, timeText, tint, useWidth, type ComponentPage } from "./run/common";
 import { useRunDetail } from "./run/data";
+import { endReasonText } from "./run/end-reason";
+import { FactoryFacts, FactoryBadges } from "./run/factory-line";
+import { factoryParts } from "./run/factory-text";
 import { FlowDiagram } from "./run/diagram";
 import { ComponentBody } from "./run/pages";
 import { PlanSignalsPanel } from "./run/plan-signals";
@@ -142,6 +145,7 @@ function Report({ runId }: { runId: string }) {
 function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void }) {
   const active = run.status === "active";
   const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
+  const factory = !run.archived && run.factory ? factoryParts(run.factory) : null;
   return <RunOverride run={run} labelNote>{(trigger, details) => (
     <header className="r-head">
       <div className="r-head-main">
@@ -154,7 +158,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
               <span className={`dot${active ? " live" : ""}`} style={{ "--tone": active ? TONE.working : TONE.idle } as CSSProperties} />
               {active ? t("report.active") : t("report.closed")}
             </span>
-            <Badge>{run.mode === "team" ? t("session.round", { round: run.round, rounds: run.rounds }) : t("session.batch", { round: run.round })}</Badge>
+            {factory ? <FactoryBadges {...factory} /> : <Badge>{run.mode === "team" ? t("session.round", { round: run.round, rounds: run.rounds }) : t("session.batch", { round: run.round })}</Badge>}
             {run.planApproval ? <Badge tone="var(--c-plans)"><Icon name="clipboard" size={11} />{t("session.planApprovalOn")}</Badge> : null}
             {active ? null : <RunOutcomeBadge outcome={run.outcome} />}
             {run.archived ? <Badge>{t("report.archivedBadge")}</Badge> : null}
@@ -168,6 +172,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
       </div>
       <dl className="r-head-facts">
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
+        {factory ? <FactoryFacts item={factory.item} where={factory.where} /> : null}
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (
@@ -175,7 +180,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
         ) : (
           <div><dt>{t("report.updated")}</dt><dd title={new Date(run.updatedAt).toLocaleString()}>{agoText(run.updatedAt, now)}</dd></div>
         )}
-        {!active && run.endReason ? <div><dt>{t("runEnd.reasonLabel")}</dt><dd>{t(`runEnd.reason.${run.endReason}`)}</dd></div> : null}
+        {!active && run.endReason ? <div><dt>{t("runEnd.reasonLabel")}</dt><dd>{endReasonText(run.endReason)}</dd></div> : null}
         <div><dt>{active ? t("report.runningFor") : t("report.lasted")}</dt><dd>{durationText(end - Date.parse(run.createdAt))}</dd></div>
       </dl>
       {details}
