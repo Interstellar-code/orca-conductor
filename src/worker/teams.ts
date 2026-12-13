@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { toJson } from "../shared/json";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../shared/preset-teams";
-import { checkTeam, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
+import { checkTeam, matchPreset, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
 
@@ -186,10 +186,11 @@ export async function teamOfLead(orca: OrcaWorker, lead: LeadSession): Promise<{
   return { team: lead.team, source: "the team chosen when the session started" };
 }
 
+export class AmbiguousPresetError extends Error {}
+
 /** The team a native `@team` start names: a project file, a preset ID or title, else the only or default one. */
 export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: string, defaultTeam: string): Promise<{ team: Team; source: TeamSource } | null> {
   const files = (await teamFiles(root)).filter((entry) => entry.team);
-  const presets = await readPresets(orca);
   const wanted = (name || defaultTeam).trim();
   if (wanted) {
     const folded = wanted.toLowerCase();
@@ -197,8 +198,12 @@ export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: str
     const file = files.find((entry) => entry.file.toLowerCase() === wantedFile)
       ?? files.find((entry) => entry.title.toLowerCase() === folded);
     if (file) return { team: file.team!, source: { kind: "file", file: file.file } };
-    const preset = presets.find((entry) => entry.id === wanted)
-      ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
+  }
+  if (!wanted && files.length === 1) return { team: files[0]!.team!, source: { kind: "file", file: files[0]!.file } };
+  const presets = await readPresets(orca);
+  if (wanted) {
+    const preset = matchPreset(presets, wanted);
+    if (typeof preset === "string") throw new AmbiguousPresetError(preset);
     if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: { kind: "preset", presetId: preset.id } };
     if (name) return null;
   }

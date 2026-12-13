@@ -13,6 +13,7 @@ import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
+import { resolvePlanTeam } from "../src/worker/plan-import";
 import { Store } from "../src/worker/store";
 import { mutatePresets, readPresets, resolveNamedTeam, seedPresets } from "../src/worker/teams";
 import { WorkItems } from "../src/worker/work-items";
@@ -539,6 +540,64 @@ describe("copying a built-in preset to a project", () => {
     expect((await api.saveTeam({ root, team: draft("Mine again"), file }))).toEqual({ file });
     const parsed = parseTeam(await readFile(join(root, file), "utf8"));
     expect(parsed.ok && parsed.team.name).toBe("Mine again");
+  });
+});
+
+describe("ambiguous preset titles", () => {
+  const colliding = () => [
+    { id: "p-alpha", team: draft("Fast review"), updatedAt: "" },
+    { id: "p-beta", team: draft("fast REVIEW"), updatedAt: "" },
+    { id: "p-build", team: draft("Fast build"), updatedAt: "" },
+  ];
+  const candidates = /"Fast review" \(p-alpha\).*"fast REVIEW" \(p-beta\).*use.*ID/i;
+
+  it("reports both exact title matches for native starts but does not enable title prefixes", async () => {
+    const { orca } = fakeStorage(colliding());
+    await expect(resolveNamedTeam(orca, dir, "FAST REVIEW", "")).rejects.toThrow(candidates);
+    expect(await resolveNamedTeam(orca, dir, "fast b", "")).toBeNull();
+    expect(await resolveNamedTeam(orca, dir, "p-beta", "")).toMatchObject({ source: { presetId: "p-beta" } });
+  });
+
+  it.each([
+    { given: "FAST REVIEW", error: candidates },
+    { given: "fast", error: /"Fast review" \(p-alpha\).*"fast REVIEW" \(p-beta\).*"Fast build" \(p-build\).*use.*ID/i },
+  ])("reports all matches for ambiguous plan name $given", async ({ given, error }) => {
+    await expect(resolvePlanTeam(dir, given, colliding())).rejects.toThrow(error);
+  });
+
+  it("resolves a plan by ID before titles, an exact title before prefixes, and a project file before presets", async () => {
+    const presets = [
+      { id: "p-shadow", team: draft("p-alpha"), updatedAt: "" },
+      { id: "p-long", team: draft("Fast build extended"), updatedAt: "" },
+      ...colliding(),
+    ];
+    expect(await resolvePlanTeam(dir, "p-alpha", presets)).toMatchObject({ source: { presetId: "p-alpha" } });
+    expect(await resolvePlanTeam(dir, "FaST BUIlD", presets)).toMatchObject({ source: { presetId: "p-build" } });
+    expect(await resolvePlanTeam(dir, "fast build e", presets)).toMatchObject({ source: { presetId: "p-long" } });
+    await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+    const file = ".conductor/teams/p-alpha.team.json";
+    await writeFile(join(dir, file), serializeTeam(draft("Project team")));
+    expect(await resolvePlanTeam(dir, "p-alpha", presets)).toMatchObject({ source: { kind: "file", file } });
+  });
+
+  it("does not overwrite either preset when saving by an ambiguous title", async () => {
+    const { orca, writes } = fakeStorage(colliding());
+    const { api } = apiFor(orca, "ambiguous-save");
+    expect(await api.savePreset({ preset: { team: draft("Fast Review") } })).toEqual({
+      ok: false, errors: [expect.stringMatching(candidates)],
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("edits either preset by ID without making the owner choose a new title", async () => {
+    const { orca } = fakeStorage(colliding());
+    const { api } = apiFor(orca, "ambiguous-edit");
+    expect(await api.updatePreset({ id: "p-alpha", team: { ...draft("Fast review"), goal: "Review docs" } })).toMatchObject({ ok: true });
+    expect(await api.updatePreset({ id: "p-beta", team: { ...draft("fast REVIEW"), goal: "Review code" } })).toMatchObject({ ok: true });
+    expect(await api.renamePreset({ id: "p-beta", name: "Fast Review" })).toEqual({ ok: true });
+    expect((await api.presets()).map(({ id, team }) => [id, team.name, team.goal])).toEqual([
+      ["p-alpha", "Fast review", "Review docs"], ["p-beta", "Fast Review", "Review code"], ["p-build", "Fast build", ""],
+    ]);
   });
 });
 

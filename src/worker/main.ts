@@ -48,7 +48,7 @@ import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
-import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
+import { AmbiguousPresetError, readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
@@ -544,8 +544,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       return { directive: value.directive, defaultTeam: value.defaultTeam };
     },
   };
-  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error) => {
+  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch(async (error: unknown) => {
     orca.log(`launch hook: ${String(error)}`);
+    if (error instanceof AmbiguousPresetError) await adapter.notify("Conductor: ambiguous preset", error.message);
     return event;
   })));
   orca.hooks.on("agent.prompt.before", async (event, next) => {
@@ -555,7 +556,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       const workspaceId = row?.workspaceId ?? context?.workspaceId ?? null;
       const path = workspaceId?.includes("::") ? workspaceId.slice(workspaceId.indexOf("::") + 2) : null;
       return path ? { workspaceId, path } : null;
-    }).catch(() => null);
+    }).catch(async (error: unknown) => {
+      if (error instanceof AmbiguousPresetError) await adapter.notify("Conductor: ambiguous preset", error.message);
+      return null;
+    });
     return next(changedPrompt ?? event);
   });
 

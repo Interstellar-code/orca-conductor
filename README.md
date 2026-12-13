@@ -396,6 +396,8 @@ They are **seeded once into the plugin's own storage**, not into a checkout, so 
 
 **Copy to project** writes `.conductor/teams/<slug>.team.json` (a second copy takes the first free numbered name, such as `bug-fix-2.team.json`). The copy is an ordinary team file: edit it, commit it, and it wins over the preset for that project.
 
+When a team name can refer to a project file or a preset (`@team`, `start --team`, or a plan), a matching project file wins. `start --preset` looks only at presets. Preset selection tries an exact ID first, then a case-insensitive exact title. CLI starts and plans also accept a unique case-insensitive title prefix when there is no exact match. If several presets match at the same step, Conductor lists their titles and IDs; use one of those IDs. Existing presets with the same title remain editable individually in **Teams**; **Save as preset** won't overwrite one by an ambiguous title.
+
 ### Project files: `.conductor/`
 
 Conductor keeps a project's own files in `.conductor/`:

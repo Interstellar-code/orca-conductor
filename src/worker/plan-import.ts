@@ -6,7 +6,7 @@ import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { MAX_PLAN_BYTES, parsePlan, projectPlan, validatePlan } from "../shared/plan-template";
-import { teamTitle, TEAM_SUFFIX, type Preset, type Team } from "../shared/team";
+import { matchPreset, TEAM_SUFFIX, type Preset, type Team } from "../shared/team";
 import type { TeamSource } from "./store";
 import { teamFiles } from "./teams";
 
@@ -48,9 +48,8 @@ export async function resolvePlanTeam(root: string, name: string, presets: reado
     if (!file.team) throw new Error(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
     return { team: file.team, source: { kind: "file", file: file.file } };
   }
-  const exact = presets.find((preset) => preset.id === name) ?? presets.find((preset) => teamTitle(preset.team).toLowerCase() === key);
-  const matching = exact ? [] : presets.filter((preset) => teamTitle(preset.team).toLowerCase().startsWith(key));
-  const preset = exact ?? (matching.length === 1 ? matching[0] : undefined);
+  const preset = matchPreset(presets, name, "prefix");
+  if (typeof preset === "string") throw new Error(preset);
   return preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null;
 }
 
