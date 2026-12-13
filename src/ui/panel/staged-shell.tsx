@@ -11,6 +11,7 @@ import { HeaderBanner } from "./header-banner";
 import { useFactoryHeader } from "./header-state";
 import { OpenFactory } from "./open-factory";
 import { PresetEditor } from "./preset-editor";
+import { inWorkspace } from "./runs";
 import { DEFAULT_TAB, selectorOf, TAB_IDS, TABS, type GoToHint, type MoreId, type PanelScope, type TabBadge, type TabId } from "./tabs";
 import { reloadTeamFiles } from "./team-files";
 import { TeamsTab } from "./teams";
@@ -102,6 +103,12 @@ export function StagedSidebar() {
   const grants = useGrantRequests();
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<TabId>(DEFAULT_TAB);
+  const [selected, setSelected] = useState(false);
+  if (!selected && scope.ready) {
+    setSelected(true);
+    const lead = focused && state?.leads.find((lead) => !lead.ended && inWorkspace(focused, lead));
+    if (lead && lead.pendingBrief && !lead.pendingBrief.confirmed) setTab("runs");
+  }
   const [more, setMore] = useState<MoreId | null>(null);
   const [menu, setMenu] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -111,16 +118,18 @@ export function StagedSidebar() {
   }, [menu]);
   const [preset, setPreset] = useState<Preset | null>(null);
   const hintSequence = useRef(0);
-  const [hint, setHint] = useState<{ target: TabId; value: GoToHint; id: number } | null>(null);
+  const [hint, setHint] = useState<{ target: TabId; value: GoToHint; id: number; lease: AbortSignal } | null>(null);
   const goTo = useCallback((target: TabId | MoreId, value?: GoToHint) => {
+    if (value !== undefined && (!scope.ready || !lease || lease.aborted)) return;
+    setSelected(true);
     setMenu(false);
     if (target === "teams" || target === "history") { setMore(target); setHint(null); return; }
     setMore(null);
     setTab(target);
-    setHint(value === undefined ? null : { target, value, id: ++hintSequence.current });
-  }, []);
+    setHint(value !== undefined && lease ? { target, value, id: ++hintSequence.current, lease } : null);
+  }, [scope.ready, lease]);
   const consumeHint = useCallback((id: number) => setHint((old) => old?.id === id ? null : old), []);
-  const header = useFactoryHeader(scope.projectId);
+  const header = useFactoryHeader(scope.projectId, scope.ready ? lease : null);
   const refresh = () => {
     grants.refresh();
     if (scope.ready) {
@@ -133,7 +142,7 @@ export function StagedSidebar() {
   const editingPreset = preset !== null && more === "teams";
   const project = focused && [...new Set([focused.projectName, focused.name, focused.branch].filter(Boolean))].join(" · ");
   const Content = TABS[tab].component;
-  const delivered = !more && hint?.target === tab ? hint : null;
+  const delivered = !more && hint?.target === tab && hint.lease === lease && !hint.lease.aborted ? hint : null;
   const Runs = TABS.runs.component;
   const showingRuns = !more && tab === "runs";
   const pending = !scope.ready && !error;
@@ -177,7 +186,7 @@ export function StagedSidebar() {
                 items[next]?.focus();
               }}>
                 <button ref={moreButton} type="button" className="btn ghost sm icon" aria-label={t("sidebar.more")} title={t("sidebar.more")}
-                  aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+                  aria-haspopup="menu" aria-expanded={menu} onClick={() => { setSelected(true); setMenu(!menu); }}>
                   <Icon name="more" />
                 </button>
                 {menu ? <div ref={menuRef} role="menu" className="card stack sidebar-menu" aria-label={t("sidebar.more")}>

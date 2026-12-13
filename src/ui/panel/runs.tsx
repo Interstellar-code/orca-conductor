@@ -27,7 +27,7 @@ export const useRunsBadge: UseTabBadge = (scope) => {
 };
 
 type Workspace = { workspaceId: string | null; path: string | null };
-const inWorkspace = (a: Workspace | null, b: Workspace | null) => {
+export const inWorkspace = (a: Workspace | null, b: Workspace | null) => {
   if (!a || !b) return a === b;
   if (a.workspaceId !== null && b.workspaceId !== null) return a.workspaceId === b.workspaceId;
   return a.path !== null && a.path === b.path;

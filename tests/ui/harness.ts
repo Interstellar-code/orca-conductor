@@ -46,6 +46,12 @@ export async function openSidebar(page: Page, {
   }
 }
 
+/** Opens an Overview fixture without selecting a tab, so bootstrap remains under test. */
+export async function openOverview(page: Page, scenario: string, width = 480, params: Record<string, string> = {}): Promise<void> {
+  await openSidebar(page, { scenario: "runs-none", width, params: { overview: scenario, ...params }, waitUntilReady: false });
+  await expect(page.getByRole("heading", { name: "Conductor Software Factory" })).toBeVisible();
+}
+
 /** Opens History through the staged sidebar's More menu. */
 export async function openArchive(page: Page, scenario: ArchiveScenario = "paged", width = 480): Promise<void> {
   await openSidebar(page, { tab: "History", scenario: "shell-stubs", width, params: { archive: scenario } });
@@ -58,7 +64,10 @@ export async function setFocus(page: Page, focus: "main" | "feature" | "other" |
   }, focus);
   const label = page.locator(".sidebar-project");
   if (focus === "none") await expect(label).toHaveCount(0);
-  else await expect(label).toHaveText({ main: "web · main", feature: "web · feature · main", other: "support · other · main" }[focus]);
+  else {
+    const workspace = { main: "web · main", feature: "web · feature · main", other: "support · other · main" }[focus];
+    await expect(label).toHaveText(new RegExp(`^${workspace}(?: · factory (?:running|paused))?$`));
+  }
 }
 
 /** Compares a part of the page with its screenshot reference; macOS only, since fonts and rendering differ per OS. */
