@@ -109,7 +109,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await expect(body).toMatchAriaSnapshot({ name: `shell-error-${width}.aria.yml` });
     await expectLook(page, body, `shell-error-${width}.png`);
     await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Overview" }).getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `shell-no-project-${width}.aria.yml` });
     await expectLook(page, body, `shell-no-project-${width}.png`);

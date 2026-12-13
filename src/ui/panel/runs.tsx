@@ -16,7 +16,7 @@ const RUNS_POLL_MS = 15_000;
 const MINUTE_MS = 60_000;
 const readRuns = (query: RunListQuery) => call("runs", query);
 
-export const useRunsBadge: UseTabBadge = (scope) => {
+export function useRunsBadge(scope: Parameters<UseTabBadge>[0]): ReturnType<UseTabBadge> {
   const selector = selectorOf(scope);
   const projectId = selector && "projectId" in selector ? selector.projectId : undefined;
   const { value } = usePolled(selector ? projectId ?? "" : null, async () => {
@@ -24,7 +24,7 @@ export const useRunsBadge: UseTabBadge = (scope) => {
     return page.total;
   }, RUNS_POLL_MS);
   return value === null ? null : { count: value, tone: "primary" };
-};
+}
 
 type Workspace = { workspaceId: string | null; path: string | null };
 export const inWorkspace = (a: Workspace | null, b: Workspace | null) => {
