@@ -4,6 +4,12 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.1] - 2026-12-13
+### Fixed
+- Prevent bursts of factory updates from overwhelming Orca's sidebar request limit. Refresh and Retry still work immediately ([#183](https://github.com/Interstellar-code/orca-conductor/pull/183)).
+
+See the [0.11.1 release notes](docs/releases/0.11.1.md).
+
 ## [0.11.0] - 2026-12-13
 ### Added
 - **M3 sidebar shell and live Runs tab (F11.1):** Staged the sidebar shell and live Runs tab ([#171](https://github.com/Interstellar-code/orca-conductor/pull/171), `docs/plans/M3F11.1-SidebarShellRuns.md`).
