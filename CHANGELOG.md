@@ -4,6 +4,13 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.11.2] - 2026-12-13
+### Fixed
+- Panel owner actions (Approve, factory settings, routing rules) are recognised as coming from the panel again, instead of being refused with GRANT_FORBIDDEN ([#187](https://github.com/Interstellar-code/orca-conductor/pull/187)).
+- The sidebar picks up a changed poll reader, clears a launch pin that never appears, and covers the Teams tab and team editor with Playwright tests ([#186](https://github.com/Interstellar-code/orca-conductor/pull/186)).
+
+See the [0.11.2 release notes](docs/releases/0.11.2.md).
+
 ## [0.11.1] - 2026-12-13
 ### Fixed
 - Prevent bursts of factory updates from overwhelming Orca's sidebar request limit. Refresh and Retry still work immediately ([#183](https://github.com/Interstellar-code/orca-conductor/pull/183)).
