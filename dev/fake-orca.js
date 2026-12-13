@@ -339,12 +339,77 @@
     const { tasks, members, ...fields } = row;
     return { ...fixtures["outcome-archived"], ...fields, tasks: [], members: [], posts: [], events: [], claims: [], batches: [], derivedOutcome: row.outcome };
   };
+  const inbox = params.get("inbox");
+  const inboxFixtures = window.__INBOX_FIXTURES;
+  const inboxRequests = [];
+  window.__inboxRequests = inboxRequests;
+  let releaseInbox;
+  window.__releaseInbox = () => releaseInbox?.();
+  let inboxSettingsReads = 0;
+  const inboxStatus = () => ({
+    manual: { enabled: !["manual-off", "intake-off"].includes(inbox) },
+    github: {
+      enabled: !["github-off", "intake-off"].includes(inbox),
+      readiness: inbox === "github-unknown" ? "unknown" : "ready",
+      error: null,
+    },
+    paused: inbox === "paused", pausedReason: inbox === "paused" ? "paused" : inbox === "intake-off" ? "intake-off" : null,
+    sweepMinutes: 5, lastSweepAt: new Date(Date.now() - 60_000).toISOString(),
+    nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
+  });
+  const inboxKey = (input, id) => `fake.inbox/${inbox}/${input.projectId}/${id}`;
+  const storeInbox = (input, id, result) => sessionStorage.setItem(inboxKey(input, id), JSON.stringify(result));
+  const readInbox = (input, id) => JSON.parse(sessionStorage.getItem(inboxKey(input, id)) || "null");
+  const inboxRequest = async (name, input) => {
+    inboxRequests.push({ name, input });
+    if (!inbox) throw new Error("Intake is not available in this worker.");
+    if (name === "api.intakeStatus") return input.allProjects
+      ? [{ ...inboxStatus(), projectId: "project", projectName: "web" }, { ...inboxStatus(), projectId: "other-project", projectName: "support" }]
+      : inboxStatus();
+    if (name === "api.routeTargets") return { ok: true, projectId: input.projectId, options: inboxFixtures.options };
+    if (name === "api.factorySettings") {
+      const current = inboxStatus();
+      const target = { ...inboxFixtures.target };
+      if (inbox === "add-drift" && ++inboxSettingsReads > 1) target.label = "changed";
+      return { ok: true, projectId: input.projectId, root: "/project/settings", path: "/project/settings/.conductor/factory.json",
+        source: "file", revision: "fixture", settings: { intake: { manual: current.manual, github: { enabled: current.github.enabled, ...target }, sweepMinutes: 5 } },
+        paused: current.paused, pausedSince: null, decisions: [] };
+    }
+    if (name === "api.intakeAdd") {
+      const request = { id: "I00000001", title: input.title, kind: input.kind, goesTo: input.goesTo, issue: null, createdAt: new Date().toISOString() };
+      if (inbox === "add-pending") await new Promise((resolve) => { releaseInbox = resolve; });
+      if (inbox === "add-incomplete") {
+        const incomplete = { code: "network", message: "GitHub create is incomplete.", requestId: request.id };
+        storeInbox(input, input.attemptId, { state: "incomplete", ...incomplete });
+        storeInbox(input, request.id, { attemptId: input.attemptId, request });
+        return { ok: false, ...incomplete };
+      }
+      if (inbox === "add-not-seen" || inbox === "add-lookup-error") throw new Error("Add reply was lost.");
+      storeInbox(input, input.attemptId, { state: "committed", request });
+      if (inbox === "add-committed") throw new Error("Add reply was lost.");
+      return { ok: true, request };
+    }
+    if (name === "api.intakeAddOutcome") {
+      if (inbox === "add-lookup-error") throw new Error("Lookup did not answer.");
+      return readInbox(input, input.attemptId) ?? { state: "not-seen" };
+    }
+    if (name === "api.intakeResume") {
+      const original = readInbox(input, input.requestId);
+      if (!original) throw new Error("Original request not found.");
+      storeInbox(input, original.attemptId, { state: "committed", request: original.request });
+      return { ok: true, request: original.request };
+    }
+    throw new Error(`fake orca: no Inbox handler for ${name}`);
+  };
   window.orca = Object.freeze({
     api: { major: 1, minor: 0 },
     locale: "en-US",
     host: { call: async () => ({}), has: () => false },
     plugin: {
       request: async (name, input) => {
+        if (sidebar && (name.startsWith("api.intake") || (inbox && ["api.routeTargets", "api.factorySettings"].includes(name)))) {
+          return inboxRequest(name, input);
+        }
         if (name === "api.panelScope") {
           if (typeof input.allProjects === "boolean") localStorage.setItem("fake.panelScope", String(input.allProjects));
           return localStorage.getItem("fake.panelScope") === "true";

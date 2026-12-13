@@ -35,6 +35,7 @@ const ICONS: Record<string, string> = {
   split: "M16 3h5v5|M8 3H3v5|M12 22v-8.3a4 4 0 0 0-1.17-2.83L3 3|M21 3l-7.83 7.83",
   boxes: "M7 13h10v8H7z|M2 3h9v8H2z|M13 3h9v8h-9z",
   inbox: "M22 12h-6l-2 3h-4l-2-3H2|M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+  github: "M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9a3.4 3.4 0 0 0-.9-2.7c3-.3 6.2-1.5 6.2-6.8A5.3 5.3 0 0 0 18.9 5a4.9 4.9 0 0 0-.1-3.7s-1.1-.3-3.8 1.4a14.4 14.4 0 0 0-7 0C5.3 1 4.2 1.3 4.2 1.3A4.9 4.9 0 0 0 4.1 5a5.3 5.3 0 0 0-1.4 3.7c0 5.3 3.2 6.5 6.2 6.8A3.4 3.4 0 0 0 8 18.2V22",
   merge: "M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M6 21V9a9 9 0 0 0 9 9",
   sparkles: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z",
   layers: "M12 2 2 7l10 5 10-5z|M2 17l10 5 10-5|M2 12l10 5 10-5",
@@ -118,6 +119,11 @@ export function Button({ children, icon, variant, size, onClick, disabled, title
       {children}
     </button>
   );
+}
+
+export function Switch({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange(checked: boolean): void; disabled?: boolean }) {
+  return <button className="kit-switch" type="button" role="switch" aria-label={label} aria-checked={checked} disabled={disabled}
+    onClick={() => onChange(!checked)}><span aria-hidden /></button>;
 }
 
 export function Segmented<T extends string>({ value, options, onChange, disabled, stretch }: { value: T; options: readonly { value: T; label: ReactNode; title?: string }[]; onChange(value: T): void; disabled?: boolean; stretch?: boolean }) {
