@@ -83,6 +83,20 @@ describe("Inbox write boundary", () => {
     expect(data.has(`${key}add`)).toBe(false);
   });
 
+  it("releases the recovery journal after a project-scoped CLI abandonment without submitting another Add", async () => {
+    const { api, data, create } = setup();
+    api.intakeAdd.mockResolvedValueOnce({ ok: false, requestId: request.id, code: "network", message: "Needs recovery" });
+    await create().add(project, draft, target);
+    const abandoned = { state: "abandoned", requestId: request.id, code: "network", message: "Needs recovery" } as const;
+    api.intakeAddOutcome.mockResolvedValue(abandoned);
+    const reopened = create();
+    expect(await reopened.checkAdd(project)).toMatchObject(abandoned);
+    expect(data.has(`${key}add`)).toBe(false);
+    await expect(reopened.resume(project, request.id)).rejects.toThrow("Check the original request");
+    expect(api.intakeResume).not.toHaveBeenCalled();
+    expect(api.intakeAdd).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks target drift on Add, Send and journal-backed Resume without downgrading", async () => {
     const { api, data, create } = setup();
     const current = await api.factorySettings();

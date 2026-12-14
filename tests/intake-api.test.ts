@@ -82,9 +82,9 @@ function host(): OrcaWorker {
   };
 }
 
-async function start() {
+async function start(scheduledIntake?: boolean) {
   calls = new Map();
-  await activate(host(), { intakePorts: { github: () => github, sendEvidence: (input) => evidence ? evidence(input) : Promise.resolve(null) } });
+  await activate(host(), { scheduledIntake, intakePorts: { github: () => github, sendEvidence: (input) => evidence ? evidence(input) : Promise.resolve(null) } });
 }
 
 async function call<K extends keyof IntakeApi>(method: K, ...[input]: Parameters<IntakeApi[K]>): Promise<Awaited<ReturnType<IntakeApi[K]>>> {
@@ -111,7 +111,7 @@ beforeEach(async () => {
   github = {
     listIssues: async (query) => [...remote.values()].filter((row) => (!query?.state || query.state === "all" || row.state === query.state)
       && (!query?.label || row.labels.includes(query.label))),
-    findIssuesByMarker: async (marker) => [...remote.values()].filter((row) => row.body.split("\n").includes(marker)),
+    findIssuesByMarkers: async (markers) => new Map(markers.map((marker) => [marker, [...remote.values()].filter((row) => row.body.split("\n").includes(marker))])),
     getIssue: async (number) => remote.get(number) ?? null,
     ensureLabel: async () => {},
     addLabel: async (number, label) => { remote.get(number)!.labels.push(label); },
@@ -127,6 +127,99 @@ afterEach(async () => {
   deactivate();
   vi.unstubAllEnvs();
   await rm(home, { force: true, recursive: true });
+});
+
+it("keeps a failed startup replay fenced until it can recover without blocking another project", async () => {
+  const store = new IntakeStore(namespace, { stateRoot: root });
+  const chunk = await store.bindSend(scope.projectId, "startup-send", repository, "factory", [44]);
+  await store.reserveSend(chunk, 44, false, at, 0);
+  evidence = async () => { throw new Error("Send evidence unavailable"); };
+  await start();
+  await expect(call("intakeAdd", addInput)).rejects.toMatchObject({ code: "intake-recovery-failed" });
+  expect(await call("intakeAdd", { ...addInput, projectId: "second", openIssue: false })).toMatchObject({ ok: true });
+  evidence = async (input) => input;
+  expect(await call("intakeSendOutcome", { ...scope, sendId: chunk.sendId })).toMatchObject({
+    state: "incomplete", results: [{ number: 44, result: "uncertain" }],
+  });
+  expect(await call("intakeAdd", { ...addInput, openIssue: false })).toMatchObject({ ok: true });
+  expect(await call("intakeSendOutcome", { ...scope, sendId: chunk.sendId })).toMatchObject({
+    state: "committed", results: [{ number: 44, result: "labelled" }],
+  });
+});
+
+it("keeps outcome, status and pending reads from replaying a damaged startup's intake audits", async () => {
+  const store = new IntakeStore(namespace, { stateRoot: root });
+  const { projectId } = scope;
+  const { attemptId, title, details, kind, goesTo } = addInput;
+  const request = await store.bindRequest({ projectId, projectPath: firstProject, projectName: "First" },
+    attemptId, { title, details, kind, goesTo, openIssue: false }, null, at);
+  await writeFile(join(firstProject, ".conductor", "factory.json"), "{bad");
+  await start();
+  expect(await call("intakeAddOutcome", { ...scope, attemptId })).toMatchObject({ state: "committed", request: { id: request.id } });
+  await settings(firstProject);
+  expect(await call("intakeStatus", { allProjects: true })).toHaveLength(2);
+  expect(await call("intakePending", scope)).toMatchObject({ work: true });
+  const events = new EventLog(namespace, { stateRoot: root });
+  expect((await events.list()).events.filter(({ action }) => action === "request-added")).toEqual([]);
+  expect(await call("intakeSweep", scope)).toMatchObject({ errors: [] });
+  expect((await events.list()).events.filter(({ action }) => action === "request-added")).toHaveLength(1);
+});
+
+it("records scheduled and pending operational failures once per hour even when startup settings were damaged", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(at));
+  try {
+    await writeFile(join(firstProject, ".conductor", "factory.json"), "{bad");
+    await start(true);
+    const events = new EventLog(namespace, { stateRoot: root });
+    const errors = async () => (await events.list()).events.filter(({ action, projectId, data }) =>
+      action === "sweep-ran" && projectId === scope.projectId && data?.reason === "invalid_json");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(async () => expect(await errors()).toHaveLength(1));
+    await expect(call("intakePending", scope)).rejects.toMatchObject({ code: "invalid_json" });
+    await expect(call("factoryPending", scope)).rejects.toMatchObject({ code: "invalid_json" });
+    expect(await errors()).toHaveLength(1);
+    expect(await call("intakeSweep", scope)).toMatchObject({ errors: [{ code: "invalid_json" }] });
+    expect(await errors()).toHaveLength(2);
+  } finally {
+    deactivate();
+    vi.useRealTimers();
+  }
+});
+
+it("abandons only the original project's unresolved create and never adopts its late marked issue", async () => {
+  await start();
+  const create = github.createIssue;
+  const entered = gate();
+  const respond = gate();
+  github.createIssue = vi.fn(async (title, body, label) => {
+    const row = await create(title, body, label);
+    entered.open();
+    await respond.promise;
+    throw new GithubError("network", `Lost reply for #${row.number}`, true);
+  });
+  const adding = call("intakeAdd", addInput);
+  await entered.promise;
+  const outcomeInput = { ...scope, attemptId: addInput.attemptId };
+  const outcome = await call("intakeAddOutcome", outcomeInput);
+  if (outcome.state !== "incomplete") throw new Error("Missing incomplete response");
+  const input = { ...scope, requestId: outcome.requestId.toLowerCase() };
+  try {
+    await expect(call("intakeAbandon", { ...input, projectId: "second" })).rejects.toMatchObject({ code: "request-not-found" });
+    await expect(call("intakeAbandon", input)).rejects.toMatchObject({ code: "create-active" });
+  } finally { respond.open(); }
+  expect(await adding).toMatchObject({ ok: false });
+  const original = await call("intakeAddOutcome", outcomeInput);
+  const terminal = { ...original, state: "abandoned" };
+  expect(await call("intakeAbandon", input)).toEqual(terminal);
+  deactivate();
+  await start();
+  expect(await call("intakeAbandon", input)).toEqual(terminal);
+  expect(await call("intakeAddOutcome", outcomeInput)).toEqual(terminal);
+  expect(await call("intakeResume", input)).toMatchObject({ ok: false, code: "request-abandoned" });
+  expect(await call("intakeAdd", addInput)).toMatchObject({ ok: false, code: "request-abandoned" });
+  expect(await call("intakePending", scope)).toMatchObject({ work: false, manual: [], github: [] });
+  expect(github.createIssue).toHaveBeenCalledOnce();
 });
 
 it("distinguishes not-seen, incomplete and committed across lost panel replies, restart and queue cleanup", async () => {

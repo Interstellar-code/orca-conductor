@@ -1,23 +1,46 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
 import {
   intakeAddFieldsSchema, intakeAttemptIdSchema, intakeIssueLinkSchema, intakeIssueNumberSchema, intakeRequestIdSchema,
   intakeRequestSchema, intakeSendNumbersSchema, intakeSweepStateSchema, sourceKeyOf,
-  type IntakeAddFields, type IntakeAddOutcome, type IntakeIssueLink, type IntakeRequest,
+  type IntakeAbandonedOutcome, type IntakeAddFields, type IntakeAddOutcome, type IntakeIssueLink, type IntakeRequest,
   type IntakeRequestResult, type IntakeSendOutcome, type IntakeSendRow, type IntakeSweepState,
 } from "../shared/intake";
 import { validateFactoryPaths } from "../shared/paths";
-import { writeAtomic } from "./atomic-write";
-import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+import { syncDirectory, writeAtomic } from "./atomic-write";
+import { acquireWorkLock, WORK_LOCK_ATTEMPTS, type WorkLockOptions } from "./work-lock";
 
 const nonempty = z.string().min(1);
 const timestamp = z.iso.datetime();
 const repositoryName = z.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i);
+const createOwnerSchema = z.strictObject({ pid: z.number().int().positive(), token: z.uuid() });
+type CreateOwner = z.output<typeof createOwnerSchema>;
+const createRegistry = Symbol.for("orca-conductor.active-intake-creates");
+const processScope = globalThis as typeof globalThis & { [createRegistry]?: Set<string> };
+const localCreateTokens = processScope[createRegistry] ??= new Set<string>();
+
+export function trackIntakeCreate() {
+  const owner = { pid: process.pid, token: randomUUID() };
+  localCreateTokens.add(owner.token);
+  return { owner, release: () => { localCreateTokens.delete(owner.token); } };
+}
+
+function isActiveCreate(owner: CreateOwner): boolean {
+  if (owner.pid === process.pid) return localCreateTokens.has(owner.token);
+  try {
+    process.kill(owner.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 const requestEntrySchema = intakeRequestSchema.safeExtend({
   attemptId: intakeAttemptIdSchema,
+  createOwner: createOwnerSchema.optional(),
   createFailure: z.strictObject({ code: nonempty, message: nonempty }).nullable(),
 }).refine((entry) => entry.outbox.event.projectId === entry.projectId && entry.outbox.at === entry.createdAt);
 type RequestEntry = z.output<typeof requestEntrySchema>;
@@ -70,6 +93,7 @@ export class IntakeStoreError extends Error {
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const sendFile = (projectId: string, sendId: string) => `send-${digest(JSON.stringify([projectId, sendId]))}.json`;
 const claimFile = (key: string) => `claim-${digest(key)}.json`;
+const attemptFile = (projectId: string, attemptId: string) => `attempt-${digest(JSON.stringify([projectId, attemptId]))}.json`;
 const requestFile = (id: string) => `${intakeRequestIdSchema.parse(id)}.json`;
 const receiptFile = (id: string) => `receipt-${requestFile(id)}`;
 const sweepFile = "sweep.json";
@@ -77,6 +101,12 @@ const queueName = /^I[\dA-Fa-f]{8}\.json$/;
 const historicalName = /^receipt-I[\dA-Fa-f]{8}\.json$/;
 const sendName = /^send-[\da-f]{64}\.json$/;
 const claimName = /^claim-[\da-f]{64}\.json$/;
+const attemptName = /^attempt-[\da-f]{64}\.json$/;
+// Older bindRequest implementations reject this unknown record before scanning for an attempt.
+const inventoryFile = "active-revision.json";
+const revisionSchema = z.uuid();
+const isActiveName = (name: string) => queueName.test(name) || sendName.test(name) || claimName.test(name);
+const folderFor = (name?: string) => name && attemptName.test(name) ? "intake-attempts" : "intake";
 
 interface Transaction {
   put(name: string, data: unknown): Promise<void>;
@@ -86,6 +116,16 @@ interface Transaction {
 
 export function requestResult({ id, title, kind, goesTo, issue, createdAt }: IntakeRequest): IntakeRequestResult {
   return { id, title, kind, goesTo, issue, createdAt };
+}
+
+function incompleteCreate(entry: RequestEntry) {
+  return { requestId: entry.id, ...entry.createFailure ?? { code: "uncertain-create", message: "The GitHub issue create is not confirmed." } };
+}
+
+function requireNotAbandoned(entry: IntakeRequest): void {
+  if (entry.openIssue?.state === "abandoned") {
+    throw new IntakeStoreError("request-abandoned", `Request ${entry.id} was abandoned. Its GitHub issue may still exist.`);
+  }
 }
 
 export class IntakeStore {
@@ -99,27 +139,27 @@ export class IntakeStore {
   }
 
   private exists(name?: string): boolean {
-    return validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake", name);
+    return validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folderFor(name), name);
   }
 
   private async files(): Promise<string[]> {
     if (!this.exists()) return [];
     const names = await readdir(this.folder);
     for (const name of names) {
-      if (name.endsWith(".json") && name !== sweepFile && !queueName.test(name) && !historicalName.test(name)
-        && !sendName.test(name) && !claimName.test(name)) throw this.damaged(name);
+      if (name.endsWith(".json") && name !== sweepFile && name !== inventoryFile && !isActiveName(name)
+        && !historicalName.test(name)) throw this.damaged(name);
     }
     return names;
   }
 
   private damaged(name: string, cause?: unknown): IntakeStoreError {
-    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join(this.folder, name)}.`, { cause });
+    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join(this.dir, folderFor(name), name)}.`, { cause });
   }
 
   private async read<T>(name: string, schema: z.ZodType<T>): Promise<T | null> {
     if (!this.exists(name)) return null;
     try {
-      return schema.parse(JSON.parse(await readFile(join(this.folder, name), "utf8")));
+      return schema.parse(JSON.parse(await readFile(join(this.dir, folderFor(name), name), "utf8")));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw this.damaged(name, error);
@@ -129,22 +169,37 @@ export class IntakeStore {
   private async transaction<T>(callback: (tx: Transaction) => Promise<T>): Promise<T> {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let changed = false;
+    let revised = false;
+    const reviseInventory = async () => {
+      if (revised) return;
+      await writeAtomic(join(this.folder, inventoryFile), JSON.stringify(randomUUID()), async () => { this.exists(inventoryFile); }, !this.exists(inventoryFile));
+      revised = true;
+    };
     try {
       return await callback({
         put: async (name, data) => {
-          if (!this.exists()) await mkdir(this.folder, { mode: 0o700 });
-          this.exists(name);
-          await writeAtomic(join(this.folder, name), `${JSON.stringify(data)}\n`, async () => { this.exists(name); });
+          const folder = folderFor(name);
+          const path = join(this.dir, folder);
+          if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder)) {
+            await mkdir(path, { mode: 0o700 });
+            await syncDirectory(this.dir);
+          }
+          if (!this.exists(name) && isActiveName(name)) await reviseInventory();
+          await writeAtomic(join(path, name), `${JSON.stringify(data)}\n`, async () => { this.exists(name); }, true);
           changed = true;
         },
         move: async (from, to) => {
           if (!this.exists(from) || this.exists(to)) throw this.damaged(from);
+          if (isActiveName(from) || isActiveName(to)) await reviseInventory();
           await rename(join(this.folder, from), join(this.folder, to));
+          await syncDirectory(this.folder);
           changed = true;
         },
         remove: async (name) => {
           if (!this.exists(name)) return;
+          if (isActiveName(name)) await reviseInventory();
           await unlink(join(this.folder, name));
+          await syncDirectory(this.folder);
           changed = true;
         },
       });
@@ -163,9 +218,48 @@ export class IntakeStore {
   private async *requests(history: boolean): AsyncGenerator<RequestEntry> {
     for (const name of await this.files()) {
       if (!queueName.test(name) && !(history && historicalName.test(name))) continue;
-      const entry = await this.readRequest(name);
+      const entry = await this.readRequest(name)
+        ?? (history && queueName.test(name) ? await this.readRequest(`receipt-${name}`) : null);
       if (entry) yield entry;
     }
+  }
+
+  private async inventoryVersion(): Promise<string | null> {
+    if (!this.exists()) return null;
+    const revision = await this.read(inventoryFile, revisionSchema);
+    // A pre-upgrade worker can still finish a previously dispatched membership write.
+    const { dev, ino, mtimeNs, ctimeNs } = await lstat(this.folder, { bigint: true });
+    return `${revision}:${dev}:${ino}:${mtimeNs}:${ctimeNs}`;
+  }
+
+  async snapshot(projectId: string): Promise<{ requests: IntakeRequest[]; claims: IntakeClaim[]; sends: IntakeSendChunk[]; sweep: IntakeSweepState["projects"][string] | null }> {
+    // Capture the membership revision under the lock on both sides of directory enumeration.
+    // Once it matches, only active names and sweep state are read under the second acquisition.
+    for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
+      const revision = await this.transaction(() => this.inventoryVersion());
+      const names = (await this.files()).filter(isActiveName);
+      const result = await this.transaction(async () => {
+        if (revision !== await this.inventoryVersion()) return null;
+        const requests: IntakeRequest[] = [];
+        const claims: IntakeClaim[] = [];
+        const sends: IntakeSendChunk[] = [];
+        for (const name of names) {
+          if (queueName.test(name)) {
+            const request = await this.readRequest(name);
+            if (request?.projectId === projectId) requests.push(request);
+          } else if (claimName.test(name)) {
+            const claim = await this.readClaim(name);
+            if (claim?.projectId === projectId) claims.push(claim);
+          } else {
+            const send = await this.readSend(name);
+            if (send?.projectId === projectId) sends.push(send);
+          }
+        }
+        return { requests, claims, sends, sweep: await this.sweepState(projectId) };
+      });
+      if (result) return result;
+    }
+    throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");
   }
 
   async listRequests(projectId: string): Promise<IntakeRequest[]> {
@@ -183,40 +277,72 @@ export class IntakeStore {
     return entry?.projectId === projectId ? entry : null;
   }
 
-  async findRequestByMarker(projectId: string, repository: string, marker: string): Promise<IntakeRequest | null> {
-    let found: IntakeRequest | null = null;
-    for await (const entry of this.requests(true)) {
-      if (entry.projectId !== projectId || entry.openIssue?.repository !== repository.toLowerCase() || entry.openIssue.marker !== marker) continue;
-      if (found) throw new IntakeStoreError("intake-state-damaged", "More than one request has the same GitHub issue marker.");
-      found = entry;
-    }
-    return found;
-  }
-
-  private async requestByAttempt(projectId: string, attemptId: string): Promise<RequestEntry | null> {
+  private async legacyAttempt(projectId: string, attemptId: string): Promise<RequestEntry | null> {
     for await (const entry of this.requests(true)) if (entry.projectId === projectId && entry.attemptId === attemptId) return entry;
     return null;
   }
 
-  addOutcome(projectId: string, attemptId: string): Promise<IntakeAddOutcome> {
-    return this.transaction(async () => {
-      const entry = await this.requestByAttempt(projectId, intakeAttemptIdSchema.parse(attemptId));
-      if (!entry) return { state: "not-seen" };
-      if (entry.openIssue && entry.openIssue.state !== "committed") {
-        return {
-          state: "incomplete", requestId: entry.id,
-          ...entry.createFailure ?? { code: "uncertain-create", message: "The GitHub issue create is not confirmed." },
-        };
+  private async requestByAttempt(projectId: string, attemptId: string, legacy: RequestEntry | null, tx?: Transaction): Promise<RequestEntry | null> {
+    const name = attemptFile(projectId, attemptId);
+    const indexed = await this.read(name, requestEntrySchema);
+    if (indexed && (indexed.projectId !== projectId || indexed.attemptId !== attemptId)) throw this.damaged(name);
+    if (indexed) {
+      const current = await this.requestById(projectId, indexed.id);
+      if (current) {
+        if (current.attemptId !== attemptId) throw this.damaged(name);
+        return current;
       }
+      throw this.damaged(name);
+    }
+    if (legacy) {
+      const current = await this.requestById(projectId, legacy.id);
+      if (current) {
+        if (tx) await tx.put(name, current);
+        return current;
+      }
+    }
+    return null;
+  }
+
+  private async withAttempt<T>(projectId: string, attemptId: string, use: (tx: Transaction, legacy: RequestEntry | null) => Promise<T>, bind = false): Promise<T> {
+    const name = attemptFile(projectId, attemptId);
+    for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
+      const first = await this.transaction(async (tx) => {
+        if (this.exists(name)) return { found: true as const, value: await use(tx, null) };
+        // Fence legacy Add binding under its own work lock before releasing it for the scan.
+        if (bind && !this.exists(inventoryFile)) await tx.put(inventoryFile, randomUUID());
+        return { found: false as const, revision: await this.inventoryVersion() };
+      });
+      if (first.found) return first.value;
+      const legacy = await this.legacyAttempt(projectId, attemptId);
+      const next = await this.transaction(async (tx) => {
+        // Queue creation can survive a crash before its attempt index is installed.
+        if (this.exists(name) || first.revision === await this.inventoryVersion()) {
+          return { value: await use(tx, legacy) };
+        }
+        return null;
+      });
+      if (next) return next.value;
+    }
+    throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each Add lookup attempt.");
+  }
+
+  async addOutcome(projectId: string, attemptId: string): Promise<IntakeAddOutcome> {
+    const attempt = intakeAttemptIdSchema.parse(attemptId);
+    return this.withAttempt(projectId, attempt, async (_tx, legacy) => {
+      const entry = await this.requestByAttempt(projectId, attempt, legacy);
+      if (!entry) return { state: "not-seen" };
+      if (entry.openIssue?.state === "abandoned") return { state: "abandoned", ...incompleteCreate(entry) };
+      if (entry.openIssue && entry.openIssue.state !== "committed") return { state: "incomplete", ...incompleteCreate(entry) };
       return { state: "committed", request: requestResult(entry) };
     });
   }
 
-  bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string): Promise<IntakeRequest> {
+  async bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string): Promise<IntakeRequest> {
     const input = intakeAddFieldsSchema.parse(fields);
     const attempt = intakeAttemptIdSchema.parse(attemptId);
-    return this.transaction(async (tx) => {
-      const existing = await this.requestByAttempt(project.projectId, attempt);
+    return this.withAttempt(project.projectId, attempt, async (tx, legacy) => {
+      const existing = await this.requestByAttempt(project.projectId, attempt, legacy, tx);
       if (existing) {
         const { title, details, kind, goesTo, openIssue } = existing;
         const bound = { title, details, kind, goesTo, openIssue: openIssue !== null };
@@ -239,8 +365,9 @@ export class IntakeStore {
         },
       });
       await tx.put(requestFile(id), entry);
+      await tx.put(attemptFile(project.projectId, attempt), entry);
       return entry;
-    });
+    }, true);
   }
 
   private updateRequest<T>(projectId: string, id: string, update: (entry: RequestEntry) => { value: T; next?: RequestEntry }): Promise<T> {
@@ -251,35 +378,55 @@ export class IntakeStore {
       if (next) {
         if (!this.exists(requestFile(id))) throw new IntakeStoreError("request-completed", `Request ${id} was already completed.`);
         await tx.put(requestFile(id), requestEntrySchema.parse(next));
+        if (next.openIssue?.state === "abandoned" && next.outbox.acknowledged) await tx.move(requestFile(id), receiptFile(id));
+      } else if (entry.openIssue?.state === "abandoned" && entry.outbox.acknowledged && this.exists(requestFile(id))) {
+        await tx.move(requestFile(id), receiptFile(id));
       }
       return value;
     });
   }
 
-  reserveCreate(projectId: string, id: string): Promise<{ granted: boolean; request: IntakeRequest }> {
+  abandon(projectId: string, id: string): Promise<IntakeAbandonedOutcome> {
+    return this.updateRequest<IntakeAbandonedOutcome>(projectId, id, (entry) => {
+      const value = { state: "abandoned" as const, ...incompleteCreate(entry) };
+      if (entry.openIssue?.state === "abandoned") return { value };
+      if (entry.createOwner && isActiveCreate(entry.createOwner)) {
+        throw new IntakeStoreError("create-active", `A create for ${id} is still active.`);
+      }
+      if (entry.openIssue?.state !== "in-flight") {
+        throw new IntakeStoreError("request-not-in-flight", `Request ${id} has no unresolved in-flight GitHub create.`);
+      }
+      return { value, next: { ...entry, createOwner: undefined, openIssue: { ...entry.openIssue, state: "abandoned" } } };
+    });
+  }
+
+  reserveCreate(projectId: string, id: string, createOwner?: CreateOwner): Promise<{ granted: boolean; request: IntakeRequest }> {
     return this.updateRequest<{ granted: boolean; request: IntakeRequest }>(projectId, id, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state !== "unattempted") return { value: { granted: false, request: entry } };
-      const next = { ...entry, openIssue: { ...entry.openIssue, state: "in-flight" as const }, createFailure: null };
+      const next = { ...entry, openIssue: { ...entry.openIssue, state: "in-flight" as const }, createOwner, createFailure: null };
       return { value: { granted: true, request: next }, next };
     });
   }
 
   recordCreateFailure(projectId: string, id: string, code: string, message: string, definitive: boolean): Promise<IntakeRequest> {
     return this.updateRequest(projectId, id, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state !== "in-flight") return { value: entry };
       const next = {
-        ...entry, createFailure: { code, message },
+        ...entry, createOwner: undefined, createFailure: { code, message },
         openIssue: { ...entry.openIssue, state: definitive ? "unattempted" as const : "in-flight" as const },
       };
       return { value: next, next };
     });
   }
 
-  confirmCreate(projectId: string, id: string, issue: IntakeIssueLink): Promise<IntakeRequest> {
+  confirmCreate(projectId: string, id: string, issue: IntakeIssueLink, issueLabels?: string[]): Promise<IntakeRequest> {
     return this.updateRequest(projectId, id, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state === "committed" && entry.issue?.number === issue.number) return { value: entry };
       if (entry.openIssue?.state !== "in-flight") throw new IntakeStoreError("unverified-claim", `No in-flight create for ${id}.`);
-      const next = { ...entry, issue, createFailure: null, openIssue: { ...entry.openIssue, state: "committed" as const } };
+      const next = { ...entry, issue, issueLabels, createOwner: undefined, createFailure: null, openIssue: { ...entry.openIssue, state: "committed" as const } };
       return { value: next, next };
     });
   }

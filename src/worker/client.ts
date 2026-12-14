@@ -136,6 +136,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
   ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
+  ${CLIENT_BIN} intake abandon <request-id> --project <id|path>    Stop reconciling an unresolved create; the GitHub issue may exist
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
@@ -527,7 +528,7 @@ function intakeAddReply(result: IntakeAddResult, selector: ProjectSelector): Shi
   if (!result.ok) {
     const project = selector.projectId ?? selector.workspacePath;
     const resume = `${CLIENT_BIN} intake resume ${result.requestId}${project ? ` --project ${shellQuote(project)}` : ""}`;
-    return intakeReply([result.message, `Request ${result.requestId}. Resume: ${resume}`],
+    return intakeReply([result.message, result.code === "request-abandoned" ? null : `Request ${result.requestId}. Resume: ${resume}`],
       { code: result.code, error: result.message, requestId: result.requestId }, INTAKE_EXIT.error);
   }
   const { request } = result;
@@ -538,11 +539,11 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
   const [action, ...args] = words;
   if (action === "route") return fail(`Route overrides require a verified owner. Run ${CLIENT_BIN} intake route in an interactive owner terminal.`);
   const allowed: Record<string, readonly string[]> = {
-    add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], issues: ["filter", "search", "limit"],
+    add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], abandon: [], issues: ["filter", "search", "limit"],
     send: ["outcome"], pending: [], sweep: [], automations: ["create"],
   };
   try {
-    if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|issues|send|pending|sweep|automations.");
+    if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|abandon|issues|send|pending|sweep|automations.");
     for (const [name, value] of Object.entries(flags)) {
       if (name !== "project" && !allowed[action]!.includes(name)) throw new Error(`Unknown flag --${name} for intake ${action}.`);
       if (name === "open-issue" || name === "create") {
@@ -560,6 +561,7 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
       if (action === "add") {
         const outcome = await api.intakeAddOutcome({ ...project, attemptId: outcomeId });
         if (outcome.state === "committed") return intakeReply(["Add committed.", intakeRequestLine(outcome.request)], outcome);
+        if (outcome.state === "abandoned") return intakeReply([`Add abandoned: request ${outcome.requestId}.`, outcome.message], outcome);
         if (outcome.state === "incomplete") {
           return intakeReply([`Add incomplete: request ${outcome.requestId}.`, outcome.message,
             "Use intake resume with this request ID in the same project and socket. Do not submit a new Add."], outcome);
@@ -587,6 +589,11 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
       case "resume":
         if (args.length !== 1) throw new Error("Usage: orca-conductor intake resume <request-id>.");
         return intakeAddReply(await api.intakeResume({ ...project, requestId: intakeRequestIdSchema.parse(args[0]) }), project);
+      case "abandon": {
+        if (args.length !== 1 || !text(flags.project)) throw new Error("Usage: orca-conductor intake abandon <request-id> --project <id|path>.");
+        const outcome = await api.intakeAbandon({ ...project, requestId: intakeRequestIdSchema.parse(args[0]) });
+        return intakeReply([`Request ${outcome.requestId} abandoned. Its GitHub issue may still exist.`], outcome);
+      }
       case "issues": {
         if (args.length) throw new Error("intake issues does not take positional arguments.");
         const limit = text(flags.limit);
@@ -635,7 +642,7 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
         return intakeReply([
           ...result.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
           result.reason,
-        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created" && status !== "unconfigured") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
       }
       default:
         throw new Error(`Unknown intake action: ${action}.`);

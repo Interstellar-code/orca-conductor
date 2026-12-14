@@ -5,7 +5,7 @@ import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
 import type {
-  IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
+  IntakeAbandonedOutcome, IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
   IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
 } from "./intake";
 import type { CollabMode, TeamMode } from "./modes";
@@ -180,6 +180,7 @@ export interface IntakeApi {
   intakeStatus(input?: IntakeReadSelector): Promise<IntakeStatus | ProjectIntakeStatus[]>;
   intakeAdd(input: IntakeAddInput): Promise<IntakeAddResult>;
   intakeResume(input: IntakeResumeInput): Promise<IntakeAddResult>;
+  intakeAbandon(input: IntakeResumeInput): Promise<IntakeAbandonedOutcome>;
   intakeAddOutcome(input: IntakeAddOutcomeInput): Promise<IntakeAddOutcome>;
   intakeIssues(input?: IntakeIssuesInput): Promise<IntakeIssuesResult | ProjectIntakeIssues[]>;
   intakeSend(input: IntakeSendInput): Promise<IntakeSendResult>;

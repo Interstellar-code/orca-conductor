@@ -45,6 +45,7 @@ const intake = {
   intakeStatus: unexpectedIntakeCall,
   intakeAdd: unexpectedIntakeCall,
   intakeResume: unexpectedIntakeCall,
+  intakeAbandon: unexpectedIntakeCall,
   intakeAddOutcome: unexpectedIntakeCall,
   intakeIssues: unexpectedIntakeCall,
   intakeSend: unexpectedIntakeCall,
@@ -2038,7 +2039,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     await activateWorker(fakeHost, {
       ...(!enabled && { scheduledIntake: false }),
       intakePorts: { github: () => ({
-        listIssues, getIssue: async () => null, findIssuesByMarker: async () => [],
+        listIssues, getIssue: async () => null, findIssuesByMarkers: async () => new Map(),
         createIssue: async () => { throw new Error("Scheduled intake must not create remote issues."); },
         ensureLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },
         addLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },

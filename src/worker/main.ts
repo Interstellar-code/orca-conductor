@@ -87,14 +87,16 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
   const log = (message: string) => orca.log(message);
   const projectProblems = new ProjectProblems(log);
-  let serve: ShimHandler | undefined;
-  const server = createShim(ownSocket, () => serve);
+  let resolveReady!: (handler: ShimHandler | null) => void;
+  const ready = new Promise<ShimHandler | null>((resolve) => { resolveReady = resolve; });
+  let cancelled = false;
+  const server = createShim(ownSocket, ready, () => cancelled);
   const closers: Array<() => void> = [];
   let rejectBinding: ((error: Error) => void) | undefined;
-  let cancelled = false;
   const cancelledError = new Error("Conductor activation was cancelled");
   const close = () => {
     cancelled = true;
+    resolveReady(null);
     rejectBinding?.(cancelledError);
     for (const stop of closers.splice(0)) stop();
   };
@@ -257,10 +259,11 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts);
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
+      if (cancelled) throw cancelledError;
+    }, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
-    serve = attached.serve;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
@@ -272,9 +275,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         log(`agent-team socket: not served at ${path}: ${problem}`);
         continue;
       }
-      closers.push(listenWhenFree(createShim(path, () => serve), path, log));
+      closers.push(listenWhenFree(createShim(path, ready, () => cancelled), path, log));
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
+    resolveReady(attached.serve);
   } catch (error) {
     deactivateHandlers.delete(close);
     close();
@@ -379,15 +383,61 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
-  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems, intakePorts?: ActivateOptions["intakePorts"]) {
+  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
+  checkActive: () => void, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
     hostId === "local" && !hidden && path && isAbsolute(path)
       ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+  type IntakeProject = Awaited<ReturnType<typeof listProjects>>[number];
+  const recoveredProjects = new Set<string>();
+  const recoveringProjects = new Map<string, Promise<void>>();
+  const recoverProject = (project: IntakeProject): Promise<void> => {
+    const { projectId } = project;
+    if (recoveredProjects.has(projectId)) return Promise.resolve();
+    const existing = recoveringProjects.get(projectId);
+    if (existing) return existing;
+    const recovery = (async () => {
+      checkActive();
+      const context = await intake.contextFor(project);
+      if (context.paused) return;
+      const local = await intake.inspect(context, { discover: false });
+      for (const request of local.requestAudits) {
+        if ((await intake.contextFor(project)).paused) return;
+        checkActive();
+        await intake.auditRequest(request);
+      }
+      for (const audit of local.sendAudits) {
+        if ((await intake.contextFor(project)).paused) return;
+        checkActive();
+        await intake.auditSend(audit);
+      }
+      checkActive();
+      recoveredProjects.add(projectId);
+    })().catch((error: unknown) => {
+      checkActive();
+      if (error instanceof IntakeStoreError) throw error;
+      throw new IntakeStoreError("intake-recovery-failed", `Intake recovery for ${projectId}: ${String(error)}`, { cause: error });
+    }).finally(() => { recoveringProjects.delete(projectId); });
+    recoveringProjects.set(projectId, recovery);
+    return recovery;
+  };
+  const recoverAtStartup = async () => {
+    for (const project of await listProjects()) {
+      checkActive();
+      try {
+        await recoverProject(project);
+      } catch (error) {
+        checkActive();
+        orca.log(`intake recovery for ${project.projectId}: ${String(error)}`);
+      }
+    }
+  };
   const intake = new IntakeService({
     ...intakePorts, store: intakeStore, writer: factoryWriter, items: workItems,
-    isPaused: (projectId) => factoryState.isPaused(projectId), listProjects,
+    isPaused: (projectId) => factoryState.isPaused(projectId),
+    listProjects, recoverProject,
     resolveProject: async (selector) => {
       const project = await factoryRoot(adapter, selector);
       if (!project.ok) throw new IntakeStoreError(project.error.code, project.error.message);
@@ -407,6 +457,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     intakeStatus: (input) => intake.status(input),
     intakeAdd: (input) => intake.add(input),
     intakeResume: (input) => intake.resume(input),
+    intakeAbandon: (input) => intake.abandon(input),
     intakeAddOutcome: (input) => intake.addOutcome(input),
     intakeIssues: (input = {}) => intake.issues(input),
     intakeSend: (input) => intake.send(input),
@@ -416,9 +467,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     factoryPending: (input) => intake.factoryPending(input),
     intakeAutomations: async ({ create, ...input } = {}) => {
       if (create !== undefined && typeof create !== "boolean") throw new IntakeStoreError("invalid-input", "create must be a boolean.");
-      const { project, settings } = await intake.context(input);
+      const { project, settings } = create ? await intake.actionContext(input) : await intake.context(input);
       const { repository, label } = settings.intake.github;
-      if (!repository) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
       return ensureAutomations({
         executable: join(pluginRoot, "bin", "orca-conductor"), project: project.projectId, repository, label,
         sweepMinutes: sweepIntervalMinutes(settings), runner: "Conductor command",
@@ -440,17 +490,11 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     },
   };
   // Replay durable request and Send evidence before registering intake entry points.
-  for (const project of await listProjects().catch((error) => { orca.log(`intake recovery: ${String(error)}`); return []; })) {
-    try {
-      const context = await intake.contextFor(project);
-      if (context.paused) continue;
-      const local = await intake.inspect(context, { discover: false });
-      for (const request of local.requestAudits) await intake.auditRequest(request);
-      for (const audit of local.sendAudits) await intake.auditSend(audit);
-    } catch (error) {
-      orca.log(`intake recovery for ${project.projectId}: ${String(error)}`);
-    }
-  }
+  await recoverAtStartup().catch((error: unknown) => {
+    checkActive();
+    orca.log(`intake recovery: ${String(error)}`);
+  });
+  checkActive();
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff);
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -665,10 +709,9 @@ type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<Shim
  * lines, which the command runs as `orca <args> --json` in its own shell and answers with `exec-result` lines; the reply
  * line ends the connection.
  */
-function createShim(path: string, handler: () => ShimHandler | undefined): Server {
+function createShim(path: string, ready: Promise<ShimHandler | null>, cancelled: () => boolean): Server {
+  const startupError = { text: "Conductor activation was cancelled or failed.", isError: true };
   const server = createServer((socket) => {
-    const handle = handler();
-    if (!handle) return socket.destroy();
     let buffer = "";
     let request: ShimRequest | null = null;
     let next = 1;
@@ -682,11 +725,15 @@ function createShim(path: string, handler: () => ShimHandler | undefined): Serve
       pending.clear();
     };
     socket.setEncoding("utf8");
+    void ready.then((handle) => {
+      if ((!handle || cancelled()) && !request && !closed) socket.end(JSON.stringify(startupError) + "\n");
+    });
     socket.on("close", () => {
       closed = true;
       settleAll(new Error("The agent-team command went away."));
     });
     socket.on("data", (chunk: string) => {
+      if (socket.writableEnded) return;
       buffer += chunk;
       for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
         const line = buffer.slice(0, end);
@@ -737,7 +784,10 @@ function createShim(path: string, handler: () => ShimHandler | undefined): Serve
           settleAll(new Error("The request finished."));
           if (!closed) socket.end(JSON.stringify(twoWay ? { kind: "reply", ...response } : response) + "\n");
         };
-        void handle(live, caller).then(finish, (error) => finish({ text: String(error), isError: true }));
+        void ready.then((handle) => handle && !cancelled() && !closed
+          ? handle(live, caller)
+          : startupError)
+          .then(finish, (error) => finish({ text: String(error), isError: true }));
       }
     });
     socket.on("error", () => undefined);

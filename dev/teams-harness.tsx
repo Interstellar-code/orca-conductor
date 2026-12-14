@@ -115,7 +115,7 @@ function App() {
 const inboxScope: PanelScope = { ready: true, allProjects: false, projectId: "project", workspacePath: "/project/settings" };
 const fixtureInboxWrites = new Set([
   "board", "paused", "intake-off", "github-error", "empty", "in-factory", "blocked", "unlisted", "unknown", "long", "no-last", "slow",
-  "add-pending", "add-not-seen", "add-lookup-error", "add-incomplete", "add-committed", "add-drift", "add-storage",
+  "add-pending", "add-not-seen", "add-lookup-error", "add-incomplete", "add-abandoned", "add-committed", "add-drift", "add-storage",
   "manual-off", "github-off", "github-unknown", "github-missing", "import-cap", "import-loading", "import-drift",
   "import-partial", "import-uncertain", "import-lost-middle", "blocked-recovery", "sweep-empty", "sweep-busy",
   "sweep-unwired", "sweep-partial", "sweep-rejected", "sweep-pending", "hint",

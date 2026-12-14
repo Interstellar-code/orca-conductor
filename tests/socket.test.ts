@@ -111,6 +111,23 @@ describe.skipIf(uid === undefined)("the commands", () => {
       });
   };
 
+  it("agent-team honors explicit response exit codes without changing output streams", async () => {
+    const home = join(base, "home");
+    mkdirSync(home);
+    const run = await command("agent-team", join(base, "plugin"));
+    const socket = join(base, "exit.sock");
+    let response = { text: "pending", isError: false, exitCode: 4 };
+    const server = await serve(socket, () => JSON.stringify(response));
+    try {
+      const env = { HOME: home, AGENT_TEAM_SOCKET: socket };
+      expect(await run(["brief", "{}"], env)).toEqual({ code: 4, out: "pending\n", err: "" });
+      response = { text: "failed", isError: true, exitCode: 7 };
+      expect(await run(["brief", "{}"], env)).toEqual({ code: 7, out: "", err: "failed\n" });
+      response = { text: "ordinary", isError: true, exitCode: 0 };
+      expect(await run(["brief", "{}"], env)).toEqual({ code: 0, out: "", err: "ordinary\n" });
+    } finally { server.close(); }
+  });
+
   it("agent-team falls back from an old socket to the plugin's own, and never uses another user's", async () => {
     const root = join(base, "plugin");
     const home = join(base, "home");
@@ -272,7 +289,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
         return remote ? [remote] : [];
       },
       getIssue: async () => remote,
-      findIssuesByMarker: async (marker) => remote?.body.split("\n").includes(marker) ? [remote] : [],
+      findIssuesByMarkers: async (markers) => new Map(markers.map((marker) => [marker, remote?.body.split("\n").includes(marker) ? [remote] : []])),
       ensureLabel: async () => {}, addLabel: async () => {},
       createIssue: async (title, body, label) => {
         createCount++;
@@ -289,6 +306,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
         resolveProject: async ({ projectId = "app" }) => ({ projectId, projectPath, projectName: "App" }), github: () => gh });
       const api = {
         intakeAdd: intake.add.bind(intake), intakeResume: intake.resume.bind(intake),
+        intakeAbandon: intake.abandon.bind(intake),
         intakePending: intake.pending.bind(intake), factoryPending: intake.factoryPending.bind(intake),
       } as Api;
       return serve(socket, async (line) => JSON.stringify(await handleClient(JSON.parse(line) as ShimRequest, {
@@ -362,7 +380,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
     const gh: ReturnType<NonNullable<IntakeServiceDeps["github"]>> = {
       listIssues: async (query) => [...remote.values()].filter((row) => !query?.label || row.labels.includes(query.label)),
       getIssue: async (number) => remote.get(number) ?? null,
-      findIssuesByMarker: async () => [],
+      findIssuesByMarkers: async () => new Map(),
       ensureLabel: async () => {},
       addLabel: async (number, label) => { labels++; remote.get(number)!.labels.push(label); },
       createIssue: async (title, body, label) => {
@@ -500,6 +518,86 @@ describe.skipIf(uid === undefined)("activation when discovery publication fails"
     });
   });
   afterAll(() => rmSync(bundleDir, { recursive: true, force: true }));
+
+  it.each(["ready", "deactivate", "failure"])("retains startup requests until %s", async (mode) => {
+    const team = join(base, "startup.team.json");
+    writeFileSync(team, JSON.stringify({
+      version: 1, mode: "team", name: "Startup", lead: { agent: "the assistant" },
+      roles: [{ name: "builder", agent: "the assistant", folders: [], instructions: "Build" }],
+    }));
+    const home = join(base, "home");
+    const root = join(base, "plugin");
+    mkdirSync(join(root, "dist"), { recursive: true });
+    copyFileSync(join(bundleDir, "worker.mjs"), join(root, "dist", "worker.mjs"));
+    await build({ entryPoints: [join(__dirname, "../src/cli/agent-team.ts")], bundle: true, platform: "node",
+      format: "cjs", outfile: join(root, "dist", "agent-team.cjs"), logLevel: "silent" });
+    const socket = socketPath(root, process.platform, home);
+    const fixture = String.raw`
+import { spawn } from "node:child_process";
+import { connect, createServer } from "node:net";
+import { pathToFileURL } from "node:url";
+const [worker, cli, socket, mode, team] = process.argv.slice(1);
+// The bundle is copied into a runtime-selected plugin root.
+const module = await import(pathToFileURL(worker));
+let release, entered;
+const recovering = new Promise(resolve => { entered = resolve; });
+const gate = new Promise(resolve => { release = resolve; });
+const register = () => ({ dispose() {} });
+const orca = {
+  api: { major: 1, minor: 9 },
+  host: { has: () => true, call: async method => {
+    if (method === "settings.get") return { settings: {} };
+    if (method === "workspace.list") return { workspaces: [] };
+    if (method === "project.list") { entered(); await gate; return { projects: [] }; }
+    return null;
+  } },
+  storage: { get: async () => null, set: async () => {} }, log() {},
+  commands: { register }, hooks: { on: register }, events: { on: register },
+  panels: { handle: mode === "failure" ? () => { throw new Error("activation seam"); } : register, post() {} },
+};
+const activation = module.default(orca).then(() => "ready", error => String(error));
+await recovering;
+let received;
+const requestArrived = new Promise(resolve => { received = resolve; });
+const proxy = createServer(clientSocket => {
+  const upstream = connect(socket);
+  clientSocket.once("data", data => { upstream.write(data, received); clientSocket.pipe(upstream); });
+  upstream.pipe(clientSocket);
+});
+const proxyPath = socket + ".proxy";
+await new Promise(resolve => proxy.listen(proxyPath, resolve));
+const client = spawn(process.execPath, [cli, "check-team", JSON.stringify({ file: team })], {
+  env: { ...process.env, AGENT_TEAM_SOCKET: proxyPath, ORCA_TERMINAL_HANDLE: "startup-check" }, stdio: ["ignore", "pipe", "pipe"],
+});
+let out = "", err = "";
+client.stdout.on("data", chunk => { out += chunk; });
+client.stderr.on("data", chunk => { err += chunk; });
+const result = new Promise(resolve => client.on("close", resolve));
+await requestArrived;
+if (mode === "deactivate") module.deactivate();
+release();
+const activated = await activation;
+const code = await result;
+proxy.close();
+module.deactivate();
+console.log(JSON.stringify({ code, out, err, activated }));
+`;
+    const result = await new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
+      execFile(process.execPath, ["--input-type=module", "-e", fixture, join(root, "dist", "worker.mjs"),
+        join(root, "dist", "agent-team.cjs"), socket, mode, team], { env: { HOME: home, PATH: process.env.PATH ?? "" }, timeout: 5000 },
+      (error, out, err) => resolve({ code: error ? Number(error.code ?? 1) : 0, out, err })));
+    expect(result.code, result.err).toBe(0);
+    const observed = JSON.parse(result.out);
+    if (mode === "ready") {
+      expect(observed.activated).toBe("ready");
+      expect(observed.code, observed.err).toBe(0);
+      expect(observed.out).toContain("is a valid team");
+      expect(observed.err).not.toContain("plugin restarted");
+    } else {
+      expect(observed.code).not.toBe(0);
+      expect(observed.err).toContain("Conductor activation was cancelled or failed.");
+    }
+  }, 10_000);
 
   it.each([1, 2, 3])("fails safely at discovery replacement %i", (failure) => {
     const home = join(base, "owner home");

@@ -270,7 +270,7 @@ async function main() {
     if (outcome.kind === "reply") {
       (outcome.isError ? process.stderr : process.stdout).write(outcome.text.endsWith("\n") ? outcome.text : `${outcome.text}
 `);
-      return outcome.isError ? 1 : 0;
+      return outcome.exitCode ?? (outcome.isError ? 1 : 0);
     }
     const retry = safe.has(command) && attempt < 8;
     if (outcome.kind === "dropped" && retry) {
@@ -323,7 +323,7 @@ function send(path, request) {
             if (!socket.destroyed) socket.write(JSON.stringify({ kind: "exec-result", id, ...answer }) + "\n");
           });
         } else if (typeof message.text === "string") {
-          reply = { text: message.text, isError: message.isError === true };
+          reply = { text: message.text, isError: message.isError === true, exitCode: message.exitCode };
         }
       }
     });
@@ -331,11 +331,11 @@ function send(path, request) {
       if (!reply && buffer.trim()) {
         try {
           const last = JSON.parse(buffer);
-          if (typeof last.text === "string") reply = { text: last.text, isError: last.isError === true };
+          if (typeof last.text === "string") reply = { text: last.text, isError: last.isError === true, exitCode: last.exitCode };
         } catch {
         }
       }
-      if (reply) resolve({ kind: "reply", text: reply.text, isError: reply.isError });
+      if (reply) resolve({ kind: "reply", ...reply });
       else resolve(connected ? { kind: "dropped" } : { kind: "unreachable" });
     });
     socket.on("error", () => void 0);

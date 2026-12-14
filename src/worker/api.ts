@@ -273,7 +273,7 @@ function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runC
 
 const intakeUnavailable = async (): Promise<never> => { throw new Error("Intake is not available in this worker."); };
 const unavailableIntake: IntakeApi = {
-  intakeStatus: intakeUnavailable, intakeAdd: intakeUnavailable, intakeResume: intakeUnavailable, intakeAddOutcome: intakeUnavailable,
+  intakeStatus: intakeUnavailable, intakeAdd: intakeUnavailable, intakeResume: intakeUnavailable, intakeAbandon: intakeUnavailable, intakeAddOutcome: intakeUnavailable,
   intakeIssues: intakeUnavailable, intakeSend: intakeUnavailable, intakeSendOutcome: intakeUnavailable, intakePending: intakeUnavailable,
   intakeSweep: intakeUnavailable, intakeAutomations: intakeUnavailable, factoryPending: intakeUnavailable,
 };

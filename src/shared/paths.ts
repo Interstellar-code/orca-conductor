@@ -202,7 +202,7 @@ export function validateStorePaths(dir: string): string[] {
   return files;
 }
 
-export type FactoryManagedDir = "items" | "events" | "approvals" | "intake" | "work.lock";
+export type FactoryManagedDir = "items" | "events" | "approvals" | "intake" | "intake-attempts" | "work.lock";
 
 /**
  * Validates the F5 managed path chain: the state root (when given), the namespace folder, an optional managed

@@ -19949,7 +19949,7 @@ function approvalControls(kind2, reason2, source) {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync5, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname7, isAbsolute as isAbsolute7, join as join24 } from "node:path";
+import { dirname as dirname8, isAbsolute as isAbsolute7, join as join24 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -21331,16 +21331,16 @@ function stateStat(path) {
   }
 }
 function stateDirectory(path) {
-  const stat2 = stateStat(path);
-  if (stat2 && !stat2.isDirectory()) throw unsafeStatePath(path);
-  return stat2;
+  const stat3 = stateStat(path);
+  if (stat3 && !stat3.isDirectory()) throw unsafeStatePath(path);
+  return stat3;
 }
 function conductorStateRoot(home2 = homedir()) {
   const root = join(home2, STATE_FOLDER);
-  const stat2 = stateDirectory(root);
-  if (stat2) {
+  const stat3 = stateDirectory(root);
+  if (stat3) {
     const uid = process.getuid?.();
-    if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 63) !== 0)) throw unsafeStatePath(root);
+    if (uid !== void 0 && (stat3.uid !== uid || (stat3.mode & 63) !== 0)) throw unsafeStatePath(root);
     try {
       accessSync(root, constants.R_OK | constants.X_OK);
     } catch {
@@ -21350,9 +21350,9 @@ function conductorStateRoot(home2 = homedir()) {
   return root;
 }
 function validateStateFile(file2) {
-  const stat2 = stateStat(file2);
-  if (stat2 && (!stat2.isFile() || stat2.nlink !== 1)) throw unsafeStatePath(file2);
-  return stat2 !== void 0;
+  const stat3 = stateStat(file2);
+  if (stat3 && (!stat3.isFile() || stat3.nlink !== 1)) throw unsafeStatePath(file2);
+  return stat3 !== void 0;
 }
 function validateStorePaths(dir) {
   if (!stateDirectory(dir)) return [];
@@ -21434,8 +21434,8 @@ function holdsState(dir) {
   }
 }
 function keep(source) {
-  const stat2 = lstatSync2(source, { throwIfNoEntry: false });
-  if (!stat2 || stat2.isSymbolicLink()) return false;
+  const stat3 = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat3 || stat3.isSymbolicLink()) return false;
   const name2 = basename(source);
   return !name2.endsWith(".tmp") && !name2.endsWith(".lock") && name2 !== "index.json";
 }
@@ -22156,7 +22156,7 @@ exec tail -f /dev/null`],
 // src/worker/api.ts
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir8, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname3, isAbsolute as isAbsolute5, join as join17 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute5, join as join17 } from "node:path";
 
 // src/shared/factory-settings.ts
 var workstreamIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
@@ -24172,22 +24172,36 @@ function compareAdmissions(a, b) {
 // src/worker/factory-settings.ts
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { lstat as lstat2, mkdir as mkdir2, readFile as readFile2, realpath, stat, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname2, join as join4 } from "node:path";
+import { dirname as dirname3, join as join4 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/worker/atomic-write.ts
 import { open as open2, rename, unlink } from "node:fs/promises";
-async function writeAtomic(file2, text2, beforeReplace) {
+import { dirname as dirname2 } from "node:path";
+async function syncDirectory(dir) {
+  let handle;
+  try {
+    handle = await open2(dir, "r");
+    await handle.sync();
+  } catch (error62) {
+    if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
+  } finally {
+    await handle?.close();
+  }
+}
+async function writeAtomic(file2, text2, beforeReplace, durable = false) {
   const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open2(temp, "wx", 384);
   try {
     try {
       await handle.writeFile(text2);
+      if (durable) await handle.sync();
     } finally {
       await handle.close();
     }
     if (beforeReplace) await beforeReplace(temp);
     await rename(temp, file2);
+    if (durable) await syncDirectory(dirname2(file2));
   } catch (error62) {
     await unlink(temp).catch(() => void 0);
     throw error62;
@@ -24433,7 +24447,7 @@ async function inspect(path) {
   let bytes;
   let revision;
   try {
-    const projectDir = await lstatIfPresent(dirname2(path));
+    const projectDir = await lstatIfPresent(dirname3(path));
     if (!projectDir) return { ok: true, projectDirMissing: true };
     if (!projectDir.isDirectory()) return failure2("read_failed", path);
     const file2 = await lstatIfPresent(path);
@@ -24489,7 +24503,7 @@ async function saveAt(path, edit, options, beforeReplace) {
   }
   let writtenRevision = "";
   try {
-    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname2(path));
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname3(path));
     const json2 = JSON.stringify(settings, null, 2) + "\n";
     await writeAtomic(path, json2, async (stagedFile) => {
       writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
@@ -24502,8 +24516,8 @@ async function saveAt(path, edit, options, beforeReplace) {
 }
 async function fileIdentity(path) {
   try {
-    const stat2 = await lstat2(path, { bigint: true });
-    if (stat2.isFile()) return { dev: String(stat2.dev), ino: String(stat2.ino), birth: String(stat2.birthtimeNs) };
+    const stat3 = await lstat2(path, { bigint: true });
+    if (stat3.isFile()) return { dev: String(stat3.dev), ino: String(stat3.ino), birth: String(stat3.birthtimeNs) };
   } catch (error62) {
     if (error62.code !== "ENOENT") throw error62;
   }
@@ -24512,7 +24526,7 @@ async function readIntent(path) {
   if (validateStateFile(path)) return settingsIntentSchema.parse(JSON.parse(await readFile2(path, "utf8")));
 }
 async function withAuditLock(namespace, work) {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname2(namespace) });
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace) });
   try {
     return await work();
   } finally {
@@ -32678,7 +32692,7 @@ var INTAKE_ISSUES_MAX = 200;
 var INTAKE_ISSUES_DEFAULT = 50;
 var INTAKE_SEND_MAX = 50;
 var INTAKE_EXIT = { ok: 0, error: 1, noWork: 4 };
-var intakeRequestIdSchema = external_exports.string().regex(/^I[0-9A-Fa-f]{8}$/);
+var intakeRequestIdSchema = external_exports.string().regex(/^I[0-9A-Fa-f]{8}$/i).transform((id8) => id8.toUpperCase());
 var intakeAttemptIdSchema = external_exports.string().trim().min(1).max(200);
 var intakeIssueNumberSchema = external_exports.number().int().positive();
 var timestamp3 = external_exports.iso.datetime();
@@ -32714,10 +32728,11 @@ var intakeRequestSchema = external_exports.strictObject({
   projectId: external_exports.string().min(1),
   projectName: external_exports.string().min(1),
   issue: intakeIssueLinkSchema.nullable(),
+  issueLabels: external_exports.array(external_exports.string()).optional(),
   openIssue: external_exports.strictObject({
     repository: external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i),
     marker: external_exports.string().min(1),
-    state: external_exports.enum(["unattempted", "in-flight", "committed"])
+    state: external_exports.enum(["unattempted", "in-flight", "committed", "abandoned"])
   }).nullable(),
   createdAt: timestamp3,
   actor: external_exports.literal("user"),
@@ -32763,6 +32778,7 @@ function kindFromLabels(labels) {
 // src/worker/github.ts
 import { execFile as execFile4 } from "node:child_process";
 import { accessSync as accessSync2, constants as constants3 } from "node:fs";
+import { stat as stat2 } from "node:fs/promises";
 import { delimiter as delimiter2, join as join14 } from "node:path";
 import { promisify as promisify3 } from "node:util";
 var GithubError = class extends Error {
@@ -32775,8 +32791,18 @@ var GithubError = class extends Error {
 };
 var GH_TIMEOUT_MS = 6e4;
 var execRunner = async (binary, args, options) => {
-  const { stdout } = await promisify3(execFile4)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
+  try {
+    const { stdout } = await promisify3(execFile4)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    return stdout;
+  } catch (error62) {
+    if (error62.code === "ENOENT") {
+      const cwd = await stat2(options.cwd).catch((failure5) => {
+        if (failure5.code !== "ENOENT" && failure5.code !== "ENOTDIR") throw failure5;
+      });
+      if (!cwd?.isDirectory()) throw new GithubError("cwd-missing", "The project working directory is missing.");
+    }
+    throw error62;
+  }
 };
 function findBinary(env) {
   if (env.ORCA_CONDUCTOR_GH) return env.ORCA_CONDUCTOR_GH;
@@ -32803,13 +32829,15 @@ function classify(error62, uncertain) {
   if (e?.code === "ENOENT") code = "gh-missing";
   else if (/rate limit|http 429/.test(text2)) code = "rate-limit";
   else if (/not logged|not authenticated|authentication|http 401|gh auth login/.test(text2)) code = "gh-unauthenticated";
-  else if (/http 404|not found/.test(text2)) code = "not-found";
   else if (/no repository|not a git repository|could not resolve to a repository/.test(text2)) code = "no-repository";
+  else if (/http 404|not found/.test(text2)) code = "not-found";
   else if (/http 4\d\d|validation failed|forbidden/.test(text2)) code = "rejected";
   else if (/network|connection|timed? out|econn|enotfound|could not resolve host|tls/.test(text2)) code = "network";
   const definitive = code === "gh-missing" || code === "gh-unauthenticated" || code === "no-repository" || /http 4\d\d/.test(text2);
   return new GithubError(code, code === "gh-missing" ? `gh-missing: ${message}` : message, uncertain && !definitive);
 }
+var pageInfo = "pageInfo { hasNextPage endCursor }";
+var labelPage = `nodes { name } ${pageInfo}`;
 function issue2(raw) {
   if (!raw || !Number.isInteger(raw.number) || raw.number <= 0 || typeof raw.title !== "string" || !["open", "closed"].includes(raw.state) || typeof raw.html_url !== "string" || typeof raw.created_at !== "string" || raw.body !== null && typeof raw.body !== "string" || !Array.isArray(raw.labels) || !raw.labels.every((label) => typeof label === "string" || label !== null && typeof label === "object" && typeof label.name === "string")) {
     throw new GithubError("invalid-response", "Invalid GitHub issue response");
@@ -32822,33 +32850,110 @@ function createGithubClient(options) {
   const binary = options.binary ?? findBinary(env);
   const runner = options.runner ?? execRunner;
   const base = `repos/${options.repository}`;
-  async function request2(path, method, fields2 = []) {
+  const [owner, repo] = options.repository.split("/");
+  const repositoryFields = ["-f", `owner=${owner}`, "-f", `repo=${repo}`];
+  const repositoryVariables = "$owner: String!, $repo: String!, $cursor: String";
+  const repository = "repository(owner: $owner, name: $repo)";
+  async function json2(args, write) {
     let output2;
     try {
-      output2 = await runner(binary, ["api", path, "--method", method, ...fields2.flatMap((field) => ["-f", field])], { cwd: options.cwd, env });
+      output2 = await runner(binary, ["api", ...args], { cwd: options.cwd, env });
     } catch (error62) {
-      throw classify(error62, method !== "GET");
+      throw classify(error62, write);
     }
     try {
       return JSON.parse(output2);
     } catch {
-      throw new GithubError("invalid-response", "Invalid JSON from GitHub", method !== "GET");
+      throw new GithubError("invalid-response", "Invalid JSON from GitHub", write);
     }
   }
-  async function pages(path, fields2 = []) {
-    const result = [];
-    for (let page = 1; ; page++) {
-      const batch = await request2(path, "GET", [...fields2, "per_page=100", `page=${page}`]);
-      if (!Array.isArray(batch)) throw new GithubError("invalid-response", "Expected a GitHub response array");
-      result.push(...batch);
-      if (batch.length < 100) return result;
+  function request2(path, method, fields2 = []) {
+    return json2([path, "--method", method, ...fields2.flatMap((field) => ["-f", field])], method === "POST");
+  }
+  async function graph(query, fields2, cursor) {
+    const response = await json2([
+      "graphql",
+      "-f",
+      `query=${query}`,
+      ...fields2,
+      ...cursor === void 0 ? [] : ["-f", `cursor=${cursor}`]
+    ], false);
+    if (response?.errors?.length) throw classify(new Error(response.errors[0].message), false);
+    if (!response?.data) throw new GithubError("invalid-response", "Missing GitHub query data");
+    return response.data;
+  }
+  function repoResult(data) {
+    if (data.repository === null) throw new GithubError("no-repository", "GitHub repository is unavailable.");
+    if (!data.repository) throw new GithubError("invalid-response", "Missing GitHub repository data");
+    return data.repository;
+  }
+  async function* pages(load, first) {
+    let cursor;
+    const visited = /* @__PURE__ */ new Set();
+    for (let page = first ?? await load(); ; page = await load(cursor)) {
+      if (!Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") {
+        throw new GithubError("invalid-response", "Invalid GitHub connection page");
+      }
+      yield* page.nodes;
+      if (!page.pageInfo.hasNextPage) return;
+      const next = page.pageInfo.endCursor;
+      if (!next || typeof next !== "string" || visited.has(next)) throw new GithubError("invalid-response", "Invalid GitHub page cursor");
+      visited.add(next);
+      cursor = next;
+    }
+  }
+  async function* issues(query) {
+    const state = query.state ?? "open";
+    const states = state === "all" ? "[OPEN, CLOSED]" : state.toUpperCase();
+    const filtered = query.label !== void 0;
+    const document = `query(${repositoryVariables}${filtered ? ", $label: String!" : ""}) {
+      ${repository} {
+        issues(first: 100, after: $cursor, states: ${states}, orderBy: {field: CREATED_AT, direction: DESC}${filtered ? ", labels: [$label]" : ""}) {
+          nodes { id number title body state url createdAt author { login } labels(first: 100) { ${labelPage} } }
+          ${pageInfo}
+        }
+      }
+    }`;
+    const fields2 = filtered ? [...repositoryFields, "-f", `label=${query.label}`] : repositoryFields;
+    const rows = pages(async (cursor) => repoResult(await graph(document, fields2, cursor)).issues);
+    for await (const row3 of rows) {
+      if (!row3?.labels) throw new GithubError("invalid-response", "Missing GitHub issue labels");
+      const labels = [];
+      for await (const label of pages(async (cursor) => (await graph(
+        `query($id: ID!, $cursor: String) { node(id: $id) { ... on Issue { labels(first: 100, after: $cursor) { ${labelPage} } } } }`,
+        ["-f", `id=${row3.id}`],
+        cursor
+      )).node?.labels, row3.labels)) labels.push(label);
+      yield issue2({
+        number: row3.number,
+        title: row3.title,
+        body: row3.body,
+        state: row3.state?.toLowerCase(),
+        html_url: row3.url,
+        created_at: row3.createdAt,
+        labels,
+        user: row3.author
+      });
     }
   }
   async function listIssues(query = {}) {
-    const fields2 = [`state=${query.state ?? "open"}`];
-    if (query.label !== void 0) fields2.push(`labels=${query.label}`);
-    const rows = await pages(`${base}/issues`, fields2);
-    return rows.filter((row3) => !row3.pull_request).map(issue2);
+    const rows = [];
+    for await (const row3 of issues(query)) rows.push(row3);
+    return rows;
+  }
+  async function findIssuesByMarkers(markers) {
+    const matches = new Map(markers.map((marker) => [marker, []]));
+    if (matches.size === 0) return matches;
+    for await (const row3 of issues({ state: "all" })) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const line of row3.body.split(/\r?\n/)) {
+        const bucket = matches.get(line);
+        if (!bucket || seen.has(line)) continue;
+        seen.add(line);
+        bucket.push(row3);
+      }
+    }
+    return matches;
   }
   return {
     listIssues,
@@ -32864,17 +32969,46 @@ function createGithubClient(options) {
         const row3 = await request2(`${base}/issues/${number4}`, "GET");
         return row3.pull_request ? null : issue2(row3);
       } catch (error62) {
-        if (error62 instanceof GithubError && error62.code === "not-found") return null;
-        throw error62;
+        if (!(error62 instanceof GithubError) || error62.code !== "not-found" || !/http 404/i.test(error62.message)) throw error62;
+        try {
+          const info = await request2(base, "GET");
+          if (typeof info?.full_name !== "string") throw new GithubError("invalid-response", "Invalid GitHub repository response");
+        } catch (lookupError) {
+          if (lookupError instanceof GithubError && lookupError.code === "not-found") {
+            throw new GithubError("no-repository", "GitHub repository is unavailable.");
+          }
+          throw lookupError;
+        }
+        return null;
       }
     },
-    async findIssuesByMarker(marker) {
-      const rows = await listIssues({ state: "all" });
-      return rows.filter((row3) => row3.body.split(/\r?\n/).some((line) => line === marker));
-    },
+    findIssuesByMarkers,
     async listComments(number4) {
-      const rows = await pages(`${base}/issues/${number4}/comments`);
-      return rows.map((row3) => ({ id: row3.id, body: row3.body ?? "", author: row3.user?.login ?? null, createdAt: row3.created_at }));
+      const document = `query(${repositoryVariables}, $number: Int!) {
+        ${repository} {
+          issue(number: $number) {
+            comments(first: 100, after: $cursor) {
+              nodes { id: fullDatabaseId body author { login } createdAt }
+              ${pageInfo}
+            }
+          }
+        }
+      }`;
+      const fields2 = [...repositoryFields, "-F", `number=${number4}`];
+      const rows = pages(async (cursor) => {
+        const result = repoResult(await graph(document, fields2, cursor));
+        if (result.issue === null) throw new GithubError("not-found", `GitHub issue #${number4} was not found.`);
+        return result.issue?.comments;
+      });
+      const comments = [];
+      for await (const row3 of rows) {
+        const id8 = typeof row3?.id === "string" && /^\d+$/.test(row3.id) ? Number(row3.id) : NaN;
+        if (!Number.isSafeInteger(id8) || id8 <= 0 || typeof row3.body !== "string" || typeof row3.createdAt !== "string") {
+          throw new GithubError("invalid-response", "Invalid GitHub comment response");
+        }
+        comments.push({ id: id8, body: row3.body, author: row3.author?.login ?? null, createdAt: row3.createdAt });
+      }
+      return comments;
     },
     async addLabel(number4, label) {
       await request2(`${base}/issues/${number4}/labels`, "POST", [`labels[]=${label}`]);
@@ -32915,13 +33049,34 @@ function createGithubClient(options) {
 
 // src/worker/intake-store.ts
 import { createHash as createHash5, randomBytes as randomBytes2, randomUUID as randomUUID6 } from "node:crypto";
-import { mkdir as mkdir6, readFile as readFile11, readdir as readdir5, rename as rename3, unlink as unlink4 } from "node:fs/promises";
+import { lstat as lstat4, mkdir as mkdir6, readFile as readFile11, readdir as readdir5, rename as rename3, unlink as unlink4 } from "node:fs/promises";
 import { join as join15 } from "node:path";
 var nonempty = external_exports.string().min(1);
 var timestamp4 = external_exports.iso.datetime();
 var repositoryName = external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i);
+var createOwnerSchema = external_exports.strictObject({ pid: external_exports.number().int().positive(), token: external_exports.uuid() });
+var createRegistry = Symbol.for("orca-conductor.active-intake-creates");
+var processScope = globalThis;
+var localCreateTokens = processScope[createRegistry] ??= /* @__PURE__ */ new Set();
+function trackIntakeCreate() {
+  const owner = { pid: process.pid, token: randomUUID6() };
+  localCreateTokens.add(owner.token);
+  return { owner, release: () => {
+    localCreateTokens.delete(owner.token);
+  } };
+}
+function isActiveCreate(owner) {
+  if (owner.pid === process.pid) return localCreateTokens.has(owner.token);
+  try {
+    process.kill(owner.pid, 0);
+    return true;
+  } catch (error62) {
+    return error62.code !== "ESRCH";
+  }
+}
 var requestEntrySchema = intakeRequestSchema.safeExtend({
   attemptId: intakeAttemptIdSchema,
+  createOwner: createOwnerSchema.optional(),
   createFailure: external_exports.strictObject({ code: nonempty, message: nonempty }).nullable()
 }).refine((entry) => entry.outbox.event.projectId === entry.projectId && entry.outbox.at === entry.createdAt);
 var sendIntentSchema = external_exports.strictObject({
@@ -32985,6 +33140,7 @@ var IntakeStoreError = class extends Error {
 var digest3 = (key2) => createHash5("sha256").update(key2).digest("hex");
 var sendFile = (projectId, sendId) => `send-${digest3(JSON.stringify([projectId, sendId]))}.json`;
 var claimFile = (key2) => `claim-${digest3(key2)}.json`;
+var attemptFile = (projectId, attemptId) => `attempt-${digest3(JSON.stringify([projectId, attemptId]))}.json`;
 var requestFile = (id8) => `${intakeRequestIdSchema.parse(id8)}.json`;
 var receiptFile = (id8) => `receipt-${requestFile(id8)}`;
 var sweepFile = "sweep.json";
@@ -32992,8 +33148,21 @@ var queueName = /^I[\dA-Fa-f]{8}\.json$/;
 var historicalName = /^receipt-I[\dA-Fa-f]{8}\.json$/;
 var sendName = /^send-[\da-f]{64}\.json$/;
 var claimName = /^claim-[\da-f]{64}\.json$/;
+var attemptName = /^attempt-[\da-f]{64}\.json$/;
+var inventoryFile = "active-revision.json";
+var revisionSchema = external_exports.uuid();
+var isActiveName = (name2) => queueName.test(name2) || sendName.test(name2) || claimName.test(name2);
+var folderFor = (name2) => name2 && attemptName.test(name2) ? "intake-attempts" : "intake";
 function requestResult({ id: id8, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt }) {
   return { id: id8, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt };
+}
+function incompleteCreate(entry) {
+  return { requestId: entry.id, ...entry.createFailure ?? { code: "uncertain-create", message: "The GitHub issue create is not confirmed." } };
+}
+function requireNotAbandoned(entry) {
+  if (entry.openIssue?.state === "abandoned") {
+    throw new IntakeStoreError("request-abandoned", `Request ${entry.id} was abandoned. Its GitHub issue may still exist.`);
+  }
 }
 var IntakeStore = class {
   constructor(dir, options = {}) {
@@ -33005,23 +33174,23 @@ var IntakeStore = class {
   lockOptions;
   onChange;
   exists(name2) {
-    return validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake", name2);
+    return validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folderFor(name2), name2);
   }
   async files() {
     if (!this.exists()) return [];
     const names = await readdir5(this.folder);
     for (const name2 of names) {
-      if (name2.endsWith(".json") && name2 !== sweepFile && !queueName.test(name2) && !historicalName.test(name2) && !sendName.test(name2) && !claimName.test(name2)) throw this.damaged(name2);
+      if (name2.endsWith(".json") && name2 !== sweepFile && name2 !== inventoryFile && !isActiveName(name2) && !historicalName.test(name2)) throw this.damaged(name2);
     }
     return names;
   }
   damaged(name2, cause) {
-    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join15(this.folder, name2)}.`, { cause });
+    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join15(this.dir, folderFor(name2), name2)}.`, { cause });
   }
   async read(name2, schema) {
     if (!this.exists(name2)) return null;
     try {
-      return schema.parse(JSON.parse(await readFile11(join15(this.folder, name2), "utf8")));
+      return schema.parse(JSON.parse(await readFile11(join15(this.dir, folderFor(name2), name2), "utf8")));
     } catch (error62) {
       if (error62.code === "ENOENT") return null;
       throw this.damaged(name2, error62);
@@ -33030,25 +33199,42 @@ var IntakeStore = class {
   async transaction(callback) {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     let changed = false;
+    let revised = false;
+    const reviseInventory = async () => {
+      if (revised) return;
+      await writeAtomic(join15(this.folder, inventoryFile), JSON.stringify(randomUUID6()), async () => {
+        this.exists(inventoryFile);
+      }, !this.exists(inventoryFile));
+      revised = true;
+    };
     try {
       return await callback({
         put: async (name2, data) => {
-          if (!this.exists()) await mkdir6(this.folder, { mode: 448 });
-          this.exists(name2);
-          await writeAtomic(join15(this.folder, name2), `${JSON.stringify(data)}
+          const folder = folderFor(name2);
+          const path = join15(this.dir, folder);
+          if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder)) {
+            await mkdir6(path, { mode: 448 });
+            await syncDirectory(this.dir);
+          }
+          if (!this.exists(name2) && isActiveName(name2)) await reviseInventory();
+          await writeAtomic(join15(path, name2), `${JSON.stringify(data)}
 `, async () => {
             this.exists(name2);
-          });
+          }, true);
           changed = true;
         },
         move: async (from, to) => {
           if (!this.exists(from) || this.exists(to)) throw this.damaged(from);
+          if (isActiveName(from) || isActiveName(to)) await reviseInventory();
           await rename3(join15(this.folder, from), join15(this.folder, to));
+          await syncDirectory(this.folder);
           changed = true;
         },
         remove: async (name2) => {
           if (!this.exists(name2)) return;
+          if (isActiveName(name2)) await reviseInventory();
           await unlink4(join15(this.folder, name2));
+          await syncDirectory(this.folder);
           changed = true;
         }
       });
@@ -33065,9 +33251,42 @@ var IntakeStore = class {
   async *requests(history) {
     for (const name2 of await this.files()) {
       if (!queueName.test(name2) && !(history && historicalName.test(name2))) continue;
-      const entry = await this.readRequest(name2);
+      const entry = await this.readRequest(name2) ?? (history && queueName.test(name2) ? await this.readRequest(`receipt-${name2}`) : null);
       if (entry) yield entry;
     }
+  }
+  async inventoryVersion() {
+    if (!this.exists()) return null;
+    const revision = await this.read(inventoryFile, revisionSchema);
+    const { dev, ino, mtimeNs, ctimeNs } = await lstat4(this.folder, { bigint: true });
+    return `${revision}:${dev}:${ino}:${mtimeNs}:${ctimeNs}`;
+  }
+  async snapshot(projectId) {
+    for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
+      const revision = await this.transaction(() => this.inventoryVersion());
+      const names = (await this.files()).filter(isActiveName);
+      const result = await this.transaction(async () => {
+        if (revision !== await this.inventoryVersion()) return null;
+        const requests = [];
+        const claims = [];
+        const sends = [];
+        for (const name2 of names) {
+          if (queueName.test(name2)) {
+            const request2 = await this.readRequest(name2);
+            if (request2?.projectId === projectId) requests.push(request2);
+          } else if (claimName.test(name2)) {
+            const claim2 = await this.readClaim(name2);
+            if (claim2?.projectId === projectId) claims.push(claim2);
+          } else {
+            const send = await this.readSend(name2);
+            if (send?.projectId === projectId) sends.push(send);
+          }
+        }
+        return { requests, claims, sends, sweep: await this.sweepState(projectId) };
+      });
+      if (result) return result;
+    }
+    throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");
   }
   async listRequests(projectId) {
     const requests = [];
@@ -33081,38 +33300,66 @@ var IntakeStore = class {
     const entry = await this.readRequest(requestFile(id8)) ?? await this.readRequest(receiptFile(id8));
     return entry?.projectId === projectId ? entry : null;
   }
-  async findRequestByMarker(projectId, repository, marker) {
-    let found = null;
-    for await (const entry of this.requests(true)) {
-      if (entry.projectId !== projectId || entry.openIssue?.repository !== repository.toLowerCase() || entry.openIssue.marker !== marker) continue;
-      if (found) throw new IntakeStoreError("intake-state-damaged", "More than one request has the same GitHub issue marker.");
-      found = entry;
-    }
-    return found;
-  }
-  async requestByAttempt(projectId, attemptId) {
+  async legacyAttempt(projectId, attemptId) {
     for await (const entry of this.requests(true)) if (entry.projectId === projectId && entry.attemptId === attemptId) return entry;
     return null;
   }
-  addOutcome(projectId, attemptId) {
-    return this.transaction(async () => {
-      const entry = await this.requestByAttempt(projectId, intakeAttemptIdSchema.parse(attemptId));
-      if (!entry) return { state: "not-seen" };
-      if (entry.openIssue && entry.openIssue.state !== "committed") {
-        return {
-          state: "incomplete",
-          requestId: entry.id,
-          ...entry.createFailure ?? { code: "uncertain-create", message: "The GitHub issue create is not confirmed." }
-        };
+  async requestByAttempt(projectId, attemptId, legacy, tx) {
+    const name2 = attemptFile(projectId, attemptId);
+    const indexed = await this.read(name2, requestEntrySchema);
+    if (indexed && (indexed.projectId !== projectId || indexed.attemptId !== attemptId)) throw this.damaged(name2);
+    if (indexed) {
+      const current = await this.requestById(projectId, indexed.id);
+      if (current) {
+        if (current.attemptId !== attemptId) throw this.damaged(name2);
+        return current;
       }
+      throw this.damaged(name2);
+    }
+    if (legacy) {
+      const current = await this.requestById(projectId, legacy.id);
+      if (current) {
+        if (tx) await tx.put(name2, current);
+        return current;
+      }
+    }
+    return null;
+  }
+  async withAttempt(projectId, attemptId, use, bind = false) {
+    const name2 = attemptFile(projectId, attemptId);
+    for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
+      const first = await this.transaction(async (tx) => {
+        if (this.exists(name2)) return { found: true, value: await use(tx, null) };
+        if (bind && !this.exists(inventoryFile)) await tx.put(inventoryFile, randomUUID6());
+        return { found: false, revision: await this.inventoryVersion() };
+      });
+      if (first.found) return first.value;
+      const legacy = await this.legacyAttempt(projectId, attemptId);
+      const next = await this.transaction(async (tx) => {
+        if (this.exists(name2) || first.revision === await this.inventoryVersion()) {
+          return { value: await use(tx, legacy) };
+        }
+        return null;
+      });
+      if (next) return next.value;
+    }
+    throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each Add lookup attempt.");
+  }
+  async addOutcome(projectId, attemptId) {
+    const attempt = intakeAttemptIdSchema.parse(attemptId);
+    return this.withAttempt(projectId, attempt, async (_tx, legacy) => {
+      const entry = await this.requestByAttempt(projectId, attempt, legacy);
+      if (!entry) return { state: "not-seen" };
+      if (entry.openIssue?.state === "abandoned") return { state: "abandoned", ...incompleteCreate(entry) };
+      if (entry.openIssue && entry.openIssue.state !== "committed") return { state: "incomplete", ...incompleteCreate(entry) };
       return { state: "committed", request: requestResult(entry) };
     });
   }
-  bindRequest(project3, attemptId, fields2, repository, at3) {
+  async bindRequest(project3, attemptId, fields2, repository, at3) {
     const input2 = intakeAddFieldsSchema.parse(fields2);
     const attempt = intakeAttemptIdSchema.parse(attemptId);
-    return this.transaction(async (tx) => {
-      const existing = await this.requestByAttempt(project3.projectId, attempt);
+    return this.withAttempt(project3.projectId, attempt, async (tx, legacy) => {
+      const existing = await this.requestByAttempt(project3.projectId, attempt, legacy, tx);
       if (existing) {
         const { title: title3, details: details3, kind: kind3, goesTo: goesTo3, openIssue } = existing;
         const bound = { title: title3, details: details3, kind: kind3, goesTo: goesTo3, openIssue: openIssue !== null };
@@ -33151,8 +33398,9 @@ var IntakeStore = class {
         }
       });
       await tx.put(requestFile(id8), entry);
+      await tx.put(attemptFile(project3.projectId, attempt), entry);
       return entry;
-    });
+    }, true);
   }
   updateRequest(projectId, id8, update) {
     return this.transaction(async (tx) => {
@@ -33162,33 +33410,53 @@ var IntakeStore = class {
       if (next) {
         if (!this.exists(requestFile(id8))) throw new IntakeStoreError("request-completed", `Request ${id8} was already completed.`);
         await tx.put(requestFile(id8), requestEntrySchema.parse(next));
+        if (next.openIssue?.state === "abandoned" && next.outbox.acknowledged) await tx.move(requestFile(id8), receiptFile(id8));
+      } else if (entry.openIssue?.state === "abandoned" && entry.outbox.acknowledged && this.exists(requestFile(id8))) {
+        await tx.move(requestFile(id8), receiptFile(id8));
       }
       return value;
     });
   }
-  reserveCreate(projectId, id8) {
+  abandon(projectId, id8) {
     return this.updateRequest(projectId, id8, (entry) => {
+      const value = { state: "abandoned", ...incompleteCreate(entry) };
+      if (entry.openIssue?.state === "abandoned") return { value };
+      if (entry.createOwner && isActiveCreate(entry.createOwner)) {
+        throw new IntakeStoreError("create-active", `A create for ${id8} is still active.`);
+      }
+      if (entry.openIssue?.state !== "in-flight") {
+        throw new IntakeStoreError("request-not-in-flight", `Request ${id8} has no unresolved in-flight GitHub create.`);
+      }
+      return { value, next: { ...entry, createOwner: void 0, openIssue: { ...entry.openIssue, state: "abandoned" } } };
+    });
+  }
+  reserveCreate(projectId, id8, createOwner) {
+    return this.updateRequest(projectId, id8, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state !== "unattempted") return { value: { granted: false, request: entry } };
-      const next = { ...entry, openIssue: { ...entry.openIssue, state: "in-flight" }, createFailure: null };
+      const next = { ...entry, openIssue: { ...entry.openIssue, state: "in-flight" }, createOwner, createFailure: null };
       return { value: { granted: true, request: next }, next };
     });
   }
   recordCreateFailure(projectId, id8, code, message, definitive) {
     return this.updateRequest(projectId, id8, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state !== "in-flight") return { value: entry };
       const next = {
         ...entry,
+        createOwner: void 0,
         createFailure: { code, message },
         openIssue: { ...entry.openIssue, state: definitive ? "unattempted" : "in-flight" }
       };
       return { value: next, next };
     });
   }
-  confirmCreate(projectId, id8, issue3) {
+  confirmCreate(projectId, id8, issue3, issueLabels) {
     return this.updateRequest(projectId, id8, (entry) => {
+      requireNotAbandoned(entry);
       if (entry.openIssue?.state === "committed" && entry.issue?.number === issue3.number) return { value: entry };
       if (entry.openIssue?.state !== "in-flight") throw new IntakeStoreError("unverified-claim", `No in-flight create for ${id8}.`);
-      const next = { ...entry, issue: issue3, createFailure: null, openIssue: { ...entry.openIssue, state: "committed" } };
+      const next = { ...entry, issue: issue3, issueLabels, createOwner: void 0, createFailure: null, openIssue: { ...entry.openIssue, state: "committed" } };
       return { value: next, next };
     });
   }
@@ -33391,7 +33659,7 @@ function isSendFinal(outcome) {
 // src/worker/intake.ts
 var selectorSchema2 = external_exports.strictObject({ projectId: external_exports.string().min(1).optional(), workspacePath: external_exports.string().min(1).optional() }).refine(({ projectId, workspacePath }) => !projectId || !workspacePath, "Select a project ID or workspace path, not both.");
 var readSelectorSchema = external_exports.union([selectorSchema2.safeExtend({ allProjects: external_exports.literal(false).optional() }), external_exports.strictObject({ allProjects: external_exports.literal(true) })]);
-var markerPrefix = "<!-- conductor-intake:";
+var intakeMarker = /^<!-- conductor-intake:I[\dA-F]{8}:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12} -->$/;
 var labelMatches = (labels, label) => labels.some((value) => value.toLowerCase() === label.toLowerCase());
 var sweepIntervalMinutes = (settings) => settings.intake.sweepMinutes;
 var nextSweepAt = (at3, settings) => new Date(Date.parse(at3) + sweepIntervalMinutes(settings) * 6e4).toISOString();
@@ -33403,7 +33671,12 @@ function intakeError(error62) {
   return { code: "intake-failed", message: error62 instanceof Error ? error62.message : String(error62) };
 }
 function intakeEligibility(context, source, phase) {
-  return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled);
+  return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled && (source === "manual" || context.settings.intake.github.repository !== null));
+}
+function verifiedMarker(matches, marker) {
+  if (matches?.length !== 1) return void 0;
+  const markers = matches[0].body.split(/\r?\n/).filter((line) => intakeMarker.test(line));
+  if (markers.length === 1 && markers[0] === marker) return matches[0];
 }
 function issueRepository(link, fallback) {
   const match = link ? /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(link.url) : null;
@@ -33440,6 +33713,14 @@ var IntakeService = class {
   async context(selector = {}) {
     return this.contextFor(await this.resolveProject(selector));
   }
+  recoverProject(project3) {
+    return this.deps.recoverProject?.(project3);
+  }
+  async actionContext(selector) {
+    const project3 = await this.resolveProject(selector);
+    await this.recoverProject(project3);
+    return this.contextFor(project3);
+  }
   async contexts(scope) {
     const input2 = readSelectorSchema.parse(scope);
     if (input2.allProjects) {
@@ -33454,8 +33735,8 @@ var IntakeService = class {
     const root = context.project.projectPath;
     return this.deps.github ? this.deps.github(repository, root) : createGithubClient({ repository, cwd: root });
   }
-  setReadiness(context, error62) {
-    const key2 = JSON.stringify([context.project.projectId, context.settings.intake.github.repository]);
+  setReadiness(context, error62, repository = context.settings.intake.github.repository) {
+    const key2 = JSON.stringify([context.project.projectId, repository?.toLowerCase()]);
     const old = this.readiness.get(key2);
     if (old === error62 || old && error62 && old.code === error62.code && old.message === error62.message) return;
     this.readiness.set(key2, error62);
@@ -33465,18 +33746,19 @@ var IntakeService = class {
     const { project: project3, settings, paused } = context;
     const sweep = await this.store.sweepState(project3.projectId);
     const { manual, github } = settings.intake;
-    const readiness = github.enabled ? this.readiness.get(JSON.stringify([project3.projectId, github.repository])) : void 0;
+    const enabled = github.enabled && github.repository !== null;
+    const readiness = enabled ? this.readiness.get(JSON.stringify([project3.projectId, github.repository?.toLowerCase()])) : void 0;
     return {
       projectId: project3.projectId,
       projectName: project3.projectName,
       manual: { enabled: manual.enabled },
       github: {
-        enabled: github.enabled,
+        enabled,
         readiness: readiness === void 0 ? "unknown" : readiness === null ? "ready" : "failed",
         error: readiness ?? null
       },
       paused,
-      pausedReason: paused ? "paused" : !manual.enabled && !github.enabled ? "intake-off" : null,
+      pausedReason: paused ? "paused" : !manual.enabled && !enabled ? "intake-off" : null,
       sweepMinutes: sweepIntervalMinutes(settings),
       lastSweepAt: sweep?.at ?? null,
       nextSweepAt: sweep ? nextSweepAt(sweep.at, settings) : null,
@@ -33492,7 +33774,7 @@ var IntakeService = class {
   }
   async add({ projectId, workspacePath, attemptId, ...fields2 }) {
     const input2 = intakeAddFieldsSchema.parse(fields2);
-    const context = await this.context({ projectId, workspacePath });
+    const context = await this.actionContext({ projectId, workspacePath });
     const { project: project3, settings } = context;
     const prior = await this.store.addOutcome(project3.projectId, attemptId);
     if (prior.state === "not-seen" && input2.goesTo && this.deps.validateTarget && !await this.deps.validateTarget(project3.projectPath, input2.goesTo)) {
@@ -33503,10 +33785,15 @@ var IntakeService = class {
   }
   async resume({ requestId, ...scope }) {
     const id8 = intakeRequestIdSchema.parse(requestId);
-    const context = await this.context(scope);
+    const context = await this.actionContext(scope);
     const request2 = await this.store.getRequest(context.project.projectId, id8);
     if (!request2?.openIssue) throw new IntakeStoreError("request-not-found", `Open-issue request ${id8} was not found in this project.`);
     return this.finishAdd(context, request2);
+  }
+  async abandon({ requestId, ...scope }) {
+    const id8 = intakeRequestIdSchema.parse(requestId);
+    const { project: project3 } = await this.actionContext(scope);
+    return this.store.abandon(project3.projectId, id8);
   }
   async addOutcome({ attemptId, ...scope }) {
     const project3 = await this.deps.resolveProject(selectorSchema2.parse(scope));
@@ -33515,23 +33802,25 @@ var IntakeService = class {
   async finishAdd(context, request2) {
     const { project: project3, settings } = context;
     const { projectId } = project3;
+    let create;
     try {
       await this.auditRequest(request2).catch(() => void 0);
       if (!request2.openIssue || request2.issue) return { ok: true, request: requestResult(request2) };
-      const grant = await this.store.reserveCreate(projectId, request2.id);
+      create = trackIntakeCreate();
+      const grant = await this.store.reserveCreate(projectId, request2.id, create.owner);
       const original = grant.request;
       if (original.issue) return { ok: true, request: requestResult(original) };
       const { repository, marker } = original.openIssue;
       const gh = this.github(context, repository);
       if (!grant.granted) {
-        const matches = await gh.findIssuesByMarker(marker);
-        if (matches.length !== 1) return {
+        const issue4 = verifiedMarker((await gh.findIssuesByMarkers([marker])).get(marker), marker);
+        if (!issue4) return {
           ok: false,
           code: "uncertain-create",
           message: "The original GitHub issue is not verified; no second create was sent.",
           requestId: request2.id
         };
-        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(matches[0]))) };
+        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue4), issue4.labels)) };
       }
       let issue3;
       let createStarted = false;
@@ -33551,13 +33840,15 @@ ${marker}`, settings.intake.github.label);
           !createStarted || error62 instanceof GithubError && !error62.uncertain
         );
         if (saved.issue) return { ok: true, request: requestResult(saved) };
-        this.setReadiness(context, { code, message });
+        this.setReadiness(context, { code, message }, repository);
         return { ok: false, code, message, requestId: request2.id };
       }
-      this.setReadiness(context, null);
-      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue3))) };
+      this.setReadiness(context, null, repository);
+      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue3), issue3.labels)) };
     } catch (error62) {
       return { ok: false, ...intakeError(error62), requestId: request2.id };
+    } finally {
+      create?.release();
     }
   }
   async auditRequest(request2) {
@@ -33571,7 +33862,7 @@ ${marker}`, settings.intake.github.label);
     return this.store.sendOutcome(project3.projectId, sendId);
   }
   async send({ sendId, numbers, ...scope }) {
-    const context = await this.context(scope);
+    const context = await this.actionContext(scope);
     const { projectId } = context.project;
     const { repository, label } = context.settings.intake.github;
     if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
@@ -33711,23 +34002,12 @@ ${marker}`, settings.intake.github.label);
       projectName: project3.projectName
     })));
   }
-  async confirmMarkedIssue(context, candidate) {
-    if (!candidate.marker || !candidate.requestId || !candidate.issue || !candidate.repository) return;
-    const gh = this.github(context, candidate.repository);
-    const matches = await gh.findIssuesByMarker(candidate.marker);
-    if (matches.length !== 1 || matches[0].number !== candidate.issue.number) {
-      throw new IntakeStoreError("unverified-claim", "The discovered issue marker is not uniquely bound to this request.");
-    }
-    await this.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue);
-  }
   async inspect(context, { discover = true } = {}) {
     const { project: project3, settings, paused } = context;
     const { projectId } = project3;
-    const { manual, github } = settings.intake;
-    const [requests, sends, claims, items] = await Promise.all([
-      this.store.listRequests(projectId),
-      this.store.listSends(projectId),
-      this.store.listClaims(projectId),
+    const { github } = settings.intake;
+    const [{ requests, sends, claims }, items] = await Promise.all([
+      this.store.snapshot(projectId),
       this.deps.items.all()
     ]);
     const view = { work: false, count: 0, paused, pausedReason: paused ? "paused" : null, manual: [], github: [], blocked: [], githubError: null };
@@ -33773,6 +34053,18 @@ ${marker}`, settings.intake.github.label);
       }
     }
     const claimKeys = new Set(claims.map(({ key: key2 }) => key2));
+    const manualAllowed = intakeEligibility(context, "manual", "admission");
+    const githubAllowed = intakeEligibility(context, "github", "admission");
+    const unresolved = /* @__PURE__ */ new Map();
+    const failedRepositories = /* @__PURE__ */ new Set();
+    const failDiscovery = (error62, repository) => {
+      if (!(error62 instanceof GithubError)) throw error62;
+      const failure5 = intakeError(error62);
+      state.discoveryError ??= failure5;
+      view.githubError ??= failure5.message;
+      failedRepositories.add(repository);
+      this.setReadiness(context, failure5, repository);
+    };
     const manualCandidate = (request2, key2, issue3 = request2.issue, labels = []) => ({
       key: key2,
       projectId,
@@ -33790,28 +34082,68 @@ ${marker}`, settings.intake.github.label);
       auditAcknowledged: false,
       routeAcknowledged: false
     });
+    const admitManual = (request2, key2, labels) => {
+      stage.add(key2);
+      addManual(request2, key2);
+      if (!claimKeys.has(key2)) state.candidates.push(manualCandidate(request2, key2, request2.issue, labels));
+    };
     for (const request2 of requests) {
       const key2 = request2.issue && request2.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: issueRepository(request2.issue, request2.openIssue.repository), number: request2.issue.number }) : sourceKeyOf(projectId, { kind: "manual", requestId: request2.id });
       if (!request2.outbox.acknowledged && intakeEligibility(context, "manual", "committed-audit")) {
         stage.add(key2);
         state.requestAudits.push(request2);
       }
+      if (request2.openIssue?.state === "abandoned") continue;
       if (request2.openIssue && !request2.issue) {
-        blocked.set(key2, { source: "manual", key: key2, title: request2.title, reason: "uncertain-create", since: request2.createdAt, resumeRequestId: request2.id });
-      } else if (intakeEligibility(context, "manual", "admission")) {
-        stage.add(key2);
-        addManual(request2, key2);
-        if (!claimKeys.has(key2)) state.candidates.push(manualCandidate(request2, key2));
+        blocked.set(key2, { source: "manual", key: key2, title: request2.title, reason: paused ? "paused" : manualAllowed ? "uncertain-create" : "source-off", since: request2.createdAt, resumeRequestId: request2.id });
+        if (discover && manualAllowed && request2.openIssue.state === "in-flight") {
+          const { repository } = request2.openIssue;
+          let group = unresolved.get(repository);
+          if (!group) unresolved.set(repository, group = []);
+          group.push(request2);
+        }
+      } else if (manualAllowed) {
+        if (!request2.issue || request2.issueLabels || claimKeys.has(key2)) admitManual(request2, key2, request2.issueLabels ?? []);
+        else if (discover) {
+          const repository = request2.openIssue.repository;
+          let labels = [];
+          try {
+            labels = (await this.github(context, repository).getIssue(request2.issue.number))?.labels ?? [];
+          } catch (error62) {
+            failDiscovery(error62, repository);
+          }
+          admitManual(request2, key2, labels);
+        }
       } else if (!blocked.has(key2)) {
         blocked.set(key2, { source: "manual", key: key2, title: request2.title, reason: paused ? "paused" : "source-off", since: request2.createdAt });
       }
     }
-    if (discover && intakeEligibility(context, "github", "admission")) {
+    for (const [repository, group] of unresolved) {
       try {
-        const gh = this.github(context);
-        const repository = github.repository.toLowerCase();
+        const matches = await this.github(context, repository).findIssuesByMarkers(group.map((request2) => request2.openIssue.marker));
+        for (const request2 of group) {
+          const marker = request2.openIssue.marker;
+          const issue3 = verifiedMarker(matches.get(marker), marker);
+          if (!issue3) continue;
+          const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request2.id });
+          const key2 = sourceKeyOf(projectId, { kind: "github", repository: issueRepository(issue3, repository), number: issue3.number });
+          if (manualRows.has(key2) || claimKeys.has(key2)) continue;
+          blocked.delete(requestKey);
+          stage.delete(requestKey);
+          stage.add(key2);
+          addManual(request2, key2, linkOf(issue3));
+          state.candidates.push({ ...manualCandidate(request2, key2, linkOf(issue3), issue3.labels), confirmCreate: true });
+        }
+      } catch (error62) {
+        failDiscovery(error62, repository);
+      }
+    }
+    if (discover && githubAllowed) {
+      const repository = github.repository.toLowerCase();
+      try {
+        const gh = this.github(context, repository);
         const labelIssues = await gh.listIssues({ state: "open", label: github.label });
-        this.setReadiness(context, null);
+        if (!failedRepositories.has(repository)) this.setReadiness(context, null, repository);
         const discovered = /* @__PURE__ */ new Set();
         for (const issue3 of labelIssues) {
           if (issue3.state !== "open" || !labelMatches(issue3.labels, github.label)) continue;
@@ -33819,64 +34151,38 @@ ${marker}`, settings.intake.github.label);
           const key2 = sourceKeyOf(projectId, { kind: "github", repository: issueRepo, number: issue3.number });
           if (itemKeys.has(key2) || claimKeys.has(key2) || manualRows.has(key2) || discovered.has(key2)) continue;
           discovered.add(key2);
-          const markers = issue3.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
-          if (markers.length) {
-            const marker = markers[0];
-            const request2 = markers.length === 1 ? await this.store.findRequestByMarker(projectId, repository, marker) : null;
-            if (!request2 || request2.openIssue?.state === "unattempted" || request2.issue && request2.issue.number !== issue3.number) {
-              if (!blocked.has(key2)) blocked.set(key2, { source: "manual", key: key2, title: issue3.title, reason: "unverified-claim", since: issue3.createdAt });
-              continue;
-            }
-            const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request2.id });
-            blocked.delete(requestKey);
-            if (!intakeEligibility(context, "manual", "admission")) {
-              const auditPending = stage.delete(requestKey);
-              if (auditPending) stage.add(key2);
-              blocked.set(key2, { source: "manual", key: key2, title: request2.title, reason: "source-off", since: request2.createdAt, resumeRequestId: request2.id });
-              continue;
-            }
-            const matches = await gh.findIssuesByMarker(marker);
-            if (matches.length !== 1 || matches[0].number !== issue3.number) {
-              blocked.set(key2, { source: "manual", key: key2, title: request2.title, reason: "unverified-claim", since: request2.createdAt, resumeRequestId: request2.id });
-              continue;
-            }
-            stage.delete(requestKey);
-            stage.add(key2);
-            addManual(request2, key2, linkOf(issue3));
-            state.candidates.push({ ...manualCandidate(request2, key2, linkOf(issue3), issue3.labels), marker });
-          } else {
-            stage.add(key2);
-            view.github.push({ ...linkOf(issue3), source: "github", title: issue3.title, labels: issue3.labels, labeledAt: knownLabels.get(key2) ?? null });
-            state.candidates.push({
-              key: key2,
-              projectId,
-              source: "github",
-              requestId: null,
-              repository: issueRepo,
-              issue: linkOf(issue3),
-              title: issue3.title,
-              details: issue3.body,
-              kind: kindFromLabels(issue3.labels),
-              goesTo: null,
-              labels: issue3.labels,
-              at: issue3.createdAt,
-              itemId: null,
-              auditAcknowledged: false,
-              routeAcknowledged: false
-            });
+          if (issue3.body.split(/\r?\n/).some((line) => intakeMarker.test(line))) {
+            if (!blocked.has(key2)) blocked.set(key2, { source: "manual", key: key2, title: issue3.title, reason: "unverified-claim", since: issue3.createdAt });
+            continue;
           }
+          stage.add(key2);
+          view.github.push({ ...linkOf(issue3), source: "github", title: issue3.title, labels: issue3.labels, labeledAt: knownLabels.get(key2) ?? null });
+          state.candidates.push({
+            key: key2,
+            projectId,
+            source: "github",
+            requestId: null,
+            repository: issueRepo,
+            issue: linkOf(issue3),
+            title: issue3.title,
+            details: issue3.body,
+            kind: kindFromLabels(issue3.labels),
+            goesTo: null,
+            labels: issue3.labels,
+            at: issue3.createdAt,
+            itemId: null,
+            auditAcknowledged: false,
+            routeAcknowledged: false
+          });
         }
       } catch (error62) {
-        if (!(error62 instanceof GithubError)) throw error62;
-        state.discoveryError = intakeError(error62);
-        view.githubError = state.discoveryError.message;
-        this.setReadiness(context, state.discoveryError);
+        failDiscovery(error62, repository);
       }
     }
     view.count = stage.size;
     view.work = view.count > 0;
     view.blocked = [...blocked.values()];
-    if (!paused && !manual.enabled && !github.enabled && !view.work) view.pausedReason = "intake-off";
+    if (!paused && !manualAllowed && !githubAllowed && !view.work) view.pausedReason = "intake-off";
     return state;
   }
   async recordPrecheckError(projectId, error62) {
@@ -34163,7 +34469,7 @@ function createRouting({ items, writer, project: project3, readFlows, readSettin
 // src/worker/workstream-flows.ts
 import { createHash as createHash6 } from "node:crypto";
 import { constants as constants4 } from "node:fs";
-import { lstat as lstat4, mkdir as mkdir7, open as open6, readdir as readdir6, realpath as realpath3, unlink as unlink5 } from "node:fs/promises";
+import { lstat as lstat5, mkdir as mkdir7, open as open6, readdir as readdir6, realpath as realpath3, unlink as unlink5 } from "node:fs/promises";
 import { join as join16 } from "node:path";
 
 // src/shared/flow-presets.ts
@@ -34290,7 +34596,7 @@ function failure4(code, path, message) {
 }
 async function lstatIfPresent2(path) {
   try {
-    return await lstat4(path);
+    return await lstat5(path);
   } catch (error62) {
     if (error62.code !== "ENOENT") throw error62;
   }
@@ -34299,17 +34605,17 @@ async function flowDirectory(root, create = false) {
   const parent = join16(await realpath3(root), PROJECT_DIR);
   const path = join16(parent, WORKSTREAMS_DIR);
   for (const dir of [parent, path]) {
-    let stat2 = await lstatIfPresent2(dir);
-    if (!stat2 && create) {
+    let stat3 = await lstatIfPresent2(dir);
+    if (!stat3 && create) {
       try {
         await mkdir7(dir);
       } catch (error62) {
         if (error62.code !== "EEXIST") throw error62;
       }
-      stat2 = await lstat4(dir);
+      stat3 = await lstat5(dir);
     }
-    if (!stat2) return { path, present: false };
-    if (!stat2.isDirectory()) throw new Error("Unsafe workstream directory.");
+    if (!stat3) return { path, present: false };
+    if (!stat3.isDirectory()) throw new Error("Unsafe workstream directory.");
   }
   return { path, present: true };
 }
@@ -34318,23 +34624,23 @@ function unreadable(id8, path, code = "read_failed", message = "Cannot read this
 }
 async function readFlow(path, id8) {
   try {
-    const stat2 = await lstatIfPresent2(path);
-    if (!stat2) return null;
-    if (!stat2.isFile()) return unreadable(id8, path);
-    if (stat2.size > MAX_FLOW_BYTES) return unreadable(id8, path, "invalid_flow", "Flow exceeds 256 KB.");
+    const stat3 = await lstatIfPresent2(path);
+    if (!stat3) return null;
+    if (!stat3.isFile()) return unreadable(id8, path);
+    if (stat3.size > MAX_FLOW_BYTES) return unreadable(id8, path, "invalid_flow", "Flow exceeds 256 KB.");
     const file2 = await open6(path, constants4.O_RDONLY | constants4.O_NOFOLLOW);
     let bytes;
     try {
       const checked2 = await file2.stat();
-      if (!checked2.isFile() || checked2.dev !== stat2.dev || checked2.ino !== stat2.ino || checked2.size !== stat2.size) return unreadable(id8, path);
-      const buffer = Buffer.allocUnsafe(stat2.size + 1);
+      if (!checked2.isFile() || checked2.dev !== stat3.dev || checked2.ino !== stat3.ino || checked2.size !== stat3.size) return unreadable(id8, path);
+      const buffer = Buffer.allocUnsafe(stat3.size + 1);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file2.read(buffer, size, buffer.length - size, null);
         if (bytesRead === 0) break;
         size += bytesRead;
       }
-      if (size !== stat2.size) return unreadable(id8, path);
+      if (size !== stat3.size) return unreadable(id8, path);
       bytes = buffer.subarray(0, size);
     } finally {
       await file2.close();
@@ -34347,7 +34653,7 @@ async function readFlow(path, id8) {
     }
     const result = parseFlow(text2);
     if (!result.ok) return { id: id8, path, code: result.code, message: result.message, ...result.path && { issuePath: result.path } };
-    return { id: id8, path, flow: result.flow, digest: createHash6("sha256").update(bytes).digest("hex"), modifiedAt: stat2.mtime.toISOString() };
+    return { id: id8, path, flow: result.flow, digest: createHash6("sha256").update(bytes).digest("hex"), modifiedAt: stat3.mtime.toISOString() };
   } catch {
     return unreadable(id8, path);
   }
@@ -34495,7 +34801,7 @@ async function writeFlow(project3, id8, input2, resolveTeam, createOnly) {
         if (latest && "code" in latest) return { ok: false, error: latest };
         await writeAtomic(path, body);
       }
-      const modifiedAt = (await lstat4(path)).mtime.toISOString();
+      const modifiedAt = (await lstat5(path)).mtime.toISOString();
       const digest4 = createHash6("sha256").update(body).digest("hex");
       return { ...project3, ...flowView({ id: id8, path, flow, modifiedAt, digest: digest4 }, context) };
     } catch {
@@ -34873,6 +35179,7 @@ var unavailableIntake = {
   intakeStatus: intakeUnavailable,
   intakeAdd: intakeUnavailable,
   intakeResume: intakeUnavailable,
+  intakeAbandon: intakeUnavailable,
   intakeAddOutcome: intakeUnavailable,
   intakeIssues: intakeUnavailable,
   intakeSend: intakeUnavailable,
@@ -35043,7 +35350,7 @@ function createApi(deps) {
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString());
-  const factoryState = deps.factoryState ?? new FactoryState(dirname3(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
+  const factoryState = deps.factoryState ?? new FactoryState(dirname4(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
   async function loadProjectView(id8) {
     const selected = await factoryRoot(adapter, { projectId: id8 });
     if (!selected.ok) return null;
@@ -35939,13 +36246,13 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID8 } from "node:crypto";
-import { lstat as lstat6, mkdir as mkdir10, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
+import { lstat as lstat7, mkdir as mkdir10, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
 import { join as join20 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants5 } from "node:fs";
-import { lstat as lstat5, mkdir as mkdir9, open as open7, readdir as readdir7, rename as rename4 } from "node:fs/promises";
+import { lstat as lstat6, mkdir as mkdir9, open as open7, readdir as readdir7, rename as rename4 } from "node:fs/promises";
 import { join as join19 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
@@ -35957,16 +36264,16 @@ async function checked(operation2) {
     throw new ApprovalError("APPROVAL_UNREADABLE");
   }
 }
-function checkPrivate(stat2, mode) {
+function checkPrivate(stat3, mode) {
   const uid = process.getuid?.();
-  if (uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
+  if (uid !== void 0 && (stat3.uid !== uid || (stat3.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
 }
 async function readPrivateFile(path) {
   const handle = await open7(path, constants5.O_RDONLY | constants5.O_NOFOLLOW | constants5.O_NONBLOCK);
   try {
-    const stat2 = await handle.stat();
-    if (!stat2.isFile() || stat2.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat2, 384);
+    const stat3 = await handle.stat();
+    if (!stat3.isFile() || stat3.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat3, 384);
     return await handle.readFile("utf8");
   } finally {
     await handle.close();
@@ -36030,9 +36337,9 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat2 = await lstat5(this.folder);
-    if (!stat2.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat2, 448);
+    const stat3 = await lstat6(this.folder);
+    if (!stat3.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat3, 448);
     const names = await readdir7(this.folder);
     for (const name2 of names) if (!recordName.test(name2)) this.skip(name2, "is not an approval record");
     return names.filter((name2) => recordName.test(name2));
@@ -36619,13 +36926,13 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat2 = await lstat6(this.folder).catch((error62) => {
+    const stat3 = await lstat7(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
-    if (!stat2) return false;
+    if (!stat3) return false;
     const uid = process.getuid?.();
-    if (!stat2.isDirectory() || uid !== void 0 && (stat2.uid !== uid || (stat2.mode & 511) !== 448)) {
+    if (!stat3.isDirectory() || uid !== void 0 && (stat3.uid !== uid || (stat3.mode & 511) !== 448)) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
     return true;
@@ -36702,22 +37009,21 @@ function automationSpecs(settings) {
   if (!isAbsolute6(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project3 = quote(settings.project);
-  return [
-    {
-      name: "Intake sweep",
-      trigger: `Every ${settings.sweepMinutes} min`,
-      precheck: `${cli} factory pending --project ${project3}`,
-      command: `${cli} intake sweep --project ${project3}`,
-      runs: settings.runner
-    },
-    {
-      name: "GitHub label trigger",
-      trigger: `github.labeled repository=${settings.repository} label=${settings.label}`,
-      precheck: null,
-      command: `${cli} intake sweep --project ${project3}`,
-      runs: settings.runner
-    }
-  ];
+  const specs = [{
+    name: "Intake sweep",
+    trigger: `Every ${settings.sweepMinutes} min`,
+    precheck: `${cli} factory pending --project ${project3}`,
+    command: `${cli} intake sweep --project ${project3}`,
+    runs: settings.runner
+  }];
+  if (settings.repository) specs.push({
+    name: "GitHub label trigger",
+    trigger: `github.labeled repository=${settings.repository} label=${settings.label}`,
+    precheck: null,
+    command: `${cli} intake sweep --project ${project3}`,
+    runs: settings.runner
+  });
+  return specs;
 }
 function ownerInstructions(settings, setup) {
   if (!setup || !setup.steps.trim() || !setup.listener.trim() || !setup.observedFiring.trim() || !setup.ownerContext.trim() || !setup.profile.trim() || !setup.label.trim() || !setup.runner.trim() || !setup.project.trim() || !setup.repository.trim() || setup.executable !== settings.executable || setup.project !== settings.project || setup.repository !== settings.repository || setup.label !== settings.label || setup.sweepMinutes !== settings.sweepMinutes || setup.runner !== settings.runner) return void 0;
@@ -36736,8 +37042,16 @@ async function ensureAutomations(settings, options = {}) {
     ...spec,
     status: probe.kind === "supported" ? probe.value.includes(spec.name) ? "exists" : "missing" : "unknown"
   }));
+  if (!settings.repository) rows.push({
+    name: "GitHub label trigger",
+    trigger: "No GitHub repository",
+    precheck: null,
+    command: null,
+    runs: settings.runner,
+    status: "unconfigured"
+  });
   if (probe.kind === "error") return { automations: rows, reason: probe.message };
-  if (rows.every((row3) => row3.status === "exists")) return { automations: rows };
+  if (rows.every((row3) => row3.status === "exists" || row3.status === "unconfigured")) return { automations: rows };
   if (!options.create) {
     return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
   }
@@ -36752,9 +37066,9 @@ async function ensureAutomations(settings, options = {}) {
     return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
   }
   for (const row3 of rows) {
-    if (row3.status !== "exists" && creation.value.includes(row3.name)) row3.status = "created";
+    if (row3.status !== "exists" && row3.status !== "unconfigured" && creation.value.includes(row3.name)) row3.status = "created";
   }
-  if (rows.some((row3) => row3.status !== "exists" && row3.status !== "created")) {
+  if (rows.some((row3) => row3.status !== "exists" && row3.status !== "created" && row3.status !== "unconfigured")) {
     return { automations: rows, reason: "Automation creation did not confirm every automation." };
   }
   return { automations: rows };
@@ -37050,6 +37364,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
   ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
+  ${CLIENT_BIN} intake abandon <request-id> --project <id|path>    Stop reconciling an unresolved create; the GitHub issue may exist
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
@@ -37412,7 +37727,7 @@ function intakeAddReply(result, selector) {
     const project3 = selector.projectId ?? selector.workspacePath;
     const resume = `${CLIENT_BIN} intake resume ${result.requestId}${project3 ? ` --project ${shellQuote(project3)}` : ""}`;
     return intakeReply(
-      [result.message, `Request ${result.requestId}. Resume: ${resume}`],
+      [result.message, result.code === "request-abandoned" ? null : `Request ${result.requestId}. Resume: ${resume}`],
       { code: result.code, error: result.message, requestId: result.requestId },
       INTAKE_EXIT.error
     );
@@ -37426,6 +37741,7 @@ async function handleIntake(request2, api, { words, flags }, factory) {
   const allowed = {
     add: ["kind", "details", "goes-to", "open-issue", "outcome"],
     resume: [],
+    abandon: [],
     issues: ["filter", "search", "limit"],
     send: ["outcome"],
     pending: [],
@@ -37433,7 +37749,7 @@ async function handleIntake(request2, api, { words, flags }, factory) {
     automations: ["create"]
   };
   try {
-    if (!action2 || !Object.hasOwn(allowed, action2)) throw new Error("Usage: orca-conductor intake add|resume|issues|send|pending|sweep|automations.");
+    if (!action2 || !Object.hasOwn(allowed, action2)) throw new Error("Usage: orca-conductor intake add|resume|abandon|issues|send|pending|sweep|automations.");
     for (const [name2, value] of Object.entries(flags)) {
       if (name2 !== "project" && !allowed[action2].includes(name2)) throw new Error(`Unknown flag --${name2} for intake ${action2}.`);
       if (name2 === "open-issue" || name2 === "create") {
@@ -37451,6 +37767,7 @@ async function handleIntake(request2, api, { words, flags }, factory) {
       if (action2 === "add") {
         const outcome2 = await api.intakeAddOutcome({ ...project3, attemptId: outcomeId });
         if (outcome2.state === "committed") return intakeReply(["Add committed.", intakeRequestLine(outcome2.request)], outcome2);
+        if (outcome2.state === "abandoned") return intakeReply([`Add abandoned: request ${outcome2.requestId}.`, outcome2.message], outcome2);
         if (outcome2.state === "incomplete") {
           return intakeReply([
             `Add incomplete: request ${outcome2.requestId}.`,
@@ -37481,6 +37798,11 @@ async function handleIntake(request2, api, { words, flags }, factory) {
       case "resume":
         if (args.length !== 1) throw new Error("Usage: orca-conductor intake resume <request-id>.");
         return intakeAddReply(await api.intakeResume({ ...project3, requestId: intakeRequestIdSchema.parse(args[0]) }), project3);
+      case "abandon": {
+        if (args.length !== 1 || !text(flags.project)) throw new Error("Usage: orca-conductor intake abandon <request-id> --project <id|path>.");
+        const outcome = await api.intakeAbandon({ ...project3, requestId: intakeRequestIdSchema.parse(args[0]) });
+        return intakeReply([`Request ${outcome.requestId} abandoned. Its GitHub issue may still exist.`], outcome);
+      }
       case "issues": {
         if (args.length) throw new Error("intake issues does not take positional arguments.");
         const limit = text(flags.limit);
@@ -37529,7 +37851,7 @@ async function handleIntake(request2, api, { words, flags }, factory) {
         return intakeReply([
           ...result.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
           result.reason
-        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created" && status !== "unconfigured") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
       }
       default:
         throw new Error(`Unknown intake action: ${action2}.`);
@@ -38033,9 +38355,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname4, join as join21, resolve as resolve3 } from "node:path";
+import { dirname as dirname5, join as join21, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
-  return join21(dirname4(currentFile(home2)), "client-paths");
+  return join21(dirname5(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text2, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -38253,7 +38575,7 @@ var CommandRunner = class {
 // src/worker/decisions.ts
 import { execFile as execFile5 } from "node:child_process";
 import { access, mkdir as mkdir11, readFile as readFile14 } from "node:fs/promises";
-import { dirname as dirname5, join as join22 } from "node:path";
+import { dirname as dirname6, join as join22 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -38339,10 +38661,10 @@ var Decider = class {
       this.memory.set(key2, record2);
       return;
     }
-    const dir = dirname5(file2);
+    const dir = dirname6(file2);
     try {
       await mkdir11(dir, { recursive: true, mode: 448 });
-      const lock = await acquireWorkLock(dir, { stateRoot: dirname5(dir) });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname6(dir) });
       try {
         const all = await this.loadSelections();
         all[key2] = record2;
@@ -39588,10 +39910,11 @@ var IntakeSweep = class {
     try {
       const context = await intake.contextFor(project3);
       const previous = await intake.store.sweepState(projectId);
-      if (scheduled && (context.paused || !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled || previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at))) {
+      if (scheduled && (context.paused || previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at))) {
         record2 = false;
         return result;
       }
+      if (!context.paused) await intake.recoverProject(project3);
       result.nextAt = nextSweepAt(result.at, context.settings);
       if (context.paused) result.skipped = "paused";
       else await this.process(context, result);
@@ -39646,7 +39969,7 @@ var IntakeSweep = class {
         result.errors.push({ source: claim2.source, ...intakeError(error62) });
       }
     }
-    const sourcesOff = !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled;
+    const sourcesOff = !intakeEligibility(context, "manual", "admission") && !intakeEligibility(context, "github", "admission");
     if (!receipt2 || sourcesOff) {
       if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
       else result.ran = true;
@@ -39671,12 +39994,12 @@ var IntakeSweep = class {
       }
     }
   }
-  async advance(context, { marker, ...candidate }, result, receipt2) {
+  async advance(context, { confirmCreate, ...candidate }, result, receipt2) {
     const { intake, items, writer, beforeRoute } = this.deps;
-    if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
     if (candidate.requestId) {
-      const request2 = await intake.store.getRequest(context.project.projectId, candidate.requestId);
+      const request2 = confirmCreate && candidate.issue ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels) : await intake.store.getRequest(context.project.projectId, candidate.requestId);
       if (!request2) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
+      if (request2.issueLabels) candidate.labels = request2.issueLabels;
       await intake.auditRequest(request2);
     }
     const claim2 = await intake.store.bindClaim({ ...candidate, at: result.at });
@@ -39774,16 +40097,16 @@ var IntakeSweep = class {
 import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync4, statSync, unlinkSync as unlinkSync3 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname6, sep as sep5 } from "node:path";
+import { dirname as dirname7, sep as sep5 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
-  const dir = dirname6(path);
+  const dir = dirname7(path);
   try {
     mkdirSync4(dir, { recursive: true, mode: 448 });
-    const stat2 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
-    if (!stat2.isDirectory()) return `${dir} is not a folder`;
-    if (uid !== void 0 && stat2.uid !== uid) return `${dir} belongs to another user`;
-    if ((stat2.mode & 63) !== 0) chmodSync(dir, 448);
+    const stat3 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
+    if (!stat3.isDirectory()) return `${dir} is not a folder`;
+    if (uid !== void 0 && stat3.uid !== uid) return `${dir} belongs to another user`;
+    if ((stat3.mode & 63) !== 0) chmodSync(dir, 448);
     return null;
   } catch (error62) {
     return String(error62);
@@ -39821,17 +40144,17 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
   const attempt = () => {
     if (closed) return;
     if (path.startsWith("\\\\")) return void server.listen(path);
-    let stat2;
+    let stat3;
     try {
-      stat2 = lstatSync4(path, { throwIfNoEntry: false });
+      stat3 = lstatSync4(path, { throwIfNoEntry: false });
     } catch (error62) {
       return fail3(error62);
     }
-    if (!stat2) return void server.listen(path);
-    if (!stat2.isSocket()) return fail3(new Error("not a socket; not serving it"));
+    if (!stat3) return void server.listen(path);
+    if (!stat3.isSocket()) return fail3(new Error("not a socket; not serving it"));
     const uid = process.getuid?.();
-    if (uid !== void 0 && stat2.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
-    const stale = stat2;
+    if (uid !== void 0 && stat3.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
+    const stale = stat3;
     const pending = probe = connect(path);
     pending.once("connect", () => {
       pending.destroy();
@@ -40003,7 +40326,7 @@ async function pollPrChecks(port, item, now2 = Date.now()) {
 
 // src/worker/main.ts
 var pluginRoot = (() => {
-  const here = dirname7(fileURLToPath(import.meta.url));
+  const here = dirname8(fileURLToPath(import.meta.url));
   try {
     return realpathSync2(join24(here, ".."));
   } catch {
@@ -40030,14 +40353,18 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
   if (problem) throw new Error(`agent-team socket: not served at ${ownSocket}: ${problem}`);
   const log = (message) => orca2.log(message);
   const projectProblems = new ProjectProblems(log);
-  let serve;
-  const server = createShim(ownSocket, () => serve);
+  let resolveReady;
+  const ready = new Promise((resolve4) => {
+    resolveReady = resolve4;
+  });
+  let cancelled = false;
+  const server = createShim(ownSocket, ready, () => cancelled);
   const closers = [];
   let rejectBinding;
-  let cancelled = false;
   const cancelledError = new Error("Conductor activation was cancelled");
   const close = () => {
     cancelled = true;
+    resolveReady(null);
     rejectBinding?.(cancelledError);
     for (const stop of closers.splice(0)) stop();
   };
@@ -40237,10 +40564,11 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts);
+    const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
+      if (cancelled) throw cancelledError;
+    }, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
-    serve = attached.serve;
     void engine.tick().catch((error62) => log(`Factory recovery: ${String(error62)}`));
     const bridges = new Set(otherVersions(pluginRoot).map((version2) => socketPath(version2, process.platform, home2)));
     bridges.delete(ownSocket);
@@ -40250,9 +40578,10 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         log(`agent-team socket: not served at ${path}: ${problem2}`);
         continue;
       }
-      closers.push(listenWhenFree(createShim(path, () => serve), path, log));
+      closers.push(listenWhenFree(createShim(path, ready, () => cancelled), path, log));
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
+    resolveReady(attached.serve);
   } catch (error62) {
     deactivateHandlers.delete(close);
     close();
@@ -40345,10 +40674,55 @@ async function archiveFactoryRuns(store2, items, now2) {
   for (const { id: id8, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id8);
   await store2.archiveEnded(now2, (run) => !!run.itemId && openItems.has(run.itemId));
 }
-async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, intakePorts) {
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id: id8, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute7(path) ? [{ projectId: id8, projectPath: path, projectName: name2 || baseName(path) }] : []);
+  const recoveredProjects = /* @__PURE__ */ new Set();
+  const recoveringProjects = /* @__PURE__ */ new Map();
+  const recoverProject = (project3) => {
+    const { projectId } = project3;
+    if (recoveredProjects.has(projectId)) return Promise.resolve();
+    const existing = recoveringProjects.get(projectId);
+    if (existing) return existing;
+    const recovery = (async () => {
+      checkActive();
+      const context = await intake.contextFor(project3);
+      if (context.paused) return;
+      const local = await intake.inspect(context, { discover: false });
+      for (const request2 of local.requestAudits) {
+        if ((await intake.contextFor(project3)).paused) return;
+        checkActive();
+        await intake.auditRequest(request2);
+      }
+      for (const audit of local.sendAudits) {
+        if ((await intake.contextFor(project3)).paused) return;
+        checkActive();
+        await intake.auditSend(audit);
+      }
+      checkActive();
+      recoveredProjects.add(projectId);
+    })().catch((error62) => {
+      checkActive();
+      if (error62 instanceof IntakeStoreError) throw error62;
+      throw new IntakeStoreError("intake-recovery-failed", `Intake recovery for ${projectId}: ${String(error62)}`, { cause: error62 });
+    }).finally(() => {
+      recoveringProjects.delete(projectId);
+    });
+    recoveringProjects.set(projectId, recovery);
+    return recovery;
+  };
+  const recoverAtStartup = async () => {
+    for (const project3 of await listProjects()) {
+      checkActive();
+      try {
+        await recoverProject(project3);
+      } catch (error62) {
+        checkActive();
+        orca2.log(`intake recovery for ${project3.projectId}: ${String(error62)}`);
+      }
+    }
+  };
   const intake = new IntakeService({
     ...intakePorts,
     store: intakeStore,
@@ -40356,6 +40730,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     items: workItems,
     isPaused: (projectId) => factoryState.isPaused(projectId),
     listProjects,
+    recoverProject,
     resolveProject: async (selector) => {
       const project3 = await factoryRoot(adapter, selector);
       if (!project3.ok) throw new IntakeStoreError(project3.error.code, project3.error.message);
@@ -40377,6 +40752,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     intakeStatus: (input2) => intake.status(input2),
     intakeAdd: (input2) => intake.add(input2),
     intakeResume: (input2) => intake.resume(input2),
+    intakeAbandon: (input2) => intake.abandon(input2),
     intakeAddOutcome: (input2) => intake.addOutcome(input2),
     intakeIssues: (input2 = {}) => intake.issues(input2),
     intakeSend: (input2) => intake.send(input2),
@@ -40386,9 +40762,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     factoryPending: (input2) => intake.factoryPending(input2),
     intakeAutomations: async ({ create, ...input2 } = {}) => {
       if (create !== void 0 && typeof create !== "boolean") throw new IntakeStoreError("invalid-input", "create must be a boolean.");
-      const { project: project3, settings: settings2 } = await intake.context(input2);
+      const { project: project3, settings: settings2 } = create ? await intake.actionContext(input2) : await intake.context(input2);
       const { repository, label } = settings2.intake.github;
-      if (!repository) throw new IntakeStoreError("no-repository", "No GitHub repository is configured for this project.");
       return ensureAutomations({
         executable: join24(pluginRoot, "bin", "orca-conductor"),
         project: project3.projectId,
@@ -40411,20 +40786,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       });
     }
   };
-  for (const project3 of await listProjects().catch((error62) => {
+  await recoverAtStartup().catch((error62) => {
+    checkActive();
     orca2.log(`intake recovery: ${String(error62)}`);
-    return [];
-  })) {
-    try {
-      const context = await intake.contextFor(project3);
-      if (context.paused) continue;
-      const local = await intake.inspect(context, { discover: false });
-      for (const request2 of local.requestAudits) await intake.auditRequest(request2);
-      for (const audit of local.sendAudits) await intake.auditSend(audit);
-    } catch (error62) {
-      orca2.log(`intake recovery for ${project3.projectId}: ${String(error62)}`);
-    }
-  }
+  });
+  checkActive();
   initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join24(pluginRoot, "bin", "agent-team"), kickoff);
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
@@ -40622,10 +40988,9 @@ function deactivate() {
   for (const handler of deactivateHandlers) handler();
   deactivateHandlers.clear();
 }
-function createShim(path, handler) {
+function createShim(path, ready, cancelled) {
+  const startupError = { text: "Conductor activation was cancelled or failed.", isError: true };
   const server = createServer((socket) => {
-    const handle = handler();
-    if (!handle) return socket.destroy();
     let buffer = "";
     let request2 = null;
     let next = 1;
@@ -40639,11 +41004,15 @@ function createShim(path, handler) {
       pending.clear();
     };
     socket.setEncoding("utf8");
+    void ready.then((handle) => {
+      if ((!handle || cancelled()) && !request2 && !closed) socket.end(JSON.stringify(startupError) + "\n");
+    });
     socket.on("close", () => {
       closed = true;
       settleAll(new Error("The agent-team command went away."));
     });
     socket.on("data", (chunk) => {
+      if (socket.writableEnded) return;
       buffer += chunk;
       for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
         const line = buffer.slice(0, end);
@@ -40690,7 +41059,7 @@ function createShim(path, handler) {
           settleAll(new Error("The request finished."));
           if (!closed) socket.end(JSON.stringify(twoWay ? { kind: "reply", ...response } : response) + "\n");
         };
-        void handle(live, caller).then(finish, (error62) => finish({ text: String(error62), isError: true }));
+        void ready.then((handle) => handle && !cancelled() && !closed ? handle(live, caller) : startupError).then(finish, (error62) => finish({ text: String(error62), isError: true }));
       }
     });
     socket.on("error", () => void 0);

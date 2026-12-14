@@ -15,12 +15,12 @@ import { readFactorySettings } from "./factory-settings";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { createGithubClient, GithubError, type GithubClient, type GithubIssue } from "./github";
-import { IntakeStoreError, requestResult, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
+import { IntakeStoreError, requestResult, trackIntakeCreate, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
 import { WorkLockBusyError } from "./work-lock";
 import type { WorkItems } from "./work-items";
 
 type AuditWriter = Pick<FactoryWriter, "recordOnce">;
-type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarker" | "addLabel" | "ensureLabel" | "createIssue">;
+type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarkers" | "addLabel" | "ensureLabel" | "createIssue">;
 
 type SendAudit = { chunk: IntakeSendChunk; number: number; operationId: string; at: string; confirmed: boolean };
 export interface SendLabelEvidence {
@@ -37,6 +37,7 @@ export interface IntakeServiceDeps {
   items: Pick<WorkItems, "all">;
   resolveProject(selector: ProjectSelector): Promise<IntakeProject>;
   listProjects?(): Promise<IntakeProject[]>;
+  recoverProject?(project: IntakeProject): Promise<void>;
   readSettings?: typeof readFactorySettings;
   isPaused: FactoryState["isPaused"];
   github?(repository: string, root: string): IntakeGithub;
@@ -47,7 +48,7 @@ export interface IntakeServiceDeps {
 }
 
 export type IntakeContext = { project: IntakeProject; settings: FactorySettings; paused: boolean };
-export type IntakeCandidate = IntakeClaim & { marker?: string };
+export type IntakeCandidate = IntakeClaim & { confirmCreate?: true };
 export type IntakeInspection = {
   view: IntakePendingView;
   requestAudits: IntakeRequest[];
@@ -60,7 +61,7 @@ export type IntakeInspection = {
 const selectorSchema = z.strictObject({ projectId: z.string().min(1).optional(), workspacePath: z.string().min(1).optional() })
   .refine(({ projectId, workspacePath }) => !projectId || !workspacePath, "Select a project ID or workspace path, not both.");
 const readSelectorSchema = z.union([selectorSchema.safeExtend({ allProjects: z.literal(false).optional() }), z.strictObject({ allProjects: z.literal(true) })]);
-const markerPrefix = "<!-- conductor-intake:";
+const intakeMarker = /^<!-- conductor-intake:I[\dA-F]{8}:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12} -->$/;
 const labelMatches = (labels: readonly string[], label: string) => labels.some((value) => value.toLowerCase() === label.toLowerCase());
 export const sweepIntervalMinutes = (settings: FactorySettings): number => settings.intake.sweepMinutes;
 export const nextSweepAt = (at: string, settings: FactorySettings): string => new Date(Date.parse(at) + sweepIntervalMinutes(settings) * 60_000).toISOString();
@@ -75,7 +76,14 @@ export function intakeError(error: unknown): { code: string; message: string } {
 
 /** Pause gates everything; durable evidence can finish an audit for a disabled source, never admission. */
 export function intakeEligibility(context: IntakeContext, source: IntakeSource, phase: "admission" | "committed-audit"): boolean {
-  return !context.paused && (phase === "committed-audit" || context.settings.intake[source].enabled);
+  return !context.paused && (phase === "committed-audit" || (context.settings.intake[source].enabled
+    && (source === "manual" || context.settings.intake.github.repository !== null)));
+}
+
+function verifiedMarker(matches: readonly GithubIssue[] | undefined, marker: string): GithubIssue | undefined {
+  if (matches?.length !== 1) return undefined;
+  const markers = matches[0].body.split(/\r?\n/).filter((line) => intakeMarker.test(line));
+  if (markers.length === 1 && markers[0] === marker) return matches[0];
 }
 
 /** Compare the repository as well as the issue number: repositories can reuse numbers. */
@@ -120,6 +128,16 @@ export class IntakeService {
     return this.contextFor(await this.resolveProject(selector));
   }
 
+  recoverProject(project: IntakeProject): Promise<void> | undefined {
+    return this.deps.recoverProject?.(project);
+  }
+
+  async actionContext(selector: ProjectSelector): Promise<IntakeContext> {
+    const project = await this.resolveProject(selector);
+    await this.recoverProject(project);
+    return this.contextFor(project);
+  }
+
   private async contexts(scope: IntakeReadSelector): Promise<IntakeContext[]> {
     const input = readSelectorSchema.parse(scope);
     if (input.allProjects) {
@@ -136,8 +154,8 @@ export class IntakeService {
     return this.deps.github ? this.deps.github(repository, root) : createGithubClient({ repository, cwd: root });
   }
 
-  private setReadiness(context: IntakeContext, error: IntakeStatus["github"]["error"]): void {
-    const key = JSON.stringify([context.project.projectId, context.settings.intake.github.repository]);
+  private setReadiness(context: IntakeContext, error: IntakeStatus["github"]["error"], repository = context.settings.intake.github.repository): void {
+    const key = JSON.stringify([context.project.projectId, repository?.toLowerCase()]);
     const old = this.readiness.get(key);
     if (old === error || (old && error && old.code === error.code && old.message === error.message)) return;
     this.readiness.set(key, error);
@@ -148,14 +166,15 @@ export class IntakeService {
     const { project, settings, paused } = context;
     const sweep = await this.store.sweepState(project.projectId);
     const { manual, github } = settings.intake;
-    const readiness = github.enabled ? this.readiness.get(JSON.stringify([project.projectId, github.repository])) : undefined;
+    const enabled = github.enabled && github.repository !== null;
+    const readiness = enabled ? this.readiness.get(JSON.stringify([project.projectId, github.repository?.toLowerCase()])) : undefined;
     return {
       projectId: project.projectId, projectName: project.projectName,
       manual: { enabled: manual.enabled }, github: {
-        enabled: github.enabled, readiness: readiness === undefined ? "unknown" : readiness === null ? "ready" : "failed",
+        enabled, readiness: readiness === undefined ? "unknown" : readiness === null ? "ready" : "failed",
         error: readiness ?? null,
       },
-      paused, pausedReason: paused ? "paused" : !manual.enabled && !github.enabled ? "intake-off" : null,
+      paused, pausedReason: paused ? "paused" : !manual.enabled && !enabled ? "intake-off" : null,
       sweepMinutes: sweepIntervalMinutes(settings), lastSweepAt: sweep?.at ?? null,
       nextSweepAt: sweep ? nextSweepAt(sweep.at, settings) : null, sweepResult: sweep?.result ?? null, sweepReason: sweep?.reason ?? null,
     };
@@ -170,7 +189,7 @@ export class IntakeService {
 
   async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput): Promise<IntakeAddResult> {
     const input = intakeAddFieldsSchema.parse(fields);
-    const context = await this.context({ projectId, workspacePath });
+    const context = await this.actionContext({ projectId, workspacePath });
     const { project, settings } = context;
     // A replay of already-persisted fields uses the original binding even if routing changed.
     const prior = await this.store.addOutcome(project.projectId, attemptId);
@@ -183,10 +202,16 @@ export class IntakeService {
 
   async resume({ requestId, ...scope }: IntakeResumeInput): Promise<IntakeAddResult> {
     const id = intakeRequestIdSchema.parse(requestId);
-    const context = await this.context(scope);
+    const context = await this.actionContext(scope);
     const request = await this.store.getRequest(context.project.projectId, id);
     if (!request?.openIssue) throw new IntakeStoreError("request-not-found", `Open-issue request ${id} was not found in this project.`);
     return this.finishAdd(context, request);
+  }
+
+  async abandon({ requestId, ...scope }: IntakeResumeInput) {
+    const id = intakeRequestIdSchema.parse(requestId);
+    const { project } = await this.actionContext(scope);
+    return this.store.abandon(project.projectId, id);
   }
 
   async addOutcome({ attemptId, ...scope }: IntakeAddOutcomeInput): Promise<IntakeAddOutcome> {
@@ -197,22 +222,24 @@ export class IntakeService {
   private async finishAdd(context: IntakeContext, request: IntakeInspection["requestAudits"][number]): Promise<IntakeAddResult> {
     const { project, settings } = context;
     const { projectId } = project;
+    let create: ReturnType<typeof trackIntakeCreate> | undefined;
     try {
       // The request is already durable and its audit sits in the outbox, which the sweep and startup replay.
       // A failed append must not turn a stored request into a failure whose "Resume" advice cannot work.
       await this.auditRequest(request).catch(() => undefined);
       if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
-      const grant = await this.store.reserveCreate(projectId, request.id);
+      create = trackIntakeCreate();
+      const grant = await this.store.reserveCreate(projectId, request.id, create.owner);
       const original = grant.request;
       if (original.issue) return { ok: true, request: requestResult(original) };
       const { repository, marker } = original.openIssue!;
       const gh = this.github(context, repository);
       if (!grant.granted) {
-        const matches = await gh.findIssuesByMarker(marker);
-        if (matches.length !== 1) return {
+        const issue = verifiedMarker((await gh.findIssuesByMarkers([marker])).get(marker), marker);
+        if (!issue) return {
           ok: false, code: "uncertain-create", message: "The original GitHub issue is not verified; no second create was sent.", requestId: request.id,
         };
-        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(matches[0]))) };
+        return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue), issue.labels)) };
       }
       let issue: GithubIssue;
       let createStarted = false;
@@ -225,13 +252,15 @@ export class IntakeService {
         const saved = await this.store.recordCreateFailure(projectId, original.id, code, message,
           !createStarted || (error instanceof GithubError && !error.uncertain));
         if (saved.issue) return { ok: true, request: requestResult(saved) };
-        this.setReadiness(context, { code, message });
+        this.setReadiness(context, { code, message }, repository);
         return { ok: false, code, message, requestId: request.id };
       }
-      this.setReadiness(context, null);
-      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue))) };
+      this.setReadiness(context, null, repository);
+      return { ok: true, request: requestResult(await this.store.confirmCreate(projectId, original.id, linkOf(issue), issue.labels)) };
     } catch (error) {
       return { ok: false, ...intakeError(error), requestId: request.id };
+    } finally {
+      create?.release();
     }
   }
 
@@ -248,7 +277,7 @@ export class IntakeService {
   }
 
   async send({ sendId, numbers, ...scope }: IntakeSendInput): Promise<IntakeSendResult> {
-    const context = await this.context(scope);
+    const context = await this.actionContext(scope);
     const { projectId } = context.project;
     const { repository, label } = context.settings.intake.github;
     if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
@@ -385,22 +414,12 @@ export class IntakeService {
     })));
   }
 
-  async confirmMarkedIssue(context: IntakeContext, candidate: IntakeCandidate): Promise<void> {
-    if (!candidate.marker || !candidate.requestId || !candidate.issue || !candidate.repository) return;
-    const gh = this.github(context, candidate.repository);
-    const matches = await gh.findIssuesByMarker(candidate.marker);
-    if (matches.length !== 1 || matches[0].number !== candidate.issue.number) {
-      throw new IntakeStoreError("unverified-claim", "The discovered issue marker is not uniquely bound to this request.");
-    }
-    await this.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue);
-  }
-
   async inspect(context: IntakeContext, { discover = true }: { discover?: boolean } = {}): Promise<IntakeInspection> {
     const { project, settings, paused } = context;
     const { projectId } = project;
-    const { manual, github } = settings.intake;
-    const [requests, sends, claims, items] = await Promise.all([
-      this.store.listRequests(projectId), this.store.listSends(projectId), this.store.listClaims(projectId), this.deps.items.all(),
+    const { github } = settings.intake;
+    const [{ requests, sends, claims }, items] = await Promise.all([
+      this.store.snapshot(projectId), this.deps.items.all(),
     ]);
     const view: IntakePendingView = { work: false, count: 0, paused, pausedReason: paused ? "paused" : null, manual: [], github: [], blocked: [], githubError: null };
     const state: IntakeInspection = { view, candidates: [], requestAudits: [], sendAudits: [], claimAudits: [], discoveryError: null };
@@ -445,11 +464,28 @@ export class IntakeService {
       }
     }
     const claimKeys = new Set(claims.map(({ key }) => key));
-    const manualCandidate = (request: IntakeInspection["requestAudits"][number], key: string, issue = request.issue, labels: string[] = []): IntakeCandidate => ({
+    const manualAllowed = intakeEligibility(context, "manual", "admission");
+    const githubAllowed = intakeEligibility(context, "github", "admission");
+    const unresolved = new Map<string, IntakeRequest[]>();
+    const failedRepositories = new Set<string>();
+    const failDiscovery = (error: unknown, repository: string) => {
+      if (!(error instanceof GithubError)) throw error;
+      const failure = intakeError(error);
+      state.discoveryError ??= failure;
+      view.githubError ??= failure.message;
+      failedRepositories.add(repository);
+      this.setReadiness(context, failure, repository);
+    };
+    const manualCandidate = (request: IntakeRequest, key: string, issue = request.issue, labels: string[] = []): IntakeCandidate => ({
       key, projectId, source: "manual", requestId: request.id, repository: request.openIssue ? issueRepository(issue, request.openIssue.repository) : null, issue,
       title: request.title, details: request.details, kind: request.kind, goesTo: request.goesTo, labels, at: request.createdAt,
       itemId: null, auditAcknowledged: false, routeAcknowledged: false,
     });
+    const admitManual = (request: IntakeRequest, key: string, labels: string[]) => {
+      stage.add(key);
+      addManual(request, key);
+      if (!claimKeys.has(key)) state.candidates.push(manualCandidate(request, key, request.issue, labels));
+    };
     for (const request of requests) {
       const key = request.issue && request.openIssue ? sourceKeyOf(projectId, { kind: "github", repository: issueRepository(request.issue, request.openIssue.repository), number: request.issue.number })
         : sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
@@ -457,22 +493,58 @@ export class IntakeService {
         stage.add(key);
         state.requestAudits.push(request);
       }
+      if (request.openIssue?.state === "abandoned") continue;
       if (request.openIssue && !request.issue) {
-        blocked.set(key, { source: "manual", key, title: request.title, reason: "uncertain-create", since: request.createdAt, resumeRequestId: request.id });
-      } else if (intakeEligibility(context, "manual", "admission")) {
-        stage.add(key);
-        addManual(request, key);
-        if (!claimKeys.has(key)) state.candidates.push(manualCandidate(request, key));
+        blocked.set(key, { source: "manual", key, title: request.title, reason: paused ? "paused" : manualAllowed ? "uncertain-create" : "source-off", since: request.createdAt, resumeRequestId: request.id });
+        if (discover && manualAllowed && request.openIssue.state === "in-flight") {
+          const { repository } = request.openIssue;
+          let group = unresolved.get(repository);
+          if (!group) unresolved.set(repository, group = []);
+          group.push(request);
+        }
+      } else if (manualAllowed) {
+        if (!request.issue || request.issueLabels || claimKeys.has(key)) admitManual(request, key, request.issueLabels ?? []);
+        else if (discover) {
+          // Legacy confirmations predate the label snapshot; a failed refresh must not strand the request.
+          const repository = request.openIssue!.repository;
+          let labels: string[] = [];
+          try {
+            labels = (await this.github(context, repository).getIssue(request.issue.number))?.labels ?? [];
+          } catch (error) {
+            failDiscovery(error, repository);
+          }
+          admitManual(request, key, labels);
+        }
       } else if (!blocked.has(key)) {
         blocked.set(key, { source: "manual", key, title: request.title, reason: paused ? "paused" : "source-off", since: request.createdAt });
       }
     }
-    if (discover && intakeEligibility(context, "github", "admission")) {
+    for (const [repository, group] of unresolved) {
       try {
-        const gh = this.github(context);
-        const repository = github.repository!.toLowerCase();
+        const matches = await this.github(context, repository).findIssuesByMarkers(group.map((request) => request.openIssue!.marker));
+        for (const request of group) {
+          const marker = request.openIssue!.marker;
+          const issue = verifiedMarker(matches.get(marker), marker);
+          if (!issue) continue;
+          const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
+          const key = sourceKeyOf(projectId, { kind: "github", repository: issueRepository(issue, repository), number: issue.number });
+          if (manualRows.has(key) || claimKeys.has(key)) continue;
+          blocked.delete(requestKey);
+          stage.delete(requestKey);
+          stage.add(key);
+          addManual(request, key, linkOf(issue));
+          state.candidates.push({ ...manualCandidate(request, key, linkOf(issue), issue.labels), confirmCreate: true });
+        }
+      } catch (error) {
+        failDiscovery(error, repository);
+      }
+    }
+    if (discover && githubAllowed) {
+      const repository = github.repository!.toLowerCase();
+      try {
+        const gh = this.github(context, repository);
         const labelIssues = await gh.listIssues({ state: "open", label: github.label });
-        this.setReadiness(context, null);
+        if (!failedRepositories.has(repository)) this.setReadiness(context, null, repository);
         const discovered = new Set<string>();
         for (const issue of labelIssues) {
           if (issue.state !== "open" || !labelMatches(issue.labels, github.label)) continue;
@@ -480,53 +552,27 @@ export class IntakeService {
           const key = sourceKeyOf(projectId, { kind: "github", repository: issueRepo, number: issue.number });
           if (itemKeys.has(key) || claimKeys.has(key) || manualRows.has(key) || discovered.has(key)) continue;
           discovered.add(key);
-          const markers = issue.body.split(/\r?\n/).filter((line) => line.startsWith(markerPrefix));
-          if (markers.length) {
-            const marker = markers[0];
-            const request = markers.length === 1 ? await this.store.findRequestByMarker(projectId, repository, marker) : null;
-            if (!request || request.openIssue?.state === "unattempted" || (request.issue && request.issue.number !== issue.number)) {
-              if (!blocked.has(key)) blocked.set(key, { source: "manual", key, title: issue.title, reason: "unverified-claim", since: issue.createdAt });
-              continue;
-            }
-            const requestKey = sourceKeyOf(projectId, { kind: "manual", requestId: request.id });
-            blocked.delete(requestKey);
-            if (!intakeEligibility(context, "manual", "admission")) {
-              const auditPending = stage.delete(requestKey);
-              if (auditPending) stage.add(key);
-              blocked.set(key, { source: "manual", key, title: request.title, reason: "source-off", since: request.createdAt, resumeRequestId: request.id });
-              continue;
-            }
-            // Never signal actionable marker reconciliation when a copied or ambiguous marker cannot be verified.
-            const matches = await gh.findIssuesByMarker(marker);
-            if (matches.length !== 1 || matches[0].number !== issue.number) {
-              blocked.set(key, { source: "manual", key, title: request.title, reason: "unverified-claim", since: request.createdAt, resumeRequestId: request.id });
-              continue;
-            }
-            stage.delete(requestKey);
-            stage.add(key);
-            addManual(request, key, linkOf(issue));
-            state.candidates.push({ ...manualCandidate(request, key, linkOf(issue), issue.labels), marker });
-          } else {
-            stage.add(key);
-            view.github.push({ ...linkOf(issue), source: "github", title: issue.title, labels: issue.labels, labeledAt: knownLabels.get(key) ?? null });
-            state.candidates.push({
-              key, projectId, source: "github", requestId: null, repository: issueRepo, issue: linkOf(issue), title: issue.title,
-              details: issue.body, kind: kindFromLabels(issue.labels), goesTo: null, labels: issue.labels, at: issue.createdAt,
-              itemId: null, auditAcknowledged: false, routeAcknowledged: false,
-            });
+          // Unowned, copied or retired Conductor markers must not become ordinary GitHub work.
+          if (issue.body.split(/\r?\n/).some((line) => intakeMarker.test(line))) {
+            if (!blocked.has(key)) blocked.set(key, { source: "manual", key, title: issue.title, reason: "unverified-claim", since: issue.createdAt });
+            continue;
           }
+          stage.add(key);
+          view.github.push({ ...linkOf(issue), source: "github", title: issue.title, labels: issue.labels, labeledAt: knownLabels.get(key) ?? null });
+          state.candidates.push({
+            key, projectId, source: "github", requestId: null, repository: issueRepo, issue: linkOf(issue), title: issue.title,
+            details: issue.body, kind: kindFromLabels(issue.labels), goesTo: null, labels: issue.labels, at: issue.createdAt,
+            itemId: null, auditAcknowledged: false, routeAcknowledged: false,
+          });
         }
       } catch (error) {
-        if (!(error instanceof GithubError)) throw error;
-        state.discoveryError = intakeError(error);
-        view.githubError = state.discoveryError.message;
-        this.setReadiness(context, state.discoveryError);
+        failDiscovery(error, repository);
       }
     }
     view.count = stage.size;
     view.work = view.count > 0;
     view.blocked = [...blocked.values()];
-    if (!paused && !manual.enabled && !github.enabled && !view.work) view.pausedReason = "intake-off";
+    if (!paused && !manualAllowed && !githubAllowed && !view.work) view.pausedReason = "intake-off";
     return state;
   }
 

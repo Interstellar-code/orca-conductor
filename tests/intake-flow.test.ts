@@ -52,18 +52,18 @@ function ghRunner(): GhRunner {
     const path = args[1] ?? "";
     const method = args[args.indexOf("--method") + 1] ?? "GET";
     const fields = args.filter((_arg, index) => args[index - 1] === "-f");
-    if (path === `repos/${repository}/issues` && method === "GET") {
-      const page = Number(fields.find((field) => field.startsWith("page="))?.slice(5) ?? "1");
-      const state = fields.find((field) => field.startsWith("state="))?.slice(6) ?? "open";
-      const label = fields.find((field) => field.startsWith("labels="))?.slice(7);
-      const rows = [...issues.values()]
-        .filter((row) => state === "all" || row.state === state)
+    if (path === "graphql") {
+      const all = fields.some((field) => field.includes("states: [OPEN, CLOSED]"));
+      const label = fields.find((field) => field.startsWith("label="))?.slice(6);
+      const nodes = [...issues.values()]
+        .filter((row) => all || row.state === "open")
         .filter((row) => !label || row.labels.includes(label))
-        .map((row) => ({ number: row.number, title: row.title, body: row.body, state: row.state,
-          html_url: `https://github.com/${repository}/issues/${row.number}`, created_at: row.createdAt,
-          user: { login: "octocat" }, labels: row.labels.map((name) => ({ name })) }));
-      return JSON.stringify(page === 1 ? rows : []);
+        .map((row) => ({ ...row, id: `issue-${row.number}`, state: row.state.toUpperCase(),
+          url: `https://github.com/${repository}/issues/${row.number}`, author: { login: "octocat" },
+          labels: { nodes: row.labels.map((name) => ({ name })), pageInfo: { hasNextPage: false } } }));
+      return JSON.stringify({ data: { repository: { issues: { nodes, pageInfo: { hasNextPage: false } } } } });
     }
+    if (path === `repos/${repository}` && method === "GET") return JSON.stringify({ full_name: repository });
     if (path === `repos/${repository}/issues` && method === "POST") {
       const title = fields.find((field) => field.startsWith("title="))?.slice(6) ?? "Issue";
       const body = fields.find((field) => field.startsWith("body="))?.slice(5) ?? "";
@@ -180,6 +180,7 @@ beforeEach(async () => {
     intakeStatus: (input) => intakeService.status(input),
     intakeAdd: (input) => intakeService.add(input),
     intakeResume: (input) => intakeService.resume(input),
+    intakeAbandon: (input) => intakeService.abandon(input),
     intakeAddOutcome: (input) => intakeService.addOutcome(input),
     intakeIssues: (input) => intakeService.issues(input ?? {}),
     intakeSend: (input) => intakeService.send(input),
@@ -207,6 +208,22 @@ afterEach(async () => {
 const events = async () => (await eventLog.list({ limit: 50 })).events;
 
 describe("the intake flow through the public command", () => {
+  it("requires an explicit project to abandon, then reports the original terminal outcome", async () => {
+    const project = { projectId, projectPath, projectName: "First" };
+    const request = await intakeService.store.bindRequest(project, "lost-create", {
+      title: "Lost create", details: "", openIssue: true, kind: "chore", goesTo: null,
+    }, repository, at);
+    await intakeService.store.reserveCreate(projectId, request.id);
+    expect(await run("abandon", request.id)).toMatchObject({ exitCode: 1 });
+    expect(await run("abandon", request.id.toLowerCase(), "--project", projectId)).toMatchObject({
+      exitCode: 0, text: expect.stringContaining("GitHub issue may still exist"), data: { state: "abandoned", requestId: request.id },
+    });
+    expect(await run("add", "--outcome", "lost-create")).toMatchObject({
+      exitCode: 0, data: { state: "abandoned", requestId: request.id },
+    });
+    expect(runnerCalls).toEqual([]);
+  });
+
   it("queues a request, lists it as pending work and reports the counts", async () => {
     const added = await run("add", "Export the run report as Markdown", "--kind", "feature", "--goes-to", "conductor");
     expect(added.isError).toBe(false);
@@ -247,7 +264,7 @@ describe("the intake flow through the public command", () => {
     expect(runnerCalls.length).toBeGreaterThan(0);
     for (const args of runnerCalls) {
       expect(args[0]).toBe("api");
-      expect(args.every((arg) => !/[\n;&|`]/.test(arg))).toBe(true);
+      expect(args.every((arg) => arg.startsWith("query=") || !/[\n;&|`]/.test(arg))).toBe(true);
       expect(args).not.toContain("-c");
     }
     expect(runnerCalls.some((args) => args.includes(`repos/${repository}/issues/44/labels`))).toBe(true);
