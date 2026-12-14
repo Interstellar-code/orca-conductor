@@ -39457,6 +39457,7 @@ var ApprovalService = class {
       const names2 = await this.names();
       const intents2 = [];
       for (const name2 of names2) {
+        if (!approvalName.test(name2)) continue;
         const entry = await this.readJournal(name2);
         if (entry?.type !== "approval") continue;
         if (!entry.publicationPending && !entry.kickoff) continue;
@@ -42533,7 +42534,7 @@ var IntakeSweep = class {
   async run(selector2 = {}) {
     return this.runProject(await this.deps.intake.resolveProject(selector2));
   }
-  startScheduled(listProjects, log) {
+  startScheduled(listProjects, log, schedule = (run) => run()) {
     if (typeof this.deps.receipt?.route !== "function") return () => {
     };
     let ticking = false;
@@ -42544,7 +42545,9 @@ var IntakeSweep = class {
       void (async () => {
         for (const project3 of await listProjects()) {
           if (stopped) return;
-          await this.runProject(project3, true).catch((error62) => log(`Scheduled intake sweep for ${project3.projectId}: ${String(error62)}`));
+          await schedule(async () => {
+            if (!stopped) await this.runProject(project3, true);
+          }).catch((error62) => log(`Scheduled intake sweep for ${project3.projectId}: ${String(error62)}`));
         }
       })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`)).finally(() => {
         ticking = false;
@@ -43494,6 +43497,32 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     throw error62;
   }
 }
+function startFactorySweeps(tick, intake, listProjects, log) {
+  let tail = Promise.resolve();
+  let ticking = false;
+  let stopped = false;
+  const schedule = (run) => {
+    const result = tail.then(() => stopped ? void 0 : run());
+    tail = result.catch(() => {
+    });
+    return result;
+  };
+  const stopSweep = startSweep(async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      await schedule(tick);
+    } finally {
+      ticking = false;
+    }
+  });
+  const stopIntake = intake.startScheduled(listProjects, log, schedule);
+  return () => {
+    stopped = true;
+    stopIntake();
+    stopSweep();
+  };
+}
 function registerGatePass(engine, deps, recoverAudit) {
   return engine.onTick("factory-gates", async () => {
     await recoverAudit?.();
@@ -43927,9 +43956,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     if (request2.terminalId) noteAgentWorking(request2.terminalId);
     return handleShim(request2, caller);
   };
-  const stopSweep = startSweep(() => engine.tick());
+  const stopSweep = startFactorySweeps(() => engine.tick(), intakeSweep, listProjects, (message2) => orca2.log(message2));
   retention.start();
-  const stopIntakeSweep = intakeSweep.startScheduled(listProjects, (message2) => orca2.log(message2));
   const misses = /* @__PURE__ */ new Map();
   let lastLiveness = Date.now();
   const stopLiveness = engine.onTick("liveness", async () => {
@@ -43959,7 +43987,6 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     serve,
     stop: () => {
       owner.dispose();
-      stopIntakeSweep();
       stopSweep();
       retention.stop();
       stopLiveness();
@@ -44064,5 +44091,6 @@ export {
   activate as default,
   engineProjects,
   publishRunChanges,
-  registerGatePass
+  registerGatePass,
+  startFactorySweeps
 };

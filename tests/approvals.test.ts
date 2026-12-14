@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,26 @@ async function expectTerminalRefusal(result: PromiseSettledResult<unknown>, code
 }
 
 describe("approval transitions", () => {
+  it("scans delivered audit history outside work.lock and still recovers undelivered refusals", async () => {
+    await approvals.recordRefusal("GRANT_FORBIDDEN");
+    vi.spyOn(writer, "recordOnce").mockRejectedValueOnce(new Error("interrupted"));
+    await expect(approvals.recordRefusal("GRANT_FORBIDDEN")).rejects.toMatchObject(refused("APPROVAL_UNREADABLE"));
+    const restarted = service();
+    const journal = restarted as unknown as { readJournal(name: string): Promise<unknown> };
+    const read = journal.readJournal.bind(journal);
+    const locked: boolean[] = [];
+    vi.spyOn(journal, "readJournal").mockImplementation((name) => {
+      if (name.startsWith("audit-")) locked.push(existsSync(join(dir, "work.lock")));
+      return read(name);
+    });
+    await restarted.recover();
+    // Both the interrupted refusal and its delivery failure need locked acknowledgements.
+    expect(locked.filter(Boolean)).toHaveLength(2);
+    expect(locked.filter((held) => !held)).toHaveLength(3);
+    expect((await rows()).filter(({ action }) => action === "approval-refused").map(({ data }) => data?.code).sort())
+      .toEqual(["APPROVAL_UNREADABLE", "GRANT_FORBIDDEN", "GRANT_FORBIDDEN"]);
+  });
+
   it("binds the entry reference, and a record without one matches only a plan without one", async () => {
     const phased = { ...scope, phase: 2 };
     const granted = await approvals.grantPlanApproval({ principal, scope: { ...phased, entry: "abc1234" }, planDigest: digest, workspaceRoot: root });
