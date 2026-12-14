@@ -194,7 +194,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
           case "api.boardRuns":
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
-            return boardRunsFixture;
+            return params.get("archive") === "paged"
+              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              : boardRunsFixture;
           case "api.boardRunDetail":
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             return boardRunDetail(input.runId);
@@ -228,6 +230,15 @@ function projectWorkstreams({ projectId, name: projectName }) {
             return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
           }
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.archiveRuns":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
+              await new Promise(resolve => { releaseArchiveSearch = resolve; });
+            }
+            return archive.list(input);
+          case "api.archiveDetail":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            return archive.detail(input.runId);
           case "api.boardActivity": {
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{

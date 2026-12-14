@@ -244,6 +244,19 @@ export class WorkItems {
     return (await this.read(id))?.item;
   }
 
+  async getForArchive(id: string): Promise<WorkItem | null> {
+    if (!isWorkItemId(id)) throw new Error("Invalid work item id.");
+    try {
+      const record = await this.read(id);
+      if (record === null) throw new Error("The work item record is damaged.");
+      return record?.item ?? null;
+    } catch (error) {
+      // The record may have disappeared after the managed path check.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   async queuedItems(projectId: string): Promise<WorkItem[]> {
     return (await this.queuedRouteEntries(projectId)).map(({ item }) => item);
   }
