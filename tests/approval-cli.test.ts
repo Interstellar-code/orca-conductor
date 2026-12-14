@@ -6,7 +6,8 @@ import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ownerTerminalAllowed, requestOwnerAction } from "../src/cli/orca-conductor";
 import type { ShimRequest } from "../src/shared/ipc";
-import { CLIENT_HELP, handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/client";
+import { CLIENT_HELP } from "../src/shared/client-help";
+import { handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/client";
 
 const input = (command: string, value: unknown, patch: Partial<ShimRequest> = {}): ShimRequest => ({ command, input: value,
   client: true, cwd: process.cwd(), terminalId: null, workspaceId: null, userDataPath: null, ...patch,

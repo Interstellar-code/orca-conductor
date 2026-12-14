@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunListEntry, RunListPage } from "../src/shared/views";
+import { StateChip } from "../src/ui/kit";
 import { age, collectActiveRuns, rowState, splitRuns, startOfToday } from "../src/ui/panel/runs-model";
-import { countBadgeText } from "../src/ui/strings";
+import { countBadgeText, STRINGS } from "../src/ui/strings";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const now = Date.parse("2026-12-10T12:15:00.000Z");
@@ -27,8 +30,45 @@ describe("Runs model", () => {
   it("clamps future ages and floors minutes, hours and days", () => {
     expect(age("2026-12-10T12:16:00.000Z", now)).toBe("0 min");
     expect(age("2026-12-10T12:13:01.000Z", now)).toBe("1 min");
+    expect(age("2026-12-10T11:16:00.000Z", now)).toBe("59 min");
+    expect(age("2026-12-10T11:15:00.000Z", now)).toBe("1 h");
     expect(age("2026-12-10T10:16:00.000Z", now)).toBe("1 h");
+    expect(age("2026-12-09T12:16:00.000Z", now)).toBe("23 h");
+    expect(age("2026-12-09T12:15:00.000Z", now)).toBe("1 d");
     expect(age("2026-12-08T12:16:00.000Z", now)).toBe("1 d");
+  });
+
+  describe("with alternate catalog copy", () => {
+    const english = STRINGS.en;
+
+    beforeEach(() => {
+      Object.assign(STRINGS, {
+        en: {
+          ...english,
+          state: { ...english.state, needs: "Owner input required" },
+          runs: {
+            ...english.runs,
+            age: { min: "Minutes elapsed: {{count}}", hour: "Hours elapsed: {{count}}", day: "Days elapsed: {{count}}" },
+          },
+        },
+      });
+    });
+
+    afterEach(() => {
+      Object.assign(STRINGS, { en: english });
+    });
+
+    it.each([
+      ["2026-12-10T11:58:00.000Z", "Minutes elapsed: 17"],
+      ["2026-12-10T09:15:00.000Z", "Hours elapsed: 3"],
+      ["2026-12-08T12:15:00.000Z", "Days elapsed: 2"],
+    ])("formats the age of %s using the catalog template", (createdAt, label) => {
+      expect(age(createdAt, now)).toBe(label);
+    });
+
+    it("renders the catalog label in the state chip", () => {
+      expect(renderToStaticMarkup(createElement(StateChip, { state: "needs" }))).toContain(">Owner input required</");
+    });
   });
 
   it("finds local midnight in UTC and Los Angeles", () => {

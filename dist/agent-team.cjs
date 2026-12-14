@@ -52,6 +52,32 @@ function jsonInputProblem(text, error) {
   return lines.join("\n");
 }
 
+// src/shared/modes.ts
+var COLLAB_MODES = ["team", "delegation"];
+var TEAM_MODES = ["auto", ...COLLAB_MODES, "none"];
+var TEAM_BIN = "agent-team";
+var LEAD_TOOLS = {
+  status: `${TEAM_BIN} status`,
+  role: `${TEAM_BIN} role`,
+  delegate: `${TEAM_BIN} delegate`,
+  brief: `${TEAM_BIN} brief`,
+  plan: `${TEAM_BIN} plan`,
+  kickoff: `${TEAM_BIN} kickoff`,
+  tasks: `${TEAM_BIN} tasks`,
+  broadcast: `${TEAM_BIN} broadcast`,
+  send: `${TEAM_BIN} send`,
+  wait: `${TEAM_BIN} wait`,
+  board: `${TEAM_BIN} board`,
+  close: `${TEAM_BIN} close`
+};
+var MEMBER_TOOLS = {
+  read: `${TEAM_BIN} read`,
+  post: `${TEAM_BIN} post`,
+  claim: `${TEAM_BIN} claim`,
+  task: `${TEAM_BIN} task`,
+  report: `${TEAM_BIN} report`
+};
+
 // src/shared/paths.ts
 var import_node_crypto = require("node:crypto");
 var import_node_fs = require("node:fs");
@@ -205,7 +231,8 @@ function readStdin(waitMs) {
 }
 async function main() {
   const args = process.argv.slice(2);
-  const command = args[0] ?? "help";
+  const name = args[0];
+  const command = !name || name === "--help" || name === "-h" ? "help" : name;
   const rest = args.slice(1);
   let input = {};
   let problem = null;
@@ -225,6 +252,22 @@ async function main() {
     process.stderr.write(`agent-team ${command}: ${problem}
 `);
     return 1;
+  }
+  if (command === "help" && !(input && typeof input === "object" && "command" in input && typeof input.command === "string" && input.command)) {
+    process.stdout.write([
+      `Usage: ${TEAM_BIN} <command> '<json>' (or pass JSON on stdin)`,
+      "",
+      "Lead commands:",
+      ...Object.values(LEAD_TOOLS).map((tool) => `  ${tool}`),
+      "",
+      "Member commands:",
+      ...Object.values(MEMBER_TOOLS).map((tool) => `  ${tool}`),
+      "",
+      `  ${TEAM_BIN} check-team <path>   Validate a team file.`,
+      `  ${TEAM_BIN} help <command>    Show command fields (requires Orca).`,
+      ""
+    ].join("\n"));
+    return 0;
   }
   let terminalId = callerHandle(process.env);
   const shared = sharedToolCaller(process.env);

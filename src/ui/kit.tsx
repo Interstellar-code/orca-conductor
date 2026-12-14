@@ -1,6 +1,7 @@
 // Small building blocks shared by the panel, the team editor and the run report.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clientMark, hasIds, modelMark, withIdSuffix, type Mark } from "../shared/agent-marks";
+import { t } from "./i18n";
 import { countBadgeText } from "./strings";
 
 // Lucide icons (MIT), the few the plugin draws, as path data on a 24 grid.
@@ -194,27 +195,26 @@ export function SectionHeader({ label, count, action }: { label: string; count?:
   return <div className="row between"><h2 className="label section-heading">{label}{count !== undefined ? ` · ${count}` : null}</h2>{action}</div>;
 }
 
-const CHIP_STATES = {
-  working: { label: "working", tone: "var(--ok)" },
-  needs: { label: "needs you", tone: "var(--warn)" },
-  idle: { label: "idle", tone: "var(--muted-fg)" },
-  paused: { label: "paused", tone: "var(--warn)" },
-  done: { label: "done", tone: "var(--ok)" },
-  waiting: { label: "waiting", tone: "var(--primary)" },
-  escalated: { label: "escalated", tone: "var(--bad)" },
+const CHIP_TONES = {
+  working: "var(--ok)",
+  needs: "var(--warn)",
+  idle: "var(--muted-fg)",
+  paused: "var(--warn)",
+  done: "var(--ok)",
+  waiting: "var(--primary)",
+  escalated: "var(--bad)",
 } as const;
 
-export function StateChip({ state }: { state: keyof typeof CHIP_STATES }) {
-  const { label, tone } = CHIP_STATES[state];
-  return <Badge tone={tone}>{label}</Badge>;
+export function StateChip({ state }: { state: keyof typeof CHIP_TONES }) {
+  return <Badge tone={CHIP_TONES[state]}>{t(`state.${state}`)}</Badge>;
 }
 
 export function ListRow({ title, meta, state, badge, age, ariaLabel, onOpen }: {
-  title: string; meta: ReactNode; state?: keyof typeof CHIP_STATES; badge?: ReactNode; age?: ReactNode; ariaLabel?: string; onOpen(): void;
+  title: string; meta: ReactNode; state?: keyof typeof CHIP_TONES; badge?: ReactNode; age?: ReactNode; ariaLabel?: string; onOpen(): void;
 }) {
   return (
     <button type="button" role="link" className="card click row kit-list-row" onClick={onOpen} title={title} aria-label={ariaLabel}>
-      {state ? <Dot tone={CHIP_STATES[state].tone} /> : null}
+      {state ? <Dot tone={CHIP_TONES[state]} /> : null}
       <span className="grow">
         <span className="strong ellipsis">{title}</span>
         <span className="mono tiny muted ellipsis">{meta}</span>

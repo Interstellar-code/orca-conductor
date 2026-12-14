@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { callerFromStatus, callerHandle, sharedCallerProblem, sharedToolCaller } from "../shared/agents";
 import { jsonInputProblem } from "../shared/json";
+import { LEAD_TOOLS, MEMBER_TOOLS, TEAM_BIN } from "../shared/modes";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
 import { runOrca } from "./orca-cli";
 
@@ -38,7 +39,8 @@ function readStdin(waitMs: number): Promise<string> {
 
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
-  const command = args[0] ?? "help";
+  const name = args[0];
+  const command = !name || name === "--help" || name === "-h" ? "help" : name;
   const rest = args.slice(1);
   let input: unknown = {};
   let problem: string | null = null;
@@ -59,6 +61,22 @@ async function main(): Promise<number> {
   if (problem) {
     process.stderr.write(`agent-team ${command}: ${problem}\n`);
     return 1;
+  }
+  if (command === "help" && !(input && typeof input === "object" && "command" in input && typeof input.command === "string" && input.command)) {
+    process.stdout.write([
+      `Usage: ${TEAM_BIN} <command> '<json>' (or pass JSON on stdin)`,
+      "",
+      "Lead commands:",
+      ...Object.values(LEAD_TOOLS).map((tool) => `  ${tool}`),
+      "",
+      "Member commands:",
+      ...Object.values(MEMBER_TOOLS).map((tool) => `  ${tool}`),
+      "",
+      `  ${TEAM_BIN} check-team <path>   Validate a team file.`,
+      `  ${TEAM_BIN} help <command>    Show command fields (requires Orca).`,
+      "",
+    ].join("\n"));
+    return 0;
   }
   // A terminal's handle, or the chat whose shell runs this (ORCA_AGENT_SESSION_ID names it).
   let terminalId = callerHandle(process.env);

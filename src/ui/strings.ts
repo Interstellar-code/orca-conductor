@@ -666,7 +666,21 @@ export const STRINGS = {
    "matrixHint": "→ wrote into it · ← received from it",
    "total": "Total"
   },
+  "state": {
+   "working": "working",
+   "needs": "needs you",
+   "idle": "idle",
+   "paused": "paused",
+   "done": "done",
+   "waiting": "waiting",
+   "escalated": "escalated"
+  },
   "runs": {
+   "age": {
+    "min": "{{count}} min",
+    "hour": "{{count}} h",
+    "day": "{{count}} d"
+   },
    "workspace": "This workspace",
    "locating": "Waiting for the new lead…",
    "list": {

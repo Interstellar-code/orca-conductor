@@ -156,6 +156,37 @@ describe.skipIf(uid === undefined)("the commands", () => {
     expect(none.err).toContain("the Conductor plugin is not running in Orca");
   }, 60_000);
 
+  it("agent-team sends explicit and piped help topics to the worker", async () => {
+    const root = join(base, "plugin");
+    const home = join(base, "home");
+    mkdirSync(home);
+    const run = await command("agent-team", root);
+    const path = join(base, "topics.sock");
+    const server = await serve(path, (line) => {
+      const request = JSON.parse(line) as ShimRequest;
+      const { input } = request;
+      return request.command === "help" && input && typeof input === "object" && "command" in input && input.command === "brief"
+        ? '{"text":"Worker brief help","isError":false}'
+        : '{"text":"Not a brief help request","isError":true}';
+    });
+    try {
+      const topic = '{"command":"brief"}';
+      const env = { HOME: home, AGENT_TEAM_SOCKET: path, ORCA_TERMINAL_HANDLE: "term_x" };
+      for (const [args, stdin] of [
+        [["help", "brief"], undefined],
+        [["--help", topic], undefined],
+        [["-h", "brief"], undefined],
+        [["help"], topic],
+        [["help", "-"], topic],
+        [[], topic],
+      ] as const) {
+        expect(await run([...args], env, 2_500, stdin), JSON.stringify(args)).toEqual({ code: 0, out: "Worker brief help\n", err: "" });
+      }
+    } finally {
+      server.close();
+    }
+  });
+
   it("agent-team reaches the running plugin when an update moved it to another folder", async () => {
     const root = join(base, "plugin");
     const home = join(base, "home");
