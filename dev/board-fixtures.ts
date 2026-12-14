@@ -108,6 +108,17 @@ const board: BoardOverviewView = {
   errors: { events: null, teams: null },
 };
 
+export function fixtureOverviewProject(view: BoardOverviewView, project: BoardProjectView | undefined): BoardOverviewView {
+  if (!project || view.scope.projectId === null || project.projectId === view.scope.projectId) return view;
+  const name = `${project.projectId}-maintenance`;
+  return {
+    ...view,
+    scope: { ...view.scope, projectId: project.projectId, projectName: project.name },
+    groups: [group(project.projectId, project.name, null, [team(name, 2, "idle", "#8", `Maintain ${project.name}`)])],
+    edges: view.edges.filter((edge) => !edge.from.startsWith("team:") && !edge.to.startsWith("team:")),
+  };
+}
+
 const sampleGroups = [
   group("development", "Development", "#60a5fa", [planReview, planBuild]),
   group("support", "Support", "#f472b6", [bugTriage, bugFix]),

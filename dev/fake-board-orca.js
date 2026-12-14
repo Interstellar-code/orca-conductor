@@ -8,7 +8,8 @@
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const { scenarios, fixtureFor, OVERVIEW_FIXTURES } = BoardFixtures;
+  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES } = BoardFixtures;
+  const openedAt = Date.now();
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
@@ -47,13 +48,15 @@
           return new Promise(() => {});
         }
         switch (name) {
-          case "api.boardOverview":
+          case "api.boardOverview": {
             overviewRequests.push(input);
             if (overviewScenario === "loading") return new Promise(() => {});
             if (overviewScenario === "call-error" && (params.get("then") !== "error" || overviewCalls++ > 0)) {
               throw new Error("The factory flow could not be read.");
             }
-            return OVERVIEW_FIXTURES[overviewScenario];
+            const view = fixtureOverviewProject(OVERVIEW_FIXTURES[overviewScenario], fixture.projects.find(({ projectId }) => projectId === input.projectId));
+            return { ...view, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
+          }
           case "api.factorySummary": {
             if (scenario === "refresh-held" && ++summaryCalls > 1) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
