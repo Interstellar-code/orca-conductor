@@ -58,6 +58,7 @@ const digest = (plan: string) => `sha256:${createHash("sha256").update(plan).dig
 const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
 const changed = vi.fn();
 const notify = vi.fn(async () => true);
+const log = vi.fn<(message: string) => void>();
 const sendBackCard = vi.fn(async () => ({}));
 const returnToFactory = vi.fn(async () => ({ lands: "block" }));
 let root: string;
@@ -87,7 +88,7 @@ beforeEach(async () => {
     writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
   });
   registry = createOwnerRegistry({
-    approvals, store, notify, changed, ownerUser: () => "owner",
+    approvals, store, notify, changed, ownerUser: () => "owner", log,
     workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
     actions: { sendBackCard: { execute: sendBackCard }, returnToFactory: { execute: returnToFactory, panelOnly: true } },
@@ -124,6 +125,32 @@ async function allFiles(path: string): Promise<string[]> {
 }
 
 describe("owner panel boundary", () => {
+  it("logs wrong-frame refusals without payload, once per minute per handler and frame", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(startedAt));
+    const factoryBoard = { panel: { surface: "editor", contributionId: "factory-board" } };
+    const input = { cardId: "private-card" };
+    const confirm = "owner action refused outside the panel: confirmBriefCard surface=editor contributionId=factory-board";
+    const pending = "owner action refused outside the panel: pendingGrants surface=editor contributionId=factory-board";
+
+    await expect(panel("confirmBriefCard", input, factoryBoard)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("pendingGrants", input, factoryBoard)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    clock.mockReturnValue(Date.parse(startedAt) + 59_999);
+    await panel("confirmBriefCard", input, factoryBoard);
+    await expect(panel("pendingGrants", input, factoryBoard)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await panel("confirmBriefCard", input, { panel: { surface: "panel", contributionId: "factory-board" } });
+    await panel("confirmBriefCard", input, { panel: { surface: "editor", contributionId: "another" } });
+    expect(log.mock.calls).toEqual([
+      [confirm], [pending],
+      ["owner action refused outside the panel: confirmBriefCard surface=panel contributionId=factory-board"],
+      ["owner action refused outside the panel: confirmBriefCard surface=editor contributionId=another"],
+    ]);
+
+    clock.mockReturnValue(Date.parse(startedAt) + 60_000);
+    await panel("confirmBriefCard", input, factoryBoard);
+    await expect(panel("pendingGrants", input, factoryBoard)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    expect(log.mock.calls.slice(4)).toEqual([[confirm], [pending]]);
+  });
+
   it("only lets the verified sidebar submit a parked item for return", async () => {
     const input = { projectId: "repo", itemId: "WI00000001", seq: 3 };
     await expect(panel("returnToFactory", input, { panel: { surface: "editor", contributionId: "factory-board" } }))

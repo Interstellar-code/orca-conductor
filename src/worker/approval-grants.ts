@@ -221,6 +221,7 @@ export async function approvalWorkspace(adapter: Pick<OrcaAdapter, "orca" | "lis
 
 export class OwnerRegistry {
   private readonly pending = new Map<string, Challenge>();
+  private readonly wrongSurfaceLoggedAt = new Map<string, number>();
   private readonly subscriptions: Array<{ dispose(): void }> = [];
   private disposed = false;
   private requestTimes: number[] = [];
@@ -252,6 +253,24 @@ export class OwnerRegistry {
     this.lockedUntil = Math.min(state.lockedUntil, now + LOCK_MAX_MS);
   }
 
+  private allowPanel(handler: keyof OwnerApi, context: unknown): boolean {
+    if (fromPanel(context)) return true;
+    const { log } = this.deps;
+    if (log) {
+      const panel = context && typeof context === "object" && "panel" in context ? context.panel : undefined;
+      const frame = panel && typeof panel === "object" ? panel : {};
+      const surface = "surface" in frame && typeof frame.surface === "string" ? frame.surface : undefined;
+      const contributionId = "contributionId" in frame && typeof frame.contributionId === "string" ? frame.contributionId : undefined;
+      const key = JSON.stringify([handler, surface, contributionId]);
+      const now = Date.now();
+      if (now - (this.wrongSurfaceLoggedAt.get(key) ?? -Infinity) >= 60_000) {
+        this.wrongSurfaceLoggedAt.set(key, now);
+        log(`owner action refused outside the panel: ${handler} surface=${surface} contributionId=${contributionId}`);
+      }
+    }
+    return false;
+  }
+
   registerPanels(panels: { handle(name: string, handler: (input: unknown, context: unknown) => unknown): { dispose(): void } }): void {
     const handle = (name: keyof OwnerApi, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
       this.subscriptions.push(panels.handle(`api.${name}`, async (input: unknown, context: unknown) => toJson(await handler(input ?? {}, context))));
@@ -264,7 +283,7 @@ export class OwnerRegistry {
           const result = await this.refusal(error);
           return card ? result.approvalResult ?? approvalFailure(error) : result;
         };
-        if (!fromPanel(context)) return rejected(new ApprovalError("GRANT_FORBIDDEN"));
+        if (!this.allowPanel(action, context)) return rejected(new ApprovalError("GRANT_FORBIDDEN"));
         try {
           const result = await this.execute(await this.prepare(action, input, "panel"), "panel");
           return card ? result.approvalResult ?? (result.ok ? result : approvalFailure(new ApprovalError(result.code, result.error))) : result;
@@ -274,7 +293,7 @@ export class OwnerRegistry {
       });
     }
     handle("pendingGrants", async (_input, context) => {
-      if (!fromPanel(context)) {
+      if (!this.allowPanel("pendingGrants", context)) {
         await this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
         throw new ApprovalError("GRANT_FORBIDDEN");
       }
@@ -286,7 +305,7 @@ export class OwnerRegistry {
     });
     handle("denyGrantRequest", async (input, context) => {
       const checked = denyInput.safeParse(input);
-      if (!fromPanel(context) || !checked.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+      if (!this.allowPanel("denyGrantRequest", context) || !checked.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
       this.expire();
       const denied = this.close(checked.data.requestId);
       if (!denied) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
