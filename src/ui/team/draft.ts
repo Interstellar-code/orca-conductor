@@ -3,7 +3,7 @@
 // pretty JSON `serializeTeam` writes, keeping fields the editor doesn't know.
 import { SURFACES, type Surface } from "../../shared/agents";
 import { isTeamMode, type TeamMode } from "../../shared/modes";
-import { candidateHandle, TeamSchema, type Team } from "../../shared/team";
+import { candidateHandle, TeamSchema, type Role, type Start, type Team } from "../../shared/team";
 
 export interface RuntimeDraft {
   agent: string;
@@ -17,6 +17,9 @@ export interface RoleDraft extends RuntimeDraft {
   name: string;
   folders: string[];
   instructions: string;
+  start?: Start;
+  skills?: Role["skills"];
+  mcp?: Role["mcp"];
 }
 
 export interface CandidateDraft extends RuntimeDraft {

@@ -5,14 +5,14 @@ import type { OrcaAdapter } from "./adapter";
 import { readFactorySettings, type FactorySettingsErrorCode } from "./factory-settings";
 
 export class CommandRefused extends Error {
-  constructor(readonly code: "unknown-command" | FactorySettingsErrorCode, readonly commandId: string, message: string) {
+  constructor(readonly code: "unknown-command" | "launch-cancelled" | FactorySettingsErrorCode, readonly commandId: string, message: string) {
     super(message);
   }
 }
 
 type CommandAdapter = Pick<OrcaAdapter, "runInTerminal" | "readTerminal" | "terminalAlive" | "closeTerminal">;
 
-type CommandInput = { path: string; projectRoot: string } & (
+type CommandInput = { path: string; projectRoot: string; beforeLaunch?: () => Promise<boolean> } & (
   { commandId: string; workstream?: string; oneOff?: never } | { oneOff: string; commandId?: never }
 );
 
@@ -44,6 +44,7 @@ export class CommandRunner {
       if (!command) throw new CommandRefused("unknown-command", commandId, `Command ${JSON.stringify(commandId)} is not defined for this workstream.`);
       ({ line, name: title, timeoutMinutes } = command);
     }
+    if (input.beforeLaunch && !await input.beforeLaunch()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
     const token = randomUUID();
     const startedAt = this.now();
     const terminalId = await this.adapter.runInTerminal(path, wrapLine(line, token), title);
@@ -51,7 +52,7 @@ export class CommandRunner {
   }
 
   /** A null result means the command is still running. No timer is created here. */
-  async poll(handle: CommandHandle): Promise<CommandResult | null> {
+  async poll(handle: CommandHandle, close = true): Promise<CommandResult | null> {
     const { terminalId, token, startedAt, timeoutMinutes } = handle;
     let result: CommandResult;
     try {
@@ -69,10 +70,19 @@ export class CommandRunner {
     } catch (error) {
       // A live terminal that cannot be read right now is still running its command: leave it for the next poll.
       // Past the time limit nothing more can be learned from it, so it is closed like any other timed-out command.
-      if (commandTimedOut(Math.max(0, this.now() - startedAt), timeoutMinutes)) await this.adapter.closeTerminal(terminalId);
-      throw error;
+      const durationMs = Math.max(0, this.now() - startedAt);
+      if (!commandTimedOut(durationMs, timeoutMinutes)) throw error;
+      result = { exitCode: null, timedOut: true, durationMs };
     }
-    await this.adapter.closeTerminal(terminalId);
+    if (close) await this.close(handle);
     return result;
+  }
+
+  async close(handle: CommandHandle): Promise<void> {
+    try {
+      await this.adapter.closeTerminal(handle.terminalId);
+    } catch (error) {
+      console.warn(`[conductor] Could not close command terminal ${handle.terminalId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }

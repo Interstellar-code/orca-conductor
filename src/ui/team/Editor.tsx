@@ -1,6 +1,7 @@
 // The team editor: a team file as a page of sections (overview, collaboration, lead, roles, candidates), with its own
 // undo history, inline problems, and actions to save the team as a preset or start a session with it.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { CapabilityFacts } from "../../shared/capabilities";
 import { MODE_SPECS, TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { blankTeam, candidateHandle, runtimeLabel } from "../../shared/team";
 import { t } from "../i18n";
@@ -11,6 +12,7 @@ import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, RuntimeEdi
 import type { DocSession } from "./doc";
 import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, type CandidateDraft, type Draft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { useHistory } from "./history";
+import { agentChangeNote, RoleCapabilities, StartsWhenField } from "./RoleFields";
 import { StartModal } from "./StartModal";
 import { checkDraft, issuePlace, type Check, type Issue } from "./validate";
 
@@ -47,6 +49,7 @@ const modeHint = (mode: TeamMode) => {
 const modePattern = (mode: TeamMode) => (mode === "auto" ? `${MODE_SPECS.team.pattern} · ${MODE_SPECS.delegation.pattern}` : mode === "none" ? "" : MODE_SPECS[mode].pattern);
 
 const blankDraft = (name = ""): TeamDraft => toDraft(blankTeam(name) as unknown as Record<string, unknown>).team;
+const UNKNOWN_CAPABILITIES: CapabilityFacts = { skills: null, mcp: null };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Toasts
@@ -209,7 +212,8 @@ function ModeCards({ value, onChange }: { value: TeamMode; onChange(mode: TeamMo
 }
 
 
-function RoleCard({ role, index, onChange, onDuplicate, onRemove }: { role: RoleDraft; index: number; onChange(role: RoleDraft, group: string): void; onDuplicate(): void; onRemove(): void }) {
+function RoleCard({ role, roles, facts, index, onChange, onDuplicate, onRemove }: { role: RoleDraft; roles: RoleDraft[]; facts: CapabilityFacts; index: number; onChange(role: RoleDraft, group: string): void; onDuplicate(): void; onRemove(): void }) {
+  const [agentNote, setAgentNote] = useState<string | null>(null);
   const field = `roles.${index}`;
   const nameIssues = useIssues(`${field}.name`);
   const folderIssues = useIssues(`${field}.folders`);
@@ -227,10 +231,16 @@ function RoleCard({ role, index, onChange, onDuplicate, onRemove }: { role: Role
         </div>
       </div>
       <FieldIssues field={`${field}.name`} />
-      <RuntimeEditor runtime={role} field={field} onChange={(runtime, group) => onChange({ ...role, ...cleanRuntime(runtime) }, group)} />
+      <RuntimeEditor runtime={role} field={field} onChange={(runtime, group) => {
+        if (runtime.agent !== role.agent) setAgentNote(agentChangeNote(role, runtime.agent, facts));
+        onChange({ ...role, ...cleanRuntime(runtime) }, group);
+      }} />
+      {agentNote ? <p role="status">{agentNote}</p> : null}
+      <RoleCapabilities role={role} facts={facts} field={field} onChange={onChange} />
       <Slot field={`${field}.folders`} label={t("editor.role.folders")} hint={t("editor.role.foldersHint")}>
         <FolderChips folders={role.folders} invalid={hasError(folderIssues)} onChange={(folders) => onChange({ ...role, folders }, `${field}.folders`)} />
       </Slot>
+      <StartsWhenField role={role} roles={roles} field={`${field}.start`} onChange={(start) => onChange({ ...role, start }, `${field}.start`)} />
       <Slot field={`${field}.instructions`} label={t("editor.role.instructions")}>
         <GrowText value={role.instructions} rows={3} placeholder={t("editor.role.instructionsPlaceholder")} onChange={(instructions) => onChange({ ...role, instructions }, `${field}.instructions`)} />
       </Slot>
@@ -285,14 +295,14 @@ function EmptyBlock({ icon, text, action, field }: { icon: string; text: string;
  * The team editor. `variant` "preset" edits one of the plugin's presets: the session saves it instead of a file, there
  * is no "Save as preset", and `onBack` leaves for the Teams tab.
  */
-export function Editor({ session, variant = "file", onBack }: { session: DocSession; variant?: "file" | "preset"; onBack?(): void }) {
+export function Editor({ session, variant = "file", onBack, capabilityFacts = UNKNOWN_CAPABILITIES }: { session: DocSession; variant?: "file" | "preset"; onBack?(): void; capabilityFacts?: CapabilityFacts }) {
   const isPreset = variant === "preset";
   const first = session.value;
   const [broken, setBroken] = useState<BrokenDraft | null>(first.kind === "broken" ? first : null);
   const [readOnly, setReadOnly] = useState(session.readOnly);
   const history = useHistory<TeamDraft>(first.kind === "team" ? first.team : blankDraft());
   const team = history.value;
-  const check = useMemo(() => checkDraft(team), [team]);
+  const check = useMemo(() => checkDraft(team, capabilityFacts), [team, capabilityFacts]);
   const toasts = useToasts();
   const push = toasts.push;
   const [starting, setStarting] = useState(false);
@@ -415,7 +425,16 @@ export function Editor({ session, variant = "file", onBack }: { session: DocSess
   }
 
   // Edits
-  const setRole = (index: number, role: RoleDraft, group: string) => apply((draft) => ({ ...draft, roles: draft.roles.map((entry, at) => (at === index ? role : entry)) }), group);
+  const setRole = (index: number, role: RoleDraft, group: string) => apply((draft) => {
+    const previous = draft.roles[index]!;
+    const renamed = previous.name !== role.name && previous.name.trim() && role.name.trim();
+    const roles = draft.roles.map((entry, at) => {
+      const current = at === index ? role : entry;
+      if (!renamed || current.start?.kind !== "after") return current;
+      return { ...current, start: { ...current.start, roles: current.start.roles.map((name) => name.toLowerCase() === previous.name.toLowerCase() ? role.name : name) } };
+    });
+    return { ...draft, version: role.start ? 2 : draft.version, roles };
+  }, group);
   const setCandidate = (index: number, candidate: CandidateDraft, group: string) => apply((draft) => ({ ...draft, candidates: draft.candidates.map((entry, at) => (at === index ? candidate : entry)) }), group);
   const addRole = () => {
     const index = team.roles.length;
@@ -582,7 +601,7 @@ export function Editor({ session, variant = "file", onBack }: { session: DocSess
                   <>
                     <div className="te-grid">
                       {team.roles.map((role, index) => (
-                        <RoleCard key={index} role={role} index={index} onChange={(next, group) => setRole(index, next, group)} onDuplicate={() => duplicateRole(index)} onRemove={() => removeRole(index)} />
+                        <RoleCard key={index} role={role} roles={team.roles} facts={capabilityFacts} index={index} onChange={(next, group) => setRole(index, next, group)} onDuplicate={() => duplicateRole(index)} onRemove={() => removeRole(index)} />
                       ))}
                     </div>
                     <button type="button" className="te-add-card" onClick={addRole}><Icon name="plus" size={15} />{t("editor.role.add")}</button>

@@ -38,6 +38,18 @@ describe("tab sharing in a team file", () => {
     expect(tabAliases(team([{ name: "a", agent: "omp", ownTab: true }, { name: "b", agent: "omp" }, { name: "c", agent: "omp" }]))).toEqual({ c: "b" });
   });
 
+  it("does not start a gated role through an ungated role sharing its runtime", () => {
+    const gated = { ...build, start: { kind: "after", roles: [docs.name], result: "done" } };
+    expect(tabHome(team([gated, docs]), docs.name)).toBe(docs.name);
+    expect(tabHome(team([docs, gated]), build.name)).toBe(build.name);
+  });
+
+  it("keeps a capability assignment from becoming another role's standing instructions", () => {
+    const restricted = { ...build, skills: { mode: "only", names: ["verification"] } };
+    expect(tabHome(team([restricted, docs]), docs.name)).toBe(docs.name);
+    expect(tabHome(team([docs, restricted]), build.name)).toBe(build.name);
+  });
+
   it("is on unless the team turns it off, and a file without the block stays as written", () => {
     expect(sessionsOf(team([build]))).toEqual({ shareTabs: true, lazyStart: true });
     expect(sessionsOf(team([build], { shareTabs: false }))).toEqual({ shareTabs: false, lazyStart: true });

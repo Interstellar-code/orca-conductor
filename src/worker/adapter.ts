@@ -661,7 +661,7 @@ export class OrcaAdapter {
   }
 
   async closeTerminal(terminalId: string): Promise<void> {
-    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]).catch(() => undefined));
+    await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]));
   }
 
   async notify(title: string, body?: string): Promise<void> {

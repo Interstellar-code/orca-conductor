@@ -49,6 +49,21 @@ export const StartSchema = z.discriminatedUnion("kind", [
 ]);
 export type Start = z.output<typeof StartSchema>;
 
+export const CapabilitySchema = (max: number) => z.object({
+  mode: z.enum(["add", "only"]),
+  names: z.array(name).max(max),
+}).superRefine((capability, ctx) => {
+  if (capability.mode === "only" && !capability.names.length) {
+    ctx.addIssue({ code: "custom", path: ["names"], message: "only needs at least one name" });
+  }
+  const names = new Set<string>();
+  for (const entry of capability.names) {
+    const key = entry.toLowerCase();
+    if (names.has(key)) ctx.addIssue({ code: "custom", path: ["names"], message: `duplicate name "${entry}"` });
+    names.add(key);
+  }
+});
+
 export const RoleSchema = RuntimeSchema.extend({
   name,
   folders: z.array(z.string().trim().min(1)).default([]),
@@ -56,6 +71,8 @@ export const RoleSchema = RuntimeSchema.extend({
   /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
   ownTab: z.boolean().optional(),
   start: StartSchema.optional(),
+  skills: CapabilitySchema(3).optional(),
+  mcp: CapabilitySchema(4).optional(),
 });
 
 /**
@@ -232,14 +249,15 @@ export function sessionsOf(team: Pick<Team, "sessions">): { shareTabs: boolean; 
 
 /**
  * The roles that share a tab: each role that runs on the same agent, model, effort and surface as an earlier role of
- * the file maps (lower-cased name) to that earlier role's name. A role with `ownTab` neither leads a tab nor joins one. Empty when the team turns `shareTabs` off.
+ * the file maps (lower-cased name) to that earlier role's name. Explicit solo roles, gated roles, and roles with
+ * capability assignments do not share: their launch timing or standing instructions are specific to that role.
  */
 export function tabAliases(team: Pick<Team, "roles" | "sessions">): Record<string, string> {
   if (!sessionsOf(team).shareTabs) return {};
   const aliases: Record<string, string> = {};
   const leaders = new Map<string, string>();
   for (const role of team.roles) {
-    if (role.ownTab) continue;
+    if (role.ownTab || (role.start && role.start.kind !== "lead") || role.skills || role.mcp) continue;
     const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role.name.trim().toLowerCase()] = leader;

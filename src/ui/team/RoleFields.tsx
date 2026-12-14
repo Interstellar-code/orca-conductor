@@ -1,0 +1,72 @@
+import { useState } from "react";
+import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../shared/capabilities";
+import type { Start } from "../../shared/team";
+import { FieldIssues, Slot } from "./controls";
+import type { RoleDraft } from "./draft";
+
+type Kind = "skills" | "mcp";
+type Setting = NonNullable<RoleDraft[Kind]>;
+
+export function CapabilityField({ kind, role, facts, field, onChange }: { kind: Kind; role: RoleDraft; facts: CapabilityFacts; field: string; onChange(setting: Setting | undefined): void }) {
+  const [saved, setSaved] = useState<Setting>({ mode: "add", names: [] });
+  const [name, setName] = useState("");
+  const setting = role[kind];
+  const plan = capabilityPlan(role, facts)[kind];
+  const title = kind === "skills" ? "Skills" : "MCP servers";
+  const singular = kind === "skills" ? "skill" : "MCP server";
+  const limit = kind === "skills" ? 3 : 4;
+  const options = facts[kind];
+  const add = (value: string) => {
+    const trimmed = value.trim();
+    if (!setting || !trimmed || setting.names.length >= limit || setting.names.some((entry) => entry.toLowerCase() === trimmed.toLowerCase())) return;
+    onChange({ ...setting, names: [...setting.names, trimmed] });
+    setName("");
+  };
+  return <Slot field={field} label={title}>
+    <div className="te-capability">
+      <button type="button" role="switch" aria-label={`Assign ${kind === "skills" ? "skills" : "MCP servers"}`} aria-checked={!!setting} onClick={() => {
+        if (setting) { setSaved(setting); onChange(undefined); } else onChange(saved);
+      }}>{setting ? "Assigned" : "Own setup"}</button>
+      {!setting ? <><p>Off: {role.agent} loads its own {kind === "skills" ? "skills" : "MCP servers"}. This switch adds nothing and holds nothing back.{options ? ` ${options.length} found by Orca.` : ""}</p>{options === null ? <p>Orca could not list {title.toLowerCase()}; names are not checked.</p> : null}</> : <>
+        <div role="radiogroup" aria-label={`${title} mode`}>
+          {(["add", "only"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={setting.mode === mode} onClick={() => onChange({ ...setting, mode })}>{mode === "add" ? "Add to its own" : "Only these"}</button>)}
+        </div>
+        <div className="te-chips">
+          {plan.names.map((entry) => <span key={entry.name} className={`te-chip${entry.usable ? "" : " empty"}`} title={entry.reason}>{kind === "mcp" ? "⧉ " : ""}{entry.name} <button type="button" aria-label={`Remove ${singular} ${entry.name}`} onClick={() => onChange({ ...setting, names: setting.names.filter((item) => item !== entry.name) })}>×</button></span>)}
+        </div>
+        {setting.names.length < limit && (options === null ? <div><label>{kind === "skills" ? "Skill name" : "MCP server name"}<input value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(name); } }} /></label><button type="button" onClick={() => add(name)}>Add {kind === "skills" ? "skill" : "server"}</button></div> : <label>+ {kind === "skills" ? "skill" : "server"}<select value="" onChange={(event) => add(event.target.value)}><option value="">Choose {singular}</option>{options.filter((entry) => !setting.names.some((item) => item.toLowerCase() === entry.name.toLowerCase())).map((entry) => <option key={entry.name} value={entry.name} disabled={!entry.agents.includes(role.agent)} title={!entry.agents.includes(role.agent) ? `Not available for ${role.agent}` : undefined}>{entry.name}</option>)}</select></label>)}
+        {options === null ? <p>Orca could not list {title.toLowerCase()}; names are not checked.</p> : null}
+        <p>{plan.mode === "add" ? "The member keeps everything it has and is told to use these." : plan.level === "enforced" ? "Only these are held at launch." : `Told to use only these, but ${role.agent} has no launch setting to hold the others back: not enforced.`} {kind === "mcp" ? "The team file keeps server names only; commands, URLs and sign-ins stay in Orca." : ""}</p>
+      </>}
+      <FieldIssues field={`${field}.names`} />
+    </div>
+  </Slot>;
+}
+
+export function RoleCapabilities({ role, facts, field, onChange }: { role: RoleDraft; facts: CapabilityFacts; field: string; onChange(role: RoleDraft, group: string): void }) {
+  return <>{(["skills", "mcp"] as const).map((kind) => <CapabilityField key={kind} kind={kind} role={role} facts={facts} field={`${field}.${kind}`} onChange={(value) => onChange({ ...role, [kind]: value }, `${field}.${kind}`)} />)}</>;
+}
+
+export { agentChangeNote };
+
+export function StartsWhenField({ role, roles, field, onChange }: { role: RoleDraft; roles: RoleDraft[]; field: string; onChange(start: Start | undefined): void }) {
+  const start = role.start ?? { kind: "lead" as const };
+  const others = roles.filter((entry) => entry !== role);
+  return <Slot field={field} label="Starts when">
+    <select aria-label="Starts when" value={start.kind} onChange={(event) => {
+      const kind = event.target.value;
+      onChange(kind === "after" ? { kind: "after", roles: [], result: "done" } : kind === "condition" ? { kind: "condition", text: "", check: "command", command: undefined } : undefined);
+    }}><option value="lead">The lead needs it</option><option value="after" disabled={!others.length}>After another role</option><option value="condition">A condition holds</option></select>
+    {!others.length ? <p>Add another role to wait for it.</p> : null}
+    {start.kind === "after" ? <>
+      <div>{start.roles.map((name) => <span key={name}>{name}{!others.some((other) => other.name.toLowerCase() === name.toLowerCase()) ? ": not a role" : ""} <button type="button" aria-label={`Remove dependency ${name}`} onClick={() => onChange({ ...start, roles: start.roles.filter((entry) => entry !== name) })}>×</button> </span>)}</div>
+      <select aria-label="Wait for role" value="" onChange={(event) => { if (event.target.value) onChange({ ...start, roles: [...start.roles, event.target.value] }); }}><option value="">Choose a role</option>{others.filter((other) => !start.roles.includes(other.name)).map((other) => <option key={other.name} value={other.name}>{other.name}</option>)}</select>
+      <label>Result <select value={start.result} onChange={(event) => onChange({ ...start, result: event.target.value === "passed" ? "passed" : "done" })}><option value="done">Done</option><option value="passed">Passed</option></select></label>
+      <p>Waits until {start.roles.join(" and ") || "the selected roles"} report {start.result} on the board. Plain board state: no model call.</p>
+    </> : start.kind === "condition" ? <>
+      <label>Condition <textarea value={start.text} onChange={(event) => onChange({ ...start, text: event.target.value })} /></label>
+      <label>Checked by <select value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></label>
+      {start.check === "command" ? <label>Command <input value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></label> : null}
+    </> : null}
+  </Slot>;
+}

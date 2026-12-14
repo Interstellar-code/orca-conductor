@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addBatch, addTasks, attachPacket, claimTask, completeTask, createRun, finishMember, markCollected, summarizeBatch, upsertMember, updateMember } from "../src/shared/collab";
+import { addBatch, addTasks, attachPacket, claimTask, completeTask, createRun, finishMember, markCollected, nextStep, summarizeBatch, upsertMember, updateMember } from "../src/shared/collab";
 import { TeamSchema, type Start } from "../src/shared/team";
 import { closableMembers, openRole, roleGate, roleResult, startProblems, stuckRoles, waitingOnRole } from "../src/shared/role-start";
 
@@ -70,14 +70,17 @@ describe("role results and gates", () => {
 
   it("handles command and Jev conditions", () => {
     const run = { ...board(["reviewer"]), roleStart: { reviewer: condition("command", "unit") } };
+    const checked = (state: "fail" | "pass" | "unclear", detail = "") => ({
+      ...run, startChecks: { reviewer: { state, detail, tries: 1, at: now, boardSeq: 0 } },
+    });
     expect(roleGate(run, "reviewer")).toEqual({ state: "checking", command: "unit" });
-    expect(roleGate({ ...run, startChecks: { reviewer: { state: "fail" } } }, "reviewer")).toEqual({ state: "checking", command: "unit" });
-    expect(roleGate({ ...run, startChecks: { reviewer: { state: "pass" } } }, "reviewer")).toEqual({ state: "open" });
-    expect(roleGate({ ...run, startChecks: { reviewer: { state: "unclear", detail: "timed out" } } }, "reviewer")).toMatchObject({ state: "lead-decides", reason: "timed out", text: "Ready" });
+    expect(roleGate(checked("fail"), "reviewer")).toEqual({ state: "checking", command: "unit" });
+    expect(roleGate(checked("pass"), "reviewer")).toEqual({ state: "open" });
+    expect(roleGate(checked("unclear", "timed out"), "reviewer")).toMatchObject({ state: "lead-decides", reason: "timed out", text: "Ready" });
     expect(roleGate({ ...run, roleStart: { reviewer: condition("jev") } }, "reviewer")).toMatchObject({ state: "lead-decides", text: "Ready" });
     for (const held of [
       { ...run, roleStart: { reviewer: condition("jev") } },
-      { ...run, startChecks: { reviewer: { state: "unclear" as const } } },
+      checked("unclear"),
     ]) {
       expect(roleGate(held, "reviewer", { fallback: "hold" })).toMatchObject({ state: "waiting", reason: expect.stringContaining("held") });
       expect(stuckRoles(held, { fallback: "hold" })).toEqual([]);
@@ -108,6 +111,20 @@ describe("role results and gates", () => {
   });
 });
 
+describe("role fallback scheduling", () => {
+  it("uses the configured fallback before deciding whether to notify the lead", () => {
+    const run = { ...board(["fixer"]), roleStart: { fixer: condition("jev") } };
+    expect(nextStep(run, { fallback: "team-lead" }).kind).toBe("notify-lead");
+    expect(nextStep(run, { fallback: "hold" }).kind).toBe("none");
+  });
+
+  it("leaves command-check notices to the role-specific lead message", () => {
+    const run = { ...board(["fixer"]), roleStart: { fixer: condition("command", "verify") },
+      startChecks: { fixer: { state: "unclear" as const, tries: 1, at: now, detail: "unavailable", boardSeq: 0 } } };
+    expect(nextStep(run, { fallback: "team-lead", commandNotices: true }).kind).toBe("none");
+  });
+});
+
 describe("closable members", () => {
   it("requires idle, collected, unretired members with no outstanding role work", () => {
     let run = board(["fixer"]);
@@ -124,6 +141,28 @@ describe("closable members", () => {
     expect(closableMembers({ ...ready, members: [{ ...member, collected: false }] })).toEqual([]);
     expect(closableMembers({ ...ready, tasks: [{ ...accepted, state: "todo" }] })).toEqual([]);
     expect(closableMembers({ ...ready, tasks: [{ ...accepted, acceptedAt: undefined }] })).toEqual([]);
+  });
+
+  it("keeps an accepted member available for ready shared work", () => {
+    let run = board(["fixer"]);
+    run = upsertMember(run, { role: "fixer", agentId: "a", title: "fixer", task: "" }, now);
+    run = claimTask(run, "a", "T1", now).run;
+    run = completeTask(run, "a", "T1", "Finished", now).run;
+    run = markCollected(finishMember(run, "a", "completed", "Done", now), now);
+    run = { ...run, tasks: run.tasks.map((task) => ({ ...task, acceptedAt: now })) };
+    run = addTasks(run, [{ title: "Shared task" }], "lead", now).run;
+    expect(closableMembers(run)).toEqual([]);
+  });
+
+  it("increments completion revisions after a task is reopened and completed again", () => {
+    let run = board(["fixer"]);
+    run = upsertMember(run, { role: "fixer", agentId: "a", title: "fixer", task: "" }, now);
+    run = claimTask(run, "a", "T1", now).run;
+    run = completeTask(run, "a", "T1", "First", now).run;
+    expect(run.tasks[0].completionRevision).toBe(1);
+    run = { ...run, tasks: [{ ...run.tasks[0], state: "doing" }] };
+    run = completeTask(run, "a", "T1", "Second", now).run;
+    expect(run.tasks[0].completionRevision).toBe(2);
   });
 
   it("does not close a member holding an unassigned task", () => {
@@ -147,7 +186,7 @@ describe("closable members", () => {
     run = attachPacket(run, "T1");
     run = claimTask(run, "a", "T1", now).run;
     run = markCollected(finishMember(run, "a", "completed", "Finished", now), now);
-    expect(run.tasks[0]).toMatchObject({ state: "done", owner: "a" });
+    expect(run.tasks[0]).toMatchObject({ state: "done", owner: "a", completionRevision: 1 });
     expect(closableMembers(run)).toEqual([]);
     run = summarizeBatch(run, "Reviewed", now);
     expect(closableMembers(run)).toEqual([run.members[0]]);

@@ -4,7 +4,7 @@ import {
   markPlansNotified, MAX_DISPATCHES, mayTake, nextStep, normalizeRun, pendingPlans, rejectTask, releaseTask, retireRole, reviewPlan, runFinished, startRound,
   submitPlan, taskBoardText, taskOf, taskReady, unstaffedRoles, updateMember, updateTasks, upsertMember, waitingOn, TO_ALL, type Run,
   claimPaths, markVerdictsDelivered, retireMember, touchMember, undeliveredVerdicts, memberName, memberTitle,
-  MAX_REMINDERS, owingMembers, stalledTasks, taskDetail, wakeMembers,
+  MAX_REMINDERS, owingMembers, stalledTasks, taskDetail, wakeMembers, acceptTasks, releaseRoles, closeMember,
 } from "../src/shared/collab";
 
 const T = "2026-11-12T00:00:00.000Z";
@@ -22,6 +22,53 @@ function team(planApproval = false): Run {
 }
 
 const idle = (run: Run, ...ids: string[]) => ids.reduce((state, id) => updateMember(state, id, { state: "done" }, T), run);
+
+describe("role start gates and acceptance", () => {
+  it("stores verdicts and accepts only finished tasks atomically", () => {
+    let run = claimTask(team(), "a", "T1", T).run;
+    run = completeTask(run, "a", "T1", "checked", T, "pass").run;
+    expect(taskOf(run, "T1")?.verdict).toBe("pass");
+    expect(acceptTasks(run, ["T1", "T2"], T).errors).not.toEqual([]);
+    expect(taskOf(acceptTasks(run, ["T1", "T2"], T).run, "T1")?.acceptedAt).toBeUndefined();
+    expect(taskOf(acceptTasks(run, ["T1"], T).run, "T1")?.acceptedAt).toBe(T);
+    const accepted = acceptTasks(run, ["T1"], T).run;
+    const reopened = rejectTask(accepted, "T1", "Needs more work", T).run;
+    expect(taskOf(reopened, "T1")).toMatchObject({ state: "todo", acceptedAt: undefined, verdict: undefined });
+  });
+
+  it("gates dispatch and staffing until released, without changing default dispatch", () => {
+    let run = idle(team(), "a", "u");
+    run = { ...run, roleStart: { api: { kind: "after", roles: ["ui"], result: "done" } } };
+    expect(dispatchPlan(run).some((entry) => entry.taskId === "T1")).toBe(true);
+    expect(dispatchPlan(run, (role) => role !== "api").some((entry) => entry.taskId === "T1")).toBe(false);
+    expect(nextStep(run)).toEqual({ kind: "dispatch", assignments: [{ taskId: "T4", agentId: "u" }] });
+    expect(taskBoardText(run)).toContain("waits for role start: after ui is done");
+    run = releaseRoles(run, ["api"], T);
+    expect(nextStep(run)).toMatchObject({ kind: "dispatch", assignments: [{ taskId: "T1", agentId: "a" }, { taskId: "T4", agentId: "u" }] });
+    run = closeMember(run, "a", T);
+    expect(unstaffedRoles(run, () => false)).toEqual([]);
+    expect(unstaffedRoles(run)).toEqual(["api"]);
+  });
+
+  it("notifies the lead rather than starting a round with gated work", () => {
+    let run = createRun({ id: "R", leadAgentId: "lead", workspaceId: "w", mode: "team", title: "t", now: T });
+    run = upsertMember(run, { role: "api", agentId: "a", title: "api", task: "" }, T);
+    run = idle(run, "a");
+    run = addTasks(run, [{ title: "Review", role: "ui" }], "lead", T).run;
+    run = { ...run, roleStart: { ui: { kind: "after", roles: ["api"], result: "done" } } };
+    expect(nextStep(run)).toEqual({ kind: "notify-lead" });
+    expect(startRound(run, T).members[0].state).toBe("working");
+    run = { ...run, roleStart: { api: { kind: "condition", text: "ready", check: "jev", command: undefined } } };
+    expect(startRound(run, T).members[0].state).toBe("done");
+  });
+
+  it("normalizes legacy runs without start state", () => {
+    const run = normalizeRun(team());
+    expect(run.roleStart).toEqual({});
+    expect(run.startReleased).toEqual([]);
+    expect(run.startChecks).toEqual({});
+  });
+});
 
 describe("adding tasks", () => {
   it("numbers tasks and resolves dependencies by position or id", () => {
