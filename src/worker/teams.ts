@@ -16,19 +16,43 @@ export interface TeamFile {
   title: string;
   team: Team | null;
   errors: string[];
+  unreadable?: true;
 }
 
-/** The team files in a checkout. */
+export class TeamDirectoryReadError extends Error {}
+
+/** The team files in a checkout. Only a missing directory means there are no teams. */
 export async function teamFiles(root: string): Promise<TeamFile[]> {
   const dir = join(root, TEAMS_DIR);
-  const names = await readdir(dir).catch(() => [] as string[]);
+  const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error.code ?? error.message}).`);
+  });
   const files: TeamFile[] = [];
-  for (const name of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+    const { name } = entry;
+    if (!name.endsWith(TEAM_SUFFIX)) continue;
     const file = `${TEAMS_DIR}/${name}`;
-    const parsed = parseTeam(await readFile(join(dir, name), "utf8").catch(() => ""));
-    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title: name.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
+    const title = name.slice(0, -TEAM_SUFFIX.length);
+    let text: string;
+    try {
+      if (!entry.isFile()) throw new Error("Not a regular file.");
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(join(dir, name)));
+    } catch (reason) {
+      const error = reason as NodeJS.ErrnoException;
+      if (error.code !== "ENOENT") files.push({ file, title, team: null, errors: [error.code ?? error.message], unreadable: true });
+      continue;
+    }
+    const parsed = parseTeam(text);
+    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title, team: null, errors: parsed.errors });
   }
   return files;
+}
+
+/** Checkout files take precedence over named presets. */
+export function findTeamFile(files: readonly TeamFile[], name: string): TeamFile | undefined {
+  const key = name.toLowerCase();
+  return files.find((candidate) => candidate.file === name || candidate.title.toLowerCase() === key || candidate.file.toLowerCase().endsWith(`/${key}${TEAM_SUFFIX}`));
 }
 
 async function ensureIgnored(root: string): Promise<void> {

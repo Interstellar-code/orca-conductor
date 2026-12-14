@@ -108,6 +108,7 @@ export function Combo({ value, onChange, suggestions, placeholder, invalid, labe
       event.preventDefault();
       pick(items[active]!.value);
     } else if (event.key === "Escape" && shown) {
+      event.preventDefault();
       event.stopPropagation();
       setOpen(false);
     }

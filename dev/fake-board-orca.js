@@ -1,6 +1,7 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
+import { archiveFixture } from "./board-archive-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }) {
@@ -61,6 +62,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   let summaryCalls = 0;
   let starting = scenario === "runs-starting" || scenario === "runs-chat";
   let detailFailure = false;
+  let probeCalls = 0;
+  let retentionCalls = 0;
   let inboxLocked = params.get("feature") === "inbox" && requested === "refresh-held";
   const inboxRepository = "example/software";
   const inboxIssue = (number, title, labels, state) => ({
@@ -73,6 +76,11 @@ function projectWorkstreams({ projectId, name: projectName }) {
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
   let releaseRefresh;
+  let archive;
+  let releaseArchiveSearch;
+  let failTeamOperation;
+  let teamsLoading = scenario === "teams-loading";
+  let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
@@ -88,6 +96,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
     completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },
     failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
     restoreRunDetail: () => { detailFailure = false; },
+    releaseArchiveSearch: () => releaseArchiveSearch?.(),
+    failTeamOperation: () => failTeamOperation?.(),
+    restoreTeamUsage: () => { teamUsageUnavailable = false; },
   };
   window.orca = {
     locale: "en",
@@ -170,7 +181,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
               throw new Error("The summary could not be read.");
             }
-            if (scenario === "summary-error") throw new Error("The summary could not be read.");
+            if (scenario === "summary-error" || scenario === "settings-history-error") throw new Error("The summary could not be read.");
             const allProjects = input.allProjects === true;
             return { ...fixture.summary,
               ...(overview && overviewScenario === "needs-you" ? { waitingOnYou: 5 } : {}),
@@ -199,10 +210,15 @@ function projectWorkstreams({ projectId, name: projectName }) {
               return [row, boardRunsFixture[0]];
             }
             if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
-            return boardRunsFixture;
+            return params.get("archive") === "paged"
+              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              : boardRunsFixture;
           }
           case "api.boardRunDetail": {
             if (detailFailure) throw new Error("Run detail unavailable");
+            if (params.get("archive") === "paged" && input.runId === "R38" && (input.allProjects || input.projectId === "web")) {
+              return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             const detail = boardRunDetail(input.runId);
             return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
@@ -214,9 +230,42 @@ function projectWorkstreams({ projectId, name: projectName }) {
               : input.runId === "ended" && input.projectId === "web"
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
-          case "api.runDetail": return boardRunDetail(input.runId);
-          case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
+          case "api.runDetail":
+            if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            return boardRunDetail(input.runId);
+          case "api.boardTeams": {
+            if (input.projectId !== "web") return emptyBoardTeams;
+            if (scenario === "teams-loading") {
+              if (!teamsLoading) return emptyBoardTeams;
+              const { promise, reject } = Promise.withResolvers();
+              failTeamOperation = () => { teamsLoading = false; reject(new Error("Connection lost")); };
+              return promise;
+            }
+            if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
+            return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
+          }
+          case "api.openBoardTeam": {
+            if (scenario !== "teams-open-error") return { ok: true };
+            const { promise, reject } = Promise.withResolvers();
+            failTeamOperation = () => reject(new Error("Editor unavailable"));
+            return promise;
+          }
+          case "api.boardTeamRead": {
+            if (input.projectId !== "web") return { ok: false, error: "missing" };
+            if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
+            const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
+            return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
+          }
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.archiveRuns":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
+              await new Promise(resolve => { releaseArchiveSearch = resolve; });
+            }
+            return archive.list(input);
+          case "api.archiveDetail":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            return archive.detail(input.runId);
           case "api.boardActivity": {
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
@@ -227,14 +276,43 @@ function projectWorkstreams({ projectId, name: projectName }) {
               ? input.before ? "2026-12-000002" : "2026-12-000003" : null;
             return { rows, nextBefore, count: null, item: null };
           }
-          case "api.intakeAutomations":
-            return { ok: true, reason: null, automations: scenario === "settings-unconfigured"
-              ? [{ name: "GitHub label trigger", status: "unconfigured" }] : [] };
-          case "api.routing": return { ok: true, rules: [], projectId: input.projectId };
+          case "api.intakeAutomations": {
+            if (scenario === "settings-refresh-held" && ++probeCalls > 1) {
+              await new Promise((resolve) => { releaseRefresh = resolve; });
+            }
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { sweepMinutes, github } = config.settings.intake;
+            return { ok: true, reason: null, automations: [
+              { name: "Intake sweep", status: "exists", trigger: `Every ${sweepMinutes} min`, runs: "Conductor command" },
+              { name: "GitHub label trigger", status: github.repository ? "unknown" : "unconfigured",
+                trigger: github.repository ? `github.labeled repository=${github.repository} label=${github.label}` : "No GitHub repository", runs: "Conductor command" },
+            ] };
+          }
+          case "api.routing": {
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const installed = workstreams().live.workstreams;
+            const rules = config.settings.routing.rules.map(({ id, goesTo: { workstream } }) => {
+              const view = installed.find((flow) => flow.id === workstream);
+              const active = workstream !== "docs" && view !== undefined;
+              return { id, workstreamId: workstream, workstream: active ? view.name : workstream, active,
+                firstStage: active ? view.blocks.find((block) => block.kind === "team")?.title ?? null : null,
+                problem: active ? null : `Unknown workstream: ${workstream}` };
+            });
+            return { ok: true, rules, projectId: input.projectId, fallback: config.decisions.find(({ id }) => id === "route").fallback,
+              manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" } };
+          }
+          case "api.settingsOpenFile":
+            return input.projectId === workstreamProject.projectId ? { ok: true } : { ok: false, error: "No file in this project." };
           case "api.factoryStatus": return fixture.status(input.projectId);
           case "api.archiveRetention": {
-            const limited = scenario !== "settings-defaults";
-            return { ok: true, keepDays: limited ? 45 : null, keepAtLeast: limited ? 150 : 200,
+            if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { keepDays, keepAtLeast } = config.settings.archive;
+            const limited = keepDays !== null;
+            return { ok: true, keepDays, keepAtLeast,
               ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };

@@ -24,6 +24,6 @@ export function boardRegistry(projects: BoardProjectView[]): BoardTabs {
     runs: { Component: (props) => <RunsTab {...props} hasTab={hasTab} read={(scope) => call("boardRuns", scope)} /> },
     archive: { Component: (props) => <ArchiveTab {...props} hasTab={hasTab} /> },
     activity: { Component: (props) => <ActivityTab {...props} readyTabs={readyTabs} /> },
-    settings: { Component: SettingsTab },
+    settings: { Component: (props) => <SettingsTab {...props} hasTab={hasTab} /> },
   };
 }

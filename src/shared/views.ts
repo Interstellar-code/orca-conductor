@@ -336,6 +336,7 @@ export interface WorkstreamsView {
     running: WorkstreamRunningItem[];
   }[];
   teams: WorkstreamTeamUsage[];
+  projectProblems?: { projectId: string; projectName: string; message: string }[];
 }
 
 /** Present only when the run's factory item can be joined. */
@@ -754,6 +755,8 @@ export interface ProjectView {
   kind: "git" | "folder";
   hostId: string;
   teams: { file: string; title: string; errors: string[]; mode: TeamMode | null }[];
+  /** Team inventory could not be read; the empty list is not authoritative. */
+  teamProblem?: string;
 }
 
 export interface WorkspaceAgentView {

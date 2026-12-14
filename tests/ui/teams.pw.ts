@@ -57,6 +57,20 @@ test("Teams shows a planner focus failure and clears it on a successful retry", 
   expect(pageErrors).toEqual([]);
 });
 
+test("Teams shows a scoped read failure without hiding presets or calling it empty", async ({ page }) => {
+  await openSidebar(page, { tab: "Teams", width: 400, params: { teams: "board", teamRead: "error" } });
+  const panel = teams(page);
+  await expect(panel.getByRole("alert")).toContainText("Could not read .conductor/teams/ (ENOTDIR).");
+  await expect(panel.getByText("No team files yet.")).toHaveCount(0);
+  await expect(panel.getByText("Workspace preset")).toBeVisible();
+  await expectNoSideScroll(page);
+  await expect(panel).toMatchAriaSnapshot({ name: "teams-read-error.aria.yml" });
+  await expectLook(page, panel, "teams-read-error.png");
+  await setFocus(page, "feature");
+  await expect(panel.getByRole("button", { name: /checks\.team\.json/ })).toBeVisible();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
 test("Teams shows saved preset edits when returning from the editor", async ({ page }) => {
   await openSidebar(page, { tab: "Teams", params: { teams: "board" } });
   await teams(page).getByRole("button", { name: "Edit", exact: true }).click();

@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { runtimeLabel, teamTitle, type Preset, type Team } from "../../shared/team";
 import type { AppState } from "../../shared/views";
 import { t } from "../i18n";
-import { Badge, Button, Empty, Icon, Spinner } from "../kit";
+import { Badge, Banner, Button, Empty, Icon, Spinner } from "../kit";
 import { call } from "../orca";
 import { useTeamFiles } from "./team-files";
 
@@ -19,7 +19,7 @@ function Summary({ team }: { team: Team }) {
 
 export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; refresh(): void; onEditPreset(preset: Preset): void }) {
   const root = state.focused?.path ?? null;
-  const { files, reload: load } = useTeamFiles(root);
+  const { files, error: inventoryError, reload: load } = useTeamFiles(root);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
     <div className="stack" style={{ "--gap": "16px" } as CSSProperties}>
       <div className="stack" style={{ "--gap": "8px" } as CSSProperties}>
         <span className="h3">{state.focused?.name ? t("app.teams.projectTeams", { project: state.focused.projectName ?? state.focused.name }) : t("app.teams.noProject")}</span>
-        {!root ? null : files === null ? <Spinner /> : files.length ? (
+        {!root ? null : inventoryError !== null ? <Banner tone="error" action={<Button size="sm" onClick={load}>{t("app.retry")}</Button>}>{inventoryError}</Banner> : files === null ? <Spinner /> : files.length ? (
           <div className="stack" style={{ "--gap": "6px" } as CSSProperties}>
             {files.map((entry) => (
               <button key={entry.file} type="button" className="card click stack" style={{ "--gap": "3px", textAlign: "left" } as CSSProperties} onClick={() => open(entry.file)}>

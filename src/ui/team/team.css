@@ -271,12 +271,25 @@
 html.light .te-avatar, html.light .te-facet.pattern, html.light .te-section-icon, html.light .te-mode-icon, html.light .te-chip > svg { color: color-mix(in srgb, var(--tone, var(--primary)) 62%, #000); }
 html.light .te-avatar, html.light .te-section-icon, html.light .te-mode-icon { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 
-.tz-wizard { max-width: 1000px; margin: auto; padding: 24px; }
+.tz-wizard { width: min(100%, 1000px); margin: auto; padding: clamp(8px, 2.5vw, 24px); overflow-wrap: anywhere; }
 .tz-wizard-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .tz-wizard header, .tz-wizard footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .tz-wizard nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
-.tz-wizard section { min-width: 0; padding: 20px; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.tz-wizard section { min-width: 0; padding: clamp(12px, 2.5vw, 20px); margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
 .tz-wizard label { display: block; margin: 12px 0; }
 .tz-wizard input, .tz-wizard textarea, .tz-wizard select { max-width: 100%; }
 .tz-wizard textarea { display: block; width: 100%; min-height: 100px; }
-.tz-wizard [role="dialog"] { position: fixed; z-index: 20; right: 0; top: 0; bottom: 0; width: min(420px, 100%); overflow: auto; margin: 0; box-shadow: 0 0 0 100vmax #0008; }
+.tz-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.tz-wizard .tz-choice { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 10px 12px; text-align: left; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.tz-wizard .tz-choice[aria-pressed="true"], .tz-wizard .tz-choice:has(:checked) { border-color: var(--primary); }
+.tz-choice:focus-visible, .tz-choice:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.tz-choice small { color: var(--muted-fg); }
+.tz-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
+.tz-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; overflow-wrap: anywhere; }
+.tz-review > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.tz-review header { justify-content: space-between; margin-block-end: 6px; }
+.tz-review h4, .tz-review ul { margin: 0; }
+.tz-review ul { padding-inline-start: 18px; }
+.tz-review-goal { white-space: pre-wrap; }
+.tz-drawer { position: fixed; inset: 0 0 0 auto; width: min(420px, 100%); max-width: 100%; max-height: 100%; height: 100%; overflow: auto; margin: 0; padding: 20px; color: var(--fg); background: var(--card); border: 0; border-inline-start: 1px solid var(--border); }
+.tz-drawer::backdrop { background: #0008; }

@@ -580,6 +580,8 @@
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const teamsScene = params.get("teams");
   let plannerFocusFails = teamsScene === "planner-focus";
+  let teamReadError = params.get("teamRead") === "error";
+  if (params.has("teamRead")) window.__setTeamReadError = (value) => { teamReadError = value; };
   let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
   const mainTeamFiles = [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
   const projectTeams = new Map([
@@ -944,6 +946,10 @@
       flows.workstreams[0].running[0].stageTitle += ` ${long}`;
     }
     for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => scope.allProjects || row.projectId === scope.projectId);
+    if (overview === "all-projects" && params.get("teamsPartial") && scope.allProjects) {
+      flows.projectProblems = [{ projectId: "other-project", projectName: "support", message: "Could not read .conductor/teams/ (ENOTDIR)." }];
+      for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => row.projectId !== "other-project");
+    }
     return overviewRead(method, input, flows);
   };
   window.orca = Object.freeze({
@@ -1034,6 +1040,7 @@
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
+            if (teamReadError && input.root === "/project/settings") throw new Error("Could not read .conductor/teams/ (ENOTDIR).");
             if (teamsScene === "none") return [];
             return teamsScene === "board" ? projectTeams.get(input.root) ?? [] : mainTeamFiles;
           }

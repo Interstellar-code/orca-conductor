@@ -20,7 +20,7 @@ export function StartCard({ focused, presets, onLaunched, hintId, consumeHint }:
   const requestField = useRef<HTMLDivElement>(null);
   const handled = useRef<number | null>(null);
   const path = focused?.path ?? null;
-  const { files } = useTeamFiles(path);
+  const { files, error: inventoryError, reload } = useTeamFiles(path);
   const [picked, setPicked] = useState("");
   const [where, setWhere] = useState<Destination>("here");
   const [name, setName] = useState("");
@@ -41,7 +41,7 @@ export function StartCard({ focused, presets, onLaunched, hintId, consumeHint }:
     key: `file:${file.file}`, label: `${file.title} · ${file.file}`, mode: file.team.mode,
     source: { kind: "file" as const, file: file.file, root: path },
   }] : []);
-  const presetChoices = presets.map((preset) => ({
+  const presetChoices = files === null ? [] : presets.map((preset) => ({
     key: `preset:${preset.id}`, label: teamTitle(preset.team), mode: preset.team.mode,
     source: { kind: "preset" as const, presetId: preset.id },
   }));
@@ -81,12 +81,12 @@ export function StartCard({ focused, presets, onLaunched, hintId, consumeHint }:
         <span className="tiny muted">{t("runs.start.adHoc")}</span>
       </div>
       {!focused || !path ? <Empty icon="folder">{t("runs.start.noWorkspace")}</Empty> : <>
-        <Field label={t("app.start.team")}>
+        {inventoryError !== null ? <Banner tone="error" action={<Button size="sm" onClick={reload}>{t("app.retry")}</Button>}>{inventoryError}</Banner> : <Field label={t("app.start.team")}>
           {files === null ? <Spinner /> : choice ? <select className="select" value={choice.key} onChange={(event) => setPicked(event.target.value)}>
             {fileChoices.length ? <optgroup label={t("runs.start.projectTeams")}>{fileChoices.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}</optgroup> : null}
             {presetChoices.length ? <optgroup label={t("app.teams.presets")}>{presetChoices.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}</optgroup> : null}
           </select> : <span className="small muted">{t("app.start.noTeams")}</span>}
-        </Field>
+        </Field>}
         <div ref={requestField}><Field label={t("runs.start.request")}><AutoText value={request} onChange={setRequest} rows={2} /></Field></div>
         <div className="sidebar-start-options">
           <div className="stack" role="group" aria-label={t("app.start.mode")}>

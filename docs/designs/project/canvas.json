@@ -21,6 +21,14 @@
       "y": 0,
       "is_interactive": true
     },
+    "FactoryArchiveStates.dc.html": {
+      "w": 1400,
+      "h": 1800,
+      "page": "factory",
+      "title": "Factory · Archive states",
+      "x": 0,
+      "y": 986
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -246,6 +254,7 @@
     "PanelTeams.dc.html",
     "DesignSystem.dc.html",
     "Factory.dc.html",
+    "FactoryArchiveStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",
