@@ -87,5 +87,10 @@ function SettingsSection({ section, data, go }: { section: Section; data: Reads;
   }
   if (section === "gates") return <section aria-label="Gates and guardrails"><h3>Gates and guardrails</h3><p>What needs you, and when the factory stops and asks.</p><p>Plan approval: {values.gates.planApproval ? "On" : "Off"}</p>{!values.gates.planApproval && <p>Off: plans go straight to Build. Merge and release still wait for you.</p>}<p>Merge and release: Always on</p><p>Rework limit per stage: {values.gates.reworkLimit} rounds</p><p>Escalate after: {values.gates.escalateAfterHours} h</p><p>One item per worktree: Always on</p><p>Two limits can send an item to you, and the first one reached wins: the rework limit after {values.gates.reworkLimit} rounds, or {values.gates.escalateAfterHours} h in one stage.</p></section>;
   if (section === "decisions") return <section aria-label="Decisions"><h3>Decisions</h3><p>What the factory does when a rule cannot answer a question.</p><h4>Decisions are off</h4><p>No decision model is connected, so you and the team leads make every call. This is what the factory does at each point instead.</p>{settings.decisions.filter((point) => ["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].includes(point.id)).map((point) => <p key={point.id}>{point.name}: {point.fallback === "hold" ? "Hold the item for you" : point.fallback === "team-lead" ? "Team lead decides" : point.fallback === "escalate" ? "Escalate to you" : point.id === "route" ? "You pick in the Inbox" : "Sent to you"}</p>)}</section>;
-  return <section aria-label="Archive"><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p><p>Archive retention settings and clean-up estimates are not available.</p></section>;
+  const { keepDays, keepAtLeast } = values.archive;
+  return <section aria-label="Archive"><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p>
+    <dl><dt>Keep runs for</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd>
+      <dt>Always keep at least</dt><dd>{keepAtLeast} runs</dd></dl>
+    <p>Automatic clean-up is not enabled. Runs are not deleted automatically.</p>
+  </section>;
 }

@@ -12,6 +12,7 @@ const expected = {
     { id: "feature-kind", when: { kinds: ["feature"] }, goesTo: { workstream: "development", block: null } },
   ] },
   gates: { planApproval: true, reworkLimit: 2, escalateAfterHours: 4, runReleaseStage: false },
+  archive: { keepDays: null, keepAtLeast: 200 },
   decisions: {},
   commands: [],
 };
@@ -43,6 +44,12 @@ describe("FactorySettingsSchema", () => {
     ["excess rework", { version: 1, gates: { reworkLimit: 6 } }],
     ["excess escalation window", { version: 1, gates: { escalateAfterHours: 169 } }],
     ["fractional escalation window", { version: 1, gates: { escalateAfterHours: 1.5 } }],
+    ["retention below one week", { version: 1, archive: { keepDays: 6 } }],
+    ["retention above 3650 days", { version: 1, archive: { keepDays: 3651 } }],
+    ["fractional retention", { version: 1, archive: { keepDays: 7.5 } }],
+    ["minimum below 50", { version: 1, archive: { keepAtLeast: 49 } }],
+    ["minimum above 2000", { version: 1, archive: { keepAtLeast: 2001 } }],
+    ["unknown retention field", { version: 1, archive: { cleanup: true } }],
     ["empty condition", { version: 1, routing: { rules: [{ ...rule, when: {} }] } }],
     ["empty condition list", { version: 1, routing: { rules: [{ ...rule, when: { labels: [] } }] } }],
     ["unknown item kind", { version: 1, routing: { rules: [{ ...rule, when: { kinds: ["epic"] } }] } }],
@@ -69,6 +76,12 @@ describe("FactorySettingsSchema", () => {
     expect(first.intake).toEqual({ ...expected.intake, github: { ...expected.intake.github, repository: "org/project" } });
     first.routing.rules[0].when.labels?.push("extra");
     expect(defaultFactorySettings()).toEqual(expected);
+  });
+
+  it("keeps explicit retention, including bounds, and fills omitted archive settings", () => {
+    expect(FactorySettingsSchema.parse({ version: 1, archive: { keepDays: 7 } }).archive).toEqual({ keepDays: 7, keepAtLeast: 200 });
+    expect(FactorySettingsSchema.parse({ version: 1, archive: { keepDays: 3650, keepAtLeast: 50 } }).archive).toEqual({ keepDays: 3650, keepAtLeast: 50 });
+    expect(FactorySettingsSchema.parse({ version: 1, archive: { keepDays: null, keepAtLeast: 2000 } }).archive).toEqual({ keepDays: null, keepAtLeast: 2000 });
   });
 
   it("keeps structurally valid legacy rules readable even when their conditions overlap and targets are stale", () => {

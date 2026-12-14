@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_REWORK_LIMIT, reworkLimitSchema } from "./item-flow";
+import { KEEP_AT_LEAST_DEFAULT, KEEP_AT_LEAST_MAX, KEEP_AT_LEAST_MIN, KEEP_DAYS_MAX, KEEP_DAYS_MIN } from "./retention";
 import { WORK_ITEM_KINDS } from "./work-items";
 
 export const workstreamIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
@@ -112,6 +113,10 @@ export const FactorySettingsSchema = z.strictObject({
     reworkLimit: reworkLimitSchema.default(DEFAULT_REWORK_LIMIT),
     escalateAfterHours: z.int().min(1).max(168).default(4),
     runReleaseStage: z.boolean().default(false),
+  }).prefault({}),
+  archive: z.strictObject({
+    keepDays: z.int().min(KEEP_DAYS_MIN).max(KEEP_DAYS_MAX).nullable().default(null),
+    keepAtLeast: z.int().min(KEEP_AT_LEAST_MIN).max(KEEP_AT_LEAST_MAX).default(KEEP_AT_LEAST_DEFAULT),
   }).prefault({}),
   decisions: decisionsSchema.default(() => ({})),
   commands: z.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => []),
