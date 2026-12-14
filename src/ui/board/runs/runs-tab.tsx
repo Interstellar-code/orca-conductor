@@ -51,7 +51,7 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
         }}><span className="board-runs-row-head"><span className="mono">{item.team}</span><span className={`board-runs-status ${item.status}`}>{BOARD_RUN_STATUS_MARKS[item.status]} {BOARD_RUN_STATUS_WORDS[item.status]}</span></span><strong>{item.title}</strong><span className="muted">{boardRunMeta(item, now)}</span></button></div>)}</div>}
       </div>
       <div className="board-runs-detail" role="region" aria-label="Run report">
-        {selected && !row ? <p>{t("board.runs.notFound")}</p> : row?.kind === "starting" ? <StartingRun key={row.id} row={row} scope={scope} /> : row ? <RunDetail key={row.id} row={row} scope={scope} go={go} hasTab={hasTab} /> : null}
+        {selected && !row ? <p>{t("board.runs.notFound")}</p> : row?.kind === "starting" ? <StartingRun key={row.id} row={row} scope={scope} /> : row ? <RunDetail key={row.id} row={row} scope={scope} go={go} hasTab={hasTab} refreshKey={refreshKey} /> : null}
       </div>
     </div>}
   </section>;

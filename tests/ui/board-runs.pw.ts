@@ -26,6 +26,18 @@ test("embedded report opens the run's Teams entry and returns to the selected ru
   await expect(report).toContainText("Second live run");
 });
 
+test("a run's Activity count opens its item feed and returns to the selected run", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true });
+  const button = page.getByRole("button", { name: /Activity for this run/ });
+  await expect(button).toHaveCount(0);
+  await page.getByRole("button", { name: /Second live run/ }).click();
+  await expect(button).toHaveText("Activity for this run · 1");
+  await button.click();
+  await expect(page.getByRole("button", { name: "Show every item" })).toContainText("W000001");
+  await page.getByRole("button", { name: /Back to Runs/ }).click();
+  await expect(page.getByRole("region", { name: "Run report" })).toContainText("Second live run");
+});
+
 test("the selected run opens its own worktree and reports a missing checkout inline", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-board", production: true });
   const report = page.getByRole("region", { name: "Run report" });

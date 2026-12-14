@@ -1389,6 +1389,7 @@ export const STRINGS = {
     "archivedNotice": "Open Archive for the full record.",
     "openArchive": "Open in Archive",
     "openWorktree": "Open worktree",
+    "activity": "Activity for this run · {{count}}",
     "openedWorktree": "Opened the worktree {{path}}.",
     "worktreeLocation": "The worktree is at {{path}}.",
     "runActions": "Run actions",

@@ -71,7 +71,12 @@ export const boardRunsFixture: BoardRunRow[] = [
   { id: "second", title: "Second live run", status: "working" },
   { id: "ended", title: "Ended run", status: "ended" },
 ].map(({ id, title, status }) => ({
-  id, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", factory: null, archived: false, projectId,
+  id, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", archived: false, projectId,
+  factory: id === "second" ? {
+    itemId: "W000001", itemLabel: "#1", itemTitle: "Second live run", itemStatus: "working",
+    workstreamId: null, workstreamName: null, workstreamColor: null, blockId: null, blockTitle: null,
+    stageNumber: null, round: null, limit: null, extra: 0, waitingOn: null,
+  } : null,
   meta: { where: null, detail: null }, round: null, tasks: { done: 0, total: 0 }, endReason: null, startedAt: ago(60),
   endedAt: status === "ended" ? ago(5) : null,
 }));
