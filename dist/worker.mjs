@@ -22359,12 +22359,18 @@ var RuntimeSchema = object({
   effort: optionalText,
   surface: _enum2(SURFACES).optional()
 });
+var StartSchema = discriminatedUnion("kind", [
+  object({ kind: literal("lead") }),
+  object({ kind: literal("after"), roles: array(name).default([]), result: _enum2(["done", "passed"]).default("done") }),
+  object({ kind: literal("condition"), text: string2().default(""), check: _enum2(["jev", "command"]).default("jev"), command: optionalText })
+]);
 var RoleSchema = RuntimeSchema.extend({
   name,
   folders: array(string2().trim().min(1)).default([]),
   instructions: string2().default(""),
   /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
-  ownTab: boolean2().optional()
+  ownTab: boolean2().optional(),
+  start: StartSchema.optional()
 });
 var CandidateSchema = RuntimeSchema.extend({
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
@@ -22396,7 +22402,7 @@ var SessionsSchema = object({
   lazyStart: boolean2().optional()
 });
 var TeamSchema = object({
-  version: literal(1),
+  version: union([literal(1), literal(2)]),
   /** Shown in pickers; the file name when empty. */
   name: string2().default(""),
   goal: string2().default(""),
@@ -22442,7 +22448,21 @@ function parseTeam(text2) {
   return checkTeam(value);
 }
 function serializeTeam(team) {
-  return JSON.stringify(team, null, 2) + "\n";
+  const version2 = usesStart(team) ? 2 : 1;
+  const roles = team.roles.some((role2) => role2.start?.kind === "lead") ? team.roles.map((role2) => {
+    if (role2.start?.kind !== "lead") return role2;
+    const { start, ...rest } = role2;
+    return rest;
+  }) : team.roles;
+  const canonical = version2 === team.version && roles === team.roles ? team : { ...team, version: version2, roles };
+  return JSON.stringify(canonical, null, 2) + "\n";
+}
+var LEAD_START = Object.freeze({ kind: "lead" });
+function startOf(role2) {
+  return role2.start ?? LEAD_START;
+}
+function usesStart(team) {
+  return team.roles.some((role2) => startOf(role2).kind !== "lead");
 }
 function sessionsOf(team) {
   return { shareTabs: team.sessions?.shareTabs !== false, lazyStart: team.sessions?.lazyStart !== false };
