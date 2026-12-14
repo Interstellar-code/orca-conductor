@@ -109,7 +109,19 @@ const isActiveName = (name: string) => queueName.test(name) || sendName.test(nam
 const folderFor = (name?: string) => name && (attemptName.test(name) || name.startsWith("duplicate-")) ? "intake-attempts" : "intake";
 const duplicateFile = (projectId: string, repository: string, number: number, original: number) =>
   `duplicate-${digest(JSON.stringify([projectId, repository.toLowerCase(), number, original]))}.json`;
+const duplicateCloseFile = (repository: string, number: number) =>
+  `duplicate-close-${digest(JSON.stringify([repository.toLowerCase(), number]))}.json`;
+const duplicateCloseName = /^duplicate-close-[\da-f]{64}\.json$/;
 const duplicateSchema = z.enum(["dismissed", "closing", "dispatching", "closed"]);
+const duplicateCloseSchema = z.strictObject({
+  version: z.literal(1),
+  repository: z.string().min(1),
+  number: z.number().int().positive(),
+  original: z.number().int().positive(),
+  projectId: z.string().min(1),
+  phase: z.enum(["closing", "dispatching", "closed"]),
+});
+export type DuplicateCloseRecord = z.output<typeof duplicateCloseSchema>;
 
 interface Transaction {
   put(name: string, data: unknown): Promise<void>;
@@ -240,19 +252,74 @@ export class IntakeStore {
     }
   }
 
+  async duplicateCloseState(repository: string, number: number): Promise<DuplicateCloseRecord | null> {
+    return this.read(duplicateCloseFile(repository, number), duplicateCloseSchema);
+  }
+
+  async listUnresolvedDuplicateCloses(repository: string): Promise<DuplicateCloseRecord[]> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake-attempts")) return [];
+    const repo = repository.toLowerCase();
+    let names: string[];
+    try {
+      names = await readdir(join(this.dir, "intake-attempts"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const records: DuplicateCloseRecord[] = [];
+    for (const name of names) {
+      if (!duplicateCloseName.test(name)) continue;
+      const record = await this.read(name, duplicateCloseSchema);
+      if (record && record.repository === repo && record.phase !== "closed") records.push(record);
+    }
+    return records;
+  }
+
   async duplicateState(projectId: string, repository: string, number: number, original: number) {
+    const close = await this.duplicateCloseState(repository, number);
+    if (close && close.original === original) return close.phase;
     return this.read(duplicateFile(projectId, repository, number, original), duplicateSchema);
   }
 
-  async transitionDuplicate(projectId: string, repository: string, number: number, original: number,
-    expected: "closing" | "dispatching" | null, next: z.output<typeof duplicateSchema> | null): Promise<void> {
-    const name = duplicateFile(projectId, repository, number, original);
+  async transitionDuplicateClose(
+    repository: string,
+    number: number,
+    expected: { phase: "closing" | "dispatching"; original: number } | null,
+    next: Omit<DuplicateCloseRecord, "version" | "repository" | "number"> | null,
+  ): Promise<void> {
+    const repo = repository.toLowerCase();
+    const name = duplicateCloseFile(repo, number);
     await this.transaction(async (tx) => {
-      const current = await this.read(name, duplicateSchema);
-      if (current === "closed" && next === "closed") return;
-      if (current !== expected) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      const current = await this.read(name, duplicateCloseSchema);
+      if (current?.phase === "closed" && next?.phase === "closed" && current.original === next.original) return;
+      const matches = expected === null
+        ? current === null
+        : current !== null && current.phase === expected.phase && current.original === expected.original;
+      if (!matches) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
       if (next === null) await tx.remove(name);
-      else await tx.put(name, next);
+      else await tx.put(name, { version: 1, repository: repo, number, ...next });
+    });
+  }
+
+  async dismissDuplicate(
+    projectId: string,
+    repository: string,
+    number: number,
+    original: number,
+    expectedClose: { phase: "closing" | "dispatching"; original: number } | null = null,
+  ): Promise<void> {
+    const repo = repository.toLowerCase();
+    const closeName = duplicateCloseFile(repo, number);
+    const pairName = duplicateFile(projectId, repo, number, original);
+    await this.transaction(async (tx) => {
+      const currentClose = await this.read(closeName, duplicateCloseSchema);
+      if (expectedClose === null) {
+        if (currentClose !== null) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      } else if (!currentClose || currentClose.phase !== expectedClose.phase || currentClose.original !== expectedClose.original) {
+        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      }
+      if (currentClose) await tx.remove(closeName);
+      await tx.put(pairName, "dismissed");
     });
   }
 

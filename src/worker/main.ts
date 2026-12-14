@@ -586,6 +586,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
     intakeResume: (input, target) => intake.resume(input, target),
     intakeSend: (input, target, guard) => intake.send(input, target, guard),
+    intakeSweep: (input, binding) => intakeSweep.run(input, binding),
   }, stateRoot, intakeStore);
   const reviews = registerInboxReview(orca.panels, async (command) => {
     const selector = { projectId: command.projectId };
@@ -607,7 +608,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     }
     return { command, root: settings.root, revision: settings.revision, paused: settings.paused,
       repository: enabled ? repository : null, label, recovery };
-  }, async (command) => {
+  }, async (command, snapshot) => {
     const selector = { projectId: command.projectId };
     switch (command.action) {
       case "add": return toJson(await inbox.add(selector, command.fields, command.target));
@@ -617,7 +618,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       case "acknowledgeSend": return toJson(await inbox.acknowledgeSend(selector, command.batchId));
       case "discardAdd": await inbox.discardAdd(selector, command.attemptId); return null;
       case "setAsideSend": await inbox.setAsideSend(selector, command.batchId); return null;
-      case "sweep": return toJson(await inbox.sweep(selector));
+      case "sweep": return toJson(await inbox.sweep(selector, {
+        root: snapshot.root, revision: snapshot.revision, paused: snapshot.paused,
+        repository: snapshot.repository, label: snapshot.label,
+      }));
     }
   });
   orca.panels.handle("api.boardInbox", async (input, context) => {

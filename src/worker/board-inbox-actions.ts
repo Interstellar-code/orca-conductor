@@ -98,7 +98,7 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi, stateRo
       if (!batchId) throw new Error("The Send outcome is not confirmed yet.");
       return actions.acknowledgeSend(selector, batchId);
     }),
-    sweep: (selector) => serial(selector, () => actions.sweep(selector)),
+    sweep: (selector, binding) => serial(selector, () => actions.sweep(selector, binding)),
   };
   return result;
 }

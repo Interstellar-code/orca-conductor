@@ -9,7 +9,8 @@ const decision = z.strictObject({ token: z.uuid(), projectId: z.string().min(1),
 const stale = "This Inbox review expired or changed. Review the action again.";
 const lifetime = 60_000;
 
-type Snapshot = Omit<InboxReview, "token" | "expiresAt">;
+export type InboxReviewSnapshot = Omit<InboxReview, "token" | "expiresAt">;
+type Snapshot = InboxReviewSnapshot;
 type Pending = {
   snapshot: Snapshot;
   expiresAt: number;
@@ -29,7 +30,7 @@ function dashboard(context: unknown): string {
 /** The Board waits for the result. Only the addressed dashboard receives a capability.
  * One pending operation across frames prevents a second request replacing an active review. */
 export function registerInboxReview(panels: OrcaWorker["panels"],
-  inspect: (command: InboxMutation) => Promise<Snapshot>, execute: (command: InboxMutation) => Promise<unknown>) {
+  inspect: (command: InboxMutation) => Promise<Snapshot>, execute: (command: InboxMutation, snapshot: Snapshot) => Promise<unknown>) {
   let pending: Pending | undefined;
   let active = false;
   let stopped = false;
@@ -66,7 +67,7 @@ export function registerInboxReview(panels: OrcaWorker["panels"],
     try {
       const current = () => !stopped && !entry.signal?.aborted && Date.now() < entry.expiresAt;
       if (!current() || JSON.stringify(await inspect(entry.snapshot.command)) !== JSON.stringify(entry.snapshot) || !current()) throw new Error(stale);
-      entry.resolve(await execute(entry.snapshot.command));
+      entry.resolve(await execute(entry.snapshot.command, entry.snapshot));
       return null;
     } catch (error) {
       entry.reject(error);

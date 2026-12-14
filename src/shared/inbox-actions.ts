@@ -5,11 +5,19 @@ import type { FactorySettingsView, IntakeApi } from "./views";
 export interface InboxProject { projectId: string }
 export type InboxSelector = InboxProject | { allProjects: true };
 export interface InboxTarget { repository: string; label: string }
-export type InboxWriteApi = Pick<IntakeApi, "intakeAddOutcome" | "intakeSendOutcome" | "intakeSweep" | "intakeStatus">
+export interface InboxSweepBinding {
+  root: string;
+  revision: string;
+  paused?: boolean;
+  repository: string | null;
+  label: string;
+}
+export type InboxWriteApi = Pick<IntakeApi, "intakeAddOutcome" | "intakeSendOutcome" | "intakeStatus">
   & { factorySettings(selector: InboxProject): Promise<FactorySettingsView>;
     intakeAdd(input: Parameters<IntakeApi["intakeAdd"]>[0], expectedTarget?: InboxTarget | null, guard?: () => void): ReturnType<IntakeApi["intakeAdd"]>;
     intakeResume(input: Parameters<IntakeApi["intakeResume"]>[0], expectedTarget?: InboxTarget | null): ReturnType<IntakeApi["intakeResume"]>;
     intakeSend(input: Parameters<IntakeApi["intakeSend"]>[0], expectedTarget?: InboxTarget | null, guard?: () => void): ReturnType<IntakeApi["intakeSend"]>;
+    intakeSweep(input?: Parameters<IntakeApi["intakeSweep"]>[0], binding?: InboxSweepBinding): ReturnType<IntakeApi["intakeSweep"]>;
   };
 export function sameInboxTarget(a: InboxTarget | null, b: InboxTarget | null): boolean {
   return a === b || (a !== null && b !== null && a.repository === b.repository && a.label === b.label);
@@ -82,7 +90,7 @@ export interface InboxActions {
   checkSend(selector: InboxProject): Promise<InboxSendSummary | null>;
   setAsideSend?(selector: InboxProject, batchId: string): Promise<void>;
   acknowledgeSend(selector: InboxProject, expectedBatchId?: string): Promise<InboxSendSummary>;
-  sweep(selector: InboxProject): Promise<IntakeSweepResult>;
+  sweep(selector: InboxProject, binding?: InboxSweepBinding): Promise<IntakeSweepResult>;
 }
 
 export const LIVE_INBOX_DENIED = "Live Inbox actions aren’t enabled yet.";
@@ -341,6 +349,6 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       sendStates.delete(selector.projectId);
       return report;
     }),
-    sweep: (selector) => exclusive(selector, "sweep", () => api.intakeSweep(selector)),
+    sweep: (selector, binding) => exclusive(selector, "sweep", () => api.intakeSweep(selector, binding)),
   };
 }

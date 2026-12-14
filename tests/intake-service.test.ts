@@ -516,6 +516,31 @@ it.each(["validation", "patch"])("excludes dismissal and competing close during 
   expect(client.addComment).toHaveBeenCalledOnce();
 });
 
+it("fences conflicting originals across projects after an uncertain close and reconciles on refresh", async () => {
+  const { input, client, open } = duplicateFixture();
+  remote.set(3, issue(3, { title: "Export markdown document" }));
+  client.closeDuplicate.mockImplementationOnce(async () => { throw new GithubError("network", "reply lost", true); });
+  await expect(open().reviewDuplicate(input)).rejects.toThrow("reply lost");
+  await expect(open().reviewDuplicate({ ...input, original: 3 })).rejects.toMatchObject({ code: "duplicate-uncertain" });
+  await expect(open().reviewDuplicate({ ...input, projectId: "second", original: 3 })).rejects.toMatchObject({ code: "duplicate-uncertain" });
+  expect(client.addComment).toHaveBeenCalledOnce();
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+  expect(await store.duplicateCloseState(repository, 2)).toMatchObject({ original: 1, phase: "dispatching" });
+  // While #2 is still open, refresh surfaces the pending original (#1), not a competing candidate.
+  const openView = await open().issues({ ...selection, filter: "in" });
+  if (Array.isArray(openView)) throw new Error("Expected single project view");
+  expect(openView.issues.find((row) => row.number === 2)?.duplicate?.number).toBe(1);
+  // Once GitHub reflects the closed state, an open-only refresh reconciles the durable record without another PATCH.
+  remote.get(2)!.state = "closed";
+  const refreshed = await open().issues({ ...selection, filter: "in" });
+  if (Array.isArray(refreshed)) throw new Error("Expected single project view");
+  expect(refreshed.issues.some((row) => row.number === 2)).toBe(false);
+  expect(await store.duplicateCloseState(repository, 2)).toMatchObject({ original: 1, phase: "closed" });
+  expect(await store.listUnresolvedDuplicateCloses(repository)).toEqual([]);
+  await expect(open().reviewDuplicate({ ...input, original: 3 })).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+});
+
 it.each(["before", "after"])("recovers a dead review owner %s PATCH without duplicating effects", async (point) => {
   const { input, client, open } = duplicateFixture();
   const folder = join(storage, "intake-attempts");

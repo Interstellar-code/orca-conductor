@@ -22378,7 +22378,7 @@ function createInboxActions(api, storage, options) {
       sendStates.delete(selector2.projectId);
       return report;
     }),
-    sweep: (selector2) => exclusive(selector2, "sweep", () => api.intakeSweep(selector2))
+    sweep: (selector2, binding) => exclusive(selector2, "sweep", () => api.intakeSweep(selector2, binding))
   };
 }
 
@@ -34757,7 +34757,17 @@ var revisionSchema = external_exports.uuid();
 var isActiveName = (name2) => queueName.test(name2) || sendName.test(name2) || claimName.test(name2);
 var folderFor = (name2) => name2 && (attemptName.test(name2) || name2.startsWith("duplicate-")) ? "intake-attempts" : "intake";
 var duplicateFile = (projectId, repository, number4, original) => `duplicate-${digest3(JSON.stringify([projectId, repository.toLowerCase(), number4, original]))}.json`;
+var duplicateCloseFile = (repository, number4) => `duplicate-close-${digest3(JSON.stringify([repository.toLowerCase(), number4]))}.json`;
+var duplicateCloseName = /^duplicate-close-[\da-f]{64}\.json$/;
 var duplicateSchema = external_exports.enum(["dismissed", "closing", "dispatching", "closed"]);
+var duplicateCloseSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  repository: external_exports.string().min(1),
+  number: external_exports.number().int().positive(),
+  original: external_exports.number().int().positive(),
+  projectId: external_exports.string().min(1),
+  phase: external_exports.enum(["closing", "dispatching", "closed"])
+});
 function requestResult({ id: id9, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt }) {
   return { id: id9, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt };
 }
@@ -34874,17 +34884,57 @@ var IntakeStore = class {
       claim2.release();
     }
   }
+  async duplicateCloseState(repository, number4) {
+    return this.read(duplicateCloseFile(repository, number4), duplicateCloseSchema);
+  }
+  async listUnresolvedDuplicateCloses(repository) {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake-attempts")) return [];
+    const repo = repository.toLowerCase();
+    let names;
+    try {
+      names = await readdir5(join15(this.dir, "intake-attempts"));
+    } catch (error62) {
+      if (error62.code === "ENOENT") return [];
+      throw error62;
+    }
+    const records = [];
+    for (const name2 of names) {
+      if (!duplicateCloseName.test(name2)) continue;
+      const record2 = await this.read(name2, duplicateCloseSchema);
+      if (record2 && record2.repository === repo && record2.phase !== "closed") records.push(record2);
+    }
+    return records;
+  }
   async duplicateState(projectId, repository, number4, original) {
+    const close = await this.duplicateCloseState(repository, number4);
+    if (close && close.original === original) return close.phase;
     return this.read(duplicateFile(projectId, repository, number4, original), duplicateSchema);
   }
-  async transitionDuplicate(projectId, repository, number4, original, expected, next) {
-    const name2 = duplicateFile(projectId, repository, number4, original);
+  async transitionDuplicateClose(repository, number4, expected, next) {
+    const repo = repository.toLowerCase();
+    const name2 = duplicateCloseFile(repo, number4);
     await this.transaction(async (tx) => {
-      const current = await this.read(name2, duplicateSchema);
-      if (current === "closed" && next === "closed") return;
-      if (current !== expected) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      const current = await this.read(name2, duplicateCloseSchema);
+      if (current?.phase === "closed" && next?.phase === "closed" && current.original === next.original) return;
+      const matches = expected === null ? current === null : current !== null && current.phase === expected.phase && current.original === expected.original;
+      if (!matches) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
       if (next === null) await tx.remove(name2);
-      else await tx.put(name2, next);
+      else await tx.put(name2, { version: 1, repository: repo, number: number4, ...next });
+    });
+  }
+  async dismissDuplicate(projectId, repository, number4, original, expectedClose = null) {
+    const repo = repository.toLowerCase();
+    const closeName = duplicateCloseFile(repo, number4);
+    const pairName = duplicateFile(projectId, repo, number4, original);
+    await this.transaction(async (tx) => {
+      const currentClose = await this.read(closeName, duplicateCloseSchema);
+      if (expectedClose === null) {
+        if (currentClose !== null) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      } else if (!currentClose || currentClose.phase !== expectedClose.phase || currentClose.original !== expectedClose.original) {
+        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      }
+      if (currentClose) await tx.remove(closeName);
+      await tx.put(pairName, "dismissed");
     });
   }
   async readRequest(name2) {
@@ -35373,7 +35423,7 @@ var IntakeService = class {
     ]);
     if (!state.ok) throw new IntakeStoreError(state.error.code, state.error.message);
     if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
-    return { project: project4, settings: settings.settings, paused: state.paused };
+    return { project: project4, settings: settings.settings, revision: settings.revision, paused: state.paused };
   }
   resolveProject(selector2 = {}) {
     return this.deps.resolveProject(selectorSchema3.parse(selector2));
@@ -35652,6 +35702,8 @@ ${marker}`, settings.intake.github.label);
         if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
       }
     }
+    const openByNumber = new Map(issues.map((issue3) => [issue3.number, issue3]));
+    const unresolvedCloses = await this.reconcilePendingDuplicateCloses(context, repository, openByNumber);
     const duplicates = duplicateCandidates(issues);
     const result = { repository, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
@@ -35663,11 +35715,19 @@ ${marker}`, settings.intake.github.label);
       if (result.issues.length >= query.limit || query.filter === "in" && !inFactory || query.filter === "not-in" && inFactory || search && !issue3.title.toLowerCase().includes(search)) continue;
       const visit5 = item && currentVisit(item);
       let duplicate;
-      for (const candidate of duplicates(issue3.number)) {
-        const state2 = await this.store.duplicateState(project4.projectId, repository, issue3.number, candidate.number);
-        if (!state2 || state2 === "closing" || state2 === "dispatching") {
-          duplicate = candidate;
-          break;
+      const close = unresolvedCloses.get(issue3.number) ?? await this.store.duplicateCloseState(repository, issue3.number);
+      if (close) {
+        if (close.phase !== "closed" && close.projectId === project4.projectId) {
+          const matched = duplicates(issue3.number).find((candidate) => candidate.number === close.original);
+          const originalIssue = openByNumber.get(close.original);
+          duplicate = matched ?? { number: close.original, title: originalIssue?.title ?? `#${close.original}`, score: 100 };
+        }
+      } else {
+        for (const candidate of duplicates(issue3.number)) {
+          if (!await this.store.duplicateState(project4.projectId, repository, issue3.number, candidate.number)) {
+            duplicate = candidate;
+            break;
+          }
         }
       }
       result.issues.push({
@@ -35685,6 +35745,38 @@ ${marker}`, settings.intake.github.label);
     }
     return result;
   }
+  async reconcilePendingDuplicateCloses(context, repository, openIssues) {
+    const pending = await this.store.listUnresolvedDuplicateCloses(repository);
+    const unresolved = /* @__PURE__ */ new Map();
+    if (!pending.length) return unresolved;
+    const gh = this.github(context, repository);
+    for (const record2 of pending) {
+      if (openIssues.has(record2.number)) {
+        unresolved.set(record2.number, record2);
+        continue;
+      }
+      try {
+        await this.store.withDuplicateClaim(repository, record2.number, async () => {
+          const current = await this.store.duplicateCloseState(repository, record2.number);
+          if (!current || current.phase === "closed") return;
+          const remote = await gh.getIssue(record2.number);
+          if (remote?.state === "closed") {
+            await this.store.transitionDuplicateClose(
+              repository,
+              record2.number,
+              { phase: current.phase, original: current.original },
+              { original: current.original, projectId: current.projectId, phase: "closed" }
+            );
+            return;
+          }
+          unresolved.set(record2.number, current);
+        });
+      } catch {
+        unresolved.set(record2.number, record2);
+      }
+    }
+    return unresolved;
+  }
   async issues({ filter, search, limit, ...scope }) {
     const query = intakeIssueFiltersSchema.parse({ filter, search, limit });
     const contexts = await this.contexts(scope);
@@ -35700,89 +35792,131 @@ ${marker}`, settings.intake.github.label);
   }
   async reviewClaimedDuplicate(input2) {
     const { projectId, target: target4, number: number4, original, decision: decision2 } = input2;
-    const state = await this.store.duplicateState(projectId, target4.repository, number4, original);
-    const save = (next) => this.store.transitionDuplicate(projectId, target4.repository, number4, original, null, next);
     const context = await this.actionContext({ projectId });
     const configured = context.settings.intake.github;
     if (!configured.enabled || configured.repository?.toLowerCase() !== target4.repository.toLowerCase() || configured.label !== target4.label) {
       throw new IntakeStoreError("target-changed", "The Inbox GitHub target has changed.");
     }
-    if (state === "dismissed") {
+    const gh = this.github(context);
+    const close = await this.store.duplicateCloseState(target4.repository, number4);
+    if (close) {
+      if (close.phase === "closed") {
+        if (decision2 === "close" && close.original === original) return { ok: true };
+        throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+      }
+      if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+      if (close.phase === "dispatching") {
+        const current2 = await gh.getIssue(number4);
+        if (!current2) throw new IntakeStoreError("duplicate-uncertain", "Check the issue on GitHub before retrying.");
+        if (current2.state === "closed") {
+          await this.store.transitionDuplicateClose(
+            target4.repository,
+            number4,
+            { phase: "dispatching", original: close.original },
+            { original: close.original, projectId: close.projectId, phase: "closed" }
+          );
+          if (decision2 === "close" && close.original === original) return { ok: true };
+          throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+        }
+      }
+      if (close.original !== original || close.projectId !== projectId) {
+        throw new IntakeStoreError(
+          "duplicate-uncertain",
+          `Issue #${number4} has an unresolved duplicate close for #${close.original}. Reconcile or dismiss that suggestion first.`
+        );
+      }
+      if (decision2 === "dismiss") {
+        await this.store.dismissDuplicate(projectId, target4.repository, number4, original, { phase: close.phase, original });
+        return { ok: true };
+      }
+      const marker2 = `<!-- conductor-duplicate:${number4}:${original} -->`;
+      const comments = await gh.listComments(number4);
+      if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker2))) {
+        throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
+      }
+      let phase2 = close.phase;
+      const [issue4, reference2] = await Promise.all([gh.getIssue(number4), gh.getIssue(original)]);
+      if (!issue4 || issue4.state === "open" && (!reference2 || reference2.state !== "open" || !duplicateCandidates([issue4, reference2])(number4).some((candidate) => candidate.number === original))) {
+        await this.store.dismissDuplicate(projectId, target4.repository, number4, original, { phase: phase2, original });
+        throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
+      }
+      if (issue4.state === "open") {
+        await this.validateWriteTarget(context, target4, target4.repository, target4.label);
+        if (phase2 === "closing") {
+          await this.store.transitionDuplicateClose(
+            target4.repository,
+            number4,
+            { phase: "closing", original },
+            { original, projectId, phase: "dispatching" }
+          );
+          phase2 = "dispatching";
+        }
+        await gh.closeDuplicate(number4);
+      }
+      await this.store.transitionDuplicateClose(
+        target4.repository,
+        number4,
+        { phase: phase2, original },
+        { original, projectId, phase: "closed" }
+      );
+      return { ok: true };
+    }
+    const pairState = await this.store.duplicateState(projectId, target4.repository, number4, original);
+    if (pairState === "dismissed") {
       if (decision2 === "dismiss") return { ok: true };
       throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion was dismissed.");
     }
-    if (state === "closed") {
-      if (decision2 === "close") return { ok: true };
-      throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+    if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+    const issues = await gh.listIssues({ state: "open" });
+    const candidates = duplicateCandidates(issues)(number4);
+    let current;
+    for (const candidate of candidates) {
+      if (!await this.store.duplicateState(projectId, target4.repository, number4, candidate.number)) {
+        current = candidate;
+        break;
+      }
     }
-    if (state === "closing" && decision2 === "dismiss") {
-      await this.store.transitionDuplicate(projectId, target4.repository, number4, original, "closing", "dismissed");
+    if (!current || current.number !== original) throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion is no longer current.");
+    if (decision2 === "dismiss") {
+      await this.store.dismissDuplicate(projectId, target4.repository, number4, original, null);
       return { ok: true };
     }
-    const gh = this.github(context);
-    if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
-    if (state === "dispatching") {
-      const current = await gh.getIssue(number4);
-      if (!current) throw new IntakeStoreError("duplicate-uncertain", "Check the issue on GitHub before retrying.");
-      if (current.state === "closed") {
-        await this.store.transitionDuplicate(projectId, target4.repository, number4, original, state, "closed");
-        if (decision2 === "dismiss") throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
-        return { ok: true };
-      }
-      if (decision2 === "dismiss") {
-        await this.store.transitionDuplicate(projectId, target4.repository, number4, original, state, "dismissed");
-        return { ok: true };
-      }
-    }
+    await this.validateWriteTarget(context, target4, target4.repository, target4.label);
+    await this.store.transitionDuplicateClose(target4.repository, number4, null, { original, projectId, phase: "closing" });
     const marker = `<!-- conductor-duplicate:${number4}:${original} -->`;
-    if (!state) {
-      const issues = await gh.listIssues({ state: "open" });
-      const candidates = duplicateCandidates(issues)(number4);
-      let current;
-      for (const candidate of candidates) {
-        if (!await this.store.duplicateState(projectId, target4.repository, number4, candidate.number)) {
-          current = candidate;
-          break;
-        }
-      }
-      if (!current || current.number !== original) throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion is no longer current.");
-      if (decision2 === "dismiss") {
-        await save("dismissed");
-        return { ok: true };
-      }
-      await this.validateWriteTarget(context, target4, target4.repository, target4.label);
-      await save("closing");
-      try {
-        await gh.addComment(number4, `Duplicate of #${original}
+    try {
+      await gh.addComment(number4, `Duplicate of #${original}
 
 ${marker}`);
-      } catch (error62) {
-        if (error62 instanceof GithubError && !error62.uncertain) {
-          await this.store.transitionDuplicate(projectId, target4.repository, number4, original, "closing", null);
-        }
-        throw error62;
+    } catch (error62) {
+      if (error62 instanceof GithubError && !error62.uncertain) {
+        await this.store.transitionDuplicateClose(target4.repository, number4, { phase: "closing", original }, null);
       }
-    } else {
-      const comments = await gh.listComments(number4);
-      if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker))) {
-        throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
-      }
+      throw error62;
     }
-    let phase = state ?? "closing";
+    let phase = "closing";
     const [issue3, reference] = await Promise.all([gh.getIssue(number4), gh.getIssue(original)]);
     if (!issue3 || issue3.state === "open" && (!reference || reference.state !== "open" || !duplicateCandidates([issue3, reference])(number4).some((candidate) => candidate.number === original))) {
-      await this.store.transitionDuplicate(projectId, target4.repository, number4, original, phase, "dismissed");
+      await this.store.dismissDuplicate(projectId, target4.repository, number4, original, { phase, original });
       throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
     }
     if (issue3.state === "open") {
       await this.validateWriteTarget(context, target4, target4.repository, target4.label);
-      if (phase === "closing") {
-        await this.store.transitionDuplicate(projectId, target4.repository, number4, original, phase, "dispatching");
-        phase = "dispatching";
-      }
+      await this.store.transitionDuplicateClose(
+        target4.repository,
+        number4,
+        { phase: "closing", original },
+        { original, projectId, phase: "dispatching" }
+      );
+      phase = "dispatching";
       await gh.closeDuplicate(number4);
     }
-    await this.store.transitionDuplicate(projectId, target4.repository, number4, original, phase, "closed");
+    await this.store.transitionDuplicateClose(
+      target4.repository,
+      number4,
+      { phase, original },
+      { original, projectId, phase: "closed" }
+    );
     return { ok: true };
   }
   async inspect(context, { discover = true } = {}) {
@@ -43096,7 +43230,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
       if (!batchId) throw new Error("The Send outcome is not confirmed yet.");
       return actions.acknowledgeSend(selector2, batchId);
     }),
-    sweep: (selector2) => serial(selector2, () => actions.sweep(selector2))
+    sweep: (selector2, binding) => serial(selector2, () => actions.sweep(selector2, binding))
   };
   return result;
 }
@@ -43149,7 +43283,7 @@ function registerInboxReview(panels, inspect2, execute) {
     try {
       const current = () => !stopped && !entry.signal?.aborted && Date.now() < entry.expiresAt;
       if (!current() || JSON.stringify(await inspect2(entry.snapshot.command)) !== JSON.stringify(entry.snapshot) || !current()) throw new Error(stale);
-      entry.resolve(await execute(entry.snapshot.command));
+      entry.resolve(await execute(entry.snapshot.command, entry.snapshot));
       return null;
     } catch (error62) {
       entry.reject(error62);
@@ -43277,6 +43411,15 @@ function itemMatchesClaim(item, claim2) {
   if (claim2.issue) return issueKeyForItem(item) === claim2.key;
   return item.sourceRef?.kind === "manual" && item.sourceRef.id === claim2.requestId;
 }
+function matchesSweepBinding(context, binding, checkPaused = false) {
+  if (!binding) return true;
+  const { github } = context.settings.intake;
+  const repository = github.enabled ? github.repository : null;
+  return context.project.projectPath === binding.root && context.revision === binding.revision && (checkPaused && binding.paused !== void 0 ? context.paused === binding.paused : true) && (repository?.toLowerCase() ?? null) === (binding.repository?.toLowerCase() ?? null) && github.label === binding.label;
+}
+function staleSweepTarget() {
+  return new IntakeStoreError("stale-target", "The GitHub target or factory settings changed. Refresh the Inbox and try again.");
+}
 var IntakeSweep = class {
   constructor(deps) {
     this.deps = deps;
@@ -43285,8 +43428,10 @@ var IntakeSweep = class {
   isRunning(projectId) {
     return this.active.has(projectId);
   }
-  async run(selector2 = {}) {
-    return this.runProject(await this.deps.intake.resolveProject(selector2));
+  async run(selector2 = {}, binding) {
+    const project4 = await this.deps.intake.resolveProject(selector2);
+    if (binding && project4.projectPath !== binding.root) throw staleSweepTarget();
+    return this.runProject(project4, false, binding);
   }
   startScheduled(listProjects, log, schedule = (run) => run()) {
     if (typeof this.deps.receipt?.route !== "function") return () => {
@@ -43313,7 +43458,7 @@ var IntakeSweep = class {
       clearInterval(timer);
     };
   }
-  async runProject(project4, scheduled = false) {
+  async runProject(project4, scheduled = false, binding) {
     const { intake } = this.deps;
     const { projectId } = project4;
     const result = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
@@ -43326,6 +43471,10 @@ var IntakeSweep = class {
     let record2 = true;
     try {
       const context = await intake.contextFor(project4);
+      if (binding && !matchesSweepBinding(context, binding, true)) {
+        record2 = false;
+        throw staleSweepTarget();
+      }
       const previous = await intake.store.sweepState(projectId);
       if (scheduled && (context.paused || previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at))) {
         record2 = false;
@@ -43334,8 +43483,12 @@ var IntakeSweep = class {
       if (!context.paused) await intake.recoverProject(project4);
       result.nextAt = nextSweepAt(result.at, context.settings);
       if (context.paused) result.skipped = "paused";
-      else await this.process(context, result);
+      else await this.process(context, result, binding);
     } catch (error62) {
+      if (error62 instanceof IntakeStoreError && error62.code === "stale-target") {
+        if (record2) result.errors.push({ source: "sweep", ...intakeError(error62) });
+        throw error62;
+      }
       result.errors.push({ source: "sweep", ...intakeError(error62) });
       if (scheduled && result.nextAt === null) {
         record2 = false;
@@ -43350,7 +43503,7 @@ var IntakeSweep = class {
     }
     return result;
   }
-  async process(context, result) {
+  async process(context, result, binding) {
     const { intake, items, receipt: receipt3 } = this.deps;
     const { projectId } = context.project;
     const local = await intake.inspect(context, { discover: false });
@@ -43393,6 +43546,7 @@ var IntakeSweep = class {
       return;
     }
     const fresh = await intake.contextFor(context.project);
+    if (binding && !matchesSweepBinding(fresh, binding)) throw staleSweepTarget();
     if (fresh.paused) {
       result.skipped = "paused";
       return;
@@ -43402,16 +43556,18 @@ var IntakeSweep = class {
     if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
     for (const candidate of inspection.candidates) {
       if (failedKeys.has(candidate.key) || candidate.requestId && failedRequests.has(candidate.requestId)) continue;
+      const current = await intake.contextFor(context.project);
+      if (binding && !matchesSweepBinding(current, binding)) throw staleSweepTarget();
       try {
-        const current = await intake.contextFor(context.project);
         if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt3);
+        await this.advance(current, candidate, result, receipt3, binding);
       } catch (error62) {
+        if (error62 instanceof IntakeStoreError && error62.code === "stale-target") throw error62;
         result.errors.push({ source: candidate.source, ...intakeError(error62) });
       }
     }
   }
-  async advance(context, { confirmCreate, ...candidate }, result, receipt3) {
+  async advance(context, { confirmCreate, ...candidate }, result, receipt3, binding) {
     const { intake, items, writer, beforeRoute } = this.deps;
     if (candidate.requestId) {
       const request2 = confirmCreate && candidate.issue ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels) : await intake.store.getRequest(context.project.projectId, candidate.requestId);
@@ -43419,6 +43575,7 @@ var IntakeSweep = class {
       if (request2.issueLabels) candidate.labels = request2.issueLabels;
       await intake.auditRequest(request2);
     }
+    if (binding && !matchesSweepBinding(await intake.contextFor(context.project), binding)) throw staleSweepTarget();
     const claim2 = await intake.store.bindClaim({ ...candidate, at: result.at });
     let item;
     if (claim2.itemId) {
@@ -43443,6 +43600,7 @@ var IntakeSweep = class {
       await intake.store.recordClaimItem(claim2.key, item.id);
     }
     const latest = await intake.contextFor(context.project);
+    if (binding && !matchesSweepBinding(latest, binding)) throw staleSweepTarget();
     if (!intakeEligibility(latest, claim2.source, "committed-audit")) return;
     await this.auditClaim(latest, claim2, item);
     if (!intakeEligibility(latest, claim2.source, "admission")) return;
@@ -44567,7 +44725,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     factorySettings: api.factorySettings,
     intakeAdd: (input2, target4, guard) => intake.add(input2, target4, guard),
     intakeResume: (input2, target4) => intake.resume(input2, target4),
-    intakeSend: (input2, target4, guard) => intake.send(input2, target4, guard)
+    intakeSend: (input2, target4, guard) => intake.send(input2, target4, guard),
+    intakeSweep: (input2, binding) => intakeSweep.run(input2, binding)
   }, stateRoot, intakeStore);
   const reviews = registerInboxReview(orca2.panels, async (command) => {
     const selector2 = { projectId: command.projectId };
@@ -44593,7 +44752,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       label,
       recovery
     };
-  }, async (command) => {
+  }, async (command, snapshot) => {
     const selector2 = { projectId: command.projectId };
     switch (command.action) {
       case "add":
@@ -44613,7 +44772,13 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
         await inbox.setAsideSend(selector2, command.batchId);
         return null;
       case "sweep":
-        return toJson(await inbox.sweep(selector2));
+        return toJson(await inbox.sweep(selector2, {
+          root: snapshot.root,
+          revision: snapshot.revision,
+          paused: snapshot.paused,
+          repository: snapshot.repository,
+          label: snapshot.label
+        }));
     }
   });
   orca2.panels.handle("api.boardInbox", async (input2, context) => {

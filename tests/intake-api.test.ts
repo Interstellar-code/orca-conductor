@@ -246,6 +246,10 @@ it("retries a duplicate close without posting another reference comment", async 
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
   const input = { action: "reviewDuplicate", ...scope, target: { repository, label: "factory" }, number: 2, original: 1, decision: "close" };
   await expect(handler(input, board)).rejects.toThrow("connection lost");
+  const durable = new IntakeStore(namespace, { stateRoot: root });
+  expect(await durable.duplicateCloseState(repository, 2)).toMatchObject({ phase: "dispatching", original: 1 });
+  expect((await call("intakeIssues", scope) as { issues: Array<{ number: number }> }).issues.some((row) => row.number === 2)).toBe(false);
+  expect(await durable.duplicateCloseState(repository, 2)).toMatchObject({ phase: "closed", original: 1 });
   expect(await handler(input, board)).toEqual({ ok: true });
   expect(comments).toEqual(["Duplicate of #1\n\n<!-- conductor-duplicate:2:1 -->"]);
   expect(remote.get(2)!.state).toBe("closed");
@@ -570,4 +574,46 @@ it.each(["decline", "project", "root", "settings", "expiry", "disconnect", "rest
     await expect(answer(decision, dashboard)).rejects.toThrow();
     expect((await new IntakeStore(namespace, { stateRoot: root }).snapshot("first")).requests).toEqual([]);
   } finally { clock?.mockRestore(); }
+});
+
+it("binds a reviewed sweep to the reviewed settings revision and stops if settings change during discovery", async () => {
+  remote.set(44, issue(44, { labels: ["factory"] }));
+  const list = github.listIssues;
+  github.listIssues = async (query) => {
+    const rows = await list(query);
+    await settings(firstProject, false, true);
+    return rows;
+  };
+  await start();
+  const ready = gate();
+  post.mockImplementation((name) => { if (name === "inbox-review-changed") ready.open(); });
+  const result = Promise.resolve(calls.get("api.boardInbox")!({ ...scope, action: "sweep" }, editor));
+  const settled = result.then((value) => ({ value }), (error) => ({ error }));
+  await ready.promise;
+  const review = await readReview();
+  await expect(calls.get("api.answerInbox")!({ ...scope, token: review.token, approve: true }, dashboard))
+    .rejects.toMatchObject({ code: "stale-target" });
+  expect(await settled).toMatchObject({ error: { code: "stale-target" } });
+  expect(await new WorkItems(namespace).all()).toEqual([]);
+  expect(await new IntakeStore(namespace, { stateRoot: root }).listClaims("first")).toEqual([]);
+});
+
+it("fences a conflicting project review on the same repository after an uncertain duplicate close", async () => {
+  remote.set(1, issue(1, { title: "Export markdown document" }));
+  remote.set(2, issue(2, { title: "Export markdown document" }));
+  remote.set(3, issue(3, { title: "Export markdown document" }));
+  const comments: string[] = [];
+  github.listComments = async () => comments.map((body, index) => ({ id: index + 1, body, author: "octocat", createdAt: at }));
+  github.addComment = vi.fn(async (_number, body) => { comments.push(body); });
+  github.closeDuplicate = vi.fn(async () => { throw new GithubError("network", "connection lost", true); });
+  await start();
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const target = { repository, label: "factory" };
+  await expect(reviewedBoard({ action: "reviewDuplicate", ...scope, target, number: 2, original: 1, decision: "close" }, board))
+    .rejects.toThrow("connection lost");
+  focusedProject = "second";
+  await expect(reviewedBoard({ action: "reviewDuplicate", projectId: "second", target, number: 2, original: 3, decision: "close" }, board))
+    .rejects.toMatchObject({ code: "duplicate-uncertain" });
+  expect(github.addComment).toHaveBeenCalledOnce();
+  expect(github.closeDuplicate).toHaveBeenCalledOnce();
 });

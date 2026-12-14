@@ -15,7 +15,7 @@ import { readFactorySettings } from "./factory-settings";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { createGithubClient, GithubError, type GithubClient, type GithubIssue } from "./github";
-import { IntakeStoreError, requestResult, trackIntakeOperation, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
+import { IntakeStoreError, requestResult, trackIntakeOperation, type DuplicateCloseRecord, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
 import { WorkLockBusyError } from "./work-lock";
 import type { WorkItems } from "./work-items";
 
@@ -50,7 +50,7 @@ export interface IntakeServiceDeps {
   clock?(): string;
 }
 
-export type IntakeContext = { project: IntakeProject; settings: FactorySettings; paused: boolean };
+export type IntakeContext = { project: IntakeProject; settings: FactorySettings; revision: string; paused: boolean };
 export type IntakeCandidate = IntakeClaim & { confirmCreate?: true };
 export type IntakeInspection = {
   view: IntakePendingView;
@@ -142,7 +142,7 @@ export class IntakeService {
     ]);
     if (!state.ok) throw new IntakeStoreError(state.error.code, state.error.message);
     if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
-    return { project, settings: settings.settings, paused: state.paused };
+    return { project, settings: settings.settings, revision: settings.revision, paused: state.paused };
   }
 
   resolveProject(selector: ProjectSelector = {}): Promise<IntakeProject> {
@@ -429,6 +429,8 @@ export class IntakeService {
         if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
       }
     }
+    const openByNumber = new Map(issues.map((issue) => [issue.number, issue]));
+    const unresolvedCloses = await this.reconcilePendingDuplicateCloses(context, repository!, openByNumber);
     const duplicates = duplicateCandidates(issues);
     const result: IntakeIssuesResult = { repository: repository!, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
@@ -441,11 +443,19 @@ export class IntakeService {
         || (search && !issue.title.toLowerCase().includes(search))) continue;
       const visit = item && currentVisit(item);
       let duplicate: { number: number; title: string; score: number } | undefined;
-      for (const candidate of duplicates(issue.number)) {
-        const state = await this.store.duplicateState(project.projectId, repository!, issue.number, candidate.number);
-        if (!state || state === "closing" || state === "dispatching") {
-          duplicate = candidate;
-          break;
+      const close = unresolvedCloses.get(issue.number) ?? await this.store.duplicateCloseState(repository!, issue.number);
+      if (close) {
+        if (close.phase !== "closed" && close.projectId === project.projectId) {
+          const matched = duplicates(issue.number).find((candidate) => candidate.number === close.original);
+          const originalIssue = openByNumber.get(close.original);
+          duplicate = matched ?? { number: close.original, title: originalIssue?.title ?? `#${close.original}`, score: 100 };
+        }
+      } else {
+        for (const candidate of duplicates(issue.number)) {
+          if (!await this.store.duplicateState(project.projectId, repository!, issue.number, candidate.number)) {
+            duplicate = candidate;
+            break;
+          }
         }
       }
       result.issues.push({
@@ -456,6 +466,43 @@ export class IntakeService {
       });
     }
     return result;
+  }
+
+  private async reconcilePendingDuplicateCloses(
+    context: IntakeContext,
+    repository: string,
+    openIssues: ReadonlyMap<number, GithubIssue>,
+  ): Promise<Map<number, DuplicateCloseRecord>> {
+    const pending = await this.store.listUnresolvedDuplicateCloses(repository);
+    const unresolved = new Map<number, DuplicateCloseRecord>();
+    if (!pending.length) return unresolved;
+    const gh = this.github(context, repository);
+    for (const record of pending) {
+      if (openIssues.has(record.number)) {
+        unresolved.set(record.number, record);
+        continue;
+      }
+      // The issue is absent from the open-only list (e.g. a lost-reply PATCH closed it).
+      // Reconcile independently under the per-issue claim without another GitHub mutation.
+      try {
+        await this.store.withDuplicateClaim(repository, record.number, async () => {
+          const current = await this.store.duplicateCloseState(repository, record.number);
+          if (!current || current.phase === "closed") return;
+          const remote = await gh.getIssue(record.number);
+          if (remote?.state === "closed") {
+            await this.store.transitionDuplicateClose(repository, record.number,
+              { phase: current.phase, original: current.original },
+              { original: current.original, projectId: current.projectId, phase: "closed" });
+            return;
+          }
+          unresolved.set(record.number, current);
+        });
+      } catch {
+        // Leave the durable record intact for the next refresh if busy or lookup fails.
+        unresolved.set(record.number, record);
+      }
+    }
+    return unresolved;
   }
 
   async issues({ filter, search, limit, ...scope }: IntakeIssuesInput): Promise<IntakeIssuesResult | (IntakeIssuesResult & Pick<IntakeProject, "projectId" | "projectName">)[]> {
@@ -473,87 +520,111 @@ export class IntakeService {
 
   private async reviewClaimedDuplicate(input: DuplicateReview): Promise<{ ok: true }> {
     const { projectId, target, number, original, decision } = input;
-    const state = await this.store.duplicateState(projectId, target.repository, number, original);
-    const save = (next: "closing" | "dismissed") =>
-      this.store.transitionDuplicate(projectId, target.repository, number, original, null, next);
     const context = await this.actionContext({ projectId });
     const configured = context.settings.intake.github;
     if (!configured.enabled || configured.repository?.toLowerCase() !== target.repository.toLowerCase() || configured.label !== target.label) {
       throw new IntakeStoreError("target-changed", "The Inbox GitHub target has changed.");
     }
-    if (state === "dismissed") {
-      if (decision === "dismiss") return { ok: true };
-      throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion was dismissed.");
-    }
-    if (state === "closed") {
-      if (decision === "close") return { ok: true };
-      throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
-    }
-    if (state === "closing" && decision === "dismiss") {
-      // A lost comment reply is not permission to post again. Let the owner
-      // retire the suggestion without another GitHub mutation.
-      await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", "dismissed");
-      return { ok: true };
-    }
     const gh = this.github(context);
-    if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
-    // A crash or lost PATCH reply must be reconciled before dismissal or retry.
-    // A closed issue needs no second comment or PATCH.
-    if (state === "dispatching") {
-      const current = await gh.getIssue(number);
-      if (!current) throw new IntakeStoreError("duplicate-uncertain", "Check the issue on GitHub before retrying.");
-      if (current.state === "closed") {
-        await this.store.transitionDuplicate(projectId, target.repository, number, original, state, "closed");
-        if (decision === "dismiss") throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
-        return { ok: true };
+    const close = await this.store.duplicateCloseState(target.repository, number);
+    if (close) {
+      if (close.phase === "closed") {
+        if (decision === "close" && close.original === original) return { ok: true };
+        throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+      }
+      if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+      // A crash or lost PATCH reply must be reconciled before dismissal or retry.
+      // A closed issue needs no second comment or PATCH.
+      if (close.phase === "dispatching") {
+        const current = await gh.getIssue(number);
+        if (!current) throw new IntakeStoreError("duplicate-uncertain", "Check the issue on GitHub before retrying.");
+        if (current.state === "closed") {
+          await this.store.transitionDuplicateClose(target.repository, number, { phase: "dispatching", original: close.original },
+            { original: close.original, projectId: close.projectId, phase: "closed" });
+          if (decision === "close" && close.original === original) return { ok: true };
+          throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+        }
+      }
+      // Keep unresolved close state fenced at repository+issue scope: a conflicting
+      // review (different original or project) cannot bypass the uncertain outcome.
+      if (close.original !== original || close.projectId !== projectId) {
+        throw new IntakeStoreError("duplicate-uncertain",
+          `Issue #${number} has an unresolved duplicate close for #${close.original}. Reconcile or dismiss that suggestion first.`);
       }
       if (decision === "dismiss") {
-        await this.store.transitionDuplicate(projectId, target.repository, number, original, state, "dismissed");
+        // A lost comment reply or verified-open lost PATCH is retired without another GitHub mutation.
+        await this.store.dismissDuplicate(projectId, target.repository, number, original, { phase: close.phase, original });
         return { ok: true };
       }
-    }
-    const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
-    if (!state) {
-      const issues = await gh.listIssues({ state: "open" });
-      const candidates = duplicateCandidates(issues)(number);
-      let current: typeof candidates[number] | undefined;
-      for (const candidate of candidates) {
-        if (!await this.store.duplicateState(projectId, target.repository, number, candidate.number)) { current = candidate; break; }
-      }
-      if (!current || current.number !== original) throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion is no longer current.");
-      if (decision === "dismiss") { await save("dismissed"); return { ok: true }; }
-      await this.validateWriteTarget(context, target, target.repository, target.label);
-      await save("closing");
-      try {
-        await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
-      } catch (error) {
-        if (error instanceof GithubError && !error.uncertain) {
-          await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", null);
-        }
-        throw error;
-      }
-    } else {
+      const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
       const comments = await gh.listComments(number);
       if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker))) {
         throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
       }
+      let phase: "closing" | "dispatching" = close.phase;
+      const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
+      if (!issue || (issue.state === "open" && (!reference || reference.state !== "open"
+        || !duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)))) {
+        await this.store.dismissDuplicate(projectId, target.repository, number, original, { phase, original });
+        throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
+      }
+      if (issue.state === "open") {
+        await this.validateWriteTarget(context, target, target.repository, target.label);
+        if (phase === "closing") {
+          await this.store.transitionDuplicateClose(target.repository, number, { phase: "closing", original },
+            { original, projectId, phase: "dispatching" });
+          phase = "dispatching";
+        }
+        await gh.closeDuplicate(number);
+      }
+      await this.store.transitionDuplicateClose(target.repository, number, { phase, original },
+        { original, projectId, phase: "closed" });
+      return { ok: true };
     }
-    let phase = state ?? "closing";
+    const pairState = await this.store.duplicateState(projectId, target.repository, number, original);
+    if (pairState === "dismissed") {
+      if (decision === "dismiss") return { ok: true };
+      throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion was dismissed.");
+    }
+    if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+    const issues = await gh.listIssues({ state: "open" });
+    const candidates = duplicateCandidates(issues)(number);
+    let current: typeof candidates[number] | undefined;
+    for (const candidate of candidates) {
+      if (!await this.store.duplicateState(projectId, target.repository, number, candidate.number)) { current = candidate; break; }
+    }
+    if (!current || current.number !== original) throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion is no longer current.");
+    if (decision === "dismiss") {
+      await this.store.dismissDuplicate(projectId, target.repository, number, original, null);
+      return { ok: true };
+    }
+    await this.validateWriteTarget(context, target, target.repository, target.label);
+    await this.store.transitionDuplicateClose(target.repository, number, null, { original, projectId, phase: "closing" });
+    const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
+    try {
+      await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
+    } catch (error) {
+      if (error instanceof GithubError && !error.uncertain) {
+        await this.store.transitionDuplicateClose(target.repository, number, { phase: "closing", original }, null);
+      }
+      throw error;
+    }
+    let phase: "closing" | "dispatching" = "closing";
     const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
     if (!issue || (issue.state === "open" && (!reference || reference.state !== "open"
       || !duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)))) {
-      await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "dismissed");
+      await this.store.dismissDuplicate(projectId, target.repository, number, original, { phase, original });
       throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
     }
     if (issue.state === "open") {
       await this.validateWriteTarget(context, target, target.repository, target.label);
-      if (phase === "closing") {
-        await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "dispatching");
-        phase = "dispatching";
-      }
+      await this.store.transitionDuplicateClose(target.repository, number, { phase: "closing", original },
+        { original, projectId, phase: "dispatching" });
+      phase = "dispatching";
       await gh.closeDuplicate(number);
     }
-    await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "closed");
+    await this.store.transitionDuplicateClose(target.repository, number, { phase, original },
+      { original, projectId, phase: "closed" });
     return { ok: true };
   }
 
