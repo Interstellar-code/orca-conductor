@@ -25704,14 +25704,33 @@ import { mkdir as mkdir3, readdir, readFile as readFile3, writeFile } from "node
 import { join as join5 } from "node:path";
 async function teamFiles(root) {
   const dir = join5(root, TEAMS_DIR);
-  const names = await readdir(dir).catch(() => []);
+  const entries = await readdir(dir, { withFileTypes: true }).catch((error62) => {
+    if (error62.code === "ENOENT") return [];
+    throw new Error(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
+  });
   const files = [];
-  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+    const { name: name2 } = entry;
+    if (!name2.endsWith(TEAM_SUFFIX)) continue;
     const file2 = `${TEAMS_DIR}/${name2}`;
-    const parsed = parseTeam(await readFile3(join5(dir, name2), "utf8").catch(() => ""));
-    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
+    const title2 = name2.slice(0, -TEAM_SUFFIX.length);
+    let text2;
+    try {
+      if (!entry.isFile()) throw new Error("Not a regular file.");
+      text2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile3(join5(dir, name2)));
+    } catch (reason2) {
+      const error62 = reason2;
+      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true });
+      continue;
+    }
+    const parsed = parseTeam(text2);
+    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: title2, team: null, errors: parsed.errors });
   }
   return files;
+}
+function findTeamFile(files, name2) {
+  const key4 = name2.toLowerCase();
+  return files.find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key4 || candidate.file.toLowerCase().endsWith(`/${key4}${TEAM_SUFFIX}`));
 }
 async function ensureIgnored(root) {
   const ignore = join5(root, PROJECT_DIR, ".gitignore");
@@ -25902,8 +25921,7 @@ function formatPlanErrors(errors) {
 var InvalidPlanTeamFileError = class extends Error {
 };
 async function resolvePlanTeam(root, name2, presets) {
-  const key4 = name2.toLowerCase();
-  const file2 = (await teamFiles(root)).find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key4 || candidate.file.toLowerCase().endsWith(`/${key4}${TEAM_SUFFIX}`));
+  const file2 = findTeamFile(await teamFiles(root), name2);
   if (file2) {
     if (!file2.team) throw new InvalidPlanTeamFileError(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
     return { team: file2.team, source: { kind: "file", file: file2.file } };
@@ -36464,7 +36482,12 @@ async function saveBoardTeamFile(context, input2) {
       });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    return { ok: true, file: input2.file, digest: createHash7("sha256").update(input2.text).digest("hex") };
+    return {
+      ok: true,
+      file: input2.file,
+      digest: createHash7("sha256").update(input2.text).digest("hex"),
+      entry: { file: input2.file, title: teamTitle(parsed.team, input2.file), team: parsed.team, errors: [] }
+    };
   } finally {
     await lock.release();
   }
@@ -38709,15 +38732,18 @@ ${prompt}`, focus: false });
     }),
     async boardTeams({ projectId }) {
       const { root } = await requireProject({ projectId });
-      const [files, presets, streams] = await Promise.all([
+      const [files, presets, catalog2] = await Promise.all([
         teamFiles(root),
         readPresets(orca2),
-        api.workstreams({ projectId }).catch(() => null)
+        readWorkstreamCatalog(root).catch(() => null)
       ]);
-      const usage = streams && Object.fromEntries(streams.teams.map(({ teamKey, stages }) => [
-        teamKey,
-        stages.map(({ workstreamId, blockId: blockId2, workstream }) => ({ workstreamId, blockId: blockId2, label: workstream }))
-      ]));
+      if (!catalog2 || catalog2.bad.length || files.some((file2) => file2.unreadable)) return { files, presets, usage: null };
+      const usage = {};
+      for (const { id: id9, flow } of catalog2.files) for (const block2 of flow.blocks) {
+        if (block2.kind !== "team" || !block2.team || block2.team.startsWith("preset:")) continue;
+        const entry = findTeamFile(files, block2.team);
+        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id9, blockId: block2.id, label: `${flow.name} › ${block2.title}` });
+      }
       return { files, presets, usage };
     },
     async boardTeamRead(input2) {
@@ -38749,7 +38775,8 @@ ${prompt}`, focus: false });
     },
     async openBoardTeam({ projectId, file: file2 }) {
       const { root } = await requireProject({ projectId });
-      if (!(await teamFiles(root)).some((entry) => entry.file === file2)) return { ok: false, error: "Team file not found." };
+      const entry = (await teamFiles(root)).find((entry2) => entry2.file === file2);
+      if (!entry?.team) return { ok: false, error: entry?.unreadable ? "Could not read the team file." : entry ? "The team file is invalid. View its source instead." : "Team file not found." };
       return openFileAt(root, file2);
     }
   };
