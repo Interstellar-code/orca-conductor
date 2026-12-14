@@ -1326,7 +1326,7 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
-    ...createWorkstreamEditApi({ adapter }),
+    ...createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }),
     ...createBoardInboxApprovalsReads({
       approvals: approvalReads, settings: api.factorySettings, items: workItems,
       async project(projectId) {
