@@ -12,7 +12,7 @@ test("Approvals describes the empty member-plans state", async ({ page }) => {
       : request(name, input)) as typeof bridge.request;
   }, APPROVALS_FIXTURES.empty);
   await page.getByRole("navigation", { name: "Factory views" }).getByRole("button", { name: "Approvals" }).click();
-  await expect(page.getByRole("heading", { name: "Member plans" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plans the team lead approves, not you" })).toBeVisible();
   await expect(page.getByText("No active team runs")).toBeVisible();
   await expect(page.getByText("Member plans appear here when a team run is active.")).toBeVisible();
 });

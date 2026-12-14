@@ -94,12 +94,12 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
   const tiles = view && !error && !view.problems.length ? statTiles(view.counts) : null;
   const labels = [t("board.approvals.waitingOnYou"), t("board.approvals.waitingOnLead"), t("board.approvals.escalated"), t("board.approvals.approvedToday", { byYou: "–", byLeads: "–" })];
   return <section className="stack board-approvals">
-    <h2>{t("board.tabs.approvals")}</h2>
+    <header className="board-approval-header"><h2>{t("board.tabs.approvals")}</h2><p className="small muted">Review what's waiting here. Take owner actions in the Conductor sidebar panel.</p></header>
     <div className="board-approval-stats">{labels.map((label, index) => <div className={`card board-approval-stat tone-${tiles?.[index]?.tone ?? "muted"}`} key={index}>
       <strong>{tiles?.[index]?.value ?? "–"}</strong><span className="small muted">{tiles?.[index]?.label ?? label}</span>
     </div>)}</div>
     <div className="board-approval-columns">
-      <section className="stack"><h3>{t("board.approvals.waitingOnYou")}{view ? ` · ${view.counts.waitingOnYou}` : ""}</h3>
+      <section className="stack board-approval-queue"><div className="board-approval-section-head"><h3>{t("board.approvals.waitingOnYou")}</h3>{view && <span className="board-approval-count">{view.counts.waitingOnYou}</span>}</div>
         {error && <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t(view ? "approvals.staleView" : "approvals.readFailed", { error })}</Banner>}
         {view?.problems.length ? <Banner tone="warn">{t("approvals.incomplete")}<ul>{view.problems.map((problem, i) => <li key={i}>{problem}</li>)}</ul></Banner> : null}
         {openError && <Banner tone="error">{openError}</Banner>}
@@ -109,7 +109,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {cardId && target.error && <Banner tone="error" action={<Button size="sm" onClick={target.retry}>{t("app.retry")}</Button>}>{target.error}</Banner>}
         {cardId && target.value?.problems.length ? <Banner tone="warn">{t("approvals.incomplete")}</Banner> : null}
         {cardId && (outsideScope || target.value && !target.error && !target.value.problems.length && !targetCard) && <p role="status">Approval not found in this scope.</p>}
-        {view && !view.cards.length && !targetCard && !error && !view.problems.length && <Empty icon="clipboard">{t("approvals.emptyHint")}</Empty>}
+        {view && !view.cards.length && !targetCard && !error && !view.problems.length && <div className="board-approval-empty small muted">{t("approvals.emptyHint")}</div>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
           renderActions={(_, links) => <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />} />)}
         <TakenOver scope={scope} owner={false} />
@@ -117,7 +117,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}
         {showAll && fullComingUp.error && <Banner tone="error" action={<Button size="sm" onClick={fullComingUp.retry}>{t("app.retry")}</Button>}>{fullComingUp.error}</Banner>}
       </section>
-      <section className="stack"><h3>{t("board.approvals.plansHeading")}</h3>
+      <section className="stack board-approval-plans"><div className="board-approval-section-head"><h3>Plans the team lead approves, not you</h3></div>
         {endedTitle && <p className="small muted" role="status">{t("board.approvals.runEnded", { title: endedTitle })}</p>}
         {error && <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t(view ? "approvals.staleView" : "approvals.readFailed", { error })}</Banner>}
         {view && <MemberPlans runs={view.memberPlans} picked={picked} onPick={(id) => { setEndedTitle(null); onPick(id); }} now={now} />}
@@ -132,10 +132,10 @@ function MemberPlans({ runs, picked, onPick, now }: { runs: MemberPlanRun[]; pic
   const statuses = ["pending", "rejected", "approved"] as const;
   const counts = [picked.counts.waiting, picked.counts.sentBack, picked.counts.approved];
   return <>
-    <label className="stack small board-plan-pick">{t("board.approvals.pickRun")}<select className="select" value={picked.runId} onChange={(event) => onPick(event.target.value)}>
+    <div className="board-plan-toolbar"><Button size="sm" onClick={() => { setError(null); void call("openReport", { runId: picked.runId }).then((result) => { if (!result.ok) setError(result.error ?? ""); }, (reason: unknown) => setError(String(reason))); }}>{picked.title} →</Button>
+    <label className="small board-plan-pick">{t("board.approvals.pickRun")}<select className="select" value={picked.runId} onChange={(event) => onPick(event.target.value)}>
       {sortPlanRuns(runs).map((run) => <option key={run.runId} value={run.runId}>{planRunLabel(run)}{run.counts.waiting ? ` · ${run.counts.waiting}` : ""}</option>)}
-    </select></label>
-    <Button size="sm" onClick={() => { setError(null); void call("openReport", { runId: picked.runId }).then((result) => { if (!result.ok) setError(result.error ?? ""); }, (reason: unknown) => setError(String(reason))); }}>{picked.title} →</Button>
+    </select></label></div>
     {error && <Banner tone="error">{error}</Banner>}
     <p className="small muted">{t("board.approvals.plansAbout")}</p>
     <div className="board-plan-stats">{statuses.map((status, i) => <div className={`card board-plan-stat plan-${status}`} key={status}><strong>{counts[i]}</strong><p className="small muted">{t(`flow.plans.${status}`)}</p></div>)}</div>
@@ -143,8 +143,8 @@ function MemberPlans({ runs, picked, onPick, now }: { runs: MemberPlanRun[]; pic
     {sortPlans(picked.plans).map((plan) => <article className="card stack board-plan" key={plan.taskId}>
       <div className="row wrap board-plan-head"><strong>{plan.taskId} · {plan.title}</strong><span className={`board-plan-status plan-${plan.status}`}>{t(`flow.plans.${plan.status}`)}</span></div>
       <p className="tiny muted">{[plan.member ?? plan.role, plan.status !== "pending" ? t(plan.delivered ? "flow.plans.delivered" : "flow.plans.notDelivered") : null, t("flow.tasks.updated", { ago: agoText(plan.updatedAt, now) })].filter(Boolean).join(" · ")}</p>
-      <p className="board-plan-text">{plan.text}</p>
-      {plan.verdict && <p className="board-plan-verdict">{plan.verdict}</p>}
+      <div className={`board-plan-fields${plan.verdict ? " has-verdict" : ""}`}><div><span className="tiny muted">Plan</span><p className="board-plan-text">{plan.text}</p></div>
+      {plan.verdict && <div><span className="tiny muted">Team lead</span><p className="board-plan-verdict">{plan.verdict}</p></div>}</div>
     </article>)}
   </>;
 }
