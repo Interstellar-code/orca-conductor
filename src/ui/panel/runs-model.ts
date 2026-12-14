@@ -1,4 +1,5 @@
 import type { RunListEntry, RunListPage, RunListQuery } from "../../shared/views";
+import { t } from "../i18n";
 
 export const RUNS_PAGE_SIZE = 50;
 
@@ -9,10 +10,10 @@ export function rowState(entry: Pick<RunListEntry, "members">): "needs" | "worki
 
 export function age(createdAt: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(createdAt)) / 60_000));
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return t("runs.age.min", { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h`;
-  return `${Math.floor(hours / 24)} d`;
+  if (hours < 24) return t("runs.age.hour", { count: hours });
+  return t("runs.age.day", { count: Math.floor(hours / 24) });
 }
 
 export function startOfToday(now: number): string {

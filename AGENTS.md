@@ -4,6 +4,8 @@
 
 Conductor is an Orca plugin that lets a lead agent coordinate members running their own agents and models. Team mode uses a user-confirmed brief, shared task board, file claims, and optional plan approval; delegation mode sends work packets to members that report back to the lead. The plugin also provides a live run report and a visual team editor.
 
+The macOS Software Factory routes manual requests and labelled GitHub issues through project-defined workstreams with team stages, checks, and owner gates. Its sidebar shows intake, approvals, and runs; it does not merge or release on the owner's behalf.
+
 ## Architecture & Data Flow
 
 - **Orca → worker:** `src/worker/main.ts` composes `OrcaAdapter`, `Store`, and `createApi`, then registers launch/prompt hooks and status listeners. `src/worker/collab.ts` drives sessions, dispatch, and turn handling; `src/worker/orchestra.ts` integrates with Orca's native orchestration. Use the adapter for live host state and operations.
@@ -33,7 +35,7 @@ Conductor is an Orca plugin that lets a lead agent coordinate members running th
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`); no lint script is defined |
 | `npm test` | Run Vitest; scope with `npm test -- tests/task-board.test.ts` |
 | `npm run test:ui` | Build the plugin and the run-report, panel, and team editor harnesses, then run the Playwright browser tests in `tests/ui/`; a missing reference fails; refresh with `-- --update-snapshots=changed` after a reviewed UI change |
-| `./bin/orca-conductor help` | Inspect the control CLI; requires Orca and the plugin running |
+| `./bin/orca-conductor help` | Show CLI help offline; worker-backed commands need Orca and the plugin running |
 
 ## Code Conventions & Common Patterns
 
