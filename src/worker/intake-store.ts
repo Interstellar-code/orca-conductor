@@ -22,13 +22,13 @@ const createRegistry = Symbol.for("orca-conductor.active-intake-creates");
 const processScope = globalThis as typeof globalThis & { [createRegistry]?: Set<string> };
 const localCreateTokens = processScope[createRegistry] ??= new Set<string>();
 
-export function trackIntakeCreate() {
+export function trackIntakeOperation() {
   const owner = { pid: process.pid, token: randomUUID() };
   localCreateTokens.add(owner.token);
   return { owner, release: () => { localCreateTokens.delete(owner.token); } };
 }
 
-function isActiveCreate(owner: CreateOwner): boolean {
+function isActiveOperation(owner: CreateOwner): boolean {
   if (owner.pid === process.pid) return localCreateTokens.has(owner.token);
   try {
     process.kill(owner.pid, 0);
@@ -109,7 +109,7 @@ const isActiveName = (name: string) => queueName.test(name) || sendName.test(nam
 const folderFor = (name?: string) => name && (attemptName.test(name) || name.startsWith("duplicate-")) ? "intake-attempts" : "intake";
 const duplicateFile = (projectId: string, repository: string, number: number, original: number) =>
   `duplicate-${digest(JSON.stringify([projectId, repository.toLowerCase(), number, original]))}.json`;
-const duplicateSchema = z.enum(["dismissed", "closing", "closed"]);
+const duplicateSchema = z.enum(["dismissed", "closing", "dispatching", "closed"]);
 
 interface Transaction {
   put(name: string, data: unknown): Promise<void>;
@@ -213,12 +213,39 @@ export class IntakeStore {
     }
   }
 
+  // One owner per GitHub issue, even if another project or candidate names
+  // the same issue. Keep only the claim on disk while the owner contacts GitHub.
+  async withDuplicateClaim<T>(repository: string, number: number, run: () => Promise<T>): Promise<T> {
+    const name = `duplicate-claim-${digest(JSON.stringify([repository.toLowerCase(), number]))}.json`;
+    const claim = trackIntakeOperation();
+    try {
+      await this.transaction(async (tx) => {
+        const owner = await this.read(name, createOwnerSchema);
+        if (owner && isActiveOperation(owner)) {
+          throw new IntakeStoreError("duplicate-busy", "Another review of this issue is in progress. Refresh the Inbox.");
+        }
+        // A dead worker leaves its review phase intact for reconciliation.
+        await tx.put(name, claim.owner);
+      });
+      try {
+        return await run();
+      } finally {
+        await this.transaction(async (tx) => {
+          const owner = await this.read(name, createOwnerSchema);
+          if (owner?.token === claim.owner.token && owner.pid === claim.owner.pid) await tx.remove(name);
+        });
+      }
+    } finally {
+      claim.release();
+    }
+  }
+
   async duplicateState(projectId: string, repository: string, number: number, original: number) {
     return this.read(duplicateFile(projectId, repository, number, original), duplicateSchema);
   }
 
   async transitionDuplicate(projectId: string, repository: string, number: number, original: number,
-    expected: "closing" | null, next: z.output<typeof duplicateSchema> | null): Promise<void> {
+    expected: "closing" | "dispatching" | null, next: z.output<typeof duplicateSchema> | null): Promise<void> {
     const name = duplicateFile(projectId, repository, number, original);
     await this.transaction(async (tx) => {
       const current = await this.read(name, duplicateSchema);
@@ -414,7 +441,7 @@ export class IntakeStore {
     return this.updateRequest<IntakeAbandonedOutcome>(projectId, id, (entry) => {
       const value = { state: "abandoned" as const, ...incompleteCreate(entry) };
       if (entry.openIssue?.state === "abandoned") return { value };
-      if (entry.createOwner && isActiveCreate(entry.createOwner)) {
+      if (entry.createOwner && isActiveOperation(entry.createOwner)) {
         throw new IntakeStoreError("create-active", `A create for ${id} is still active.`);
       }
       if (entry.openIssue?.state !== "in-flight") {

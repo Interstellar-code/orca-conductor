@@ -15,13 +15,14 @@ import { readFactorySettings } from "./factory-settings";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { createGithubClient, GithubError, type GithubClient, type GithubIssue } from "./github";
-import { IntakeStoreError, requestResult, trackIntakeCreate, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
+import { IntakeStoreError, requestResult, trackIntakeOperation, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
 import { WorkLockBusyError } from "./work-lock";
 import type { WorkItems } from "./work-items";
 
 type AuditWriter = Pick<FactoryWriter, "recordOnce">;
 type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarkers" | "addLabel" | "ensureLabel" | "createIssue">
   & Partial<Pick<GithubClient, "listComments" | "addComment" | "closeDuplicate">>;
+type DuplicateReview = { projectId: string; target: { repository: string; label: string }; number: number; original: number; decision: "dismiss" | "close" };
 type ExpectedTarget = { repository: string; label: string } | null | undefined;
 
 type SendAudit = { chunk: IntakeSendChunk; number: number; operationId: string; at: string; confirmed: boolean };
@@ -258,13 +259,13 @@ export class IntakeService {
   private async finishAdd(context: IntakeContext, request: IntakeInspection["requestAudits"][number], expectedTarget: ExpectedTarget): Promise<IntakeAddResult> {
     const { project, settings } = context;
     const { projectId } = project;
-    let create: ReturnType<typeof trackIntakeCreate> | undefined;
+    let create: ReturnType<typeof trackIntakeOperation> | undefined;
     try {
       // The request is already durable and its audit sits in the outbox, which the sweep and startup replay.
       // A failed append must not turn a stored request into a failure whose "Resume" advice cannot work.
       await this.auditRequest(request).catch(() => undefined);
       if (!request.openIssue || request.issue) return { ok: true, request: requestResult(request) };
-      create = trackIntakeCreate();
+      create = trackIntakeOperation();
       const grant = await this.store.reserveCreate(projectId, request.id, create.owner);
       const original = grant.request;
       if (original.issue) return { ok: true, request: requestResult(original) };
@@ -442,7 +443,7 @@ export class IntakeService {
       let duplicate: { number: number; title: string; score: number } | undefined;
       for (const candidate of duplicates(issue.number)) {
         const state = await this.store.duplicateState(project.projectId, repository!, issue.number, candidate.number);
-        if (!state || state === "closing") {
+        if (!state || state === "closing" || state === "dispatching") {
           duplicate = candidate;
           break;
         }
@@ -466,12 +467,15 @@ export class IntakeService {
     })));
   }
 
-  async reviewDuplicate(input: { projectId: string; target: { repository: string; label: string }; number: number; original: number; decision: "dismiss" | "close" }): Promise<{ ok: true }> {
+  async reviewDuplicate(input: DuplicateReview): Promise<{ ok: true }> {
+    return this.store.withDuplicateClaim(input.target.repository, input.number, () => this.reviewClaimedDuplicate(input));
+  }
+
+  private async reviewClaimedDuplicate(input: DuplicateReview): Promise<{ ok: true }> {
     const { projectId, target, number, original, decision } = input;
-    // Reserve the transition on disk, then release work.lock before contacting GitHub.
     const state = await this.store.duplicateState(projectId, target.repository, number, original);
-    const save = (next: "closing" | "dismissed" | "closed") =>
-      this.store.transitionDuplicate(projectId, target.repository, number, original, next === "closed" ? "closing" : null, next);
+    const save = (next: "closing" | "dismissed") =>
+      this.store.transitionDuplicate(projectId, target.repository, number, original, null, next);
     const context = await this.actionContext({ projectId });
     const configured = context.settings.intake.github;
     if (!configured.enabled || configured.repository?.toLowerCase() !== target.repository.toLowerCase() || configured.label !== target.label) {
@@ -493,6 +497,21 @@ export class IntakeService {
     }
     const gh = this.github(context);
     if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+    // A crash or lost PATCH reply must be reconciled before dismissal or retry.
+    // A closed issue needs no second comment or PATCH.
+    if (state === "dispatching") {
+      const current = await gh.getIssue(number);
+      if (!current) throw new IntakeStoreError("duplicate-uncertain", "Check the issue on GitHub before retrying.");
+      if (current.state === "closed") {
+        await this.store.transitionDuplicate(projectId, target.repository, number, original, state, "closed");
+        if (decision === "dismiss") throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+        return { ok: true };
+      }
+      if (decision === "dismiss") {
+        await this.store.transitionDuplicate(projectId, target.repository, number, original, state, "dismissed");
+        return { ok: true };
+      }
+    }
     const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
     if (!state) {
       const issues = await gh.listIssues({ state: "open" });
@@ -519,20 +538,22 @@ export class IntakeService {
         throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
       }
     }
+    let phase = state ?? "closing";
     const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
     if (!issue || (issue.state === "open" && (!reference || reference.state !== "open"
       || !duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)))) {
-      await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", "dismissed");
+      await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "dismissed");
       throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
     }
     if (issue.state === "open") {
-      if (await this.store.duplicateState(projectId, target.repository, number, original) !== "closing") {
-        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
-      }
       await this.validateWriteTarget(context, target, target.repository, target.label);
+      if (phase === "closing") {
+        await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "dispatching");
+        phase = "dispatching";
+      }
       await gh.closeDuplicate(number);
     }
-    await save("closed");
+    await this.store.transitionDuplicate(projectId, target.repository, number, original, phase, "closed");
     return { ok: true };
   }
 

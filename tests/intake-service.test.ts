@@ -1,14 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventLog } from "../src/worker/event-log";
+import { readFactorySettings } from "../src/worker/factory-settings";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGithubClient, GithubError, type GhRunner, type GithubIssue } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps, type SendLabelEvidence } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
+import { acquireWorkLock } from "../src/worker/work-lock";
 
 const now = "2026-12-10T09:00:00.000Z";
 const later = "2027-01-02T10:00:00.000Z";
@@ -465,4 +467,77 @@ it("keeps a manual-only request ok when the request-added audit append fails, an
   expect(result).toMatchObject({ ok: true });
   const local = await new IntakeService({ ...deps, store: new IntakeStore(storage) }).inspect(await failing.context(selection), { discover: false });
   expect(local.requestAudits).toHaveLength(1);
+});
+
+function duplicateFixture() {
+  const title = "Export markdown document";
+  remote.set(1, issue(1, { title }));
+  remote.set(2, issue(2, { title }));
+  const comments: string[] = [];
+  const client = {
+    ...deps.github!(repository, projectPath),
+    listComments: async () => comments.map((body, index) => ({ id: index + 1, body, author: "owner", createdAt: now })),
+    addComment: vi.fn(async (_number: number, body: string) => { comments.push(body); }),
+    closeDuplicate: vi.fn(async (number: number) => { remote.get(number)!.state = "closed"; }),
+  };
+  const input = { ...selection, target: { repository, label: "factory" }, number: 2, original: 1, decision: "close" as const };
+  const open = (readSettings?: IntakeServiceDeps["readSettings"]) =>
+    new IntakeService({ ...deps, store: new IntakeStore(storage), github: () => client, readSettings });
+  return { input, client, open };
+}
+
+it.each(["validation", "patch"])("excludes dismissal and competing close during %s without holding work.lock", async (point) => {
+  const { input, client, open } = duplicateFixture();
+  const entered = barrier();
+  const resume = barrier();
+  const hold = async () => { entered.release(); await resume.promise; };
+  if (point === "patch") client.closeDuplicate.mockImplementationOnce(async (number) => {
+    await hold();
+    remote.get(number)!.state = "closed";
+  });
+  const first = open(async (path) => {
+    if (point === "validation" && client.addComment.mock.calls.length) await hold();
+    return readFactorySettings(path);
+  });
+  const closing = first.reviewDuplicate(input);
+  await entered.promise;
+  try {
+    const lock = await acquireWorkLock(storage);
+    await lock.release();
+    const competing = open();
+    await expect(competing.reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-busy" });
+    await expect(competing.reviewDuplicate(input)).rejects.toMatchObject({ code: "duplicate-busy" });
+    expect(client.closeDuplicate).toHaveBeenCalledTimes(point === "patch" ? 1 : 0);
+  } finally { resume.release(); }
+  await expect(closing).resolves.toEqual({ ok: true });
+  await expect(open().reviewDuplicate(input)).resolves.toEqual({ ok: true });
+  await expect(open().reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+  expect(client.addComment).toHaveBeenCalledOnce();
+});
+
+it.each(["before", "after"])("recovers a dead review owner %s PATCH without duplicating effects", async (point) => {
+  const { input, client, open } = duplicateFixture();
+  const folder = join(storage, "intake-attempts");
+  let ownerPath = "";
+  let owner = "";
+  client.closeDuplicate.mockImplementationOnce(async (number) => {
+    const name = (await readdir(folder)).find((name) => name.startsWith("duplicate-claim-"))!;
+    ownerPath = join(folder, name);
+    owner = await readFile(ownerPath, "utf8");
+    if (point === "after") remote.get(number)!.state = "closed";
+    throw new GithubError("network", "PATCH reply lost", true);
+  });
+  await expect(open().reviewDuplicate(input)).rejects.toThrow("PATCH reply lost");
+  // Restore the exact on-disk claim a crash leaves behind. Its local token is no longer active.
+  await writeFile(ownerPath, owner);
+  expect(await store.duplicateState("first", repository, 2, 1)).toBe("dispatching");
+  if (point === "after") {
+    await expect(open().reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-stale" });
+  }
+  await expect(open().reviewDuplicate(input)).resolves.toEqual({ ok: true });
+  expect(client.addComment).toHaveBeenCalledOnce();
+  expect(client.closeDuplicate).toHaveBeenCalledTimes(point === "after" ? 1 : 2);
+  expect(await store.duplicateState("first", repository, 2, 1)).toBe("closed");
+  expect((await readdir(folder)).some((name) => name.startsWith("duplicate-claim-"))).toBe(false);
 });
