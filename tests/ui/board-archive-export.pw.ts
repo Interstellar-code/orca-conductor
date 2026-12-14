@@ -18,17 +18,17 @@ test("archive export remains selectable when copying fails and does not follow a
           return { status: "cancelled" };
         } };
         const request = value.plugin.request.bind(value.plugin);
-        const rows = ["R1", "R2"].map((id) => ({ id, title: `Run ${id}`, itemTitle: `Run ${id}`, itemLabel: "", createdAt: "2026-12-01T00:00:00Z", endedAt: "2026-12-02T00:00:00Z", outcome: "done", tasks: { total: 0, done: 0 } }));
+        const rows = ["R1", "R2"].map((id) => ({ id, title: `Run ${id}`, itemTitle: `Run ${id}`, itemId: id === "R2" ? "W000001" : null, itemLabel: id === "R2" ? "#1" : "", createdAt: "2026-12-01T00:00:00Z", endedAt: "2026-12-02T00:00:00Z", outcome: "done", tasks: { total: 0, done: 0 } }));
         value.plugin.request = async (name: string, input: { runId?: string }) => {
           if (name === "api.archiveRuns") return { rows, total: 2, nextCursor: null, facets: { none: 0, workstreams: [], teams: [], unknown: 0 } };
-          if (name === "api.archiveDetail") return { row: rows.find((row) => row.id === input.runId), lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: false, criteria: [], journey: [], now: null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [] };
+          if (name === "api.archiveDetail") return { row: rows.find((row) => row.id === input.runId), lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: false, criteria: [], journey: [], now: input.runId === "R2" ? { kind: "ended" } : null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [] };
           if (name === "api.archiveExport") return { filename: `${input.runId}.md`, mime: "text/markdown", text: `Export of ${input.runId}` };
           return request(name, input);
         };
       },
     });
   });
-  await openBoardPage(page, { tab: "archive", feature: "archive" });
+  await openBoardPage(page, { tab: "archive", production: true });
   await page.getByRole("button", { name: /Export/ }).click();
   await page.getByRole("menuitem", { name: "Markdown summary" }).click();
   const text = page.getByRole("textbox", { name: "Exported text" });
@@ -42,7 +42,12 @@ test("archive export remains selectable when copying fails and does not follow a
   await expect(text).toHaveValue("Export of R1");
   await save.click();
   await expect(page.getByText("Export saved.")).toBeVisible();
+  const activity = page.getByRole("button", { name: /Activity for this item/ });
+  await expect(activity).toHaveCount(0);
   await page.getByRole("button", { name: /Run R2/ }).click();
-  await expect(page.getByRole("heading", { name: "Run R2" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Run R2", exact: true })).toBeVisible();
   await expect(text).toHaveCount(0);
+  await activity.click({ timeout: 2500 });
+  await expect(page.getByRole("button", { name: "Show every item" })).toContainText("W000001");
+  await expect(page.getByRole("button", { name: /Back to Archive/ })).toBeVisible();
 });
