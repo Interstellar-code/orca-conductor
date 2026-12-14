@@ -6,7 +6,7 @@ import type { FlowBlock } from "../shared/workstream-flow";
 import { compareTimestamps, currentVisit, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import type { EventLog } from "./event-log";
 import type { FactoryProject } from "./factory-root";
-import { InvalidPlanTeamFileError, resolvePlanTeam, type ResolvedPlanTeam } from "./plan-import";
+import { InvalidPlanTeamFileError, resolvePlanTeamFromFiles, type ResolvedPlanTeam } from "./plan-import";
 import { AmbiguousPresetError, teamFiles } from "./teams";
 import { listWorkstreamFlows } from "./workstream-flows";
 
@@ -74,6 +74,7 @@ async function commandResults(projectId: string, deps: WorkstreamsDeps, items: R
 
 export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): Promise<WorkstreamsView> {
   const { projectId, projectName, root } = project;
+  const files = await teamFiles(root);
   const teams = new Map<string, WorkstreamTeamUsage>();
   const entries = new Map<string, Promise<ResolvedPlanTeam | null>>();
   function resolveTeam(name: string) {
@@ -85,7 +86,7 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
         const preset = deps.presets.find(({ id }) => id === presetId);
         entry = Promise.resolve(preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null);
       } else {
-        entry = resolvePlanTeam(root, name, deps.presets).catch((error: unknown) => {
+        entry = resolvePlanTeamFromFiles(files, name, deps.presets).catch((error: unknown) => {
           if (error instanceof InvalidPlanTeamFileError) return null;
           throw error;
         });
@@ -96,7 +97,7 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
   }
   const result = await listWorkstreamFlows(project, async (name) => !!await resolveTeam(name));
   if (!result.ok) throw new Error(result.error.message);
-  for (const { file } of await teamFiles(root)) teams.set(file, { projectId, teamKey: file, stages: [] });
+  for (const { file } of files) teams.set(file, { projectId, teamKey: file, stages: [] });
   for (const { id } of deps.presets) {
     const teamKey = `preset:${id}`;
     teams.set(teamKey, { projectId, teamKey, stages: [] });

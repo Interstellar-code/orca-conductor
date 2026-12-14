@@ -719,7 +719,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       for (const project of state.projects) {
         lines.push(`${project.name}  ${project.path}`);
         for (const team of project.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
-        if (!project.teams.length) lines.push("  no team file yet");
+        if (project.teamProblem) lines.push(`  ${project.teamProblem}`);
+        else if (!project.teams.length) lines.push("  no team file yet");
       }
       if (state.presetProblem !== undefined) lines.push("", state.presetProblem);
       else if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset) => `  ${teamTitle(preset.team)} (${preset.id}) · ${preset.team.mode}`));
@@ -866,6 +867,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         const presetWanted = text(flags.preset);
         if (flags.preset !== undefined && !presetWanted) return fail(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
         if (presetWanted && flags.team !== undefined) return fail("Give --team or --preset, not both.");
+        if (!presetWanted && project.teamProblem) return fail(`${project.name}: ${project.teamProblem}`);
         const wanted = presetWanted ?? text(flags.team) ?? (project.teams.length === 1 ? project.teams[0]!.file : state.settings.defaultTeam || undefined);
         if (!wanted) {
           const hint = `${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"})`;
@@ -1009,8 +1011,11 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         if (allProjects !== undefined && (allProjects !== true || flags.project !== undefined)) return fail("Use --project or --all-projects, not both.");
         const result = await api.workstreams(allProjects ? { allProjects: true } : selector);
         const workstreams = target === undefined ? result.workstreams : result.workstreams.filter(({ id }) => id === target);
-        if (target !== undefined && !workstreams.length) return fail(`No workstream "${target}".`);
-        return ok(flags.json === true ? [] : workstreamTables(workstreams), { ...result, workstreams });
+        const problems = result.projectProblems?.map(({ projectName, message }) => `${projectName}: ${message}`) ?? [];
+        if (target !== undefined && !workstreams.length) return fail(problems.length
+          ? [`No readable workstream "${target}".`, ...problems].join("\n") : `No workstream "${target}".`);
+        const lines = workstreams.length || !problems.length ? workstreamTables(workstreams) : [];
+        return ok(flags.json === true ? [] : [...lines, ...problems], { ...result, workstreams });
       }
       if (action === "install") {
         const id = text(flags.as);

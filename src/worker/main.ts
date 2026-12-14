@@ -681,7 +681,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyPresetProblem: (title, message) => adapter.notify(title, message),
+    notifyTeamProblem: (title, message) => adapter.notify(title, message),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };

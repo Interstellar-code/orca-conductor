@@ -4,14 +4,14 @@ import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises"
 import { join } from "node:path";
 import { DECISION_POINT_IDS, resolveCommand, workstreamIdSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { countFlowBlocks, FLOW_PRESETS } from "../shared/flow-presets";
-import { PROJECT_DIR } from "../shared/team";
+import { PROJECT_DIR, TEAMS_DIR } from "../shared/team";
 import type { BadFlow, FactoryServiceError, FlowFileErrorCode, FlowFileView, FlowServiceErrorCode, FlowsView, FlowWriteView } from "../shared/views";
 import { MAX_FLOW_BYTES, parseFlow, type Flow } from "../shared/workstream-flow";
 import { validateFlow, type FlowContext } from "../shared/workstream-validate";
 import { writeAtomic } from "./atomic-write";
 import type { FactoryProject } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
-import { AmbiguousPresetError } from "./teams";
+import { AmbiguousPresetError, TeamDirectoryReadError } from "./teams";
 
 const SUFFIX = ".flow.json";
 const WORKSTREAMS_DIR = "workstreams";
@@ -155,7 +155,8 @@ export async function listWorkstreamFlows(project: FactoryProject, resolveTeam: 
     const present = new Set([...Object.keys(flows), ...bad.map(({ id }) => id)]);
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed: present.has(preset.id) }));
     return { ...project, flows: files.map((file) => flowView(file, context)), bad, presets };
-  } catch {
+  } catch (error) {
+    if (error instanceof TeamDirectoryReadError) return failure("read_failed", join(root, TEAMS_DIR), error.message);
     return failure("read_failed", join(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }

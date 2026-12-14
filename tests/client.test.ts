@@ -201,6 +201,20 @@ it("attributes intake exit codes to the pending and sweep commands, not automati
 });
 
 describe("starting a team session", () => {
+  it("reports inventory failures when listing or selecting a local team without falling through to a preset", async () => {
+    const teamProblem = "Could not read .conductor/teams/ (ENOTDIR).";
+    const { run, started } = harness({ projects: [{ ...project, teams: [], teamProblem }] });
+    const listing = await run("projects");
+    expect(listing.text).toContain(teamProblem);
+    expect(listing.text).not.toContain("no team file yet");
+    const refusal = await run("start", "/code/app", "--team", "web", "Do it");
+    expect(refusal.isError).toBe(true);
+    expect(refusal.text).toContain(teamProblem);
+    await run("start", "/code/app", "--preset", "web", "Do it");
+    expect(started).toHaveLength(1);
+    expect(started[0]?.team).toEqual({ kind: "preset", presetId: "p-5" });
+  });
+
   it("uses the named team file of the project the path is in, with the request", async () => {
     const { run, started } = harness();
     const answer = await run("start", "/code/app", "--team", "docs", "--mode", "delegation", "Write", "the", "docs");
@@ -863,6 +877,20 @@ describe("factory settings and workstreams CLI", () => {
     expect(calls).toEqual([["workstreams", { projectId: "p1" }], ["workstreams", { allProjects: true }]]);
     expect(await run("workstreams", "show", "missing")).toMatchObject({ isError: true, text: 'No workstream "missing".' });
     expect(await run("help")).toMatchObject({ text: expect.stringContaining("workstreams show [<id>]") });
+  });
+
+  it("shows a partial workstream read alongside healthy workstreams", async () => {
+    const view = { ...factoryWorkstreamsView, projectProblems: [
+      { projectId: "broken", projectName: "Broken", message: "Could not read .conductor/teams/ (ENOTDIR)." },
+    ] };
+    const { run } = commands(view);
+    const output = await run("workstreams", "show", "--all-projects");
+    expect(output.text).toContain("Example · Support (support)");
+    expect(output.text).toContain("Broken: Could not read .conductor/teams/ (ENOTDIR).");
+    expect(await run("workstreams", "show", "--all-projects", "--json")).toMatchObject({ isError: false, data: view });
+    expect(await run("workstreams", "show", "missing", "--all-projects")).toMatchObject({
+      isError: true, text: expect.stringContaining('No readable workstream "missing".'),
+    });
   });
 
   it("reports selected flow problems without inventing counts on the path selector", async () => {

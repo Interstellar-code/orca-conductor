@@ -3,6 +3,7 @@ import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
 import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
+import type { TeamsView } from "../src/ui/board/teams";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
@@ -10,6 +11,7 @@ export const scenarios = [
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
+  "teams-loading", "teams-usage-unavailable", "teams-open-error",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -124,10 +126,28 @@ export const boardRunsFixture: BoardRunRow[] = [
   endedAt: status === "ended" ? ago(5) : null,
 }));
 
-const buildTeamFile = ".conductor/teams/build.team.json";
-export const boardTeamsFixture = {
-  files: [{ file: buildTeamFile, title: "Build", team: { ...PRESET_TEAMS[0]!.team, name: "Build" }, errors: [] }],
-  presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }], usage: null,
+const planBuildPreset = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
+const buildTeamFile = ".conductor/teams/plan-build.team.json";
+export const brokenTeamFile = ".conductor/teams/broken.team.json";
+export const brokenTeamSource = '{ "name": "Broken", "goal": ';
+export const emptyBoardTeams: TeamsView = { files: [], presets: [], usage: {} };
+export const boardTeamsFixture: TeamsView = {
+  files: [
+    { file: buildTeamFile, title: "Build", team: { ...planBuildPreset.team, name: "Build",
+      goal: "Implement the requested change.", roles: [
+        { ...planBuildPreset.team.roles[0]!, folders: ["src/"], instructions: "Build the approved change." },
+        { ...planBuildPreset.team.roles[2]!, instructions: "Check correctness and regression coverage." },
+      ] }, errors: [] },
+    { file: ".conductor/teams/qa-unused.team.json", title: "QA spare", team: { ...planBuildPreset.team, name: "QA spare",
+      goal: "Verify the delivered change.", roles: [] }, errors: [] },
+    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."] },
+  ],
+  presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }],
+  usage: {
+    [buildTeamFile]: [
+      { workstreamId: "development", blockId: "build", label: "Development › Build" },
+    ],
+  },
 };
 
 export function boardRunDetail(id: string): RunDetail | null {

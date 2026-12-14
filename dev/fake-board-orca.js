@@ -1,7 +1,7 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }) {
@@ -76,6 +76,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
   let releaseRefresh;
   let archive;
   let releaseArchiveSearch;
+  let failTeamOperation;
+  let teamsLoading = scenario === "teams-loading";
+  let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
@@ -87,7 +90,10 @@ function projectWorkstreams({ projectId, name: projectName }) {
     scenario, projects: fixture.projects,
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
-    setScope, releaseArchiveSearch: () => releaseArchiveSearch?.(),
+    setScope,
+    releaseArchiveSearch: () => releaseArchiveSearch?.(),
+    failTeamOperation: () => failTeamOperation?.(),
+    restoreTeamUsage: () => { teamUsageUnavailable = false; },
   };
   window.orca = {
     locale: "en",
@@ -209,9 +215,29 @@ function projectWorkstreams({ projectId, name: projectName }) {
           case "api.runDetail":
             if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             return boardRunDetail(input.runId);
-          case "api.boardTeams":
-            if (input.projectId !== "web") return { files: [], presets: [], usage: null };
-            return params.get("tab") === "archive" ? { ...boardTeamsFixture, files: fixtureTeamFiles } : boardTeamsFixture;
+          case "api.boardTeams": {
+            if (input.projectId !== "web") return emptyBoardTeams;
+            if (scenario === "teams-loading") {
+              if (!teamsLoading) return emptyBoardTeams;
+              const { promise, reject } = Promise.withResolvers();
+              failTeamOperation = () => { teamsLoading = false; reject(new Error("Connection lost")); };
+              return promise;
+            }
+            if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
+            return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
+          }
+          case "api.openBoardTeam": {
+            if (scenario !== "teams-open-error") return { ok: true };
+            const { promise, reject } = Promise.withResolvers();
+            failTeamOperation = () => reject(new Error("Editor unavailable"));
+            return promise;
+          }
+          case "api.boardTeamRead": {
+            if (input.projectId !== "web") return { ok: false, error: "missing" };
+            if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
+            const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
+            return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
+          }
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
           case "api.archiveRuns":
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));

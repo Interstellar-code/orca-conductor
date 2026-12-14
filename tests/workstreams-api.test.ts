@@ -60,7 +60,8 @@ beforeEach(async () => {
     { id: "a", path: rootA, name: "Project A", hostId: "local" }, { id: "b", path: rootB, name: "Project B", hostId: "local" },
     { id: "remote", path: rootB, name: "Remote", hostId: "host-remote" },
   ] }) }, storage: { get: async () => presets } },
-  focusedWorkspace: async () => ({ workspaceId: `a::${workspace}` }), listWorkspaces: async () => [{ path: workspace, projectId: "a" }] } as unknown as OrcaAdapter;
+  focusedWorkspace: async () => ({ workspaceId: `a::${workspace}` }), listWorkspaces: async () => [{ path: workspace, projectId: "a" }],
+  listAgents: async () => [] } as unknown as OrcaAdapter;
   api = createApi({ adapter, store, workItems: items, eventLog: events,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
 });
@@ -107,6 +108,81 @@ it("keeps identical flows, teams and presets scoped to each project and links ex
   }
   expect(await api.workstreams({ projectId: "b" })).toMatchObject({ workstreams: [b] });
   await expect(api.workstreams({ allProjects: true, projectId: "a" })).rejects.toThrow(/one project or all projects/i);
+});
+
+it("keeps healthy projects available and reports the failed project to focused and aggregate readers", async () => {
+  const teams = join(rootA, ".conductor/teams");
+  await rm(teams, { recursive: true });
+  await writeFile(teams, "I am not a directory");
+  const message = "Could not read .conductor/teams/ (ENOTDIR).";
+  const { focused, projects } = await api.state();
+  expect(focused?.projectId).toBe("a");
+  expect(projects).toEqual([
+    expect.objectContaining({ id: "a", teams: [], teamProblem: message }),
+    expect.objectContaining({ id: "b", teams: expect.arrayContaining([expect.objectContaining({ title: "Shared builder" })]) }),
+  ]);
+
+  const healthy = await api.workstreams({ projectId: "b" });
+  expect(healthy.workstreams[0]?.blocks.find(({ id }) => id === "build")?.team).toBe(".conductor/teams/shared.team.json");
+  expect(await api.workstreams({ allProjects: true })).toEqual({
+    ...healthy, projectProblems: [{ projectId: "a", projectName: "Project A", message }],
+  });
+  await expect(api.workstreams()).rejects.toThrow(message);
+  await expect(api.flows({ projectId: "a" })).resolves.toMatchObject({ ok: false, error: { code: "read_failed", path: teams, message } });
+
+  await rm(teams);
+  await project(rootA);
+  const recovered = await api.workstreams({ allProjects: true });
+  expect(recovered.projectProblems).toBeUndefined();
+  expect(recovered.workstreams.map(({ projectId }) => projectId)).toEqual(["a", "b"]);
+});
+
+it("reports exact stage names and project links without mixing root checkouts and worktrees", async () => {
+  const relative = ".conductor/teams/shared.team.json";
+  const twoStages = flow.blocks.map((block) => block.kind === "team" && block.id === "plan"
+    ? { ...block, team: relative } : block);
+  await writeFile(join(rootA, ".conductor/workstreams/development.flow.json"), JSON.stringify({ ...flow, blocks: twoStages }));
+  await writeFile(join(workspace, ".conductor/workstreams/development.flow.json"), JSON.stringify({ ...flow, name: "Wrong worktree" }));
+  const a = await api.boardTeams({ projectId: "a" });
+  expect(a.usage).toEqual({ [relative]: [
+    { workstreamId: "development", blockId: "plan", label: "Development › Planning" },
+    { workstreamId: "development", blockId: "build", label: "Development › Build" },
+  ] });
+  expect((await api.boardTeams({ projectId: "b" })).usage).toEqual({ [relative]: [
+    { workstreamId: "development", blockId: "build", label: "Development › Build" },
+  ] });
+  await expect(api.boardTeams({ projectId: "remote" })).rejects.toThrow();
+});
+
+it("does not claim teams are unused when one workstream file cannot be read", async () => {
+  const path = join(rootA, ".conductor/workstreams/failed.flow.json");
+  await writeFile(path, "{broken");
+  const a = await api.boardTeams({ projectId: "a" });
+  expect(a.files.map(({ title }) => title)).toContain("Shared builder");
+  expect(a.usage).toBeNull();
+  await rm(path);
+  expect((await api.boardTeams({ projectId: "a" })).usage).not.toBeNull();
+});
+
+it("distinguishes a missing team directory, a directory read failure, and malformed or unreadable files", async () => {
+  const teams = join(rootA, ".conductor/teams");
+  const invalid = ".conductor/teams/invalid.team.json";
+  const unreadable = ".conductor/teams/unreadable.team.json";
+  await writeFile(join(rootA, invalid), "{broken");
+  await mkdir(join(rootA, unreadable));
+  const result = await api.boardTeams({ projectId: "a" });
+  expect(result.files).toEqual(expect.arrayContaining([
+    expect.objectContaining({ file: invalid, team: null, errors: [expect.stringMatching(/json/i)] }),
+    expect.objectContaining({ file: unreadable, team: null, unreadable: true, errors: ["Not a regular file."] }),
+  ]));
+  expect(result.files.find(({ file }) => file === invalid)?.unreadable).toBeUndefined();
+  expect(result.usage).toBeNull();
+  await expect(api.boardTeamRead({ projectId: "a", file: invalid })).resolves.toMatchObject({ ok: true, text: "{broken" });
+  await expect(api.openBoardTeam({ projectId: "a", file: invalid })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("View its source") });
+  await rm(teams, { recursive: true });
+  await expect(api.boardTeams({ projectId: "a" })).resolves.toMatchObject({ files: [], usage: {} });
+  await writeFile(teams, "I am not a directory");
+  await expect(api.boardTeams({ projectId: "a" })).rejects.toThrow(/Could not read .*teams.*ENOTDIR/);
 });
 
 it("links owner decisions and escalations instead of a prior run, but does not link a quiet hold", async () => {

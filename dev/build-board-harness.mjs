@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 const here = (path) => new URL(path, import.meta.url);
 const options = { bundle: true, write: false, outdir: "board-harness-build", platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: true };
-const [entry, fake, styles, boardStyles, overviewStyles, runsStyles, workstreamsStyles, reportStyles] = await Promise.all([
+const [entry, fake, styles, boardStyles, overviewStyles, runsStyles, workstreamsStyles, reportStyles, teamStyles] = await Promise.all([
   build({ ...options, entryPoints: [fileURLToPath(here(process.argv[3] === "production" ? "../src/ui/factory-board.tsx" : "board-harness.tsx"))] }),
   build({ ...options, entryPoints: [fileURLToPath(here("fake-board-orca.js"))] }),
   readFile(here("../src/ui/styles.css"), "utf8"),
@@ -14,11 +14,12 @@ const [entry, fake, styles, boardStyles, overviewStyles, runsStyles, workstreams
   readFile(here("../src/ui/board/runs/runs.css"), "utf8"),
   readFile(here("../src/ui/board/workstreams/workstreams.css"), "utf8"),
   readFile(here("../src/ui/run/run.css"), "utf8"),
+  readFile(here("../src/ui/team/team.css"), "utf8"),
 ]);
 const script = (text) => `<script>${text.replace(/<\/script/gi, "<\\/script")}</script>`;
 const output = process.argv[2] ?? fileURLToPath(here("board-harness.html"));
 await writeFile(output, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Factory board fixtures</title><style>${styles}\n${boardStyles}\n${overviewStyles}\n${runsStyles}\n${workstreamsStyles}\n${reportStyles}\n${entry.outputFiles.find((file) => file.path.endsWith(".css"))?.text ?? ""}</style></head>
+<title>Factory board fixtures</title><style>${styles}\n${boardStyles}\n${overviewStyles}\n${runsStyles}\n${workstreamsStyles}\n${reportStyles}\n${teamStyles}\n${entry.outputFiles.find((file) => file.path.endsWith(".css"))?.text ?? ""}</style></head>
 <body><div id="root"></div>${script(fake.outputFiles[0].text)}${script(entry.outputFiles.find((file) => file.path.endsWith(".js")).text)}</body></html>\n`);
 console.log(`harness ready: ${output}`);
