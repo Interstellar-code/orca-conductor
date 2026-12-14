@@ -6,10 +6,10 @@ import { isWorkItemId } from "../shared/factory-ids";
 import { itemFlowSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
-import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
+import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import type { FactoryWriteEvent } from "./factory-writer";
-import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+import { acquireWorkLock, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
 
 const id = z.string().min(1);
 const ordinal = z.int().nonnegative();
@@ -143,6 +143,9 @@ export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean
 export type RouteDecision =
   | { outcome: Extract<RouteOutcome, { outcome: "routed" }>; stage: string }
   | { outcome: Exclude<RouteOutcome, { outcome: "routed" }> };
+
+export type ReopenResult = { ok: true; item: WorkItem }
+  | { ok: false; reason: "item-gone" | "item-damaged" | "item-moved" | "item-shipped" | "run-gone" | "busy" | "gate-pending" };
 
 export interface RouteSnapshot {
   item: WorkItem;
@@ -521,6 +524,62 @@ export class WorkItems {
     });
   }
 
+  /**
+   * Returns an ended item to the Inbox with its run's closing note. Lock order: the caller already holds the project
+   * protection lock (acquireProjectProtectionLock), and this then takes the factory work.lock; never take them in the
+   * reverse order. The archive check runs while the item lock is held. A retry of the latest reopen (same operationId
+   * and runId) is answered with the current item instead of reopening again.
+   */
+  async reopen(id: string, input: {
+    runId: string; projectId: string; expectedRevision: number; operationId: string; now: string;
+    archiveNote: () => Promise<string | null>;
+  }): Promise<ReopenResult> {
+    if (!isWorkItemId(id) || typeof input.runId !== "string" || !REOPEN_RUN_ID.test(input.runId) || !isTimestamp(input.now)
+      || typeof input.operationId !== "string" || !input.operationId.trim()) throw new Error("Invalid reopen input.");
+    let lock: WorkLock;
+    try {
+      lock = await acquireWorkLock(this.dir, this.lockOptions);
+    } catch (error) {
+      if (error instanceof WorkLockBusyError) return { ok: false, reason: "busy" };
+      throw error;
+    }
+    let changed = false;
+    try {
+      const record = await this.read(id);
+      if (!record) return { ok: false, reason: record === null ? "item-damaged" : "item-gone" };
+      const item = record.item;
+      const latest = item.reopenNotes?.at(-1);
+      if (item.projectId === input.projectId && latest?.operationId === input.operationId && latest.runId === input.runId) return { ok: true, item };
+      if (item.projectId !== input.projectId || record.revision !== input.expectedRevision) return { ok: false, reason: "item-moved" };
+      if (item.status !== "ended") return { ok: false, reason: item.status === "shipped" ? "item-shipped" : "item-moved" };
+      if (item.visits.at(-1)?.runId !== input.runId) return { ok: false, reason: "item-moved" };
+      if (record.gateIntent) return { ok: false, reason: "gate-pending" };
+      const note = await input.archiveNote();
+      if (note === null) return { ok: false, reason: "run-gone" };
+      closeVisit(item, input.now);
+      retainWorktree(item);
+      item.flow = null;
+      item.status = "open";
+      delete record.flowLaunch;
+      item.reopenNotes = [...item.reopenNotes ?? [], { runId: input.runId, at: input.now, note: trimReopenNote(note), operationId: input.operationId }]
+        .slice(-REOPEN_NOTES_MAX);
+      item.updatedAt = input.now;
+      record.revision++;
+      const event = flowEventSchema.parse({ operationId: JSON.stringify(["reopen", id, record.revision]), at: input.now, event: {
+        kind: "you", action: "reopened", actor: "user", itemId: id, projectId: input.projectId,
+        runId: input.runId, text: `Reopened ${id} from ${input.runId}`,
+      } });
+      if (record.flowOutbox?.some((entry) => entry.operationId === event.operationId)) throw new Error("Reopen operation id is already in use.");
+      (record.flowOutbox ??= []).push(event);
+      await this.write(record);
+      changed = true;
+      return { ok: true, item };
+    } finally {
+      await lock.release();
+      if (changed) this.onChange?.();
+    }
+  }
+
   async returnToInbox(id: string, note: string, now: string): Promise<WorkItem> {
     if (typeof note !== "string") throw new Error("note must be a string.");
     return this.update(id, now, (item) => {
@@ -633,13 +692,23 @@ export class WorkItems {
   /** Append/notify outside the item lock. If append succeeded before a crash, appendOnce adopts the original row. */
   async replayFlowEvents(recordOnce: (operationId: string, event: FactoryWriteEvent, at: string) => Promise<unknown>): Promise<void> {
     for await (const { itemId, entry } of this.pendingFlowEvents()) {
-      await recordOnce(entry.operationId, entry.event, entry.at);
+      const acknowledged = await recordOnce(entry.operationId, entry.event, entry.at);
+      if (entry.event.kind === "you" && entry.event.action === "reopened") {
+        const expected = normalizeEventInput(entry.event);
+        const actual = normalizeEventInput(acknowledged as AppendFactoryEventInput);
+        if (!expected.ok || !actual.ok || !isDeepStrictEqual(expected.value, actual.value)
+          || !acknowledged || typeof acknowledged !== "object" || !("at" in acknowledged) || acknowledged.at !== entry.at) {
+          // Leave this entry pending and keep mirroring the rest of the outbox: one bad acknowledgement must not stall every item.
+          (this.lockOptions.log ?? console.warn)(`Reopen audit for ${itemId} stays pending: the event log acknowledged a different event for ${entry.operationId}.`);
+          continue;
+        }
+      }
       const lock = await acquireWorkLock(this.dir, this.lockOptions);
       try {
         const record = await this.requireRecord(itemId);
         const pending = record.flowOutbox;
         const index = pending?.findIndex((row) => row.operationId === entry.operationId) ?? -1;
-        if (pending && index !== -1) {
+        if (pending && index !== -1 && isDeepStrictEqual(pending[index], entry)) {
           pending.splice(index, 1);
           if (!pending.length) delete record.flowOutbox;
           await this.write(record);

@@ -189,6 +189,31 @@ describe("work item pure helpers", () => {
     }
   });
 
+  it("normalizeWorkItem drops malformed reopen notes, measures notes in code points and keeps the newest ten", () => {
+    const base = {
+      version: 1, id: "W1A2B3C4D", title: "Add work items", kind: "feature", source: "manual", status: "open", createdAt: T1, updatedAt: T1,
+    };
+    const good = (index: number) => ({ runId: `R0000000${index}`, at: T1, note: `note ${index}` });
+    const mixed = normalizeWorkItem({ ...base, reopenNotes: [
+      good(1),
+      { runId: "bad-run", at: T1, note: "bad run" },
+      { runId: "R00000002", at: "yesterday", note: "bad time" },
+      { runId: "R00000003", at: T1, note: 7 },
+      { ...good(4), operationId: 42 },
+      "not an entry",
+      { ...good(5), operationId: "op-5" },
+    ] });
+    expect(mixed?.reopenNotes).toEqual([good(1), { ...good(5), operationId: "op-5" }]);
+    expect(normalizeWorkItem({ ...base, reopenNotes: "nope" })).not.toBeNull();
+    expect(normalizeWorkItem({ ...base, reopenNotes: "nope" })).not.toHaveProperty("reopenNotes");
+    // 400 code points that are 800 UTF-16 units still fit; 401 code points do not.
+    const astral = "\u{1F600}".repeat(400);
+    expect(normalizeWorkItem({ ...base, reopenNotes: [{ ...good(1), note: astral }] })?.reopenNotes).toEqual([{ ...good(1), note: astral }]);
+    expect(normalizeWorkItem({ ...base, reopenNotes: [{ ...good(1), note: astral + "a" }] })).not.toHaveProperty("reopenNotes");
+    const many = Array.from({ length: 12 }, (_, index) => ({ ...good(0), runId: `R000000${String(index).padStart(2, "0")}` }));
+    expect(normalizeWorkItem({ ...base, reopenNotes: many })?.reopenNotes).toEqual(many.slice(-10));
+  });
+
   it("parseEventLine validates JSON Lines records and fills defaults", () => {
     const line = JSON.stringify({
       id: "2026-12-000001",
