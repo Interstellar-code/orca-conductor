@@ -56,6 +56,7 @@ export function fixtureFor(scenario: BoardScenario) {
     if (scenario === "settings" || scenario === "settings-unconfigured") {
       settings.gates.reworkLimit = 2;
       settings.gates.escalateAfterHours = 4;
+      if (scenario === "settings") settings.archive = { keepDays: 45, keepAtLeast: 150 };
     }
     const state = status(id);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,

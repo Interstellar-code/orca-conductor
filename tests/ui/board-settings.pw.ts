@@ -25,6 +25,10 @@ test("An unconfigured repository is not an automation creation failure", async (
 
 test("Settings shows resolved safety values without write controls", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings" });
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(page.getByText("45 days", { exact: true })).toBeVisible();
+  await expect(page.getByText("150 runs", { exact: true })).toBeVisible();
+  await expect(page.getByText("Automatic clean-up is not enabled.", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Gates and guardrails" }).click();
   await expect(page.getByText(/Rework limit per stage: 2 rounds/)).toBeVisible();
   await expect(page.getByText(/Escalate after: 4 h/)).toBeVisible();
@@ -44,4 +48,7 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-defaults" });
   await expect(page.getByText("No factory.json yet. These are the defaults.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open factory.json" })).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(page.getByText("Forever", { exact: true })).toBeVisible();
+  await expect(page.getByText("200 runs", { exact: true })).toBeVisible();
 });

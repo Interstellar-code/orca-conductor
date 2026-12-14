@@ -22591,6 +22591,13 @@ import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir9, writeFile as writeFile4 } from "node:fs/promises";
 import { dirname as dirname4, isAbsolute as isAbsolute8, join as join19 } from "node:path";
 
+// src/shared/retention.ts
+var KEEP_AT_LEAST_DEFAULT = 200;
+var KEEP_AT_LEAST_MIN = 50;
+var KEEP_AT_LEAST_MAX = 2e3;
+var KEEP_DAYS_MIN = 7;
+var KEEP_DAYS_MAX = 3650;
+
 // src/shared/factory-settings.ts
 var workstreamIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 var blockIdSchema = external_exports.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
@@ -22685,6 +22692,10 @@ var FactorySettingsSchema = external_exports.strictObject({
     reworkLimit: reworkLimitSchema.default(DEFAULT_REWORK_LIMIT),
     escalateAfterHours: external_exports.int().min(1).max(168).default(4),
     runReleaseStage: external_exports.boolean().default(false)
+  }).prefault({}),
+  archive: external_exports.strictObject({
+    keepDays: external_exports.int().min(KEEP_DAYS_MIN).max(KEEP_DAYS_MAX).nullable().default(null),
+    keepAtLeast: external_exports.int().min(KEEP_AT_LEAST_MIN).max(KEEP_AT_LEAST_MAX).default(KEEP_AT_LEAST_DEFAULT)
   }).prefault({}),
   decisions: decisionsSchema.default(() => ({})),
   commands: external_exports.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => [])
