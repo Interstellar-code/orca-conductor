@@ -4,6 +4,7 @@ import { useRunDetail } from "../../run/data";
 import { RunReport } from "../../run/report";
 import { t } from "../../i18n";
 import { Button, Spinner } from "../../kit";
+import { usePolled } from "../../panel/use-polled";
 import type { BoardRunRow } from "../../../worker/board-runs-api";
 import type { BoardTab } from "../../../shared/board-views";
 import type { BoardGo, BoardScope } from "../tabs";
@@ -31,10 +32,15 @@ export function RunWorktreeAction({ runId, scope }: { runId: string; scope: Boar
   </>;
 }
 
-export function RunDetail({ row, scope, go, hasTab }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
+export function RunDetail({ row, scope, go, hasTab, refreshKey }: {
+  row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean; refreshKey: number;
+}) {
   const factory = row.factory;
   return <>
-    <div role="toolbar" aria-label={t("board.runs.runActions")}><RunWorktreeAction runId={row.id} scope={scope} /></div>
+    <div role="toolbar" aria-label={t("board.runs.runActions")}>
+      <RunWorktreeAction runId={row.id} scope={scope} />
+      {factory?.itemId && hasTab("activity") && <RunActivity itemId={factory.itemId} runId={row.id} scope={scope} go={go} refreshKey={refreshKey} />}
+    </div>
     {row.archived ? <LiteRun row={row} go={go} hasTab={hasTab} /> : <RunReport runId={row.id} embedded team={row.team} boardHref={(to, run) => {
       if (!row.projectId || ("projectId" in scope && row.projectId !== scope.projectId)) return null;
       const project = "allProjects" in scope ? { projectId: row.projectId } : {};
@@ -43,6 +49,15 @@ export function RunDetail({ row, scope, go, hasTab }: { row: BoardRunRow; scope:
       return to === "team" && hasTab("teams") && file ? { tab: "teams", team: file, ...project } : null;
     }} onBoardNavigate={(route) => go(route, { from: "runs" })} />}
   </>;
+}
+
+function RunActivity({ itemId, runId, scope, go, refreshKey }: {
+  itemId: string; runId: string; scope: BoardScope; go: BoardGo; refreshKey: number;
+}) {
+  const { value: count } = usePolled(JSON.stringify([scope, itemId, refreshKey]),
+    async () => (await call("boardActivity", { ...scope, itemId, limit: 0 })).count, 30_000, { catchUp: false });
+  if (count === null || count <= 0) return null;
+  return <Button size="sm" onClick={() => go({ tab: "activity", item: itemId, run: runId }, { from: "runs" })}>{t("board.runs.activity", { count })}</Button>;
 }
 
 function LiteRun({ row, go, hasTab }: { row: BoardRunRow; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
