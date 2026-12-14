@@ -54,10 +54,18 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(storage, { recursive: true, force: true }); });
 
-it("rejects stale delete confirmation, preserves exact bytes, and replays after the file is gone", async () => {
+it("rejects stale delete confirmation, moves a taken-over item, and replays after the file is gone", async () => {
   const selector = { projectId: "p" };
   const op = { kind: "delete" as const, id: "support" };
+  const root = dirname(dirname(dirname(file)));
+  const worktreePath = join(root, "handoff");
   await writeFile(file, JSON.stringify(flow));
+  const created = await items.create({ ...selector, projectPath: root, title: "Taken over before delete", kind: "bug", source: "manual" }, at);
+  const parked = await items.setFlowState(created.id, {
+    workstream: "support", block: "end", seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+    sendBackBypass: null, awaiting: null, held: null, pendingHandoff: null, takenOver: { at, worktreePath },
+    clockFrom: null, lastResult: null, workspacePath: null,
+  }, "needs", at, { expectedRevision: 0, openVisit: { workstream: "support", stage: "end", runId: "run" } });
   const first = await api.workstreamImpact({ ...selector, op });
   if (!first.ok) throw new Error(JSON.stringify(first));
   const original = JSON.stringify(flow, null, 2);
@@ -66,6 +74,7 @@ it("rejects stale delete confirmation, preserves exact bytes, and replays after 
   const stale = await api.deleteWorkstream({ ...selector, id: op.id, operationId, expect: first.token });
   expect(stale).toMatchObject({ ok: false, code: "impact-changed" });
   expect(await readFile(file, "utf8")).toBe(original);
+  await expect(items.get(parked.id)).resolves.toEqual(parked);
   const latest = await api.workstreamImpact({ ...selector, op });
   if (!latest.ok) throw new Error(JSON.stringify(latest));
   const request = { ...selector, id: op.id, operationId, expect: latest.token };
@@ -73,7 +82,11 @@ it("rejects stale delete confirmation, preserves exact bytes, and replays after 
   if (!deleted.ok) throw new Error(JSON.stringify(deleted));
   await expect(readFile(deleted.keptAt, "utf8")).resolves.toBe(original);
   await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(latest.items).toMatchObject([{ itemId: parked.id, effect: "returns-to-inbox", takenOver: true }]);
+  expect(deleted.returned).toMatchObject([{ itemId: parked.id }]);
   await expect(api.deleteWorkstream(request)).resolves.toEqual(deleted);
+  await expect(items.get(parked.id)).resolves.toMatchObject({ flow: null, status: "open", workspacePath: worktreePath, visits: [{ runId: "run", leftAt: at }] });
+  expect((await events.list({ itemId: parked.id })).events.filter(event => event.action === "returned-to-inbox")).toHaveLength(1);
 });
 
 it("rejects stale bytes, wrong impact, an invalid draft and a create collision before writing", async () => {
@@ -94,7 +107,11 @@ it("rejects stale bytes, wrong impact, an invalid draft and a create collision b
   expect(await readFile(file, "utf8")).toBe("{");
 });
 
-it("reconciles an ordinary confirmed removal once and leaves other invalid flows alone", async () => {
+it.each([
+  { takenOver: false, projectId: "p" },
+  { takenOver: true, projectId: "p" },
+  { takenOver: true, projectId: null },
+])("reconciles confirmed removals once (takenOver=$takenOver, projectId=$projectId) and leaves unrelated items alone", async ({ takenOver, projectId }) => {
   const selector = { projectId: "p" };
   const root = dirname(dirname(dirname(file)));
   const old = {
@@ -104,23 +121,28 @@ it("reconciles an ordinary confirmed removal once and leaves other invalid flows
   };
   await writeFile(file, JSON.stringify(old));
   await writeFile(join(dirname(file), "invalid.flow.json"), "{");
-  const open = async (workstream: string) => {
-    const item = await items.create({ ...selector, projectPath: root, title: workstream, kind: "bug", source: "manual" }, at);
-    const status = workstream === "support" ? "working" : "escalated";
+  const worktreePath = join(root, "handoff");
+  const open = async (workstream: string, block = "qa", itemProjectId = projectId) => {
+    const item = await items.create({ projectId: itemProjectId, projectPath: root, title: workstream, kind: "bug", source: "manual" }, at);
+    const status = workstream === "invalid" ? "escalated" : takenOver ? "needs" : "working";
     return items.setFlowState(item.id, {
-      workstream, block: "qa", seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
-      sendBackBypass: null, awaiting: null, held: null, pendingHandoff: null, takenOver: null,
-      clockFrom: null, lastResult: null, workspacePath: null,
+      workstream, block, seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+      sendBackBypass: null, awaiting: null, held: null, pendingHandoff: null, takenOver: takenOver ? { at, worktreePath } : null,
+      clockFrom: null, lastResult: null, workspacePath: worktreePath,
     }, status, at, {
-      expectedRevision: 0, openVisit: { workstream, stage: "qa", runId: "run", note: "" },
+      expectedRevision: 0, openVisit: { workstream, stage: block, runId: "run", note: "" },
     });
   };
   const active = await open("support");
   const unrelated = await open("invalid");
+  const alreadyMissing = await open("support", "missing");
+  const otherProject = await open("support", "qa", "other");
   const preview = await api.workstreamImpact({ ...selector, op: { kind: "save", id: "support", flow } });
   if (!preview.ok) throw new Error(JSON.stringify(preview));
+  expect(preview.items).toMatchObject([{ itemId: active.id, effect: "returns-to-inbox", ...(takenOver && { takenOver: true }) }]);
   const request = { ...selector, id: "support", flow, baseDigest: preview.baseDigest };
   await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: false, code: "impact-changed" });
+  await expect(items.get(active.id)).resolves.toEqual(active);
   await expect(api.saveWorkstream({ ...request, expect: preview.token })).resolves.toMatchObject({
     ok: true, returned: [{ itemId: active.id }], eventError: null,
   });
@@ -128,6 +150,8 @@ it("reconciles an ordinary confirmed removal once and leaves other invalid flows
   await flush();
   await flush();
   expect((await events.list({ itemId: active.id })).events.filter(event => event.action === "returned-to-inbox")).toHaveLength(1);
-  await expect(items.get(active.id)).resolves.toMatchObject({ status: "open", flow: null, visits: [{ runId: "run", leftAt: at }] });
+  await expect(items.get(active.id)).resolves.toMatchObject({ status: "open", flow: null, workspacePath: worktreePath, visits: [{ runId: "run", leftAt: at }] });
   await expect(items.get(unrelated.id)).resolves.toEqual(unrelated);
+  await expect(items.get(alreadyMissing.id)).resolves.toEqual(alreadyMissing);
+  await expect(items.get(otherProject.id)).resolves.toEqual(otherProject);
 });

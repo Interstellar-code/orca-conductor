@@ -43,7 +43,12 @@ describe("workstream impact", () => {
       item("9", { flow: state("already-missing") })];
     const queued = new Map([["3", target]]);
     const result = planSave(project, "support", old, next, items, queued);
-    expect(result.items.map(x => [x.itemId, x.effect, x.liveRunId])).toEqual([["1", "returns-to-inbox", "run"], ["2", "taken-over", "run"], ["3", "returns-to-inbox", null], ["5", "returns-to-inbox", "run"]]);
+    expect(result.items.map(x => [x.itemId, x.effect, x.liveRunId, x.takenOver])).toEqual([
+      ["1", "returns-to-inbox", "run", undefined], ["2", "returns-to-inbox", "run", true],
+      ["3", "returns-to-inbox", null, undefined], ["5", "returns-to-inbox", "run", undefined],
+    ]);
+    const beforeTakeover = [items[0], { ...items[1], flow: state("qa") }, ...items.slice(2)];
+    expect(planSave(project, "support", old, next, beforeTakeover, queued).token).not.toBe(result.token);
     expect(planSave(project, "support", old, next, [...items].reverse(), queued).token).toBe(result.token);
     expect(planSave(project, "support", old, next, items.slice(1), queued).token).not.toBe(result.token);
     const revisited = { ...items[0], visits: [
@@ -56,7 +61,8 @@ describe("workstream impact", () => {
     const queued = new Map();
     expect(planSave(project, "support", old, { ...old, name: "New", blocks: old.blocks.map(b => ({ ...b, x: b.x + 1 })) }, [item("1")], queued).items).toEqual([]);
     const next = { ...old, links: [{ ...old.links[0], to: "other/done" }] };
-    expect(planSave(project, "support", old, next, [item("1")], queued).items[0].effect).toBe("edited-block");
+    expect(planSave(project, "support", old, next, [item("1"), item("2", { flow: state("qa", true) })], queued).items.map(row => row.effect))
+      .toEqual(["edited-block", "taken-over"]);
     const gate: Flow = { ...old, blocks: old.blocks.map(b => b.id === "qa" ? {
       id: b.id, kind: "gate", title: b.title, x: b.x, y: b.y, who: "owner", timeoutHours: 24,
     } : b) };
@@ -71,7 +77,8 @@ describe("workstream impact", () => {
       item("3", { flow: { ...state("qa"), workstream: null, block: null }, status: "needs", goesTo: { workstream: "support", block: null }, visits: [] }),
       item("4", { flow: state("qa", true) })];
     const result = planDelete(project, "support", old, items, new Map([["2", { workstream: "support", block: "qa" }]]), rules, [{ id: "development", flow: sibling }]);
-    expect(result.items.map(x => [x.itemId, x.effect])).toEqual([["1", "returns-to-inbox"], ["2", "returns-to-inbox"], ["3", "goes-to-resets"], ["4", "taken-over"]]);
+    expect(result.items.map(x => [x.itemId, x.effect])).toEqual([["1", "returns-to-inbox"], ["2", "returns-to-inbox"], ["3", "goes-to-resets"], ["4", "returns-to-inbox"]]);
+    expect(result.items[3]).toMatchObject({ takenOver: true, liveRunId: "run" });
     expect(result.rules).toEqual([{ ruleId: "bug", effect: "left-pointing-here" }]);
     expect(result.crossLinks).toEqual([{ workstream: "development", workstreamName: "Development", blockId: "qa", blockTitle: "QA", linkId: "cross", effect: "left-dangling" }]);
     expect(sibling.links[0].to).toBe("support/qa");
@@ -90,7 +97,8 @@ it.each([1, 2, 3, 4, 5])("retries the persisted delete after effect %i but befor
     const items = new WorkItems(namespace);
     const at = "2026-12-08T17:00:00Z";
     const active = await items.create({ title: "Active stage", kind: "bug", source: "manual", projectId: project.projectId, projectPath }, at);
-    const live = await items.setFlowState(active.id, state("qa"), "working", at, {
+    const workspacePath = join(namespace, "worktree");
+    const live = await items.setFlowState(active.id, { ...state("qa"), takenOver: { at, worktreePath: workspacePath } }, "needs", at, {
       expectedRevision: 0, openVisit: { workstream: "support", stage: "qa", runId: "run", note: "" },
     });
     const unrelated = await items.create({ title: "Unrelated stage", kind: "bug", source: "manual", projectId: "other", projectPath }, at);
@@ -150,7 +158,7 @@ it.each([1, 2, 3, 4, 5])("retries the persisted delete after effect %i but befor
     expect(await readFile(result.keptAt, "utf8")).toBe(original);
     const { events: audit } = await events.scan({ limit: 10, budget: 10, include: () => true });
     expect(audit.filter(event => event.projectId === project.projectId).map(event => event.action)).toEqual(["returned-to-inbox", "settings-changed"]);
-    expect(await items.get(active.id)).toMatchObject({ status: "open", flow: null, visits: [{ runId: "run", leftAt: at }] });
+    expect(await items.get(active.id)).toMatchObject({ status: "open", flow: null, workspacePath, visits: [{ runId: "run", leftAt: at }] });
     expect(await items.get(unrelated.id)).toEqual({ ...unrelated, status: "needs" });
     await expect(items.setStatus(active.id, "needs", at)).resolves.toMatchObject({ status: "needs" });
   } finally {

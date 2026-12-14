@@ -146,11 +146,6 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
           const op = { kind: "save" as const, id, flow };
           const impact = await preview(project, op, baseDigest);
           if (!impact.ok) return impact;
-          const draft = parseFlow(JSON.stringify(flow));
-          if (!draft.ok) return { ok: false as const, code: "invalid_flow" as const, message: draft.message };
-          if (impact.items.some(row => row.effect === "taken-over" && !draft.flow.blocks.some(block => block.id === row.blockId))) {
-            return { ok: false as const, code: "write-failed" as const, message: "Move taken-over items off the removed blocks before saving." };
-          }
           if (expect !== impact.token && (expect !== undefined || impact.items.length > 0)) {
             return { ok: false as const, code: "impact-changed" as const, message: "Review the updated impact.", impact };
           }

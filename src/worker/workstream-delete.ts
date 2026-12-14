@@ -18,7 +18,8 @@ const scope = z.strictObject({ projectId: z.string().min(1), projectPath: z.stri
 const item = z.strictObject({
   itemId: z.string().refine(isWorkItemId), label: z.string(), title: z.string(), status: z.enum(WORK_ITEM_STATUSES),
   blockId: z.string().nullable(), blockTitle: z.string().nullable(),
-  effect: z.enum(["returns-to-inbox", "goes-to-resets", "taken-over", "edited-block"]), liveRunId: z.string().nullable(),
+  effect: z.enum(["returns-to-inbox", "goes-to-resets", "taken-over", "edited-block"]),
+  takenOver: z.literal(true).optional(), liveRunId: z.string().nullable(),
 });
 const journalSchema = scope.extend({
   operationId: z.uuid(), at: z.string().refine(isTimestamp), original: z.string(), expect: digest,
@@ -185,7 +186,7 @@ export class WorkstreamDeletes {
         const effect = row.effect;
         if (effect !== "returns-to-inbox" && effect !== "goes-to-resets") throw new Error("Invalid delete effect.");
         await this.items.applyWorkstreamDelete(lease, { ...journal, operation, itemId: row.itemId, effect,
-          workstream: journal.id, now: journal.at, note: `Workstream ${journal.id} deleted` });
+          takenOver: row.takenOver, workstream: journal.id, now: journal.at, note: `Workstream ${journal.id} deleted` });
       });
     }
     await step(position++, async () => {

@@ -564,7 +564,7 @@ export interface ApprovalCard {
   brief: { goal: string; acceptance: number; roles: string[]; tasks: number } | null;
   plan: { path: string; digest: string; phase: number | null; review: string | null } | null;
   continuation: ApprovalContinuation | null;
-  escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null; lastFinding: string | null } | null;
+  escalation: { reason: EscalationReason; round: number; retry: RetryStateView | null; lastFinding: string | null; workstreamId?: string } | null;
   decision: { point: string | null; question: string } | null;
   route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;
   evidence: {

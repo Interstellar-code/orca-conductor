@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Factory · Workstreams editor states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+:root { color-scheme: dark; --bg:#0f1115; --card:#161a20; --line:#2a2f37; --fg:#e6e6e6; --muted:#9aa3ad; --primary:#6d8cff; --gate:#f5a524; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui,sans-serif; }
+main { width:1400px; padding:32px; }
+h1,h2,h3,p { margin:0; }
+header { display:grid; gap:8px; margin-bottom:24px; }
+.caption,small { color:var(--muted); }
+.caption { text-transform:uppercase; letter-spacing:.08em; font-weight:650; }
+.states { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; align-items:start; }
+section { min-width:0; display:grid; gap:12px; border:1px solid var(--line); border-radius:8px; padding:20px; background:var(--card); }
+label { display:grid; align-items:start; gap:6px; }
+button,select,input { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+button { width:max-content; }
+.primary { border-color:var(--primary); background:var(--primary); color:var(--bg); font-weight:650; }
+.danger { border-color:var(--gate); }
+.actions { display:flex; flex-wrap:wrap; gap:8px; }
+.cross { width:max-content; max-width:100%; border:1px dashed var(--muted); padding:6px 12px; border-radius:999px; }
+.warning { color:var(--gate); }
+ul { margin:0; padding-inline-start:24px; }
+</style>
+</helmet>
+<main>
+<header><span class="caption">Software factory · Workstreams</span><h1>Editor states</h1><p>Design reference for draft editing and owner confirmation. The confirmation examples describe the planned write flow, not an available action.</p></header>
+<div class="states">
+<section><h2>Cross-workstream link</h2><p class="cross">→ Support › Triage</p><label>Leads to<select><option>(not linked)</option><optgroup label="Development"><option>Planning</option><option>QA</option></optgroup><optgroup label="Support"><option selected>Triage</option></optgroup></select></label></section>
+<section><h2>Gate inspector · Escalate after</h2><label>Escalate after<select><option>4 h</option><option>1 day</option><option>3 days</option><option selected>Other…</option></select></label><label>Hours<input type="number" value="12" min="1" max="168"></label><small>If you have not answered by then, it comes back to you as an escalation. The gate stays open: nothing is approved on its own.</small></section>
+<section><h2>Save impact</h2><h3>Saving Support moves 2 items to the Inbox</h3><ul><li>#46 QA request 46 · was in QA · returns to the Inbox</li><li>#49 QA request 49 · was in QA · taken over; returns to the Inbox</li><li>#51 Fix regression · was in Fix · its block changed; it stays where it is</li></ul><p>Worktrees and runs are kept. Running teams are not stopped.</p><div class="actions"><button>Keep editing</button><button class="primary">Save and move 2 items</button></div></section>
+<section><h2>Delete impact</h2><p>Delete Support and keep a copy in deleted-flows?</p><p class="warning">Deleting Support moves 2 items to the Inbox.</p><ul><li>Routing rule bug-label still points here.</li><li>Development › QA still links here.</li></ul><p>Worktrees and runs are kept. Running teams are not stopped.</p><div class="actions"><button>Keep editing</button><button class="danger">Delete and move 2 items</button></div></section>
+<section><h2>Stage inspector · Rework limit</h2><label>Rework limit<select><option>Uses the Settings limit (2)</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></section>
+<section><h2>Leave a dirty draft</h2><p>Discard your changes to Support?</p><div class="actions"><button class="primary">Keep editing</button><button class="danger">Discard</button></div></section>
+<section><h2>Approvals · flow problems</h2><p class="warning">Escalation</p><h3>#46 QA request 46</h3><p>Support › QA</p><p>QA: pick a team</p><button class="primary">Open in Workstreams</button></section>
+</div>
+</main>
+</x-dc>
+</body>
+</html>

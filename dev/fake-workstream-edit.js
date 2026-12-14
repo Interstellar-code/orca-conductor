@@ -32,7 +32,6 @@ export function fakeWorkstreamEdit(scenario, project, currentViews, teamFiles) {
   const viewFor = (id, flow, digest) => ({ id, digest, flow, path: `${root}/.conductor/workstreams/${id}.flow.json`, modifiedAt: editModifiedAt,
     counts: countFlowBlocks(flow.blocks), stageNumbers: stageNumbers(flow), problems: [] });
   if (!bad.length && files.has("development")) files.set("development", viewFor("development", graph, editDigest));
-  const handled = new Map();
   const confirm = new Map();
   let revision = 0;
   const unavailable = () => ({ ok: false, error: { code: "remote_project", path: root, message: "Workstreams can only be edited in a local project." } });
@@ -40,20 +39,30 @@ export function fakeWorkstreamEdit(scenario, project, currentViews, teamFiles) {
     const current = files.get(op.id);
     if (bad.some(row => row.id === op.id)) return fail("damaged", bad[0].message);
     if (baseDigest === null && current) return fail("exists", "A workstream already has this id.");
-    if (baseDigest !== undefined && baseDigest !== (current?.digest ?? null)) return fail("stale", "Reload the latest version.", { digest: current?.digest ?? null });
+    const currentDigest = scenario === "edit-save-stale" && current ? "b".repeat(64) : current?.digest ?? null;
+    if (baseDigest !== undefined && baseDigest !== currentDigest) return fail("stale", "Reload the latest version.", { digest: currentDigest });
     if (op.kind === "delete" && !current) return fail("missing", "This workstream no longer exists.");
     const settings = context();
-    const items = (op.kind === "delete" || (op.flow.blocks.length < (current?.flow.blocks.length ?? 0))) && ["edit-save-impact", "edit-save-changed", "edit-remove-block", "edit-delete-confirm"].includes(scenario) ? editItems : [];
+    const items = (op.kind === "delete" || (op.flow.blocks.length < (current?.flow.blocks.length ?? 0))) && ["edit-save-impact", "edit-remove-block", "edit-delete-confirm"].includes(scenario) ? [...editItems] : [];
+    if (scenario === "edit-save-impact" && op.kind === "save" && op.flow.blocks.find(block => block.id === "build")?.title !== "Build") {
+      items.push({ itemId: "build", label: "#53", title: "Build feature", status: "working", blockId: "build",
+        blockTitle: "Build", effect: "edited-block", liveRunId: "run-build" });
+    }
     if (op.kind === "save") {
       const problems = validateFlow(op.flow, { ...settings, workstreamId: op.id });
-      if (scenario === "edit-name-taken" || [...files].some(([id, entry]) => id !== op.id && entry.flow.name.trim().toLowerCase() === op.flow.name.trim().toLowerCase())) {
+      if ([...files].some(([id, entry]) => id !== op.id && entry.flow.name.trim().toLowerCase() === op.flow.name.trim().toLowerCase())) {
         problems.push({ blockId: null, code: "DUPLICATE_NAME", text: "A workstream already has this name." });
       }
       if (problems.length) return fail("problems", "Fix these problems before saving.", { problems });
     }
     const key = JSON.stringify([op, current?.digest, items]);
     if (!confirm.has(key)) confirm.set(key, `sha256:${(++revision).toString(16).padStart(64, "0")}`);
-    return { ok: true, items, rules: [], crossLinks: [], baseDigest: current?.digest ?? null, token: confirm.get(key) };
+    const deletion = scenario === "edit-delete-confirm" && op.kind === "delete";
+    return { ok: true, items,
+      rules: deletion ? [{ ruleId: "bug-label", effect: "left-pointing-here" }] : [],
+      crossLinks: deletion ? [{ workstream: "support", workstreamName: "Support", blockId: "tri", blockTitle: "Triage",
+        linkId: "cross", effect: "left-dangling" }] : [],
+      baseDigest: currentDigest, token: confirm.get(key) };
   }
   return {
     has: name => methods.has(name),
@@ -72,26 +81,7 @@ export function fakeWorkstreamEdit(scenario, project, currentViews, teamFiles) {
         gates: settings.gates, links: { intake: scenario !== "edit-start-panel-no-link", decisions: true },
       };
       if (name === "api.workstreamImpact") return impact(input.op, input.baseDigest);
-      if (scenario === "edit-save-busy") return fail("busy", "Another factory action is in progress. Try again.");
-      const deleting = name === "api.deleteWorkstream";
-      if (deleting && handled.has(input.operationId)) return handled.get(input.operationId);
-      const op = deleting ? { kind: "delete", id: input.id } : { kind: "save", id: input.id, flow: input.flow };
-      const reviewed = impact(op, input.baseDigest);
-      if (!reviewed.ok) return reviewed;
-      if (!deleting && scenario === "edit-save-stale") return fail("stale", "Reload the latest version.", { digest: "b".repeat(64) });
-      if ((scenario === "edit-save-changed" && !deleting) || (input.expect !== reviewed.token && (deleting || reviewed.items.length || input.expect !== undefined))) {
-        return fail("impact-changed", "Review the updated impact.", { impact: reviewed });
-      }
-      const returned = reviewed.items.map(({ itemId, label, title }) => ({ itemId, label, title }));
-      if (deleting) {
-        files.delete(input.id);
-        const result = { ok: true, keptAt: `${root}/deleted-flows/${input.id}.flow.json`, returned };
-        handled.set(input.operationId, result);
-        return result;
-      }
-      const view = viewFor(input.id, structuredClone(input.flow), (++revision).toString(16).padStart(64, "0"));
-      files.set(input.id, view);
-      return { ok: true, view, returned, eventError: null };
+      throw new Error(`${name} is unavailable in the read-only editor harness.`);
     },
   };
 }

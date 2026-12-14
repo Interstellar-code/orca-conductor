@@ -612,7 +612,7 @@ export class WorkItems {
 
   async applyWorkstreamDelete(lease: FlowLease, input: {
     operation: string; projectId: string; projectPath: string; workstream: string;
-    itemId: string; effect: "returns-to-inbox" | "goes-to-resets"; now: string; note: string;
+    itemId: string; effect: "returns-to-inbox" | "goes-to-resets"; takenOver?: true; now: string; note: string;
   }): Promise<void> {
     if (!holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("Workstream deletion needs the live namespace lock.");
     const result = await this.updateLocked(input.itemId, input.now, (item, record) => {
@@ -620,7 +620,7 @@ export class WorkItems {
         || item.status === "shipped" || item.status === "ended") throw new FlowRevisionMismatchError();
       if (record.lastWorkstreamDelete === input.operation) return false;
       if (record.gateIntent) throw new PendingGateActionError();
-      if (item.flow?.takenOver || (item.flow && item.flow.workstream !== input.workstream)) throw new FlowRevisionMismatchError();
+      if (!!item.flow?.takenOver !== !!input.takenOver || (item.flow && item.flow.workstream !== input.workstream)) throw new FlowRevisionMismatchError();
       if (input.effect === "returns-to-inbox") {
         closeVisit(item, input.now, input.note);
         retainWorktree(item);

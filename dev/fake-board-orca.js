@@ -1,11 +1,12 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
+import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
-function projectWorkstreams({ projectId, name: projectName }) {
+function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const root = `/fixtures/${projectId}`;
   const filesByName = new Map(fixtureTeamFiles.map((file) => [file.title, file]));
   const teams = new Map(fixtureTeamFiles.map(({ file: teamKey }) => [teamKey, { projectId, teamKey, stages: [] }]));
@@ -32,8 +33,16 @@ function projectWorkstreams({ projectId, name: projectName }) {
       ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
       go: row.go ? { ...row.go, projectId } : null,
     }));
+    if (id === "development" && scenario === "edit-remove-block") {
+      for (const { itemId, label, title, blockId, blockTitle, status } of editItems) {
+        running.push({ projectId, itemId, label, title, blockId, stageTitle: blockTitle, team: null, state: status,
+          awaiting: null, since: new Date(fixtureNow).toISOString(), round: null, rounds: null, go: null });
+      }
+      const qa = blocks.find(block => block.id === "qa");
+      qa.live = { items: editItems.length, state: "needs" };
+    }
     workstreams.push({ projectId, projectName, id, name: flow.name, color: flow.color, digest,
-      summary: { ...counts, inFlight }, blocks, problems: live.problems, running });
+      summary: { ...counts, inFlight: running.length }, blocks, problems: live.problems, running });
   }
   return { flows, live: { workstreams, teams: [...teams.values()] } };
 }
@@ -57,7 +66,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
-  const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
+  const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const listeners = new Map();
   const requests = [];
