@@ -3,11 +3,11 @@ import { constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, realpath, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { baseName } from "../shared/paths";
-import { parseTeam, PROJECT_DIR, teamFileName, TEAM_SUFFIX, TEAMS_DIR } from "../shared/team";
+import { parseTeam, PROJECT_DIR, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR } from "../shared/team";
 import { writeAtomic } from "./atomic-write";
 import type { FactoryProject } from "./factory-root";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
-import { projectStartProblems } from "./teams";
+import { projectStartProblems, type TeamFile } from "./teams";
 
 // The caller resolves project through factoryRoot. Delete must not be exposed until every workstream
 // save and install holds this same project lock while changing team references and usageOf reads them.
@@ -69,7 +69,7 @@ export async function readBoardTeamFile(project: FactoryProject, file: string): 
   return dir ? readFileAt(join(dir.dir, baseName(file))) : { ok: false, error: "missing" };
 }
 
-export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { file: string; text: string; create?: boolean; baseDigest?: string }): Promise<{ ok: true; file: string; digest: string } | Failure> {
+export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { file: string; text: string; create?: boolean; baseDigest?: string }): Promise<{ ok: true; file: string; digest: string; entry: TeamFile } | Failure> {
   const { project } = context;
   if (!validFile(input.file)) return { ok: false, error: "outside-teams-dir" };
   const name = baseName(input.file);
@@ -127,7 +127,8 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
       }).catch((error: unknown) => { if (!state.conflict) throw error; });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    return { ok: true, file: input.file, digest: createHash("sha256").update(input.text).digest("hex") };
+    return { ok: true, file: input.file, digest: createHash("sha256").update(input.text).digest("hex"),
+      entry: { file: input.file, title: teamTitle(parsed.team, input.file), team: parsed.team, errors: [] } };
   } finally {
     await lock.release();
   }

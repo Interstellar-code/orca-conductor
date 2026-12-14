@@ -2240,7 +2240,9 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     const create = { projectId, file, text, create: true };
     await expect(commands.get("api.boardTeamSave")!(create)).rejects.toThrow("only available in the Factory Board");
     expect(existsSync(join(projectPath, file))).toBe(false);
-    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file });
+    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file, entry: { file, team: { mode: "team" } } });
+    await expect(commands.get("api.boardTeamRead")!({ projectId, file, panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(commands.get("api.boardTeamRead")!({ projectId, file }, board)).resolves.toMatchObject({ ok: true, text });
     await expect(commands.get("api.boardTeamSave")!({ ...create, text: JSON.stringify(team("team")) }, board)).resolves.toMatchObject({ ok: false, error: "exists" });
     expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");

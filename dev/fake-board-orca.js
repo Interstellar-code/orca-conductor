@@ -1,6 +1,6 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }) {
@@ -71,6 +71,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
   let releaseRefresh;
+  let failTeamOperation;
+  let teamsLoading = scenario === "teams-loading";
+  let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
@@ -83,6 +86,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    failTeamOperation: () => failTeamOperation?.(),
+    restoreTeamUsage: () => { teamUsageUnavailable = false; },
   };
   window.orca = {
     locale: "en",
@@ -200,7 +205,28 @@ function projectWorkstreams({ projectId, name: projectName }) {
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
           case "api.runDetail": return boardRunDetail(input.runId);
-          case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
+          case "api.boardTeams": {
+            if (input.projectId !== "web") return emptyBoardTeams;
+            if (scenario === "teams-loading") {
+              if (!teamsLoading) return emptyBoardTeams;
+              const { promise, reject } = Promise.withResolvers();
+              failTeamOperation = () => { teamsLoading = false; reject(new Error("Connection lost")); };
+              return promise;
+            }
+            return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
+          }
+          case "api.openBoardTeam": {
+            if (scenario !== "teams-open-error") return { ok: true };
+            const { promise, reject } = Promise.withResolvers();
+            failTeamOperation = () => reject(new Error("Editor unavailable"));
+            return promise;
+          }
+          case "api.boardTeamRead": {
+            if (input.projectId !== "web") return { ok: false, error: "missing" };
+            if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
+            const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
+            return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
+          }
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
           case "api.boardActivity": {
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };

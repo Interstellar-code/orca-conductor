@@ -36,7 +36,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { capabilityCatalog } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
@@ -53,7 +53,7 @@ import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
 import { readWorkstreams } from "./workstreams";
-import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
+import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
 import { readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
@@ -1469,11 +1469,17 @@ export function createApi(deps: ApiDeps) {
     }),
     async boardTeams({ projectId }: { projectId: string }) {
       const { root } = await requireProject({ projectId });
-      const [files, presets, streams] = await Promise.all([
-        teamFiles(root), readPresets(orca), api.workstreams({ projectId }).catch(() => null),
+      const [files, presets, catalog] = await Promise.all([
+        teamFiles(root), readPresets(orca), readWorkstreamCatalog(root).catch(() => null),
       ]);
-      const usage = streams && Object.fromEntries(streams.teams.map(({ teamKey, stages }) => [teamKey,
-        stages.map(({ workstreamId, blockId, workstream }) => ({ workstreamId, blockId, label: workstream }))]));
+      // A broken flow may contain references we cannot see. Do not report the readable subset as complete.
+      if (!catalog || catalog.bad.length || files.some((file) => file.unreadable)) return { files, presets, usage: null };
+      const usage: Record<string, { workstreamId: string; blockId: string; label: string }[]> = {};
+      for (const { id, flow } of catalog.files) for (const block of flow.blocks) {
+        if (block.kind !== "team" || !block.team || block.team.startsWith("preset:")) continue;
+        const entry = findTeamFile(files, block.team);
+        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id, blockId: block.id, label: `${flow.name} › ${block.title}` });
+      }
       return { files, presets, usage };
     },
     async boardTeamRead(input: { projectId: string; file: string }) {
@@ -1498,7 +1504,8 @@ export function createApi(deps: ApiDeps) {
     },
     async openBoardTeam({ projectId, file }: { projectId: string; file: string }) {
       const { root } = await requireProject({ projectId });
-      if (!(await teamFiles(root)).some((entry) => entry.file === file)) return { ok: false, error: "Team file not found." };
+      const entry = (await teamFiles(root)).find((entry) => entry.file === file);
+      if (!entry?.team) return { ok: false, error: entry?.unreadable ? "Could not read the team file." : entry ? "The team file is invalid. View its source instead." : "Team file not found." };
       return openFileAt(root, file);
     },
   };
