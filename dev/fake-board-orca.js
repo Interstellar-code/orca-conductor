@@ -3,6 +3,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
 function projectWorkstreams({ projectId, name: projectName }) {
   const root = `/fixtures/${projectId}`;
@@ -57,6 +58,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const workstreamProject = fixture.projects[0];
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
+  const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const listeners = new Map();
   const requests = [];
   const overviewRequests = [];
@@ -210,6 +212,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
       },
       async request(name, input) {
         requests.push({ name, input });
+        if (edit?.has(name)) return edit.request(name, input);
         if (name === "api.panelScope") {
           if (input.allProjects !== undefined) setScope(input.allProjects);
           return allProjects;
@@ -297,8 +300,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
             const config = fixture.settings(input.projectId);
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
-            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? workstreams().flows : [],
-              bad: [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
+            if (installed && edit?.unavailable) return edit.unavailable();
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows() ?? workstreams().flows) : [],
+              bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":
             return input.allProjects || input.projectId === workstreamProject.projectId
