@@ -910,6 +910,17 @@ Acceptance:
 <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:2px"><button type="button" onClick="{{ apOpenEscRun }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open run</button><button type="button" onClick="{{ apEscTake }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap">Take over</button><button type="button" onClick="{{ apEscRetry }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap">Retry</button></div>
 </article>
 </sc-if>
+<sc-if value="{{ apEscTaken }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Taken over by you" style="display:flex;flex-direction:column;gap:8px">
+<h3 style="margin:0">Taken over by you</h3>
+<article style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border:1px solid #2a2f37;border-radius:10px;background:#161a20">
+<strong>#46 Reviewer effort not passed to the OMP agent</strong>
+<span style="font-size:11.5px;color:#9aa3ad">Support · QA · Taken over</span>
+<code style="font-size:11px;color:#9aa3ad">~/orca/workspaces/orca-conductor/qa-46</code>
+<span style="font-size:11.5px;color:#9aa3ad">Return this work from sidebar Approvals.</span>
+</article>
+</section>
+</sc-if>
 <div style="display:flex;align-items:center;gap:8px;margin-top:2px"><span style="font-size:11px;color:#9aa3ad">Coming up · 1</span><span style="flex:1"></span><button type="button" onClick="{{ goActivity }}" style="border:0;background:none;color:#9fb2ff;cursor:pointer">See all</button></div>
 <sc-if value="{{ apComingOn }}" hint-placeholder-val="{{ false }}"><div style="display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px;border:1px dashed #2a2f37;background:#0f1115"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span style="display:flex;flex-direction:column;gap:1px;flex:1"><span style="font-size:12.5px;font-weight:600">Merge and release: #36 Rebrand Ensemble to Conductor</span><span style="font-size:11px;color:#9aa3ad">Reaches you after QA · plan-build is at 4 of 11 tasks</span></span></div></sc-if>
 
@@ -1593,7 +1604,7 @@ const byYou = 1 + ["ui52", "plan53"].filter((k) => ap[k] === "passed" || ap[k] =
 const escN = ap.esc46 ? 0 : 1;
 return {
 waitN: String(n), waitNone: n === 0,
-apUiOn: !ap.ui52, apPlanOn: !ap.plan53, apEscOn: !ap.esc46,
+apUiOn: !ap.ui52, apPlanOn: !ap.plan53, apEscOn: !ap.esc46, apEscTaken: ap.esc46 === "take over",
 apUiPass: set("ui52", "passed", "You passed the UI check on #52. The run goes on with T4."),
 apUiBack: set("ui52", "sent back", "You sent the UI check on #52 back to the team."),
 apPlanOk: set("plan53", "approved", "You approved the plan for #53. Build starts it after #36."),

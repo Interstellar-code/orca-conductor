@@ -1320,7 +1320,19 @@ export function createApi(deps: ApiDeps) {
   return {
     ...api, ...board,
     ...createWorkstreamEditApi({ adapter }),
-    ...createBoardInboxApprovalsReads({ approvals: approvalReads, settings: api.factorySettings }),
+    ...createBoardInboxApprovalsReads({
+      approvals: approvalReads, settings: api.factorySettings, items: workItems,
+      async project(projectId) {
+        const selected = await factoryRoot(adapter, { projectId });
+        if (!selected.ok) return null;
+        const [catalog, config] = await Promise.all([listWorkstreamFlows(selected, async () => true), readFactorySettings(selected.root)]);
+        if (!catalog.ok || !config.ok) return null;
+        return { root: selected.root, settings: config.settings,
+          flows: Object.fromEntries([...catalog.flows.map(({ id, flow, problems }) => [id, { flow, problems }] as const),
+            ...catalog.bad.map(({ id, message }) => [id, { error: message }] as const)]) };
+      },
+      runReason: (runId) => store.get(runId)?.endReason ?? null,
+    }),
     ...createBoardRunsApi({
       runs: api.runs, runDetail: api.runDetail, resolveProject,
       async leadsWithoutRuns() {

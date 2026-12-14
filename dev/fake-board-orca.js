@@ -59,6 +59,7 @@
         }
         switch (name) {
           case "api.boardProjects": return fixture.projects;
+          case "api.boardTakenOver": return { scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId, reason: null }, rows: [] };
           case "api.boardRoute": {
             const route = boardRoute;
             boardRoute = null;

@@ -8,6 +8,7 @@ import { ApprovalActions } from "../../panel/approval-actions";
 import { ApprovalCard, type ApprovalPolicy } from "../../panel/approval-card";
 import { readApprovals, useApprovals } from "../../panel/approvals-data";
 import { ComingUpList } from "../../panel/approvals";
+import { TakenOver } from "../../panel/taken-over";
 import type { PanelScope } from "../../panel/tabs";
 import { RefreshEpoch, usePolled } from "../../panel/use-polled";
 import type { BoardTabProps } from "../tabs";
@@ -99,6 +100,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <Empty icon="clipboard">{t("approvals.emptyHint")}</Empty>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
           renderActions={(p, links) => <ApprovalActions card={card} scope={scope} policy={p} onResult={() => {}} open={links} />} />)}
+        <TakenOver scope={scope} owner={false} />
         {view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}
         {showAll && fullComingUp.error && <Banner tone="error" action={<Button size="sm" onClick={fullComingUp.retry}>{t("app.retry")}</Button>}>{fullComingUp.error}</Banner>}

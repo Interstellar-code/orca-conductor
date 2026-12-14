@@ -9,6 +9,7 @@ import { ApprovalCard, type ApprovalPolicy } from "./approval-card";
 import { readApprovals, useApprovals } from "./approvals-data";
 import { selectorOf, type TabProps } from "./tabs";
 import { ScopeLease } from "./use-polled";
+import { TakenOver } from "./taken-over";
 
 export { useApprovalsBadge } from "./approvals-data";
 
@@ -203,5 +204,6 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
       targetRef={handled?.card?.id === card.id ? target : undefined} onOpen={(link) => void open(card, link)} openBusy={!!opening}
       renderActions={(policy, links) => <ApprovalActions card={card} scope={scope} policy={policy} onResult={acceptResult} open={links} />} />)}
     {view && <ComingUpList {...view.comingUp} open={comingUp} onToggle={() => setComingUp((open) => !open)} />}
+    <TakenOver scope={scope} owner refresh={refresh} />
   </section>;
 }

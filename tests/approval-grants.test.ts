@@ -59,6 +59,7 @@ const handlers = new Map<string, (input: unknown, context: unknown) => unknown>(
 const changed = vi.fn();
 const notify = vi.fn(async () => true);
 const sendBackCard = vi.fn(async () => ({}));
+const returnToFactory = vi.fn(async () => ({ lands: "block" }));
 let root: string;
 let namespace: string;
 let workspace: string;
@@ -89,7 +90,7 @@ beforeEach(async () => {
     approvals, store, notify, changed, ownerUser: () => "owner",
     workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
-    actions: { sendBackCard: { execute: sendBackCard } },
+    actions: { sendBackCard: { execute: sendBackCard }, returnToFactory: { execute: returnToFactory, panelOnly: true } },
     verifyBoard: (context, projectId) => context === board && projectId === "repo",
   });
   registry.registerPanels({ handle(name, handler) {
@@ -123,6 +124,19 @@ async function allFiles(path: string): Promise<string[]> {
 }
 
 describe("owner panel boundary", () => {
+  it("only lets the verified sidebar submit a parked item for return", async () => {
+    const input = { projectId: "repo", itemId: "WI00000001", seq: 3 };
+    await expect(panel("returnToFactory", input, { panel: { surface: "editor", contributionId: "factory-board" } }))
+      .resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(registry.request({ action: "returnToFactory", input }))
+      .resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    expect(returnToFactory).not.toHaveBeenCalled();
+    await expect(panel("returnToFactory", input)).resolves.toMatchObject({ ok: true, lands: "block" });
+    expect(returnToFactory).toHaveBeenCalledWith(
+      { ...input, workspacePath: workspace }, expect.objectContaining({ projectId: "repo" }),
+    );
+  });
+
   it("requires host caller proof independently of request fields and exact reviewed bytes", async () => {
     const input = { planPath, expectedDigest: digest(text) };
     await expect(panel("grantApproval", { ...input, panel: owner.panel }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });

@@ -152,6 +152,7 @@ export interface BoardOverviewView {
 }
 
 export interface TakenOverRow {
+  projectId: string;
   itemId: string;
   label: string;
   title: string;

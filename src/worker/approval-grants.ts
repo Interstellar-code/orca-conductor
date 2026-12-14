@@ -89,6 +89,7 @@ const schemas = {
   routeCard: routeAction,
   pauseAsOwner: z.strictObject(project),
   resume: z.strictObject(project),
+  returnToFactory: z.strictObject({ ...project, projectId: id, itemId: id, seq: z.int().nonnegative() }),
   gateDecide: z.discriminatedUnion("decision", [
     z.strictObject({ ...factoryVisit, decision: z.literal("approved"), note: z.string().trim().optional() }),
     z.strictObject({ ...factoryVisit, decision: z.literal("changes"), note: z.string().trim().min(1) }),
@@ -100,14 +101,15 @@ export type OwnerActionName = keyof typeof schemas;
 export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerActionName[]);
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends OwnerActionName> = z.output<(typeof schemas)[K]>;
-type FactoryEffectName = "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen";
+type FactoryEffectName = "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen" | "returnToFactory";
 type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 export type OwnerApi = {
   [K in OwnerActionName]: K extends QueueActionName
     ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<ApprovalResult>
-    : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView } : Record<string, unknown>>>;
+    : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
+      : K extends "returnToFactory" ? { lands: "block" | "inbox" } : Record<string, unknown>>>;
 } & {
   pendingGrants(input?: Record<never, never>): Promise<GrantRequestView[]>;
   denyGrantRequest(input: { requestId: string }): Promise<OwnerResult>;
