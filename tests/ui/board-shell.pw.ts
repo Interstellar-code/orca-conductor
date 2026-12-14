@@ -7,8 +7,8 @@ const scenes = {
   running: ["Running", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
   quiet: ["Waiting on you · 0", "Intake off", "never run", "0 open"],
   paused: ["Paused", "6 in flight"],
-  "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5"],
-  "all-paused": ["Paused", "9 in flight"],
+  "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5", "1 of 3 projects paused.", "Resume all is unavailable here."],
+  "all-paused": ["Paused", "9 in flight", "Nothing new starts; running teams finish their stage.", "Resume all is unavailable here."],
   "summary-error": ["Running", "Could not read the factory: The summary could not be read."],
   "automation-error": ["Intake sweep failed"],
   "status-unreadable": ["The factory state could not be read.", "6 in flight"],
@@ -24,7 +24,7 @@ const scenes = {
   "approvals-only": ["Approvals"],
   "no-tabs": ["No factory views are available yet."],
   "leave-guard": ["Unsaved changes"],
-} satisfies Record<BoardScenario, readonly string[]>;
+} satisfies Partial<Record<BoardScenario, readonly string[]>>;
 
 const order = ["Overview", "Inbox", "Approvals", "Workstreams", "Teams", "Runs", "Archive", "Activity", "Settings"];
 const root = (page: Page) => page.locator("#root > .fb-shell");
@@ -37,6 +37,24 @@ const requests = (page: Page) => page.evaluate(() => (window as unknown as {
   __boardRequests: { name: string; input: Record<string, unknown> }[];
 }).__boardRequests);
 
+test("the production board shares scope with the sidebar and handles a scoped reopen", async ({ page }) => {
+  const errors = await openBoardPage(page, { scenario: "all-projects", tab: "runs", production: true });
+  await active(page, "Runs");
+  await expect(root(page)).toContainText("9 in flight");
+  await page.getByRole("tab", { name: "This project", exact: true }).click();
+  await expect(root(page)).toContainText("6 in flight");
+  expect(await requests(page)).toContainEqual({ name: "api.panelScope", input: { allProjects: false } });
+  await page.evaluate(() => (window as unknown as {
+    __boardFixture: { setScope(all: boolean): void; routeTo(route: { tab: string }): void };
+  }).__boardFixture.setScope(true));
+  await expect(root(page)).toContainText("9 in flight");
+  await page.evaluate(() => (window as unknown as {
+    __boardFixture: { routeTo(route: { tab: string }): void };
+  }).__boardFixture.routeTo({ tab: "overview" }));
+  await active(page, "Overview");
+  expect(errors).toEqual([]);
+});
+
 async function checkSurface(page: Page, errors: string[]) {
   await expectNoSideScroll(page);
   await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory|Pause factory|Resume factory)\b/i);
@@ -44,7 +62,7 @@ async function checkSurface(page: Page, errors: string[]) {
 }
 
 for (const width of BOARD_WIDTHS) {
-  for (const scenario of Object.keys(scenes) as BoardScenario[]) {
+  for (const scenario of Object.keys(scenes) as (keyof typeof scenes)[]) {
     test(`${scenario} at ${width}px`, async ({ page }) => {
       const errors = await openBoardPage(page, { scenario, width, tab: scenario === "approvals-only" ? undefined : "overview" });
       for (const text of scenes[scenario]) await expect(root(page)).toContainText(text);

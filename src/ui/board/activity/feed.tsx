@@ -1,0 +1,49 @@
+import { useLayoutEffect, useRef } from "react";
+import { ACTIVITY_FILTERS, type ActivityFilter } from "../../../shared/board-activity";
+import type { BoardGo } from "../tabs";
+import { t } from "../../i18n";
+import { Button, Spinner, useNow } from "../../kit";
+import { agoText } from "../../run/common";
+import { groupByDay, shortWhen } from "./model";
+import type { ActivityState } from "./use-activity";
+
+export function Feed({ data, filter, item, onFilter, onItem, go, scrollTop, onScroll }: {
+  data: ActivityState; filter: ActivityFilter; item?: string; onFilter(filter: ActivityFilter): void; onItem(item?: string): void;
+  go: BoardGo; scrollTop: number; onScroll(top: number): void;
+}) {
+  const now = useNow();
+  const list = useRef<HTMLDivElement>(null);
+  const previousFilter = useRef({ filter, item });
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = scrollTop; }, []);
+  useLayoutEffect(() => {
+    if (previousFilter.current.filter !== filter || previousFilter.current.item !== item) {
+      previousFilter.current = { filter, item };
+      if (list.current) list.current.scrollTop = 0;
+    }
+  }, [filter, item]);
+  const groups = groupByDay(data.page?.rows ?? [], now);
+  return <section className="activity-feed">
+    <h3>{t("board.activity.events")}</h3>
+    <div className="activity-filters">{ACTIVITY_FILTERS.map((kind) => <button type="button" className="activity-pill" aria-pressed={kind === filter} key={kind} onClick={() => onFilter(kind)}>{t(`board.activity.filters.${kind}`)}</button>)}
+      {item && <button type="button" className="activity-pill activity-item" aria-label={t("board.activity.showAllItems")} onClick={() => onItem()}>{t("board.activity.onlyItem", { item: data.page?.item?.label ?? item })}</button>}
+    </div>
+    <div className="activity-list" ref={list} onScroll={(event) => onScroll(event.currentTarget.scrollTop)}>
+      {data.loading && <div role="status" className="row"><Spinner />{t("board.activity.loading")}</div>}
+      {data.error && <div role="alert">{t("board.activity.error", { error: data.error })} <Button size="sm" onClick={data.retry}>{t("board.activity.retry")}</Button></div>}
+      {data.page && <>
+        {(["today", "earlier"] as const).map((bucket) => groups[bucket].length > 0 && <div key={bucket}>
+          <h4>{t(`board.activity.${bucket}`)}</h4>
+          {groups[bucket].map((row) => <div className={`activity-row activity-${row.filter}`} key={row.id}>
+            {row.target ? <button type="button" className="activity-row-main" onClick={() => go(row.target!, { from: "activity" })}><span className="activity-kind">{t(`board.activity.kinds.${row.filter}`)}</span><span className="activity-copy"><strong>{row.text}</strong><span>{row.meta}</span></span></button>
+              : <div className="activity-row-main"><span className="activity-kind">{t(`board.activity.kinds.${row.filter}`)}</span><span className="activity-copy"><strong>{row.text}</strong><span>{row.meta}</span></span></div>}
+            <div className="activity-row-end"><time dateTime={row.at} title={new Date(row.at).toLocaleString()}>{bucket === "today" ? agoText(row.at, now) : shortWhen(row.at)}</time>
+              {!item && row.itemId && <button type="button" className="activity-item-link" aria-label={t("board.activity.showItem", { item: row.itemLabel ?? row.itemId })} onClick={() => onItem(row.itemId!)}>{row.itemLabel ?? row.itemId}</button>}</div>
+          </div>)}
+        </div>)}
+        {!data.page.rows.length && !data.page.nextBefore && <div className="activity-empty">{t(item || filter !== "all" ? "board.activity.emptyFilter" : "board.activity.empty")}</div>}
+        {data.olderError && <div role="alert">{t("board.activity.olderError", { error: data.olderError })} <Button size="sm" onClick={data.loadOlder}>{t("board.activity.retry")}</Button></div>}
+        {data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
+      </>}
+    </div>
+  </section>;
+}

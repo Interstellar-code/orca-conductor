@@ -847,7 +847,7 @@ function FlowMatrix({ run, components, focus, onFocus }: { run: RunDetail; compo
   );
 }
 
-export function FlowPage({ run, now, wide }: PageProps) {
+export function FlowPage({ run, now, wide, usageTitle, historyTitle }: PageProps & { usageTitle?: string; historyTitle?: string }) {
   const [component, setComponent] = useState<RunComponent | null>(null);
   const components = componentsOf(run.mode);
   const events = run.events.filter((event) => component === null || event.component === component);
@@ -861,8 +861,9 @@ export function FlowPage({ run, now, wide }: PageProps) {
           </Chip>
         ))}
       </div>
+      {usageTitle && <h3>{usageTitle}</h3>}
       {wide ? <FlowMatrix run={run} components={components} focus={component} onFocus={setComponent} /> : <Usage events={events} members={run.members} />}
-      <History events={events} members={run.members} mode={run.mode} now={now} title={t("flow.allTitle")} limit={wide ? 60 : 30} />
+      <History events={events} members={run.members} mode={run.mode} now={now} title={historyTitle ?? t("flow.allTitle")} limit={wide ? 60 : 30} />
     </div>
   );
 }

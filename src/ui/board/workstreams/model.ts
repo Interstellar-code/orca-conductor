@@ -69,7 +69,10 @@ function blockLines(block: FlowBlock, input: FlowModelInput): string[] {
 
 export function buildFlowModel(input: FlowModelInput) {
   const { flow, live } = input;
-  const problems = [...(input.problems ?? []), ...(live?.problems ?? [])];
+  const problems = [...(input.problems ?? [])];
+  for (const problem of live?.problems ?? []) {
+    if (!problems.some((existing) => existing.blockId === problem.blockId && existing.code === problem.code && existing.text === problem.text)) problems.push(problem);
+  }
   const liveAvailable = problems.length === 0 && !!live;
   const show = liveAvailable && input.showRuns !== false;
   const byId = new Map(flow.blocks.map((block) => [block.id, block]));

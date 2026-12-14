@@ -26,6 +26,20 @@ declare global {
 
 export const orca = (): OrcaFrame => window.orca;
 
+export function syncTheme(): void {
+  orca()?.on?.("theme", ({ colorScheme }: { colorScheme: string }) => {
+    document.documentElement.classList.toggle("light", colorScheme === "light");
+    document.documentElement.classList.toggle("dark", colorScheme !== "light");
+  });
+}
+
+export function onPanelScope(handler: (allProjects: boolean) => void): () => void {
+  const sub = orca().plugin.on("board-scope", (value: unknown) => {
+    if (typeof value === "boolean") handler(value);
+  });
+  return () => sub.dispose();
+}
+
 type Handlers = Api;
 type Input<K extends keyof Handlers> = Parameters<Handlers[K]> extends [] ? Record<string, never> : Parameters<Handlers[K]>[0];
 type Output<K extends keyof Handlers> = Awaited<ReturnType<Handlers[K]>>;

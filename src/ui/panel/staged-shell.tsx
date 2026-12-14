@@ -3,7 +3,7 @@ import type { AppState } from "../../shared/views";
 import type { Preset } from "../../shared/team";
 import { t } from "../i18n";
 import { Banner, Button, Empty, Icon, Spinner, TabBar } from "../kit";
-import { call, orca } from "../orca";
+import { call, onPanelScope, orca } from "../orca";
 import { onSidebarChanged } from "./changed";
 import { ArchiveTab } from "./archive";
 import { GrantBadge } from "./grant-badge";
@@ -87,7 +87,8 @@ function useSidebarState() {
     const off = onSidebarChanged(refresh);
     const timer = setInterval(refresh, 5000);
     const focus = orca().on("workspace.changed", () => resolveScope());
-    return () => { ++current.current; lease.current?.abort(); off(); clearInterval(timer); focus.dispose(); };
+    const scope = onPanelScope(() => { if (!scopeWrite.current) resolveScope(); });
+    return () => { ++current.current; lease.current?.abort(); off(); scope(); clearInterval(timer); focus.dispose(); };
   }, [refresh, resolveScope]);
 
   const ready = snapshot?.generation === generation;

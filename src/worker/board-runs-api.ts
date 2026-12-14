@@ -103,6 +103,12 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
       return filterRows(splitOrder(result), input.filter);
     },
 
+    async boardRunDetail(query: Scope & { runId: string }): Promise<RunDetail | null> {
+      const input = infoSchema.parse(query);
+      const row = await deps.runEntry(input.runId, await projectOf(input));
+      return row ? deps.runDetail({ runId: row.id }) : null;
+    },
+
     async boardRunInfo(query: Scope & { runId: string }): Promise<BoardRunInfo | null> {
       const input = infoSchema.parse(query);
       const row = await deps.runEntry(input.runId, await projectOf(input));

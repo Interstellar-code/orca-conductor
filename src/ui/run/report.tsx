@@ -18,7 +18,13 @@ function focusAgent(terminalId: string) {
   call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
 }
 
-export function RunReport({ runId }: { runId: string }) {
+export function RunReport({ runId, embedded, team, onWhere, onTeam }: {
+  runId: string;
+  embedded?: boolean;
+  team?: string | null;
+  onWhere?: () => void;
+  onTeam?: () => void;
+}) {
   const { run, loading, error, refresh, loadedAt } = useRunDetail(runId);
   const now = useNow(2000);
   const box = useRef<HTMLDivElement>(null);
@@ -65,8 +71,8 @@ export function RunReport({ runId }: { runId: string }) {
   const countOf = (entry: ComponentPage) => (entry === "flow" ? run.events.length : run.events.filter((event) => event.component === entry).length);
 
   return (
-    <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}`}>
-      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} />
+    <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
+      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team} onWhere={onWhere} onTeam={onTeam} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
       <PlanSignalsPanel run={run} />
@@ -107,7 +113,7 @@ export function RunReport({ runId }: { runId: string }) {
   );
 }
 
-function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void }) {
+function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, team, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; team?: string | null; onWhere?: () => void; onTeam?: () => void }) {
   const active = run.status === "active";
   const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
   const factory = !run.archived && run.factory ? factoryParts(run.factory) : null;
@@ -137,7 +143,11 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh }: { run: Ru
       </div>
       <dl className="r-head-facts">
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
-        {factory ? <FactoryFacts item={factory.item} where={factory.where} /> : null}
+        {factory ? embedded && factory.where && onWhere ? <>
+          <FactoryFacts item={factory.item} where={null} />
+          <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
+        </> : <FactoryFacts item={factory.item} where={factory.where} /> : null}
+        {embedded && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (

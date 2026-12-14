@@ -4,19 +4,21 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const here = (path) => new URL(path, import.meta.url);
-const options = { bundle: true, write: false, platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: true };
-const [entry, fixture, fake, styles, boardStyles, overviewStyles] = await Promise.all([
-  build({ ...options, entryPoints: [fileURLToPath(here("board-harness.tsx"))] }),
+const options = { bundle: true, write: false, outdir: "board-harness-build", platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: true };
+const [entry, fixture, fake, styles, boardStyles, overviewStyles, runsStyles, reportStyles] = await Promise.all([
+  build({ ...options, entryPoints: [fileURLToPath(here(process.argv[3] === "production" ? "../src/ui/factory-board.tsx" : "board-harness.tsx"))] }),
   build({ ...options, entryPoints: [fileURLToPath(here("board-fixtures.ts"))], globalName: "BoardFixtures" }),
   readFile(here("fake-board-orca.js"), "utf8"),
   readFile(here("../src/ui/styles.css"), "utf8"),
   readFile(here("../src/ui/board/board.css"), "utf8"),
   readFile(here("../src/ui/board/overview/overview.css"), "utf8"),
+  readFile(here("../src/ui/board/runs/runs.css"), "utf8"),
+  readFile(here("../src/ui/run/run.css"), "utf8"),
 ]);
 const script = (text) => `<script>${text.replace(/<\/script/gi, "<\\/script")}</script>`;
 const output = process.argv[2] ?? fileURLToPath(here("board-harness.html"));
 await writeFile(output, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Factory board fixtures</title><style>${styles}\n${boardStyles}\n${overviewStyles}</style></head>
-<body><div id="root"></div>${script(fixture.outputFiles[0].text)}${script(fake)}${script(entry.outputFiles[0].text)}</body></html>\n`);
+<title>Factory board fixtures</title><style>${styles}\n${boardStyles}\n${overviewStyles}\n${runsStyles}\n${reportStyles}\n${entry.outputFiles.find((file) => file.path.endsWith(".css"))?.text ?? ""}</style></head>
+<body><div id="root"></div>${script(fixture.outputFiles[0].text)}${script(fake)}${script(entry.outputFiles.find((file) => file.path.endsWith(".js")).text)}</body></html>\n`);
 console.log(`harness ready: ${output}`);

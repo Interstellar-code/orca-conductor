@@ -8,7 +8,7 @@
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES } = BoardFixtures;
+  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail } = BoardFixtures;
   const openedAt = Date.now();
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
@@ -21,15 +21,22 @@
   let overviewCalls = 0;
   let summaryCalls = 0;
   let releaseRefresh;
+  let allProjects = fixture.allProjects;
+  let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
+  const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  const setScope = (all) => { allProjects = all; emit("board-scope", all); };
   window.__releaseBoardRefresh = () => releaseRefresh?.();
   window.__boardRequests = requests;
   window.__overviewRequests = overviewRequests;
   window.__boardFixture = {
     scenario, projects: fixture.projects,
-    navigate: (route) => listeners.get("board-navigate")?.forEach((handler) => handler(route)),
+    navigate: (route) => emit("board-navigate", route),
+    routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
+    setScope,
   };
   window.orca = {
     locale: "en",
+    on(event, handler) { return window.orca.plugin.on(event, handler); },
     document: scenario === "missing-file" ? undefined : {
       get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
       onDidChange: () => ({ dispose() {} }),
@@ -43,11 +50,20 @@
       },
       async request(name, input) {
         requests.push({ name, input });
-        if (name === "api.panelScope" && input.allProjects === undefined) return fixture.allProjects;
+        if (name === "api.panelScope") {
+          if (input.allProjects !== undefined) setScope(input.allProjects);
+          return allProjects;
+        }
         if (scenario === "loading" && ["api.factorySummary", "api.factoryStatus", "api.factorySettings"].includes(name)) {
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.boardProjects": return fixture.projects;
+          case "api.boardRoute": {
+            const route = boardRoute;
+            boardRoute = null;
+            return route;
+          }
           case "api.boardOverview": {
             overviewRequests.push(input);
             if (overviewScenario === "loading") return new Promise(() => {});
@@ -75,6 +91,27 @@
               ...(allProjects ? { intake: 6, inFlight: 9, waitingOnYou: 5, shippedThisWeek: 2, escalations: 2 } : {}),
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
           }
+          case "api.boardRuns":
+            if (scenario === "runs-error") throw new Error("Runs unavailable");
+            return boardRunsFixture;
+          case "api.boardRunDetail":
+            if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
+            return boardRunDetail(input.runId);
+          case "api.runDetail": return boardRunDetail(input.runId);
+          case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.boardActivity": {
+            const rows = input.filter === "all" && !input.before ? [{
+              id: "2026-12-000001", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor",
+              text: "Routed a request", meta: "Build", actor: "conductor", itemId: "W000001", itemLabel: "#1", runId: null, target: null,
+            }] : [];
+            const nextBefore = scenario === "older" && input.before !== "2026-12-000002"
+              ? input.before ? "2026-12-000002" : "2026-12-000003" : null;
+            return { rows, nextBefore, count: null, item: null };
+          }
+          case "api.intakeAutomations":
+            return { ok: true, reason: null, automations: scenario === "settings-unconfigured"
+              ? [{ name: "GitHub label trigger", status: "unconfigured" }] : [] };
+          case "api.routing": return { ok: true, rules: [], projectId: input.projectId };
           case "api.factoryStatus": return fixture.status(input.projectId);
           case "api.factorySettings":
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");

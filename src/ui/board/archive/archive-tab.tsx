@@ -1,0 +1,184 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../../../shared/board-views";
+import { toJson } from "../../../shared/json";
+import { t } from "../../i18n";
+import { call, onChanged, orca } from "../../orca";
+import type { BoardTabProps } from "../tabs";
+import "./archive.css";
+
+type Query = ArchiveQuery & { allProjects?: boolean };
+const request = <T,>(name: string, input: unknown): Promise<T> => orca().plugin.request(`api.${name}`, toJson(input));
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const date = (value: string) => new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const duration = (row: ArchiveRow) => {
+  const minutes = Math.max(0, Math.floor((Date.parse(row.endedAt ?? row.createdAt) - Date.parse(row.createdAt)) / 60000));
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+};
+const outcome = (row: ArchiveRow) => row.outcome ? t(`runEnd.outcome.${row.outcome}`) : "Unknown";
+const location = (row: ArchiveRow) => [row.workstream?.name, row.stage].filter(Boolean).join(" › ");
+
+export function ArchiveTab(props: BoardTabProps) {
+  const key = "allProjects" in props.scope ? "*" : props.scope.projectId ?? "";
+  return <ScopedArchive key={key} {...props} />;
+}
+
+function ScopedArchive({ scope, route, refreshKey }: BoardTabProps) {
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [workstream, setWorkstream] = useState("");
+  const [team, setTeam] = useState("");
+  const [outcomes, setOutcomes] = useState<string[]>([]);
+  const [range, setRange] = useState("30");
+  const [sort, setSort] = useState<"newest" | "oldest">("newest");
+  const [group, setGroup] = useState(false);
+  const [page, setPage] = useState<ArchivePage | null>(null);
+  const [selected, setSelected] = useState<string | null>(route.tab === "archive" ? route.run ?? null : null);
+  const [detailResult, setDetail] = useState<{ runId: string; value: Omit<ArchiveDetail, "followUp" | "reopen"> } | null>(null);
+  const detail = detailResult?.runId === selected ? detailResult.value : null;
+  const [error, setError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [nextError, setNextError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [more, setMore] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [detailReload, setDetailReload] = useState(0);
+  const [narrowDetail, setNarrowDetail] = useState(false);
+  const generation = useRef(0);
+  const loaded = useRef(50);
+  const scopeKey = "allProjects" in scope ? "*" : scope.projectId;
+  const query = useCallback((limit: number, cursor?: string): Query => ({
+    ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }), q: debouncedSearch || undefined,
+    workstream: workstream || undefined, team: team || undefined,
+    outcome: outcomes.length ? outcomes as NonNullable<ArchiveQuery["outcome"]> : undefined,
+    endedAfter: range === "any" ? undefined : new Date(Date.now() - Number(range) * 86400000).toISOString(), sort, limit, cursor,
+  }), [scopeKey, debouncedSearch, workstream, team, outcomes, range, sort]);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const unsubscribe = onChanged(() => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setReload(value => value + 1), 250);
+    });
+    return () => { unsubscribe(); clearTimeout(timer); };
+  }, []);
+  useEffect(() => { loaded.current = 50; }, [query]);
+  useEffect(() => {
+    const id = ++generation.current;
+    if (!scopeKey) { setPage(null); setLoading(false); return; }
+    setLoading(true); setError(null); setNextError(null);
+    const readLoaded = async () => {
+      let result = await request<ArchivePage>("archiveRuns", query(Math.min(loaded.current, 200)));
+      while (result.nextCursor && result.rows.length < loaded.current) {
+        const next = await request<ArchivePage>("archiveRuns", query(Math.min(loaded.current - result.rows.length, 200), result.nextCursor));
+        result = { ...next, rows: [...result.rows, ...next.rows] };
+      }
+      return result;
+    };
+    readLoaded().then(result => {
+      if (id !== generation.current) return;
+      setPage(result); loaded.current = result.rows.length || 50;
+      setSelected(previous => previous && (result.rows.some(row => row.id === previous) || (route.tab === "archive" && route.run === previous)) ? previous : result.rows[0]?.id ?? null);
+    }, reason => { if (id === generation.current) setError(message(reason)); }).finally(() => { if (id === generation.current) setLoading(false); });
+    return () => { generation.current++; };
+  }, [query, reload, refreshKey, scopeKey, route]);
+  useEffect(() => {
+    if (route.tab !== "archive" || !route.run) return;
+    setSearch(""); setWorkstream(""); setTeam(""); setOutcomes([]); setRange("any"); setSelected(route.run);
+  }, [route]);
+  useEffect(() => {
+    let active = true;
+    setDetail(null); setDetailError(null);
+    if (selected && scopeKey) request<Omit<ArchiveDetail, "followUp" | "reopen"> | null>("archiveDetail", { runId: selected, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) }).then(result => {
+      if (active) result ? setDetail({ runId: selected, value: result }) : setDetailError("Run not found.");
+    }, reason => { if (active) setDetailError(message(reason)); });
+    return () => { active = false; };
+  }, [selected, detailReload, reload, refreshKey, scopeKey]);
+  const select = (id: string) => { setSelected(id); setNarrowDetail(true); };
+  async function loadMore() {
+    if (!page?.nextCursor || more) return;
+    setMore(true); setNextError(null);
+    const id = generation.current;
+    try {
+      const next = await request<ArchivePage>("archiveRuns", query(50, page.nextCursor));
+      if (id === generation.current) { setPage(previous => previous && ({ ...next, rows: [...previous.rows, ...next.rows] })); loaded.current += next.rows.length; }
+    } catch (reason) { if (id === generation.current) setNextError(message(reason)); }
+    finally { setMore(false); }
+  }
+  const groups = new Map<string, ArchiveRow[]>();
+  for (const row of page?.rows ?? []) { const key = group && row.itemId ? row.itemId : `run:${row.id}`; groups.set(key, [...(groups.get(key) ?? []), row]); }
+  if (!scopeKey) return <p>{t("app.noFocusedProject")}</p>;
+  return <section className={`ba-layout ${narrowDetail ? "ba-show-detail" : ""}`}>
+    <div className="ba-list">
+      <h2>Archive</h2><p>Ended runs. The newest also show in Runs for a day.</p>
+      <input aria-label="Search the archive by item, title, team, stage or notes" placeholder="Search item, title, team, stage, notes…" value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="ba-filters">
+        <label>Workstream <select value={workstream} onChange={event => setWorkstream(event.target.value)}><option value="">All</option><option value="none">None ({page?.facets.none ?? 0})</option>{page?.facets.workstreams.map(option => <option key={option.id} value={option.id}>{option.name} ({option.count})</option>)}</select></label>
+        <label>Team <select value={team} onChange={event => setTeam(event.target.value)}><option value="">All</option>{page?.facets.teams.map(option => <option key={option.title}>{option.title}</option>)}</select></label>
+        <label>Ended <select value={range} onChange={event => setRange(event.target.value)}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="any">Any time</option></select></label>
+        <label>Sort <select value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+      </div>
+      <div className="ba-filters" aria-label="Outcomes">{["done", "partial", "failed", "cancelled", ...((page?.facets.unknown ?? 0) ? ["unknown"] : [])].map(value => <button key={value} type="button" aria-pressed={outcomes.includes(value)} onClick={() => setOutcomes(old => old.includes(value) ? old.filter(item => item !== value) : [...old, value])}>{value === "unknown" ? "Unknown" : t(`runEnd.outcome.${value}`)}</button>)}</div>
+      <label><input type="checkbox" checked={group} onChange={event => setGroup(event.target.checked)} /> Group by work item</label>
+      {loading && <p role="status">Loading archive…</p>}
+      {error && <p role="alert">Could not load archive: {error} <button onClick={() => setReload(value => value + 1)}>Retry</button></p>}
+      {page && <><p>Showing {page.rows.length} of {page.total} ended runs</p>{!page.rows.length && !loading && <p>{search || team || workstream || outcomes.length || range !== "any" ? "No ended run matches. Clear the search or a filter, or pick a longer range." : "No ended runs yet."}</p>}
+        {[...groups.entries()].map(([key, rows]) => <div key={key}>{group && rows[0].itemId && <h3>{rows[0].itemLabel} {rows[0].itemTitle} · {rows[0].itemRuns} runs</h3>}{rows.map(row => <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}><span><strong>{outcome(row)}</strong> <b title={row.itemTitle || row.title}>{row.itemTitle || row.title}</b></span><span>{date(row.endedAt ?? row.createdAt)} · {duration(row)}</span><span>{[row.itemLabel, location(row), row.team, row.tasks.total ? `tasks ${row.tasks.done}/${row.tasks.total}` : null, row.mode === "team" && row.rounds ? `review rounds ${row.round} of ${row.rounds}` : null].filter(Boolean).join(" · ")}</span></button>)}</div>)}
+        {page.nextCursor && <button disabled={more} onClick={() => void loadMore()}>Load older runs</button>}{nextError && <p role="alert">Could not load more runs: {nextError} <button onClick={() => void loadMore()}>Retry</button></p>}</>}
+    </div>
+    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} />}</div>
+  </section>;
+}
+
+function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveDetail, "followUp" | "reopen">; select(id: string): void; scopeKey: string }) {
+  const [tab, setTab] = useState("Members");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [exported, setExported] = useState<{ filename: string; text: string } | null>(null);
+  const exportGeneration = useRef(0);
+  const [menu, setMenu] = useState(false);
+  const exportControl = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const dismiss = (event: MouseEvent) => { if (!exportControl.current?.contains(event.target as Node)) setMenu(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(false); };
+    document.addEventListener("mousedown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [menu]);
+  const row = detail.row;
+  async function openReport() { setError(null); try { const result = await call("openReport", { runId: row.id }); if (!result.ok) setError(result.error ?? "Could not open report."); } catch (reason) { setError(message(reason)); } }
+  async function exportRun(format: "markdown" | "json") {
+    const generation = ++exportGeneration.current;
+    setError(null); setNotice(null); setExported(null); setMenu(false);
+    try {
+      const file = await request<{ filename: string; text: string }>("archiveExport", { runId: row.id, format, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
+      if (generation === exportGeneration.current) setExported(file);
+    } catch (reason) { if (generation === exportGeneration.current) setError(message(reason)); }
+  }
+  async function copyExport() {
+    if (!exported) return;
+    const generation = exportGeneration.current;
+    setError(null); setNotice(null);
+    try { await navigator.clipboard.writeText(exported.text); if (generation === exportGeneration.current) setNotice("Copied to the clipboard."); }
+    catch { if (generation === exportGeneration.current) setError("Could not copy. Please select and copy the exported text."); }
+  }
+  const tabs = ["Members", "Tasks", "Decisions and checks", "Changes", "Timeline"];
+  return <><header><p>{outcome(row)} · {row.itemLabel} {location(row)} · {row.id}</p><h2>{row.itemTitle || row.title}</h2><p>{[row.team, detail.lead && [detail.lead.agent, detail.lead.model].filter(Boolean).join(" / "), row.mode, `${date(row.createdAt)} → ${date(row.endedAt ?? row.createdAt)} · ${duration(row)}`, row.rounds && `rounds ${row.round} of ${row.rounds}`].filter(Boolean).join(" · ")}</p>
+    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled title="Follow-up is unavailable in this editor.">Follow-up run</button><button disabled title="Reopening is unavailable in this editor.">Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div><p>Follow-up and reopening are unavailable in this editor.</p>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
+    {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3><p>Copy the exported text and save it as a file.</p><button type="button" onClick={() => void copyExport()}>Copy</button><textarea aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
+    <section><h3>What happened</h3><p>{detail.closing.text}</p><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></section>
+    {detail.problems.filter(problem => problem.part === "item").map((problem, index) => <p key={index}>Could not load item: {problem.message}</p>)}
+    {row.itemId && (detail.journey.length > 1 || detail.now) && <section><h3>Journey of {row.itemLabel} {row.itemTitle}</h3>{detail.journey.map(run => <button key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>{location(run)} · {date(run.endedAt ?? run.createdAt)} · {outcome(run)}</button>)}{detail.now && <p>Now: {detail.now.kind}{detail.now.stage ? ` · ${detail.now.stage}` : ""}</p>}</section>}
+    <section><h3>Brief against result</h3>{!detail.hasBrief ? <p>This run had no brief.</p> : <ul>{detail.criteria.map(item => <li key={item.index}><span aria-label={item.verdict ? item.verdict.met === null ? "Not checked" : item.verdict.met ? "Met" : "Not met" : "No verdict recorded"}>{item.verdict ? item.verdict.met === null ? "?" : item.verdict.met ? "✓" : "✕" : "•"}</span> {item.text} {item.verdict?.evidence}</li>)}</ul>}</section>
+    <div role="tablist" className="ba-tabs" onKeyDown={event => { const index = tabs.indexOf(tab); const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); setTab(tabs[next]); (event.currentTarget.children[next] as HTMLElement).focus(); } }}>{tabs.map(name => <button key={name} role="tab" aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)}>{name}</button>)}</div>
+    <div role="tabpanel">{detail.problems.filter(problem => (tab === "Decisions and checks" || tab === "Timeline") && problem.part === "events").map(problem => <p key={problem.part}>Could not load {problem.part}: {problem.message}</p>)}
+      {tab === "Members" && detail.members.map((member, index) => <p key={index}><b>{member.role}</b> · {[member.agent, member.model, member.state, member.result].filter(Boolean).join(" · ")}</p>)}
+      {tab === "Tasks" && detail.tasks.map(task => <p key={task.id}><b>{task.id} {task.title}</b> · {[task.state, task.owner, task.result, task.sentBack && "sent back"].filter(Boolean).join(" · ")}</p>)}
+      {tab === "Decisions and checks" && detail.decisions.map((decision, index) => <p key={index}>{date(decision.at)} · {decision.text} · {decision.result} · by {decision.by}</p>)}
+      {tab === "Changes" && (detail.changes.length ? detail.changes.map(path => <p key={path}>{path}</p>) : <p>No files changed.</p>)}
+      {tab === "Timeline" && <>{detail.timeline.map((entry, index) => <p key={index}>{date(entry.at)} · {entry.text}</p>)}<button onClick={() => void openReport()}>Open full report</button></>}
+    </div></>;
+}

@@ -1352,10 +1352,43 @@ export const STRINGS = {
     "teamsError": "Could not load teams: {{message}}",
     "noTeams": "No teams are used by this project's workstreams yet."
    },
+   "inbox": {
+    "unavailable": "Adding requests, sending issues and running a sweep are unavailable here. Use Inbox in the sidebar.",
+    "chooseProject": "Pick a project to see its GitHub issues.",
+    "copyLink": "Copy link",
+    "copyFailed": "Could not copy the link. Copy the URL shown above."
+   },
+   "runs": {
+    "description": "Running teams and runs ended in the last 24 hours.",
+    "unavailable": "Starting, stopping and replying are unavailable here.",
+    "error": "Could not load runs: {{message}}",
+    "loading": "Loading runs…",
+    "show": "Show",
+    "all": "All",
+    "needs": "Needs you",
+    "working": "Working",
+    "empty": "No runs yet.",
+    "filteredEmpty": "No runs match this filter.",
+    "notFound": "This run is no longer available.",
+    "starting": "Waiting for the run to start.",
+    "showLead": "Show lead terminal",
+    "archivedNotice": "Open Archive for the full record.",
+    "openArchive": "Open in Archive",
+    "team": "Team",
+    "noTeam": "No team"
+   },
    "activity": {
     "title": "Activity",
     "description": "What happened in the factory: the conductor, its automations, GitHub and you on the left; every hand-off inside a run on the right.",
     "events": "Factory events",
+    "filters": { "all": "All", "conductor": "Conductor", "command": "Commands", "automation": "Automations", "github": "GitHub", "team": "Team", "you": "You" },
+    "kinds": { "conductor": "Conductor", "command": "Command", "automation": "Automation", "github": "GitHub", "team": "Team", "you": "You" },
+    "showAllItems": "Show every item",
+    "retry": "Retry",
+    "emptyFilter": "Nothing here for this filter yet.",
+    "loadMore": "Load more",
+    "runsError": "Could not load runs: {{error}}",
+    "about": "Every hand-off in this run: briefs, tasks, plans, posts and file claims.",
     "all": "All",
     "conductor": "Conductor",
     "commands": "Commands",
@@ -1387,6 +1420,7 @@ export const STRINGS = {
     "allFlows": "All flows ({{count}})"
    },
    "approvals": {
+    "seeAll": "See all →",
     "waitingOnYou": "Waiting on you",
     "waitingOnLead": "Waiting on a team lead",
     "escalated": "Escalated",

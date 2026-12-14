@@ -51,7 +51,7 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
   const navigate: DiagramProps["navigate"] = (target) => {
     if (target.to === "inbox" && hasTab("inbox")) go({ tab: "inbox" }, { from: "overview" });
     if (target.to === "approvals" && hasTab("approvals")) {
-      go(target.id ? { tab: "approvals", card: target.id } : { tab: "approvals" }, { from: "overview" });
+      go(target.id ? { tab: "approvals", card: target.id, projectId } : { tab: "approvals" }, { from: "overview" });
     }
     if (target.to === "run") {
       if (hasTab("runs")) go({ tab: "runs", run: target.id }, { from: "overview" });

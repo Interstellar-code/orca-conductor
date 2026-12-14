@@ -1,6 +1,7 @@
 // The plugin's state on disk, under ~/.orca-conductor/<namespace>: one file per run, and an index of lead sessions,
 // members and launches in flight. Changes to a run go one at a time and are traced into its data flow.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { closingOf } from "../shared/archive-detail";
 import { lstatSync, mkdirSync } from "node:fs";
 import { readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -144,6 +145,11 @@ const archiveRowSchema = z.object({
   outcomeBy: z.enum(["plugin", "lead"]).nullable(),
   tasks: z.object({ done: z.number(), total: z.number() }),
   members: z.object({ total: z.number(), working: z.number(), attention: z.number(), failed: z.number() }),
+  archiveSummary: z.object({
+    itemId: z.string().nullable(), projectId: z.string().nullable(), workstream: z.string().nullable(),
+    block: z.string().nullable(), workstreamName: z.string().nullable(), blockTitle: z.string().nullable(),
+    notes: z.string(), round: z.number(), rounds: z.number(),
+  }).optional(),
 });
 const archiveRetryReceiptSchema = z.object({
   runId: z.string().regex(ARCHIVED_RUN_ID),
@@ -156,7 +162,16 @@ const archiveIndexSchema = z.object({
   rows: z.array(archiveRowSchema),
   retryReceipts: z.unknown().optional(),
 });
-type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
+export type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
+
+export function archiveSummary(run: Run) {
+  return {
+    itemId: run.itemId ?? null, projectId: run.projectId ?? null,
+    workstream: run.workstream ?? null, block: run.block ?? null,
+    workstreamName: run.workstreamName ?? null, blockTitle: run.blockTitle ?? null,
+    notes: closingOf(run).text, round: run.round, rounds: run.rounds,
+  };
+}
 
 function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
   const { tasks, members } = runCounts(run);
@@ -175,6 +190,7 @@ function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
     endReason: run.endReason,
     outcome: run.outcome,
     outcomeBy: run.outcomeBy,
+    archiveSummary: archiveSummary(run),
     tasks,
     members,
   };
@@ -427,6 +443,7 @@ export class Store {
     const ids = new Set((await readdir(this.archiveDir)).filter((name) => name.endsWith(".json"))
       .map((name) => name.slice(0, -5)).filter((id) => ARCHIVED_RUN_ID.test(id)));
     let keepRows = false;
+    let keepReceipts = false;
     if (validateStateFile(path)) {
       const parsed = await readFile(path, "utf8")
         .then((text) => archiveIndexSchema.parse(JSON.parse(text))).catch(() => undefined);
@@ -437,18 +454,22 @@ export class Store {
         const receipts = archiveRetryReceiptsSchema.safeParse(parsed?.retryReceipts);
         if (receipts.success && receipts.data.every((receipt) => ids.has(receipt.runId))) {
           for (const receipt of receipts.data) this.archivedRetryReceipts.push(receipt);
-          return;
+          keepReceipts = true;
+          if (rows.every((row) => row.archiveSummary)) return;
         }
       }
     }
     // Older v2 indexes have valid display rows but no private retry receipts.
     for (const id of ids) {
+      const existing = this.archiveIndex.get(id);
+      if (keepRows && keepReceipts && existing?.archiveSummary) continue;
       const run = await this.readArchived(id).catch((error) => {
         this.report(`[conductor] Could not read archived run ${id}: ${String(error)}`);
         return undefined;
       });
       if (!keepRows) this.archiveIndex.set(id, run && archiveRow(run, this.lead(run.leadAgentId)));
-      if (run) this.rememberArchivedRetry(run);
+      else if (existing && run && !existing.archiveSummary) this.archiveIndex.set(id, { ...existing, archiveSummary: archiveSummary(run) });
+      if (run && !keepReceipts) this.rememberArchivedRetry(run);
     }
     await this.saveArchiveIndex();
   }
