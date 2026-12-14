@@ -30,8 +30,11 @@
 .wf-panel input[readonly] { display: block; width: 100%; }
 .wf-problems { padding: 10px; margin-bottom: 10px; border: 1px solid var(--c-plans); }
 .wf-canvas-wrap { position: relative; min-width: 0; }
-.wf-canvas { display: block; width: 100%; height: 540px; background: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; touch-action: none; }
-.wf-canvas-tools { position: absolute; z-index: 1; top: 8px; right: 8px; }
+.wf-canvas { display: block; width: 100%; height: 540px; background: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; touch-action: none; cursor: grab; }
+.wf-canvas-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+.wf-canvas:focus-visible, .wf-canvas-tools .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.wf-canvas-tools .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.wf-edge { pointer-events: none; }
 .wf-edge path { fill: none; stroke: var(--muted-fg); stroke-width: 2; }
 .wf-edge-yes path, .wf-edge-approved path { stroke: var(--ok); }
 .wf-edge-no path, .wf-edge-changes path { stroke: var(--c-plans); }
@@ -88,6 +91,7 @@
   .wf-edge .wf-edge-motion { display: none; }
 }
 .wf-minimap { position: absolute; bottom: 8px; right: 8px; width: 150px; height: 96px; border: 1px solid var(--border); background: var(--bg); pointer-events: none; }
+.wf-canvas:has(.wf-node:focus-visible) + .wf-minimap { visibility: hidden; }
 .wf-minimap rect { fill: #9aa3ad; }
 .wf-minimap .wf-mini-team { fill: var(--wf-info); }
 .wf-minimap .wf-mini-primary { fill: var(--primary); }

@@ -1,18 +1,44 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../kit";
 import { edgePath, type EdgeLayout, type EdgeTone } from "./edge-layout";
 import type { FlowNode } from "./model";
 
 type Box = { x: number; y: number; width: number; height: number };
+type Camera = Box & { zoom: number }; // Width and height are viewport pixels; x and y are flow coordinates.
 interface Model {
   nodes: FlowNode[];
   edges: (EdgeLayout & { id: string; from: string; to: string; tone: EdgeTone; animated: boolean; label: string })[];
   bounds: Box;
 }
 const NODE_ICON: Partial<Record<FlowNode["kind"], string>> = { team: "users", decision: "branch", gate: "lock", command: "terminal", external: "external" };
+const DIRECTIONS = [
+  ["ArrowLeft", "panLeft", "←", -1, 0],
+  ["ArrowUp", "panUp", "↑", 0, -1],
+  ["ArrowDown", "panDown", "↓", 0, 1],
+  ["ArrowRight", "panRight", "→", 1, 0],
+] as const;
+const ZOOM_STEP = 1.15;
+const MIN_ZOOM = .3;
+const MAX_ZOOM = 1.6;
 
-function WorkstreamNode({ node, selected, activate }: { node: FlowNode; selected: boolean; activate(): void }) {
+function fitCamera(bounds: Box, width: number, height: number): Camera {
+  const zoom = Math.max(.8, Math.min(1, (width - 72) / Math.max(1, bounds.width), (height - 72) / Math.max(1, bounds.height)));
+  return {
+    zoom, width, height,
+    x: bounds.x - (bounds.width * zoom + 24 > width ? 12 : (width - bounds.width * zoom) / 2) / zoom,
+    y: bounds.y - (bounds.height * zoom + 24 > height ? 12 : (height - bounds.height * zoom) / 2) / zoom,
+  };
+}
+
+function zoomCamera(camera: Camera, factor: number): Camera {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, camera.zoom * factor));
+  if (zoom === camera.zoom) return camera;
+  const offset = (1 / camera.zoom - 1 / zoom) / 2;
+  return { ...camera, zoom, x: camera.x + camera.width * offset, y: camera.y + camera.height * offset };
+}
+
+function WorkstreamNode({ node, selected, activate, reveal }: { node: FlowNode; selected: boolean; activate(): void; reveal(): void }) {
   const { x, y, w, h, kind, title, stage, lines, tags, live, problem } = node;
   const diamond = kind === "decision" || kind === "gate" || (kind === "command" && node.mode === "check");
   const pill = kind === "start" || kind === "end" || kind === "external";
@@ -23,6 +49,7 @@ function WorkstreamNode({ node, selected, activate }: { node: FlowNode; selected
   const details = [...lines, ...tags, liveLabel, problem?.text].filter(Boolean).join(" · ");
   return <g className={`wf-node wf-node-${node.tone}${live ? ` wf-live wf-live-${live.state}` : ""}${selected ? " wf-selected" : ""}`}
     role="button" tabIndex={0} aria-label={stageLabel ? `${stageLabel} · ${title}` : title} aria-description={details || undefined} aria-pressed={selected}
+    onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) reveal(); }}
     onClick={activate} onKeyDown={(event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
     }}>
@@ -56,23 +83,26 @@ export function FlowCanvas({ model, fitKey, selectedId, onSelect, onCross }: {
 }) {
   const canvas = useRef<SVGSVGElement>(null);
   const arrowId = useId();
-  const [box, setBox] = useState<Box>({ x: model.bounds.x, y: model.bounds.y, width: model.bounds.width + 140, height: model.bounds.height + 140 });
-  const drag = useRef<{ x: number; y: number; box: Box } | null>(null);
+  const canvasId = useId();
+  const [camera, setCamera] = useState<Camera>({ ...model.bounds, width: model.bounds.width + 140, height: model.bounds.height + 140, zoom: 1 });
+  const drag = useRef<{ id: number; x: number; y: number; origin: Camera } | null>(null);
   const selected = useRef(selectedId);
   selected.current = selectedId;
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
-    const fit = () => {
-      const { width, height } = element.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    if (width && height) setCamera(fitCamera(model.bounds, width, height));
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
       if (!width || !height) return;
-      const b = model.bounds;
-      const zoom = Math.max(.8, Math.min(1, (width - 72) / Math.max(1, b.width), (height - 72) / Math.max(1, b.height)));
-      const w = width / zoom, h = height / zoom;
-      setBox({ x: b.width * zoom + 24 > width ? b.x - 12 / zoom : b.x - (w - b.width) / 2, y: b.height * zoom + 24 > height ? b.y - 12 / zoom : b.y - (h - b.height) / 2, width: w, height: h });
-    };
-    fit();
-    const observer = new ResizeObserver(() => { if (!selected.current) fit(); });
+      const keepCenter = selected.current !== null;
+      setCamera((c) => {
+        if (width === c.width && height === c.height) return c;
+        if (!keepCenter) return fitCamera(model.bounds, width, height);
+        // Opening the inspector must not zoom or move the selected block away from the center.
+        return { ...c, width, height, x: c.x + (c.width - width) / (2 * c.zoom), y: c.y + (c.height - height) / (2 * c.zoom) };
+      });
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, [model.bounds.x, model.bounds.y, model.bounds.width, model.bounds.height, fitKey]);
@@ -80,23 +110,71 @@ export function FlowCanvas({ model, fitKey, selectedId, onSelect, onCross }: {
     const element = canvas.current;
     if (!element) return;
     const wheel = (event: WheelEvent) => {
+      if (!event.deltaY) return;
       event.preventDefault();
-      const factor = event.deltaY > 0 ? 1.15 : 1 / 1.15;
-      setBox((b) => ({ x: b.x - b.width * (factor - 1) / 2, y: b.y - b.height * (factor - 1) / 2, width: Math.max(200, Math.min(10000, b.width * factor)), height: Math.max(120, Math.min(6000, b.height * factor)) }));
+      setCamera((c) => zoomCamera(c, event.deltaY > 0 ? 1 / ZOOM_STEP : ZOOM_STEP));
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
   }, []);
   useEffect(() => {
     const node = model.nodes.find((item) => item.id === selectedId);
-    if (node) setBox((current) => ({ ...current, x: node.x + node.w / 2 - current.width / 2, y: node.y + node.h / 2 - current.height / 2 }));
+    if (node) setCamera((c) => ({ ...c, x: node.x + node.w / 2 - c.width / (2 * c.zoom), y: node.y + node.h / 2 - c.height / (2 * c.zoom) }));
   }, [selectedId]);
+
+  function pan(dx: number, dy: number) {
+    setCamera((c) => ({ ...c, x: c.x + .35 * dx * c.width / c.zoom, y: c.y + .35 * dy * c.height / c.zoom }));
+  }
+
+  function navigate(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+    const direction = DIRECTIONS.find(([key]) => key === event.key);
+    if (direction) pan(direction[3], direction[4]);
+    else if (event.key === "Home") setCamera((c) => fitCamera(model.bounds, c.width, c.height));
+    else if (event.key === "+" || event.key === "=") setCamera((c) => zoomCamera(c, ZOOM_STEP));
+    else if (event.key === "-") setCamera((c) => zoomCamera(c, 1 / ZOOM_STEP));
+    else return;
+    event.preventDefault();
+  }
+
+  function reveal(node: FlowNode) {
+    setCamera((c) => {
+      const padding = 12 / c.zoom;
+      const x = Math.min(Math.max(c.x, node.x + node.w + padding - c.width / c.zoom), node.x - padding);
+      const y = Math.min(Math.max(c.y, node.y + node.h + padding - c.height / c.zoom), node.y - padding);
+      return x === c.x && y === c.y ? c : { ...c, x, y };
+    });
+  }
+
   const nodes = new Map(model.nodes.map((node) => [node.id, node]));
+  const { x, y, zoom } = camera;
+  const width = camera.width / zoom, height = camera.height / zoom;
   return <div className="wf-canvas-wrap">
-    <svg ref={canvas} className="wf-canvas" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} role="group" aria-label="Workstream flow"
-      onPointerDown={(event) => { if (event.target !== event.currentTarget) return; drag.current = { x: event.clientX, y: event.clientY, box }; event.currentTarget.setPointerCapture(event.pointerId); onSelect(null); }}
-      onPointerMove={(event) => { if (!drag.current) return; const rect = event.currentTarget.getBoundingClientRect(); const d = drag.current; setBox({ ...d.box, x: d.box.x - (event.clientX - d.x) * d.box.width / rect.width, y: d.box.y - (event.clientY - d.y) * d.box.height / rect.height }); }}
-      onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
+    <div className="wf-canvas-tools" role="group" aria-label={t("board.workstreams.canvasNavigation")}>
+      {DIRECTIONS.map(([key, label, glyph, dx, dy]) => {
+        const name = t(`board.workstreams.${label}`);
+        return <button key={key} type="button" className="btn sm icon" aria-label={name} title={name} aria-controls={canvasId} onClick={() => pan(dx, dy)}>{glyph}</button>;
+      })}
+      <button type="button" className="btn sm icon" aria-label={t("board.workstreams.zoomOut")} title={t("board.workstreams.zoomOut")}
+        aria-controls={canvasId} aria-disabled={zoom <= MIN_ZOOM} onClick={() => setCamera((c) => zoomCamera(c, 1 / ZOOM_STEP))}>−</button>
+      <button type="button" className="btn sm icon" aria-label={t("board.workstreams.zoomIn")} title={t("board.workstreams.zoomIn")}
+        aria-controls={canvasId} aria-disabled={zoom >= MAX_ZOOM} onClick={() => setCamera((c) => zoomCamera(c, ZOOM_STEP))}>+</button>
+    </div>
+    <svg ref={canvas} id={canvasId} className="wf-canvas" viewBox={`${x} ${y} ${width} ${height}`} role="group" tabIndex={0}
+      aria-label={t("board.workstreams.flowCanvas")} aria-description={t("board.workstreams.canvasKeys")} onKeyDown={navigate}
+      onPointerDown={(event) => {
+        if (event.target !== event.currentTarget || !event.isPrimary || event.button !== 0) return;
+        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin: camera };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onSelect(null);
+      }}
+      onPointerMove={(event) => {
+        const d = drag.current;
+        if (!d || d.id !== event.pointerId) return;
+        const { clientX, clientY } = event;
+        setCamera((c) => ({ ...c, x: d.origin.x - (clientX - d.x) / d.origin.zoom, y: d.origin.y - (clientY - d.y) / d.origin.zoom }));
+      }}
+      onLostPointerCapture={(event) => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
       <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" /></marker></defs>
       {model.edges.map((edge) => {
         const from = nodes.get(edge.from), to = nodes.get(edge.to);
@@ -109,8 +187,8 @@ export function FlowCanvas({ model, fitKey, selectedId, onSelect, onCross }: {
         </g>;
       })}
       {model.nodes.map((node) => <WorkstreamNode key={node.id} node={node} selected={selectedId === node.id}
-        activate={() => node.target ? onCross(node.target) : onSelect(node.id)} />)}
+        activate={() => node.target ? onCross(node.target) : onSelect(node.id)} reveal={() => reveal(node)} />)}
     </svg>
-    <svg className="wf-minimap" viewBox={`${model.bounds.x - 20} ${model.bounds.y - 20} ${Math.max(1, model.bounds.width + 40)} ${Math.max(1, model.bounds.height + 40)}`} aria-hidden="true">{model.nodes.map((node) => <rect key={node.id} className={`wf-mini-${node.kind === "decision" ? "primary" : node.kind}`} x={node.x} y={node.y} width={node.w} height={node.h} />)}<rect className="wf-mini-view" x={box.x} y={box.y} width={box.width} height={box.height} /></svg>
+    <svg className="wf-minimap" viewBox={`${model.bounds.x - 20} ${model.bounds.y - 20} ${Math.max(1, model.bounds.width + 40)} ${Math.max(1, model.bounds.height + 40)}`} aria-hidden="true">{model.nodes.map((node) => <rect key={node.id} className={`wf-mini-${node.kind === "decision" ? "primary" : node.kind}`} x={node.x} y={node.y} width={node.w} height={node.h} />)}<rect className="wf-mini-view" x={x} y={y} width={width} height={height} /></svg>
   </div>;
 }

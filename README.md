@@ -38,6 +38,8 @@ See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-b
 
 Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals, Workstreams and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
+In **Workstreams**, drag the canvas background or use the pan and zoom buttons to navigate a wide flow. With the canvas focused, use the arrow keys to pan, **+** and **−** to zoom, and **Home** to restore **Fit**. Fit starts wide flows at the left edge without shrinking below 80%.
+
 ### What you get in Orca
 
 - **Conductor panel** (right sidebar, robot icon): the scoped lists show the focused repository, including all its worktrees. Turn on **All projects** to include every repository. The panel remembers this choice when you reopen it.
