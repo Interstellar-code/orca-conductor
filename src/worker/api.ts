@@ -25,7 +25,7 @@ import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
-import { surfaceOf } from "../shared/agents";
+import { isChatHandle, surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
 import { createApprovalQueue, type ApprovalQueueDeps, type ApprovalQueueScope, type ApprovalSource } from "./approval-queue";
 import type { ApprovalJournalRecord } from "./approvals-log";
@@ -1350,6 +1350,17 @@ export function createApi(deps: ApiDeps) {
         return cursor.entries[0] ?? null;
       },
       async worktreeExists(path) { return existsSync(path); },
+      async openWorktree(path, leadId) {
+        if (leadId && !isChatHandle(leadId)) {
+          try {
+            await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
+            return true;
+          } catch {
+            // The lead may already be gone. Try the recorded checkout instead.
+          }
+        }
+        return (await openWorktree({ path })).ok;
+      },
     }),
     ...createBoardArchiveApi({
       rows: (projectId) => archiveRows(projectId),

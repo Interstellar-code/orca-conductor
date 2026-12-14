@@ -33,6 +33,7 @@ function setup(entries: RunListEntry[], leads: LeadSession[] = [], details: Reco
     lead: async (leadId) => leads.find(value => value.terminalId === leadId),
     resolveProject: async ({ projectId }) => projectId ?? "A",
     worktreeExists: async (path) => path === "/repo",
+    openWorktree: async () => { throw new Error("Unexpected attempt to open a worktree."); },
     now: () => now,
     ...overrides,
   };
@@ -78,6 +79,27 @@ describe("board runs reads", () => {
     expect(detailReads).toEqual(["run"]);
     expect(await api.boardRunDetail({ runId: "run", allProjects: true })).toBe(detail);
     expect(detailReads).toEqual(["run", "run"]);
+  });
+
+  it("opens only the stored worktree for a run in scope", async () => {
+    const opened: [string, string | null][] = [];
+    const api = setup([entry("owned", "B", null), { ...entry("gone", "B", null), projectPath: "/gone" },
+      { ...entry("legacy", "B", null), projectPath: null }], [lead("starting", "B")], {}, {
+      openWorktree: async (path, leadId) => { opened.push([path, leadId]); return true; },
+    });
+    expect(await api.openRunWorktree({ runId: "owned", projectId: "B" })).toEqual({ ok: true, opened: true, path: "/repo" });
+    expect(await api.openRunWorktree({ runId: "lead:starting", projectId: "B" })).toEqual({ ok: true, opened: true, path: "/repo" });
+    expect(await api.openRunWorktree({ runId: "lead:starting", projectId: "A" })).toMatchObject({ ok: false });
+    expect(await api.openRunWorktree({ runId: "owned", projectId: "A" })).toMatchObject({ ok: false });
+    expect(await api.openRunWorktree({ runId: "legacy", projectId: "B" })).toMatchObject({ ok: false });
+    expect(await api.openRunWorktree({ runId: "gone", projectId: "B" })).toEqual({ ok: false, error: "The worktree is gone: /gone" });
+    await expect(api.openRunWorktree({ runId: "owned", projectId: "B", path: "/wrong" } as never)).rejects.toThrow();
+    expect(opened).toEqual([["/repo", "lead-owned"], ["/repo", "starting"]]);
+  });
+
+  it("returns the path without claiming to open a checkout Orca could not show", async () => {
+    const api = setup([entry("owned", "B", null)], [], {}, { openWorktree: async () => false });
+    expect(await api.openRunWorktree({ runId: "owned", projectId: "B" })).toEqual({ ok: true, opened: false, path: "/repo" });
   });
 
   it("rejects malformed or contradictory selectors and run ids", async () => {

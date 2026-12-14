@@ -554,6 +554,31 @@ beforeEach(async () => {
 });
 
 describe("openWorktree", () => {
+  it("focuses a live run's lead and falls back to the stored checkout", async () => {
+    const workspace: WorkspaceRow = { id: "w", kind: "folder", name: "Review", project: "Review", projectId: "review", path: root, branch: null, hostId: "local" };
+    await store.setLead({ ...lead("team"), projectId: "review" });
+    await store.create(createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Work", now: "2026-01-01T00:00:00Z" }));
+    let allowFocus = true;
+    const call = vi.fn(async (method: string, _params?: unknown) => {
+      if (method === "workspace.list") return { workspaces: [workspace] };
+      if (method === "terminal.focus" && allowFocus) return {};
+      throw new Error(`Host refused ${method}.`);
+    });
+    const adapter = new OrcaAdapter({ ...worker, host: { ...worker.host, call: async <T,>(method: string, params?: unknown) => await call(method, params) as T } });
+    const { api } = factoryApi(store, adapter);
+    const input = { runId: "R00000001", allProjects: true };
+    expect(await api.openRunWorktree(input)).toEqual({ ok: true, opened: true, path: root });
+    expect(call.mock.calls.filter(([method]) => method !== "workspace.list")).toEqual([["terminal.focus", { terminalId: "lead1" }]]);
+    call.mockClear();
+    allowFocus = false;
+    expect(await api.openRunWorktree(input)).toEqual({ ok: true, opened: false, path: root });
+    expect(call.mock.calls.filter(([method]) => method !== "workspace.list")).toEqual([
+      ["terminal.focus", { terminalId: "lead1" }],
+      ["editor.open", { workspaceId: "w", path: "README.md" }],
+      ["editor.open", { workspaceId: "w", path: "package.json" }],
+    ]);
+  });
+
   it.each([
     { id: "ws-review", found: true, refused: [], files: ["README.md"], result: { ok: true } },
     { id: "ws-review", found: true, refused: ["README.md"], files: ["README.md", "package.json"], result: { ok: true } },

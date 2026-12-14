@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { call } from "../../orca";
 import { useRunDetail } from "../../run/data";
 import { RunReport } from "../../run/report";
 import { t } from "../../i18n";
@@ -6,16 +8,41 @@ import type { BoardRunRow } from "../../../worker/board-runs-api";
 import type { BoardTab } from "../../../shared/board-views";
 import type { BoardGo, BoardScope } from "../tabs";
 
+export function RunWorktreeAction({ runId, scope }: { runId: string; scope: BoardScope }) {
+  const [opening, setOpening] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; message: string }>();
+  async function openWorktree() {
+    setOpening(true);
+    setNotice(undefined);
+    try {
+      const result = await call("openRunWorktree", { ...scope, runId });
+      setNotice({ ok: result.ok, message: result.ok
+        ? t(result.opened ? "board.runs.openedWorktree" : "board.runs.worktreeLocation", { path: result.path })
+        : result.error });
+    } catch (reason) {
+      setNotice({ ok: false, message: reason instanceof Error ? reason.message : String(reason) });
+    } finally {
+      setOpening(false);
+    }
+  }
+  return <>
+    <Button size="sm" disabled={opening} onClick={() => void openWorktree()}>{t("board.runs.openWorktree")}</Button>
+    {notice && <p role={notice.ok ? "status" : "alert"}>{notice.message}</p>}
+  </>;
+}
+
 export function RunDetail({ row, scope, go, hasTab }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
   const factory = row.factory;
-  if (!row.archived) return <RunReport runId={row.id} embedded team={row.team} boardHref={(to, run) => {
-    if (!row.projectId || ("projectId" in scope && row.projectId !== scope.projectId)) return null;
-    const project = "allProjects" in scope ? { projectId: row.projectId } : {};
-    if (to === "where" && hasTab("workstreams") && factory?.workstreamId) return { tab: "workstreams", workstream: factory.workstreamId, ...(factory.blockId ? { block: factory.blockId } : {}), ...project };
-    const file = run.boardLocator?.projectId === row.projectId ? run.boardLocator.team?.file : null;
-    return to === "team" && hasTab("teams") && file ? { tab: "teams", team: file, ...project } : null;
-  }} onBoardNavigate={(route) => go(route, { from: "runs" })} />;
-  return <LiteRun row={row} go={go} hasTab={hasTab} />;
+  return <>
+    <div role="toolbar" aria-label={t("board.runs.runActions")}><RunWorktreeAction runId={row.id} scope={scope} /></div>
+    {row.archived ? <LiteRun row={row} go={go} hasTab={hasTab} /> : <RunReport runId={row.id} embedded team={row.team} boardHref={(to, run) => {
+      if (!row.projectId || ("projectId" in scope && row.projectId !== scope.projectId)) return null;
+      const project = "allProjects" in scope ? { projectId: row.projectId } : {};
+      if (to === "where" && hasTab("workstreams") && factory?.workstreamId) return { tab: "workstreams", workstream: factory.workstreamId, ...(factory.blockId ? { block: factory.blockId } : {}), ...project };
+      const file = run.boardLocator?.projectId === row.projectId ? run.boardLocator.team?.file : null;
+      return to === "team" && hasTab("teams") && file ? { tab: "teams", team: file, ...project } : null;
+    }} onBoardNavigate={(route) => go(route, { from: "runs" })} />}
+  </>;
 }
 
 function LiteRun({ row, go, hasTab }: { row: BoardRunRow; go: BoardGo; hasTab(tab: BoardTab): boolean }) {

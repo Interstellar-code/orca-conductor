@@ -94,10 +94,17 @@
           }
           case "api.boardRuns":
             if (scenario === "runs-error") throw new Error("Runs unavailable");
+            if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
             return boardRunsFixture;
           case "api.boardRunDetail":
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             return boardRunDetail(input.runId);
+          case "api.openRunWorktree":
+            return (input.runId === "second" || input.runId === "lead:starting") && input.projectId === "web"
+              ? { ok: true, opened: true, path: "/checkout/build" }
+              : input.runId === "ended" && input.projectId === "web"
+                ? { ok: true, opened: false, path: "/checkout/ended" }
+                : { ok: false, error: "The worktree is gone: /checkout/qa" };
           case "api.runDetail": return boardRunDetail(input.runId);
           case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
           case "api.runs": return { entries: [], total: 0, nextCursor: null };

@@ -8,7 +8,7 @@ export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "no-tabs", "leave-guard",
-  "board", "older", "runs-board", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
