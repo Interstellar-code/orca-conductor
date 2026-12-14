@@ -8,7 +8,8 @@ describe("read-only safety settings", () => {
   it("shows saved gate values, including custom durations and the off explanation", () => {
     const gates = { ...defaultFactorySettings().gates, planApproval: false, reworkLimit: 5, escalateAfterHours: 24 };
     const html = renderToStaticMarkup(<GatesSettings gates={gates} />);
-    expect(html).toContain("plans go straight to Build");
+    expect(html).toContain("Plan gates are skipped.");
+    expect(html).toContain("Default rework limit");
     expect(html).toContain("5 rounds");
     expect(html).toContain("1 day in one stage");
     expect(html).not.toContain('role="switch"');

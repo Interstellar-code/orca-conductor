@@ -10,9 +10,9 @@ type IntakeSettings = Pick<FactorySettings["intake"], "sweepMinutes" | "manual" 
 type AutomationRun = Pick<FactorySummary["automations"][number], "name" | "enabled" | "lastRunAt" | "state" | "reason" | "detail">;
 type AutomationSummary = { automations: readonly AutomationRun[] };
 
-type AutomationChip = "on" | "not-created" | "set-up-by-hand";
+type AutomationChip = "installed" | "not-created" | "unconfigured" | "unverified";
 type AutomationNeeds = "github-or-manual" | "github";
-type LastRun = { state: "never" } | {
+type LastRun = { state: "never" } | { state: "unavailable" } | { state: "loading" } | {
   state: "ran" | "skipped" | "error";
   age: string | null;
   reason: string | null;
@@ -31,11 +31,11 @@ export interface AutomationRow {
 }
 
 const chips: Record<IntakeAutomationRow["status"], AutomationChip> = {
-  exists: "on",
-  created: "on",
+  exists: "installed",
+  created: "installed",
   missing: "not-created",
-  unconfigured: "not-created",
-  unknown: "set-up-by-hand",
+  unconfigured: "unconfigured",
+  unknown: "unverified",
 };
 
 function lastRun(run: AutomationRun | undefined, now: number): LastRun {
@@ -46,24 +46,24 @@ function lastRun(run: AutomationRun | undefined, now: number): LastRun {
 export function buildAutomationRows(
   intake: IntakeSettings,
   probe: IntakeAutomations | undefined,
-  summary: AutomationSummary | undefined,
+  summary: AutomationSummary | null | undefined,
   now: number,
 ): { rows: AutomationRow[]; reason: string | null } {
   const runs = new Map(summary?.automations.map((run) => [run.name, run]));
   const rows: AutomationRow[] = [];
+  const githubEnabled = intake.github.enabled && intake.github.repository !== null;
   for (const { name, runs: runner, command, precheck, status, trigger } of probe?.automations ?? []) {
     const sweep = name === "Intake sweep";
     rows.push({
-      name, runs: runner, command, precheck, chip: chips[status],
-      trigger: status === "unconfigured" ? trigger : sweep ? `Every ${intake.sweepMinutes} min` : `github.labeled label=${intake.github.label}`,
-      needs: sweep ? (intake.github.enabled || intake.manual.enabled ? null : "github-or-manual") : (intake.github.enabled ? null : "github"),
-      lastRun: lastRun(runs.get(name), now),
+      name, runs: runner, command, precheck, chip: chips[status], trigger,
+      needs: sweep ? (githubEnabled || intake.manual.enabled ? null : "github-or-manual") : (githubEnabled ? null : "github"),
+      lastRun: summary ? lastRun(runs.get(name), now) : { state: summary === null ? "unavailable" : "loading" },
     });
   }
   const handoff = runs.get("Stage hand-off");
   if (handoff?.enabled) {
     rows.push({ name: "Stage hand-off", trigger: "ci_passed, pr_merged", runs: null, command: null, precheck: null,
-      chip: "on", needs: null, lastRun: lastRun(handoff, now) });
+      chip: "installed", needs: null, lastRun: lastRun(handoff, now) });
   }
   return { rows, reason: probe?.reason ?? null };
 }

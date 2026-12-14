@@ -9,6 +9,7 @@ export const scenarios = [
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "settings-history-error", "settings-preview-error", "settings-refresh-held",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -48,15 +49,19 @@ export function fixtureFor(scenario: BoardScenario) {
       sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error") return { ok: false, error: { code: "no_project", path: "", message: "The settings could not be read." } };
+    if (scenario === "settings-error") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
-    if (scenario === "settings" || scenario === "settings-unconfigured") {
+    if (scenario.startsWith("settings") && scenario !== "settings-defaults") {
       settings.gates.reworkLimit = 2;
       settings.gates.escalateAfterHours = 4;
-      if (scenario === "settings") settings.archive = { keepDays: 45, keepAtLeast: 150 };
+      if (scenario !== "settings-unconfigured") {
+        settings.intake.github.repository = "example/software";
+        settings.archive = { keepDays: 45, keepAtLeast: 150 };
+        settings.routing.rules.push({ id: "long-path", when: { filesUnder: [`src/${"deeply-nested-directory/".repeat(7)}`] }, goesTo: { workstream: "docs", block: null } });
+      }
     }
     const state = status(id);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,

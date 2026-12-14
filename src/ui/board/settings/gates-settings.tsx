@@ -15,15 +15,14 @@ function duration(hours: number): string {
 export function GatesSettings({ gates }: GatesSettingsProps) {
   const time = duration(gates.escalateAfterHours);
   return <section aria-label="Gates and guardrails">
-    <h3>Gates and guardrails</h3>
-    <p>What needs you, and when the factory stops and asks.</p>
-    <dl>
-      <dt>Plan approval</dt><dd>Development plans wait for you before build starts. <strong>{gates.planApproval ? "On" : "Off"}</strong>{!gates.planApproval && <p>Off: plans go straight to Build. Merge and release still wait for you.</p>}</dd>
-      <dt>Merge and release</dt><dd>The factory never merges or releases on its own. <strong>Always on</strong></dd>
-      <dt>Rework limit per stage</dt><dd>Rounds a stage may be sent back before it escalates to you. <strong>{gates.reworkLimit} rounds</strong></dd>
-      <dt>Escalate after</dt><dd>Time an item may sit in one stage. <strong>{time}</strong></dd>
-      <dt>One item per worktree</dt><dd>Each work item gets its own Orca worktree and branch. <strong>Always on</strong></dd>
+    <div className="bs-section-head" data-icon="gates"><span aria-hidden="true">⬡</span><div><h3>Gates and guardrails</h3><p>What needs you, and when the factory stops and asks.</p></div></div>
+    <dl className="bs-rows">
+      <div><dt>Plan approval<small>{gates.planApproval ? "Plans wait for you at a plan gate." : "Plan gates are skipped. Merge and release still wait for you."}</small></dt><dd><span className="bs-badge">{gates.planApproval ? "On" : "Off"}</span></dd></div>
+      <div><dt>Merge and release<small>The factory never merges or releases on its own.</small></dt><dd><span className="bs-badge bs-warning">Always on</span></dd></div>
+      <div><dt>Default rework limit<small>Rounds before a stage escalates, unless its stage or incoming link sets a limit.</small></dt><dd>{gates.reworkLimit} rounds</dd></div>
+      <div><dt>Escalate after<small>Time an item may sit in one stage.</small></dt><dd>{time}</dd></div>
+      <div><dt>One item per worktree<small>Each work item gets its own Orca worktree and branch.</small></dt><dd><span className="bs-badge">Always on</span></dd></div>
     </dl>
-    <p>Two limits can send an item to you, and the first one reached wins: the rework limit after {gates.reworkLimit} rounds, or {time} in one stage.</p>
+    <p className="bs-note-box">Two limits can send an item to you: the applicable rework limit, or {time} in one stage. The first one reached wins.</p>
   </section>;
 }

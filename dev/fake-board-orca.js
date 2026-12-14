@@ -59,6 +59,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
+  let probeCalls = 0;
+  let retentionCalls = 0;
   let inboxLocked = params.get("feature") === "inbox" && requested === "refresh-held";
   const inboxRepository = "example/software";
   const inboxIssue = (number, title, labels, state) => ({
@@ -167,7 +169,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
               throw new Error("The summary could not be read.");
             }
-            if (scenario === "summary-error") throw new Error("The summary could not be read.");
+            if (scenario === "summary-error" || scenario === "settings-history-error") throw new Error("The summary could not be read.");
             const allProjects = input.allProjects === true;
             return { ...fixture.summary,
               ...(overview && overviewScenario === "needs-you" ? { waitingOnYou: 5 } : {}),
@@ -212,14 +214,43 @@ function projectWorkstreams({ projectId, name: projectName }) {
               ? input.before ? "2026-12-000002" : "2026-12-000003" : null;
             return { rows, nextBefore, count: null, item: null };
           }
-          case "api.intakeAutomations":
-            return { ok: true, reason: null, automations: scenario === "settings-unconfigured"
-              ? [{ name: "GitHub label trigger", status: "unconfigured" }] : [] };
-          case "api.routing": return { ok: true, rules: [], projectId: input.projectId };
+          case "api.intakeAutomations": {
+            if (scenario === "settings-refresh-held" && ++probeCalls > 1) {
+              await new Promise((resolve) => { releaseRefresh = resolve; });
+            }
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { sweepMinutes, github } = config.settings.intake;
+            return { ok: true, reason: null, automations: [
+              { name: "Intake sweep", status: "exists", trigger: `Every ${sweepMinutes} min`, runs: "Conductor command" },
+              { name: "GitHub label trigger", status: github.repository ? "unknown" : "unconfigured",
+                trigger: github.repository ? `github.labeled repository=${github.repository} label=${github.label}` : "No GitHub repository", runs: "Conductor command" },
+            ] };
+          }
+          case "api.routing": {
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const installed = workstreams().live.workstreams;
+            const rules = config.settings.routing.rules.map(({ id, goesTo: { workstream } }) => {
+              const view = installed.find((flow) => flow.id === workstream);
+              const active = workstream !== "docs" && view !== undefined;
+              return { id, workstreamId: workstream, workstream: active ? view.name : workstream, active,
+                firstStage: active ? view.blocks.find((block) => block.kind === "team")?.title ?? null : null,
+                problem: active ? null : `Unknown workstream: ${workstream}` };
+            });
+            return { ok: true, rules, projectId: input.projectId, fallback: config.decisions.find(({ id }) => id === "route").fallback,
+              manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" } };
+          }
+          case "api.settingsOpenFile":
+            return input.projectId === workstreamProject.projectId ? { ok: true } : { ok: false, error: "No file in this project." };
           case "api.factoryStatus": return fixture.status(input.projectId);
           case "api.archiveRetention": {
-            const limited = scenario !== "settings-defaults";
-            return { ok: true, keepDays: limited ? 45 : null, keepAtLeast: limited ? 150 : 200,
+            if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { keepDays, keepAtLeast } = config.settings.archive;
+            const limited = keepDays !== null;
+            return { ok: true, keepDays, keepAtLeast,
               ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };

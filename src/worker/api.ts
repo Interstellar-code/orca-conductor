@@ -1,7 +1,7 @@
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
@@ -586,7 +586,7 @@ export function createApi(deps: ApiDeps) {
   function projectRouting(project: FactoryProject): Promise<RoutingView> {
     return readRouting(project, async (routing) => ({
       ok: true, projectId: project.projectId, ...await routing.list(project),
-      manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+      manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" },
     }));
   }
 
@@ -1032,6 +1032,19 @@ export function createApi(deps: ApiDeps) {
     factorySettings: async (selector: ProjectSelector = {}): Promise<FactorySettingsView> => {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
+    },
+    async settingsOpenFile({ projectId }: { projectId?: string } = {}): Promise<{ ok: boolean; error?: string }> {
+      if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) return { ok: false, error: project.error.message };
+      const file = `${PROJECT_DIR}/factory.json`;
+      try {
+        if ((await lstat(join(project.root, PROJECT_DIR))).isDirectory() &&
+          (await lstat(join(project.root, file))).isFile()) return openFileAt(project.root, file);
+      } catch {
+        // A missing or unreadable path is not a request to create it.
+      }
+      return { ok: false, error: "There is no accessible factory.json file in this project." };
     },
     factoryStatus: (selector: ProjectSelector = {}) => factoryControl(selector),
     pause: (selector: ProjectSelector = {}, source: "panel" | "cli" | "socket" = "socket") => factoryControl(selector, true, source),

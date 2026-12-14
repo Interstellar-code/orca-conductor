@@ -10,7 +10,7 @@ const points: readonly { id: DecisionPointId; asked: string }[] = [
   { id: "rolestart", asked: "Whether a role's start condition holds before the lead starts it" },
 ];
 
-function fallbackLabel(id: DecisionPointId, fallback: DecisionFallback | null): string {
+export function fallbackLabel(id: DecisionPointId, fallback: DecisionFallback | null): string {
   switch (fallback) {
     case "send-to-owner": return id === "route" ? "You pick in the Inbox" : "Sent to you";
     case "team-lead": return "Team lead decides";
@@ -26,14 +26,13 @@ export interface DecisionsSettingsProps {
 
 export function DecisionsSettings({ decisions }: DecisionsSettingsProps) {
   return <section aria-label="Decisions">
-    <h3>Decisions</h3>
-    <p>What the factory does when a rule cannot answer a question.</p>
-    <article><h4>Decisions are off</h4><p>No decision model is connected, so you and the team leads make every call. This is what the factory does at each point instead.</p></article>
-    <table>
+    <div className="bs-section-head" data-icon="decisions"><span aria-hidden="true">◆</span><div><h3>Decisions</h3><p>What the factory does when a rule cannot answer a question.</p></div></div>
+    <article className="bs-note-box"><h4>Decisions are off</h4><p>No decision model is connected, so you and the team leads make every call. This is what the factory does at each point instead.</p></article>
+    <table className="bs-table bs-decisions">
       <thead><tr><th scope="col">Decision point</th><th scope="col">Asked when</th><th scope="col">Otherwise</th></tr></thead>
       <tbody>{points.map(({ id, asked }) => {
         const point = decisions.find((item) => item.id === id);
-        return point && <tr key={id}><th scope="row">{point.name}</th><td>{asked}</td><td>{fallbackLabel(id, point.fallback)}</td></tr>;
+        return point && <tr key={id}><th scope="row">{point.name}</th><td>{asked}</td><td><span className="bs-badge">{fallbackLabel(id, point.fallback)}</span></td></tr>;
       })}</tbody>
     </table>
   </section>;

@@ -40,6 +40,8 @@ Select **Open factory** in the Conductor sidebar to open the [Factory Board](doc
 
 In **Workstreams**, drag the canvas background or use the pan and zoom buttons to navigate a wide flow. With the canvas focused, use the arrow keys to pan, **+** and **−** to zoom, and **Home** to restore **Fit**. Fit starts wide flows at the left edge without shrinking below 80%.
 
+In **Settings**, review the selected project's effective configuration. **Open factory.json** opens the existing file in the project-root workspace, including when its contents are invalid; if no file exists, Settings shows the defaults without creating it.
+
 ### What you get in Orca
 
 - **Conductor panel** (right sidebar, robot icon): the scoped lists show the focused repository, including all its worktrees. Turn on **All projects** to include every repository. The panel remembers this choice when you reopen it.

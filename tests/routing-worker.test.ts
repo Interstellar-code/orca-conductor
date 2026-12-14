@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -201,8 +201,11 @@ describe("routing API and verified owner actions", () => {
       { id: projectId, path: root, hostId: "local" },
       ...(other ? [{ id: "docs-demo", path: other, hostId: "local" }] : []),
     ];
+    const openFile = vi.fn(async () => {});
     const adapter = {
-      orca: { host: { call: async () => ({ projects: hostProjects }) } }, listWorkspaces: async () => [],
+      orca: { host: { call: async () => ({ projects: hostProjects }) } },
+      listWorkspaces: async () => [{ id: "root-checkout", path: root }, { id: "stage", path: join(root, "stage") }],
+      openFile,
     } as unknown as OrcaAdapter;
     const store = new Store(dir);
     const api = createApi({
@@ -232,8 +235,30 @@ describe("routing API and verified owner actions", () => {
     const wire = (command: string, input: unknown, terminalId: string | null = null) => handleOwnerAction({
       command, input, terminalId, workspaceId: null, userDataPath: null, cwd: root, client: true,
     }, registry);
-    return { items, api, panel, wire, registry };
+    return { items, api, panel, wire, registry, openFile };
   }
+
+  it("opens the existing malformed root file without creating or replacing config", async () => {
+    const { api, registry, openFile } = boundary();
+    try {
+      const selector = { projectId };
+      expect(await api.settingsOpenFile(selector)).toMatchObject({ ok: false });
+      await expect(readFile(factory, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await writeFile(factory, "{malformed");
+      expect(await api.factorySettings(selector)).toMatchObject({ ok: false, error: { code: "invalid_json", path: factory } });
+      expect(await api.settingsOpenFile(selector)).toEqual({ ok: true });
+      expect(openFile).toHaveBeenCalledExactlyOnceWith("root-checkout", ".conductor/factory.json");
+      expect(await readFile(factory, "utf8")).toBe("{malformed");
+      await rm(factory);
+      const outside = join(root, "outside.json");
+      await writeFile(outside, "unrelated");
+      await symlink(outside, factory);
+      expect(await api.settingsOpenFile(selector)).toMatchObject({ ok: false });
+      expect(openFile).toHaveBeenCalledOnce();
+    } finally {
+      registry.dispose();
+    }
+  });
 
   it("scopes eligible Start and team stages and never mixes in non-team blocks or another project's flows", async () => {
     const other = join(root, "docs");
@@ -313,7 +338,7 @@ describe("routing API and verified owner actions", () => {
       const initial = await api.factorySettings(scope);
       if (!initial.ok) throw new Error(initial.error.message);
       expect(await api.routing(scope)).toMatchObject({
-        ok: true, fallback: "send-to-owner", manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+        ok: true, fallback: "send-to-owner", manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" },
       });
       expect(await api.routingTest({ ...scope, labels: ["Bug "], kind: "feature" })).toMatchObject({ ok: true, outcome: { outcome: "routed", target: { workstream: "support" } } });
       expect(await api.routingTest({ ...scope, kind: "epic" })).toMatchObject({ ok: false, error: { code: "invalid_input" } });

@@ -1096,7 +1096,6 @@ const AR_FIRST = ARUNS.filter((r) => (r.ago || 0) <= 7).length;
 /** Where each item is now, when it has moved on from its archived runs: [sentence, run to open]. */
 const ITEM_NOW: Record<string, [string, string]> = { "#52": ["#52 is live again: round 2 is in Runs.", "R8D3B5E2"], "#36": ["#36 has moved on to Development › Build.", "#36"], "#46": ["#46 has moved on to Support › QA, where it waits for you.", "#46"] };
 const arDur = (n: number) => n >= 60 ? Math.floor(n / 60) + " h" + (n % 60 ? " " + (n % 60) + " min" : "") : n + " min";
-const ArSet = { keep: "180", min: 200 };
 function OutChip({ o }: { o: Outcome }) { const [l, c] = OUT[o]; return <span className="ar-out" style={{ color: c, background: c + "1f" }}><i style={{ background: c }} />{l}</span>; }
 const RANGES: [string, string][] = [["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["All", "Any time"]];
 const SORTS: [string, string][] = [["new", "Newest first"], ["old", "Oldest first"]];
@@ -1221,28 +1220,20 @@ function ArchiveApp() {
     {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
   </div>;
 }
-/** Settings › Archive: how long ended runs are kept. */
-/** Sample store behind the impact line: ended runs spread over the last 240 days. */
-const ArStore = { runs: 236, days: 240 };
-function archiveImpact() {
-  const older = (d: number) => Math.round(ArStore.runs * Math.max(0, ArStore.days - d) / ArStore.days);
-  const keep = ArSet.keep === "forever" ? Infinity : +ArSet.keep;
-  const past = keep === Infinity ? 0 : older(keep);
-  const gone = Math.max(0, Math.min(past, ArStore.runs - ArSet.min));
-  return { past, gone };
-}
+/** Read-only example of a project's retention policy and preview. */
 function ArchiveSettings() {
   useFactoryOpen((g) => g.to === "settings" && g.section === "archive");
-  const [, force] = useState(0);
-  const upd = (f: () => void) => { f(); force((x) => x + 1); };
-  const im = archiveImpact();
-  return <div className="cmd-app ui-app"><header className="cmd-head"><span className="wf-icon" style={{ color: "#a78bfa", background: "#a78bfa22", width: 30, height: 30 }}>▤</span><span className="tm-head-t"><b>Archive</b><small>How long ended runs stay in the Archive tab. The newest also show in Runs for a day.</small></span></header>
-    <div className="ui-scroll"><section className="ui-box"><h4>Keep ended runs</h4><Seg value={ArSet.keep} options={[["30", "30 days"], ["90", "90 days"], ["180", "180 days"], ["forever", "Forever"]]} onChange={(v) => upd(() => { ArSet.keep = v; })} />
-      <div className="tm-f">Always keep at least<Stepper value={ArSet.min} step={50} min={50} max={2000} fmt={(v) => v + " runs"} onChange={(v) => upd(() => { ArSet.min = v; })} /><small>The newest runs stay even when they are older than the limit.</small></div>
+  return <div className="cmd-app ui-app"><header className="cmd-head"><span className="wf-icon" style={{ color: "#a78bfa", background: "#a78bfa22", width: 30, height: 30 }}>▤</span><span className="tm-head-t"><b>Archive</b><small>How long ended runs stay in the Archive tab.</small></span></header>
+    <div className="ui-scroll"><section className="ui-box">
+      <div className="tm-f">Keep ended runs <b>180 days</b></div>
+      <div className="tm-f">Always keep at least <b>200 runs</b><small>The newest runs stay even when they are older than the limit.</small></div>
       <small>Runs linked to an open item are never removed.</small>
-      <div className="ar-impact" role="status">{im.gone ? <>Now: <b>{plural(im.gone, "run")}</b> would be removed. Changes apply at the next nightly clean-up.</> : <>Now: nothing would be removed. {ArStore.runs} ended runs are kept.</>}</div>
-      {im.past > im.gone ? <small className="cap-warn">⚠ "At least {ArSet.min} runs" wins: {plural(im.past - im.gone, "run")} older than {ArSet.keep} days stay.</small> : null}</section>
-    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code> on this Mac. Export in Archive gives a Markdown summary or JSON on demand.</small></section></div></div>;
+      <div className="ar-impact">Next clean-up would remove <b>36 runs</b> (about 2 MB).</div>
+      <small>2 kept for open items.</small>
+      <small className="cap-warn">21 kept by the minimum, even though they are older than 180 days.</small>
+      <small>Last clean-up on this host: Never</small>
+    </section>
+    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code>. Export in Archive gives a Markdown summary or JSON on demand. Nothing is written into the repo.</small></section></div></div>;
 }
 // Mounts into any <div data-wf-root> on the page (the Factory board's Workstreams tab), and again if the board re-renders it.
 type Host = HTMLElement & { __wf?: ReturnType<typeof createRoot>; __wfReady?: boolean };
