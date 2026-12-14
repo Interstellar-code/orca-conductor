@@ -147,6 +147,7 @@
     "panelTitle",
     "panelNote",
     "factoryNote",
+    "boardHidden",
     "sfTitle",
     "sfWidth",
     "sfHidden",
@@ -158,9 +159,18 @@
     "factoryNote": {
       "fill": "blue",
       "page": "factory",
-      "text": "Concept mockup for docs/plans/draft-software-factory-concept.md. One interactive board with eight tabs: Overview (flow diagram: GitHub and manual intake, the conductor with its Orca automation and a planned Telegram channel, the teams), Inbox (add a manual request, or pick GitHub issues to label for the intake sweep), Approvals (your gates and escalations, plus the plans team leads approve inside runs), Workstreams (a React Flow canvas per workstream: team stages, yes/no decision and approval diamonds; display mode shows live runs, ✎ Edit flow changes it), Teams (a team list, then the full team editor: Overview with goal, Collaboration modes and agent language, Lead, Fixed roles and Candidates; tapping a lead, role or candidate opens a side panel for agent, model, effort, opens as, fallback model, skills, folders and instructions; the only place teams are edited), Runs (every team run; the real run report captured from dist/run-report.html, with its Data flow, Brief, Task board, Team board and File claims tabs above the report), Activity (factory events, plus every hand-off inside a run) and Settings (automations, agents, intake, workstreams, skills, gates, decisions, capacity, notifications). The header has a pause switch for the whole factory. The page scales to fit the window. Not wired to code.",
+      "text": "M4 Software Factory design. One interactive board with nine tabs: Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. The header has the factory pause switch. Settings: automations, intake, gates, decisions, archive. This canvas uses illustrative data; the installed plugin reads live data. What later features add is listed in the note beside this one.",
       "w": 340,
       "x": 1480,
+      "y": 0
+    },
+    "boardHidden": {
+      "fill": "blue",
+      "page": "factory",
+      "source": "a687b1b7911d3d3020b499e612a286877fbbb074",
+      "text": "Hidden on this board until its feature ships. The full pre-D4 board is commit a687b1b7911d3d3020b499e612a286877fbbb074.\n• Header: model limit chip (B1; F16, M5), slots (B2; F17, M5).\n• Overview: decision round trips (O2; F22, M6), Telegram (O1; v2).\n• Inbox: routed-by chips and duplicate check (I1–I4; F22, M6).\n• Approvals: advice and decision history (A1–A4; F22, M6), retry on another model (A3; F16, M5). UI check card is fixture-only (A1; F21, M6).\n• Workstreams: decision assistance (W1–W6; F22, M6), command management (W8; F20, M6).\n• Teams: Plan with AI and Enhance with AI (later candidates), fallback model (F16, M5), UI testing (T4; F21, M6), decision-assisted role starts (T5; F22, M6).\n• Runs: Run command (R1; F20, M6), model limits and replacements (R4; F16, M5), skills chip (R4; F19, M5).\n• Archive: cost, tokens and cost sort (X2–X6; not recorded), screenshot evidence (F21, M6), decision rows (F22, M6).\n• Activity: Decisions filter (V1–V3; F22, M6), credit moves (F16, M5), stall watch (F17, M5).\n• Settings: injection and duplicate points and decision modes (S2, S3, S7; F22, M6), stuck point (F16/F17, M5), Stage hand-off until installed support is reported (S4; F8/F15.1), quiet hours and capacity (F17, M5), Agents and fallbacks (F16, M5), Notifications (F18, M5), Skills (F19, M5), Commands (F20, M6), UI testing and archive evidence (F21, M6).\n\nOverview team cards are illustrative; the plugin groups teams by workstream (F8).",
+      "w": 340,
+      "x": -560,
       "y": 0
     },
     "panelNote": {
