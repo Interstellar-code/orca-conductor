@@ -59,6 +59,7 @@ async function fallbackSession(doc: NonNullable<ReturnType<typeof orca>["documen
         value = decodeTeam(latest.content as Content);
         dirty = false;
         emit(value);
+        throw error;
       })
       .finally(() => {
         inFlight = null;

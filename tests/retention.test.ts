@@ -44,6 +44,16 @@ describe("planRetention", () => {
     expect(preview({ rows: [row("old")], closed: [...newest, row("bad", "invalid")] }).remove).toEqual([]);
   });
 
+  it("orders removals deterministically regardless of archive input order", () => {
+    const earlier = row("earlier", "2026-11-01T00:00:00Z");
+    const a = row("a", "2026-11-02T00:00:00Z");
+    const b = row("b", "2026-11-02T00:00:00Z");
+    expect(preview({ rows: [b, a, earlier], closed: [...newest, row("recent", cutoff)] }).remove)
+      .toEqual([earlier, a, b]);
+    expect(preview({ rows: [a, earlier, b], closed: [...newest, row("recent", cutoff)] }).remove)
+      .toEqual([earlier, a, b]);
+  });
+
   it("has no candidates when the project has no archived rows", () => {
     expect(preview({ closed: newest })).toEqual({ remove: [], keptByMinimum: 0, keptByOpenItem: 0, keptByChain: 0 });
   });

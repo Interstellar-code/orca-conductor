@@ -32,10 +32,10 @@ export function planRetention<Row extends ClosedRun>({ rows, closed, openRunIds,
     for (const row of list) {
       const end = Date.parse(row.endedAt ?? row.updatedAt);
       if (!Number.isFinite(end)) return result;
-      endTimes.set(row.id, end);
+      endTimes.set(row.id, Math.max(endTimes.get(row.id) ?? end, end));
     }
   }
-  const newest = [...endTimes].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
+  const newest = [...endTimes].sort(([a, first], [b, second]) => second - first || (a < b ? -1 : a > b ? 1 : 0));
   const minimum = new Set(newest.slice(0, settings.keepAtLeast).map(([id]) => id));
   const cutoff = now - settings.keepDays * 86_400_000;
 
@@ -47,5 +47,6 @@ export function planRetention<Row extends ClosedRun>({ rows, closed, openRunIds,
     else if (chainKept.has(id)) result.keptByChain++;
     else result.remove.push(row);
   }
+  result.remove.sort((a, b) => endTimes.get(a.id)! - endTimes.get(b.id)! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return result;
 }
