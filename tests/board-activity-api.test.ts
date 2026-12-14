@@ -8,16 +8,20 @@ const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
   id: `2026-01-${String(n).padStart(6, "0")}`, at: "2026-01-01T00:00:00Z", kind: "command", action: "finished",
   text: `event ${n}`, meta: "detail", itemId: null, runId: null, projectId: "p1", data: null, actor: "user", ...patch,
 });
-function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, runs: Record<string, "active" | "ended"> = {}) {
+function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, runs: Record<string, "active" | "ended"> = {}, countOnly = false) {
   const ordered = [...events].reverse();
   return boardActivity({
     eventLog: { async list(query: EventsQuery = {}) {
+      if (countOnly) throw new Error("Count-only requests should not load an event page.");
       let rows = ordered;
       if (query.before) rows = rows.slice(rows.findIndex((e) => e.id === query.before) + 1);
       rows = rows.filter((e) => (!query.itemId || e.itemId === query.itemId) && (!query.kind || query.kind.includes(e.kind))
         && (!query.scope?.projectId || e.projectId === query.scope.projectId));
       const page = rows.slice(0, query.limit);
       return { events: page, nextBefore: rows.length > page.length ? page.at(-1)!.id : null };
+    },
+    async countItem(id, scope, include) {
+      return ordered.filter((row) => row.itemId === id && (!scope.projectId || scope.projectId === row.projectId) && include(row)).length;
     } },
     store: { get: (id) => runs[id] ? { status: runs[id] } : undefined, archivedRuns: () => [] },
     workItems: { get: async (id) => items[id] },
@@ -49,10 +53,10 @@ describe("board activity", () => {
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
   it("counts all visible item events regardless of page and filter", async () => {
-    const read = fixture([event(1, { itemId }), event(2, { itemId, action: "held" }), event(3, { itemId, kind: "team" })], { [itemId]: item("open") });
-    const page = await read({ itemId, filter: "command", limit: 0 });
+    const rows = [event(1, { itemId }), event(2, { itemId, action: "held" }), event(3, { itemId, kind: "team" })];
+    const page = await fixture(rows, { [itemId]: item("open") }, {}, true)({ itemId, filter: "command", limit: 0 });
     expect(page).toEqual({ rows: [], nextBefore: null, count: 2, item: { id: itemId, label: "#52", title: "Issue" } });
-    expect((await read({})).count).toBeNull();
+    expect((await fixture(rows)({})).count).toBeNull();
   });
   it("resolves current targets and respects visible tabs", async () => {
     const visit = { workstream: "flow", stage: "build", at: "2026-01-01T00:00:00Z", leftAt: null, runId: "live", note: "" };
@@ -87,7 +91,7 @@ describe("board activity", () => {
   it("isolates failed item and run lookups to affected rows", async () => {
     const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
     const read = boardActivity({
-      eventLog: { list: async () => ({ events, nextBefore: null }) },
+      eventLog: { list: async () => ({ events, nextBefore: null }), countItem: async () => 0 },
       store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
       workItems: { get: async () => { throw new Error("broken item"); } },
       resolveProject: async () => "p1",
@@ -106,7 +110,7 @@ describe("board activity", () => {
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
     for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
-    const broken = boardActivity({ eventLog: { list: async () => { throw new Error("locked"); } }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
+    const broken = boardActivity({ eventLog: { list: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
     await expect(broken({})).rejects.toThrow("locked");
   });
 });

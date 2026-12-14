@@ -163,6 +163,20 @@ export class EventLog {
     return event;
   }
 
+  async countItem(itemId: string, scope: NonNullable<EventsQuery["scope"]>, include: (event: FactoryEvent) => boolean): Promise<number> {
+    if (!eventScopeSchema.safeParse(scope).success) throw new Error("Invalid event scope.");
+    const projectId = scope.projectId;
+    let count = 0;
+    for (const month of await this.months()) {
+      const { lines } = await this.lines(month);
+      for (let index = 0; index < lines.length; index++) {
+        const event = this.record(month, index, lines[index]);
+        if (event?.itemId === itemId && (projectId === undefined || event.projectId === projectId) && include(event)) count++;
+      }
+    }
+    return count;
+  }
+
   async list({ limit = 50, before, itemId, runId, kind, scope, since }: EventsQuery = {}): Promise<FactoryEventPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== undefined && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");

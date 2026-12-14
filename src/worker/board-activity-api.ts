@@ -3,8 +3,9 @@ import { z } from "zod";
 import { ACTIVITY_FILTERS, activityFilterOf, activityKindsFor, targetOrderFor } from "../shared/board-activity";
 import { BOARD_TABS, type ActivityPage, type ActivityQuery, type ActivityRow, type BoardRoute } from "../shared/board-views";
 import { WORK_ITEM_ID } from "../shared/factory-ids";
-import type { EventsQuery, FactoryEventPage, ProjectSelector } from "../shared/views";
+import type { ProjectSelector } from "../shared/views";
 import { currentVisit, EVENT_ID, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import type { EventLog } from "./event-log";
 
 const querySchema = z.strictObject({
   filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(),
@@ -14,7 +15,7 @@ const querySchema = z.strictObject({
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
 
 export interface ActivityDeps {
-  eventLog: { list(query: EventsQuery): Promise<FactoryEventPage> };
+  eventLog: Pick<EventLog, "list" | "countItem">;
   store: { get(id: string): { status: string } | undefined; archivedRuns(): { id: string }[] };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
@@ -41,16 +42,7 @@ export function boardActivity(deps: ActivityDeps) {
       return pending;
     };
     const selectedItem = input.itemId ? await getItem(input.itemId) : null;
-    let count: number | null = null;
-    if (input.itemId) {
-      count = 0;
-      let before: string | undefined;
-      do {
-        const page = await deps.eventLog.list({ limit: 200, before, itemId: input.itemId, scope });
-        count += page.events.filter((event) => activityFilterOf(event) !== null).length;
-        before = page.nextBefore ?? undefined;
-      } while (before);
-    }
+    const count = input.itemId ? await deps.eventLog.countItem(input.itemId, scope, (event) => activityFilterOf(event) !== null) : null;
     const item = selectedItem ? { id: selectedItem.id, label: itemLabel(selectedItem), title: selectedItem.title }
       : input.itemId ? { id: input.itemId, label: input.itemId, title: "" } : null;
     if (input.limit === 0) return { rows: [], nextBefore: null, count, item };
