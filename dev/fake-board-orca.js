@@ -192,7 +192,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
           case "api.boardRuns":
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
-            return boardRunsFixture;
+            return params.get("archive") === "paged"
+              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              : boardRunsFixture;
           case "api.boardRunDetail":
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             return boardRunDetail(input.runId);
@@ -202,7 +204,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
               : input.runId === "ended" && input.projectId === "web"
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
-          case "api.runDetail": return boardRunDetail(input.runId);
+          case "api.runDetail":
+            if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            return boardRunDetail(input.runId);
           case "api.boardTeams":
             if (input.projectId !== "web") return { files: [], presets: [], usage: null };
             return params.get("tab") === "archive" ? { ...boardTeamsFixture, files: fixtureTeamFiles } : boardTeamsFixture;

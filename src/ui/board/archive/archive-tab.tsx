@@ -66,9 +66,10 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   const [group, setGroup] = useState(false);
   const [pageState, setPage] = useState<{ page: ArchivePage; query: Query } | null>(null);
   const page = pageState?.page;
-  const routeRun = route.tab === "archive" ? route.run : undefined;
-  const [selected, setSelected] = useState<string | null>(routeRun ?? restored ?? null);
-  const pinnedRun = useRef<string | null>(routeRun ?? restored ?? null);
+  // Back restores the last selection; an explicit run link clears that snapshot in the shell.
+  const routeRun = !restored && route.tab === "archive" ? route.run : undefined;
+  const [selected, setSelected] = useState<string | null>(restored ?? routeRun ?? null);
+  const pinnedRun = useRef<string | null>(restored ?? routeRun ?? null);
   const [detailResult, setDetail] = useState<{ runId: string; value: ArchiveDetail } | null>(null);
   const detail = detailResult?.runId === selected ? detailResult.value : null;
   const itemId = detail?.row.itemId;

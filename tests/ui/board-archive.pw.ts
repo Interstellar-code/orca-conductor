@@ -69,6 +69,25 @@ test("historical links reveal an off-page run and preserve selection and tabs du
   await expectNoSideScroll(page);
 });
 
+test("Back to Archive restores the selected run rather than the run opened from Runs", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", production: true, archive: "paged", width: 1100 });
+  await page.getByRole("button", { name: /Fix sidebar/ }).click();
+  await page.getByRole("button", { name: "Open in Archive" }).click();
+  const archive = page.getByRole("region", { name: "Archive", exact: true });
+  const sidebar = archive.getByRole("heading", { name: "Sidebar navigation loses the selected tab after refresh", exact: true });
+  await expect(sidebar).toBeVisible();
+
+  await archive.getByRole("button", { name: /Intake through Orca automations/ }).click();
+  await archive.getByRole("button", { name: "Development › Planning →", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Workstreams", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Archive" }).click();
+  await expect(archive.getByRole("heading", { name: "Intake through Orca automations", exact: true })).toBeVisible();
+  await expect(archive.getByRole("button", { name: /Intake through Orca automations/, pressed: true })).toBeVisible();
+
+  await page.evaluate(() => window.__boardFixture.routeTo({ tab: "archive", run: "R38" }));
+  await expect(sidebar).toBeVisible();
+});
+
 test("a narrow Archive deep link opens detail and Back restores the selected row", async ({ page }) => {
   await openBoardPage(page, { tab: "archive", production: true, archive: "paged", width: 720 });
   await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
