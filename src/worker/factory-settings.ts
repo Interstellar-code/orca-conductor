@@ -52,13 +52,15 @@ export type RoutingEdit = { action: "add"; rule: unknown } | { action: "remove";
 interface SettingsSaveAudit {
   namespace: string;
   projectId: string;
-  append(intent: Pick<SettingsSaveIntent, "operationId" | "at" | "projectId">): Promise<unknown>;
+  section?: "intake";
+  append(intent: Pick<SettingsSaveIntent, "operationId" | "at" | "projectId" | "section">): Promise<unknown>;
 }
 
 const settingsIntentSchema = z.strictObject({
   version: z.literal(1),
   operationId: z.uuid(),
   projectId: z.string().min(1),
+  section: z.literal("intake").optional(),
   at: z.string().refine(isTimestamp),
   file: z.strictObject({ dev: z.string(), ino: z.string(), birth: z.string() }),
   committed: z.boolean(),
@@ -236,7 +238,7 @@ async function saveWithAudit(path: string, edit: SettingsEdit, options: Settings
           if (!file) throw new Error("Missing staged settings file.");
           const intent: SettingsSaveIntent = {
             version: 1, operationId: randomUUID(), at: new Date().toISOString(),
-            projectId: audit.projectId, file, committed: false,
+            projectId: audit.projectId, section: audit.section, file, committed: false,
           };
           await writeAtomic(journal, `${JSON.stringify(intent)}\n`);
           prepared.intent = intent;

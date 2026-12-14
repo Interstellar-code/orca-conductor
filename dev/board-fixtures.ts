@@ -1,7 +1,10 @@
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
-import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
+import { activityFilterOf } from "../src/shared/board-activity";
+import type { ActivityPage, ActivityQuery, ActivityRow, BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
+import { componentsOf, type RunEvent } from "../src/shared/flow";
 import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
+import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 
 export const scenarios = [
@@ -9,6 +12,7 @@ export const scenarios = [
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -131,6 +135,42 @@ export function boardRunDetail(id: string): RunDetail | null {
     derivedOutcome: null, outcomeNote: "", supersededBy: null, brief: null, plan: null, signals: null, leadReadSeq: 0,
     members: [], tasks: [], posts: [], claims: [], events: [], batches: [],
   };
+}
+
+const activityItem = { id: "W000001", label: "#1", title: "Keep report filters after a refresh" };
+
+export function activityPage(input: ActivityQuery, long: boolean): ActivityPage {
+  const events: (Pick<FactoryEvent, "kind" | "actor" | "action" | "text"> & Pick<ActivityRow, "meta" | "target" | "itemId">)[] = [
+    { kind: "conductor", actor: "conductor", action: "routed", text: "#1 routed to Development", meta: "Workstream · Development", target: { tab: "workstreams", workstream: "development" }, itemId: activityItem.id },
+    { kind: "you", actor: "user", action: "paused", text: "Factory paused", meta: "Nothing new starts", target: null, itemId: null },
+    { kind: "team", actor: "lead", action: "started", text: long ? "Long unbroken label " + "release".repeat(90) : "Build started", meta: "Team · Build", target: { tab: "runs", run: "second" }, itemId: activityItem.id },
+    { kind: "automation", actor: "automation", action: "sweep-ran", text: "GitHub sweep completed", meta: "3 results", target: { tab: "settings", section: "automations" }, itemId: null },
+    { kind: "github", actor: "github", action: "labeled", text: "#4 labeled factory", meta: "Repository · orca-conductor", target: { tab: "inbox" }, itemId: null },
+    { kind: "you", actor: "user", action: "approval-granted", text: "approval-granted", meta: "", target: null, itemId: null },
+    { kind: "decision", actor: "jev", action: "sent-to-you", text: "Jev", meta: "", target: null, itemId: null },
+  ];
+  const rows = events.flatMap(({ action, ...event }, index) => {
+    const filter = activityFilterOf({ action, ...event });
+    return filter && (!input.filter || input.filter === "all" || input.filter === filter) && (!input.itemId || input.itemId === event.itemId)
+      ? [{ ...event, filter, id: `2026-12-00000${7 - index}`, at: ago(index < 4 ? index * 6 + 4 : 1800),
+        itemLabel: event.itemId ? activityItem.label : null, runId: null }] : [];
+  });
+  const item = input.itemId === activityItem.id ? activityItem : null;
+  return { rows: input.limit === 0 || input.before ? [] : rows, nextBefore: null, count: item ? 2 : null, item };
+}
+
+export function activityRunDetail(id: string): RunDetail | null {
+  const run = boardRunDetail(id);
+  if (!run || id === "first") return run;
+  const mode = id === "ended" ? "delegation" : "team";
+  const actions: RunEvent["action"][] = mode === "team" ? ["confirm", "assign", "approve", "post", "claim"] : ["split", "deliver", "report", "summarize"];
+  const components = componentsOf(mode);
+  const events: RunEvent[] = Array.from({ length: mode === "team" ? 68 : 12 }, (_, i) => ({
+    seq: i + 1, at: ago(68 - i), component: components[i % components.length]!, action: actions[i % actions.length]!,
+    direction: i % 2 ? "in" : "out", from: "lead", to: i % 2 ? [] : ["plugin"], subject: `#${i + 1}`, note: "", count: 1,
+  }));
+  const factory = boardRunsFixture.find((row) => row.id === id)?.factory;
+  return { ...run, mode, events, ...(factory && { factory }) };
 }
 
 const secondsAgo = (seconds: number) => new Date(now - seconds * 1_000).toISOString();

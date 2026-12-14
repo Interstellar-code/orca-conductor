@@ -4,6 +4,7 @@ import { expectLook, expectNoSideScroll, openOverview, setFocus, SIDEBAR_WIDTHS 
 interface Request { name: string; input: Record<string, unknown> }
 interface OverviewHost {
   __overviewRequests: Request[];
+  __boardOpenRequests: Record<string, unknown>[];
   __inboxRequests: Request[];
   __sidebarActions: Request[];
   __runDetailRequests: { runId: string }[];
@@ -66,6 +67,14 @@ test("Worker change bursts stay within the Orca frame budget and refresh the fin
   });
   await page.clock.runFor(2_100);
   await expect(exportCard(page)).toHaveCount(0);
+});
+
+test("opens Factory Board Activity for the focused project and surfaces navigation errors", async ({ page }) => {
+  await openOverview(page, "board");
+  await panel(page).getByRole("button", { name: "Open Activity", exact: true }).click();
+  await expect(panel(page).getByRole("alert")).toContainText("Board refused");
+  expect(await page.evaluate(() => (window as unknown as OverviewHost).__boardOpenRequests))
+    .toEqual([{ projectId: "project", route: { tab: "activity" } }]);
 });
 
 const scenes = ["board", "quiet", "long-text", "no-project", "all-projects", "paused", "pause-fails", "resume-fails", "status-unreadable",

@@ -87,6 +87,20 @@ describe("the runs list", () => {
     expect(listRuns([older, newer, sameTime], [], [leadSession()]).entries.map((entry) => entry.id)).toEqual([runId(3), runId(2), older.id]);
   });
 
+  it("puts older active runs ahead of closed runs across Activity pages", () => {
+    const oldActive = liveRun(runId(100), { createdAt: T, updatedAt: T2 });
+    const newActive = liveRun(runId(101), { createdAt: T2, updatedAt: T });
+    const runs = [...manyRuns(55).map((run) => closedRun(run.id, { createdAt: run.createdAt })), oldActive, newActive];
+    const query = { order: "activity", limit: 1 } as const;
+    const first = listRuns(runs, [], [leadSession()], query);
+    expect(first.entries.map((entry) => entry.id)).toEqual([oldActive.id]);
+    const second = listRuns(runs, [], [leadSession()], { ...query, cursor: first.nextCursor! });
+    expect(second.entries.map((entry) => entry.id)).toEqual([newActive.id]);
+    const third = listRuns(runs, [], [leadSession()], { ...query, cursor: second.nextCursor! });
+    expect(third.entries.map((entry) => entry.id)).toEqual([runId(55)]);
+    expect(() => listRuns(runs, [], [leadSession()], { cursor: second.nextCursor! })).toThrow("cursor");
+  });
+
   it("filters by status, outcome, lead and project, alone and together", () => {
     const active = liveRun(runId(1));
     const done = closedRun(runId(2), { outcome: "done", outcomeBy: "plugin" });

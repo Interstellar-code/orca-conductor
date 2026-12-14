@@ -30,7 +30,7 @@ function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, r
     store: { get: (id) => runs[id] ? { status: runs[id] } : undefined, archivedRuns: () => [] },
     workItems: { get: async (id) => items[id] },
     resolveProject: async ({ projectId }) => projectId ?? "p1",
-    approvalCard: async (item) => `card:${item.id}`,
+    approvalCards: async (_scope, items) => new Map(items.map((item) => [item.id, `card:${item.id}`])),
   });
 }
 const item = (status: WorkItem["status"], extra: Partial<WorkItem> = {}): WorkItem => ({
@@ -51,6 +51,7 @@ describe("board activity", () => {
       const read = boardActivity({
         eventLog: new EventLog(dir), store: { get: () => undefined, archivedRuns: () => [] },
         workItems: { get: async () => undefined }, resolveProject: async () => "p1",
+        approvalCards: async () => new Map(),
       });
       const first = await read({ itemId, filter: "command", limit: 1 });
       expect(first.rows).toEqual([]);
@@ -105,14 +106,18 @@ describe("board activity", () => {
       event(1, { kind: "you", action: "settings-changed", projectId: "p2" }),
       event(2, { kind: "github", action: "labeled", itemId, projectId: "p2" }),
       event(3, { kind: "github", action: "labeled", itemId, runId: "live", projectId: "p2" }),
+      event(4, { kind: "automation", action: "sweep-ran", projectId: "p2" }),
+      event(5, { kind: "you", action: "settings-changed", projectId: "p2", data: { section: "intake" } }),
     ], { [itemId]: item("working", { projectId: "p2", visits: [visit] }) }, { live: "active" });
     expect((await read({ allProjects: true })).rows.map((row) => row.target)).toEqual([
-      { tab: "runs", run: "live" }, null, null,
+      null, null, { tab: "runs", run: "live" }, null, null,
     ]);
     expect((await read({ projectId: "p2" })).rows.map((row) => row.target)).toEqual([
-      { tab: "workstreams", workstream: "flow", block: "build" },
-      { tab: "workstreams", workstream: "flow", block: "build" },
+      { tab: "settings", section: "intake" },
       { tab: "settings", section: "automations" },
+      { tab: "workstreams", workstream: "flow", block: "build" },
+      { tab: "workstreams", workstream: "flow", block: "build" },
+      null,
     ]);
   });
   it("isolates failed item and run lookups to affected rows", async () => {
@@ -122,6 +127,7 @@ describe("board activity", () => {
       store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
       workItems: { get: async () => { throw new Error("broken item"); } },
       resolveProject: async () => "p1",
+      approvalCards: async () => new Map(),
     });
     const page = await read({});
     expect(page.rows.map((row) => row.target)).toEqual([null, null, { tab: "runs", run: "live" }]);
@@ -137,7 +143,7 @@ describe("board activity", () => {
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
     for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
-    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
+    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
     await expect(broken({})).rejects.toThrow("locked");
   });
 });

@@ -7,7 +7,7 @@ import { Handoffs } from "./handoffs";
 import { useActivity } from "./use-activity";
 import "./activity.css";
 
-type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number };
+type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number; through?: string; scrollScope?: string };
 
 export function ActivityTab({ scope, route, go, viewState, setViewState, refreshKey, readyTabs = ["activity"] }: BoardTabProps & { readyTabs?: BoardTab[] }) {
   const saved = (viewState && typeof viewState === "object" ? viewState : {}) as View;
@@ -15,13 +15,23 @@ export function ActivityTab({ scope, route, go, viewState, setViewState, refresh
   const kind = saved.kind ?? (ACTIVITY_FILTERS.find((entry) => entry === initial.kind) || "all");
   const item = "item" in saved ? saved.item : initial.item;
   const run = "run" in saved ? saved.run : initial.run;
-  const view: View = { kind, item, run, scrollTop: saved.scrollTop ?? 0 };
-  const data = useActivity(kind, item, scope, readyTabs, refreshKey);
+  const scopeKey = JSON.stringify(scope);
+  const view: View = { kind, item, run, scrollScope: scopeKey,
+    ...(scopeKey === saved.scrollScope && { scrollTop: saved.scrollTop, through: saved.through }) };
   return <div className="activity-tab">
     <header><h2>{t("board.activity.title")}</h2><p>{t("board.activity.description")}</p></header>
     <div className="activity-columns">
-      <Feed data={data} filter={kind} item={item} go={go} scrollTop={view.scrollTop ?? 0} onScroll={(scrollTop) => setViewState({ ...view, scrollTop })} onFilter={(next) => setViewState({ ...view, kind: next, scrollTop: 0 })} onItem={(next) => setViewState({ ...view, item: next, scrollTop: 0 })} />
-      <Handoffs key={JSON.stringify(scope)} scope={scope} runId={run} onRun={(next) => setViewState({ ...view, run: next })} go={go} tabs={readyTabs} />
+      <ActivityFeed key={scopeKey} view={view} scope={scope} readyTabs={readyTabs} refreshKey={refreshKey} go={go} setViewState={setViewState} />
+      <Handoffs key={scopeKey} scope={scope} runId={run} onRun={(next) => setViewState({ ...view, run: next })} go={go} tabs={readyTabs} refreshKey={refreshKey} />
     </div>
   </div>;
+}
+
+function ActivityFeed({ view, scope, readyTabs, refreshKey, go, setViewState }: Pick<BoardTabProps, "scope" | "refreshKey" | "go" | "setViewState"> & { view: View; readyTabs: BoardTab[] }) {
+  const kind = view.kind ?? "all";
+  const data = useActivity(kind, view.item, scope, readyTabs, refreshKey, view.through);
+  return <Feed data={data} filter={kind} item={view.item} go={go} scrollTop={view.scrollTop ?? 0}
+    onScroll={(scrollTop) => setViewState({ ...view, scrollTop, through: data.page?.nextBefore ?? data.page?.rows.at(-1)?.id })}
+    onFilter={(next) => { if (next !== kind) setViewState({ ...view, kind: next, scrollTop: 0, through: undefined }); }}
+    onItem={(next) => setViewState({ ...view, item: next, scrollTop: 0, through: undefined })} />;
 }

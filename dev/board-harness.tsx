@@ -90,7 +90,7 @@ const params = new URLSearchParams(location.search);
 const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
 const initialRoute = tab ? { tab } : undefined;
 const feature = params.get("feature");
-if (tab && tab !== "overview" && (feature === tab || (tab === "activity" && (scenario === "board" || scenario === "older")))) {
+if (tab && tab !== "overview" && (feature === tab || (tab === "activity" && (scenario === "board" || scenario === "older" || scenario.startsWith("activity-"))))) {
   registry[tab] = boardRegistry(projects)[tab];
 }
 if (tab === "overview" && params.get("feature") === "overview" && registry.overview) {
