@@ -36841,6 +36841,19 @@ function createBoardRunsApi(deps) {
       }
       return filterRows(splitOrder(result), input2.filter);
     },
+    async openRunWorktree(query) {
+      const input2 = infoSchema.parse(query);
+      const projectId = await projectOf(input2);
+      const isStarting = input2.runId.startsWith("lead:");
+      const starting2 = isStarting ? (await deps.leadsWithoutRuns()).find((lead) => lead.terminalId === input2.runId.slice(5) && !lead.endedAt && (projectId === void 0 || lead.projectId === projectId)) : void 0;
+      const row3 = isStarting ? null : await deps.runEntry(input2.runId, projectId);
+      if (!row3 && !starting2) return { ok: false, error: "This run is no longer available in this project." };
+      const path = starting2?.path ?? row3?.projectPath;
+      if (!path) return { ok: false, error: "No worktree was recorded for this run." };
+      if (!await deps.worktreeExists(path)) return { ok: false, error: `The worktree is gone: ${path}` };
+      const leadId = starting2?.terminalId ?? (row3?.status === "active" ? row3.leadAgentId : null);
+      return { ok: true, path, opened: await deps.openWorktree(path, leadId) };
+    },
     async boardRunDetail(query) {
       const input2 = infoSchema.parse(query);
       const row3 = await deps.runEntry(input2.runId, await projectOf(input2));
@@ -38120,6 +38133,16 @@ ${prompt}`, focus: false });
       },
       async worktreeExists(path) {
         return existsSync3(path);
+      },
+      async openWorktree(path, leadId) {
+        if (leadId && !isChatHandle(leadId)) {
+          try {
+            await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
+            return true;
+          } catch {
+          }
+        }
+        return (await openWorktree({ path })).ok;
       }
     }),
     ...createBoardArchiveApi({
@@ -42961,6 +42984,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "openApprovalLink",
     "openBoardTeam",
     "openReport",
+    "openRunWorktree",
     "openTeamFile",
     "panelScope",
     "routing",

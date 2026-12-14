@@ -8,7 +8,7 @@ import { call } from "../../orca";
 import { usePolled } from "../../panel/use-polled";
 import { boardRunMeta } from "../run-meta";
 import type { BoardScope, BoardTabProps } from "../tabs";
-import { RunDetail } from "./run-detail";
+import { RunDetail, RunWorktreeAction } from "./run-detail";
 
 export type RunsTabProps = BoardTabProps & {
   hasTab(tab: BoardTab): boolean;
@@ -51,19 +51,20 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
         }}><span className="board-runs-row-head"><span className="mono">{item.team}</span><span className={`board-runs-status ${item.status}`}>{BOARD_RUN_STATUS_MARKS[item.status]} {BOARD_RUN_STATUS_WORDS[item.status]}</span></span><strong>{item.title}</strong><span className="muted">{boardRunMeta(item, now)}</span></button></div>)}</div>}
       </div>
       <div className="board-runs-detail" role="region" aria-label="Run report">
-        {selected && !row ? <p>{t("board.runs.notFound")}</p> : row?.kind === "starting" ? <StartingRun key={row.id} row={row} /> : row ? <RunDetail key={row.id} row={row} scope={scope} go={go} hasTab={hasTab} /> : null}
+        {selected && !row ? <p>{t("board.runs.notFound")}</p> : row?.kind === "starting" ? <StartingRun key={row.id} row={row} scope={scope} /> : row ? <RunDetail key={row.id} row={row} scope={scope} go={go} hasTab={hasTab} /> : null}
       </div>
     </div>}
   </section>;
 }
 
-function StartingRun({ row }: { row: BoardRunRow }) {
+function StartingRun({ row, scope }: { row: BoardRunRow; scope: BoardScope }) {
   const [error, setError] = useState<string | null>(null);
   return <div><h3>{row.title}</h3><p>{row.team}</p><p>{row.meta.detail || t("board.runs.starting")}</p>
     <Button onClick={() => {
       setError(null);
       void call("focus", { terminalId: row.id.slice("lead:".length) }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
     }}>{t("board.runs.showLead")}</Button>
+    <RunWorktreeAction runId={row.id} scope={scope} />
     {error && <p role="alert">{error}</p>}
   </div>;
 }

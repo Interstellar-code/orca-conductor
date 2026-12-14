@@ -43,6 +43,7 @@ export interface BoardRunsDeps {
   lead(leadId: string): Promise<LeadSession | undefined>;
   resolveProject(selector: ProjectSelector): Promise<string>;
   worktreeExists(path: string): Promise<boolean>;
+  openWorktree(path: string, leadId: string | null): Promise<boolean>;
   now?(): number;
 }
 
@@ -101,6 +102,23 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
           tasks: { done: 0, total: 0 }, endReason: null, startedAt: lead.createdAt, endedAt: null, archived: false, projectId: lead.projectId });
       }
       return filterRows(splitOrder(result), input.filter);
+    },
+
+    async openRunWorktree(query: Scope & { runId: string }) {
+      const input = infoSchema.parse(query);
+      const projectId = await projectOf(input);
+      const isStarting = input.runId.startsWith("lead:");
+      const starting = isStarting
+        ? (await deps.leadsWithoutRuns()).find((lead) => lead.terminalId === input.runId.slice(5) && !lead.endedAt
+          && (projectId === undefined || lead.projectId === projectId))
+        : undefined;
+      const row = isStarting ? null : await deps.runEntry(input.runId, projectId);
+      if (!row && !starting) return { ok: false as const, error: "This run is no longer available in this project." };
+      const path = starting?.path ?? row?.projectPath;
+      if (!path) return { ok: false as const, error: "No worktree was recorded for this run." };
+      if (!await deps.worktreeExists(path)) return { ok: false as const, error: `The worktree is gone: ${path}` };
+      const leadId = starting?.terminalId ?? (row?.status === "active" ? row.leadAgentId : null);
+      return { ok: true as const, path, opened: await deps.openWorktree(path, leadId) };
     },
 
     async boardRunDetail(query: Scope & { runId: string }): Promise<RunDetail | null> {

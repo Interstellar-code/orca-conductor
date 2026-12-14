@@ -1388,6 +1388,10 @@ export const STRINGS = {
     "showLead": "Show lead terminal",
     "archivedNotice": "Open Archive for the full record.",
     "openArchive": "Open in Archive",
+    "openWorktree": "Open worktree",
+    "openedWorktree": "Opened the worktree {{path}}.",
+    "worktreeLocation": "The worktree is at {{path}}.",
+    "runActions": "Run actions",
     "team": "Team",
     "noTeam": "No team"
    },

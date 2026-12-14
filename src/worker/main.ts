@@ -540,7 +540,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "approvals", "archiveDetail", "archiveExport", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openTeamFile",
+    "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
   ] satisfies (keyof Api)[]);
   for (const [name, handler] of Object.entries(api)) {

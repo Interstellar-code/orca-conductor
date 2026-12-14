@@ -26,6 +26,28 @@ test("embedded report opens the run's Teams entry and returns to the selected ru
   await expect(report).toContainText("Second live run");
 });
 
+test("the selected run opens its own worktree and reports a missing checkout inline", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-board", production: true });
+  const report = page.getByRole("region", { name: "Run report" });
+  await page.getByRole("button", { name: /Second live run/ }).click();
+  await report.getByRole("button", { name: "Open worktree" }).click();
+  await expect(report.getByRole("status")).toContainText("Opened the worktree /checkout/build.");
+  await page.getByRole("button", { name: /First live run/ }).click();
+  await report.getByRole("button", { name: "Open worktree" }).click();
+  await expect(report.getByRole("alert")).toContainText("The worktree is gone: /checkout/qa");
+  await page.getByRole("button", { name: /Ended run/ }).click();
+  await report.getByRole("button", { name: "Open worktree" }).click();
+  await expect(report.getByRole("status")).toContainText("The worktree is at /checkout/ended.");
+});
+
+test("a starting run can open its lead's worktree before a report exists", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-starting", production: true });
+  const detail = page.getByRole("region", { name: "Run report" });
+  await expect(detail.getByRole("heading", { name: "Starting run" })).toBeVisible();
+  await detail.getByRole("button", { name: "Open worktree" }).click();
+  await expect(detail.getByRole("status")).toContainText("Opened the worktree /checkout/build.");
+});
+
 test("Runs reports a failed read without pretending the list is empty", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-error" });
   await expect(page.getByRole("alert")).toContainText("Runs unavailable");
