@@ -1301,38 +1301,42 @@ export function createApi(deps: ApiDeps) {
   }
   async function archiveRows(projectId?: string, selector?: { runId: string } | { itemId: string }): Promise<ArchiveRow[]> {
     await store.load();
-    const [workspaces, items] = await Promise.all([
-      adapter.listWorkspaces().catch(() => []),
-      workItems.all(),
-    ]);
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
     const leads = new Map(resolveProjects(store.leads(), workspaces).map((lead) => [lead.terminalId, lead]));
     const paths = projectsByPath(workspaces);
-    const itemIndex = new Map(items.map((item) => [item.id, item]));
+    const items = new Map<string, WorkItem | null>();
     const project = projectViews();
     const rows: ArchiveRow[] = [];
     const live = store.allRuns();
 
     async function add(entry: ReturnType<typeof runEntry>, summary?: NonNullable<ReturnType<Store["archivedRuns"]>[number]["archiveSummary"]>) {
       const itemId = summary?.itemId ?? null;
-      if (selector && ("runId" in selector ? selector.runId !== entry.id : selector.itemId !== itemId)) return;
-      const candidate = itemId ? itemIndex.get(itemId) : undefined;
-      const owningProject = summary?.projectId ?? entry.projectId ?? candidate?.projectId ?? null;
+      const knownProject = summary?.projectId ?? entry.projectId;
+      if (projectId !== undefined && knownProject != null && knownProject !== projectId) return;
+      // List metadata is optional; detail reads the item separately and reports any failure.
+      if (itemId && !items.has(itemId)) items.set(itemId, await workItems.getForArchive(itemId).catch(() => null));
+      const candidate = itemId ? items.get(itemId) : null;
+      const owningProject = knownProject ?? candidate?.projectId ?? null;
       if (projectId !== undefined && owningProject !== projectId) return;
       const item = candidate?.projectId === owningProject ? candidate : undefined;
       const flow = owningProject && summary?.workstream ? (await project(owningProject))?.flows.get(summary.workstream) : undefined;
+      const stage = flow?.blocks.find(({ id }) => id === summary?.block);
       rows.push({ ...entry, projectId: owningProject, itemId, itemLabel: item ? itemLabel(item) : null,
         itemTitle: item?.title ?? null, itemRuns: 0,
         workstream: summary?.workstream ? { id: summary.workstream, name: summary.workstreamName ?? flow?.name ?? summary.workstream, color: flow?.color ?? "" } : null,
-        stage: summary?.blockTitle ?? flow?.blocks.find(({ id }) => id === summary?.block)?.title ?? summary?.block ?? null,
+        stage: summary?.blockTitle ?? stage?.title ?? summary?.block ?? null,
+        ...(stage && { stageId: stage.id }),
         followUpOf: summary?.followUpOf ?? null, notes: summary?.notes ?? "", round: summary?.round ?? 1, rounds: summary?.rounds ?? 1 });
     }
     const ids = new Set(live.map((run) => run.id));
-    await Promise.all([
-      ...live.filter((run) => run.status === "closed" && (!selector || ("runId" in selector ? run.id === selector.runId : run.itemId === selector.itemId)))
-        .map((run) => add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run))),
-      ...store.archivedRuns().filter((row) => !ids.has(row.id) && (!selector || ("runId" in selector ? row.id === selector.runId : row.archiveSummary?.itemId === selector.itemId)))
-        .map((row) => add(archivedEntry(row, leads.get(row.leadAgentId), row.projectPath ? paths.get(row.projectPath) : null), row.archiveSummary)),
-    ]);
+    for (const run of live) {
+      if (run.status !== "closed" || (selector && ("runId" in selector ? run.id !== selector.runId : run.itemId !== selector.itemId))) continue;
+      await add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run));
+    }
+    for (const row of store.archivedRuns()) {
+      if (ids.has(row.id) || (selector && ("runId" in selector ? row.id !== selector.runId : row.archiveSummary?.itemId !== selector.itemId))) continue;
+      await add(archivedEntry(row, leads.get(row.leadAgentId), row.projectPath ? paths.get(row.projectPath) : null), row.archiveSummary);
+    }
     return rows;
   }
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
@@ -1396,13 +1400,22 @@ export function createApi(deps: ApiDeps) {
       rows: (projectId) => archiveRows(projectId),
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),
-      runDetail: api.runDetail, rawRun,
+      rawRun,
+      member: (id) => store.member(id) ?? null,
       lead(id) {
         const lead = store.lead(id);
         return lead ? { agent: lead.team.lead.agent, model: lead.team.lead.model ?? null, path: lead.path, projectId: lead.projectId } : null;
       },
+      async teamFile(run, projectId) {
+        const lead = store.lead(run.leadAgentId);
+        if (!lead || (lead.projectId && lead.projectId !== projectId) || lead.source.kind !== "file") return;
+        const { file } = lead.source;
+        if (file !== `${TEAMS_DIR}/${baseName(file)}` || !file.endsWith(TEAM_SUFFIX)) return;
+        const selected = await factoryRoot(adapter, { projectId });
+        if (selected.ok && existsSync(join(selected.root, file))) return file;
+      },
       workspaceExists: existsSync,
-      item: async (id) => await workItems.get(id) ?? null,
+      item: (id) => workItems.getForArchive(id),
       events: (runId) => history(undefined, runId),
       liveRuns: async () => { await store.load(); return store.allRuns().filter((run) => run.status === "active"); },
       resolveProject: (projectId) => resolveProject({ projectId }),

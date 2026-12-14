@@ -19,7 +19,7 @@ import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
-import { dataDir } from "../src/shared/paths";
+import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
@@ -237,6 +237,46 @@ it("starts an Archive follow-up with a linked but unconfirmed brief and no copie
   const followUp = store.leadRun("term_m1", true);
   expect(followUp).toMatchObject({ followUpOf: original.id, itemId: null, title: "Revised" });
   expect(followUp?.approvalId ?? null).toBeNull();
+});
+
+it("keeps live and stored Archive records readable when a linked item disappears or is damaged", async () => {
+  const projectId = "archive-project";
+  const createdAt = "2026-12-01T10:00:00Z";
+  const endedAt = "2026-12-02T10:00:00Z";
+  const { api, workItems } = factoryApi();
+  vi.spyOn(fake.orca.host, "call").mockResolvedValue({ projects: [{ id: projectId, path: root, hostId: "local" }] });
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", kind: "worktree", name: "test", projectId, path: root, branch: "main", hostId: "local" }]);
+  await store.setLead({ ...lead("team"), projectId });
+  const item = await workItems.create({ title: "Work item", kind: "feature", source: "manual", projectId }, createdAt);
+  const unreadable = await workItems.create({ title: "Unrelated item", kind: "bug", source: "manual", projectId }, createdAt);
+  const path = workItemFile(join(root, ".data"), item.id);
+  const otherPath = workItemFile(join(root, ".data"), unreadable.id);
+  rmSync(otherPath);
+  mkdirSync(otherPath);
+  const run = createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Keep the history", now: createdAt });
+  await store.create({ ...endRun(run, { endReason: "lead-closed", now: endedAt }), projectId, itemId: item.id, closingNote: "Consumer-visible evidence." });
+  const input = { runId: run.id, projectId };
+
+  writeFileSync(path, "{damaged");
+  for (const archived of [false, true]) {
+    if (archived) await store.archiveRun(run.id);
+    expect((await api.archiveRuns({ projectId })).rows).toEqual([expect.objectContaining({ id: run.id, itemId: item.id })]);
+    expect(await api.archiveDetail(input)).toMatchObject({
+      closing: { text: "Consumer-visible evidence." }, problems: [expect.objectContaining({ part: "item" })],
+      followUp: { ok: false, reason: "item-unavailable" }, reopen: { ok: false, reason: "item-unavailable" },
+    });
+    expect((await api.archiveExport({ ...input, format: "markdown" })).text).toContain("Consumer-visible evidence.");
+    expect(await api.archiveFollowUp(input)).toMatchObject({ ok: false, reason: "item-unavailable" });
+    expect(await api.archiveReopen(input)).toMatchObject({ ok: false, reason: "item-unavailable" });
+  }
+  rmSync(path);
+  mkdirSync(path);
+  expect(await api.archiveDetail(input)).toMatchObject({ now: null, followUp: { ok: false, reason: "item-unavailable" } });
+  rmSync(path, { recursive: true });
+  expect(await api.archiveDetail(input)).toMatchObject({
+    now: { kind: "gone" }, problems: [], followUp: { ok: true }, reopen: { ok: false, reason: "item-gone" },
+  });
+  expect(fake.launched).toHaveLength(0);
 });
 
 it("preserves a formed role for follow-ups to runs on a candidate-only team", async () => {
@@ -2234,8 +2274,10 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     await expect(commands.get("api.settingsOpenFile")!({ projectId, panel: board })).rejects.toThrow("only available in the Factory Board");
-    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
-    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    for (const action of ["api.archiveReopen", "api.archiveFollowUp"]) {
+      await expect(commands.get(action)!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
+      await expect(commands.get(action)!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    }
     const file = ".conductor/teams/copied-team.team.json";
     const text = JSON.stringify({ ...team("team"), futureField: { keep: true } });
     const create = { projectId, file, text, create: true };
