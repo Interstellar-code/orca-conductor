@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { openBoardPage } from "./board-harness";
+import { expectLook, expectNoSideScroll } from "./harness";
 
 test("switching to this project asks before discarding another project's team draft", async ({ page }) => {
   await openBoardPage(page, { scenario: "all-projects", tab: "teams", production: true });
@@ -99,14 +100,25 @@ test("creating a team from a preset preserves its edited role dependency", async
     return saveBoardTeamFile({ project, lockDir: join(root, "locks") }, input);
   });
   await page.addInitScript(() => {
+    type Saved = { ok: true; entry: unknown } | { ok: false };
+    const host = window as unknown as { failTeamRefresh?: () => void; saveTestTeam(input: unknown): Promise<Saved> };
+    let saved: unknown;
+    let failed = false;
     let bridge: typeof window.orca;
     Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
       bridge = value;
       const request = value.plugin.request.bind(value.plugin);
-      value.plugin.request = (name: string, input: unknown) => {
-        if (name === "api.capabilityCatalog") return Promise.resolve({ skills: null, mcp: null });
+      value.plugin.request = async (name: string, input: unknown) => {
         if (name === "api.boardTeamSave") {
-          return (window as unknown as { saveTestTeam(input: unknown): Promise<unknown> }).saveTestTeam(input);
+          const result = await host.saveTestTeam(input);
+          if (result.ok) saved = result.entry;
+          return result;
+        }
+        if (name === "api.boardTeams" && saved) {
+          if (failed) return { files: [saved], usage: {}, presets: [] };
+          return new Promise((_resolve, reject) => {
+            host.failTeamRefresh = () => { failed = true; reject(new Error("Inventory unavailable")); };
+          });
         }
         return request(name, input);
       };
@@ -115,6 +127,7 @@ test("creating a team from a preset preserves its edited role dependency", async
   await openBoardPage(page, { tab: "teams", feature: "teams" });
   await page.getByRole("button", { name: "Copy to project" }).first().click();
   await expect(page.getByRole("heading", { name: "New team" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Plan review team/, pressed: true })).toBeVisible();
   await expect(page.getByLabel("Team name")).not.toHaveValue("");
   await expect(page.getByLabel("File name")).not.toHaveValue("");
   await page.getByLabel("File name").fill("preset-with-dependency");
@@ -128,10 +141,112 @@ test("creating a team from a preset preserves its edited role dependency", async
   while (await next.count()) await next.click();
   await expect(readFile(join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
   await page.getByRole("button", { name: "Create team" }).click();
+  const created = page.getByRole("heading", { name: "Plan review team", exact: true });
+  await expect(created).toBeVisible();
+  await expect(page.getByText("Team not found.")).toHaveCount(0);
+  await page.waitForFunction(() => "failTeamRefresh" in window && typeof window.failTeamRefresh === "function");
+  await page.evaluate(() => {
+    if ("failTeamRefresh" in window && typeof window.failTeamRefresh === "function") window.failTeamRefresh();
+  });
+  const error = page.getByRole("alert").filter({ hasText: "Inventory unavailable" });
+  await expect(error).toBeVisible();
+  await expect(created).toBeVisible();
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("heading", { name: "Used by" })).toBeVisible();
+  await expect(page.getByText("Not used by any stage")).toBeVisible();
+  await expect(error).toHaveCount(0);
   await expect.poll(async () => readFile(join(root, file), "utf8").then(JSON.parse, () => null)).toMatchObject({
     version: 2,
     roles: expect.arrayContaining([expect.objectContaining({
       name: "reviewer", start: { kind: "after", roles: ["planner"], result: "done" },
     })]),
   });
+});
+
+test("narrow role drawer contains keyboard focus and restores it after discarding edits", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", width: 400, production: true });
+  await page.getByRole("button", { name: /plan-build.*Build/ }).click();
+  await page.getByRole("button", { name: "Copy as new team" }).click();
+  await expect(page.getByRole("button", { name: /Copy of plan-build/, pressed: true })).toBeVisible();
+  const next = page.getByRole("button", { name: "Next →" });
+  for (let step = 0; step < 4; step++) await next.click();
+  const edit = page.getByText("reviewer", { exact: true }).locator("..").getByRole("button", { name: "Edit" });
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Edit role" });
+  const name = dialog.getByLabel("Name", { exact: true });
+  await expect(name).toBeFocused();
+  await expectNoSideScroll(page);
+  await expectLook(page, dialog, "board-teams-drawer-400.png");
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Remove", exact: true }).focus();
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest("dialog[open]")))).toBe(true);
+  }
+  await name.fill("temporary");
+  const agent = dialog.getByRole("combobox", { name: "Agent" });
+  await agent.focus();
+  await expect(dialog.getByRole("listbox")).toBeVisible();
+  await agent.press("Escape");
+  await expect(dialog.getByRole("listbox")).toHaveCount(0);
+  await expect(agent).toBeFocused();
+  const keep = dialog.getByRole("button", { name: "Keep editing" });
+  await expect(keep).toHaveCount(0);
+
+  await name.focus();
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape"); // Key repeat must not dismiss the confirmation.
+  await page.keyboard.up("Escape");
+  await expect(keep).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(keep).toHaveCount(0);
+  await expect(name).toHaveValue("temporary");
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Discard draft" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(page.getByText("temporary", { exact: true })).toHaveCount(0);
+
+  await edit.click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  await expect(next).toBeEnabled();
+
+  await edit.click();
+  await dialog.evaluate((node) => (node as HTMLDialogElement).close());
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Candidates", exact: true })).toBeVisible();
+});
+
+test("source changes respect draft confirmation and Review can edit individual steps", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", production: true });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await expect(page.getByRole("button", { name: /Blank team/, pressed: true })).toBeVisible();
+  await page.getByLabel("Team name").fill("My team");
+  await page.getByRole("button", { name: /Plan review team/ }).click();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByLabel("Team name")).toHaveValue("My team");
+
+  const next = page.getByRole("button", { name: "Next →" });
+  await next.click();
+  await page.getByLabel("Goal", { exact: true }).fill("Original goal");
+  await next.click();
+  const modes = page.getByRole("radiogroup", { name: "Collaboration mode" });
+  await expect(modes).toContainText("members work alone and report only to it");
+  await modes.getByRole("radio", { name: /^None/ }).check();
+  await expect(page.getByText("Fixed roles and Candidates are skipped in this mode.")).toBeVisible();
+  await next.click();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Review" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit Fixed roles" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit Goal" }).click();
+  await expect(page.getByRole("heading", { name: "Goal", exact: true })).toBeFocused();
+  await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Revised goal");
+  await page.getByRole("button", { name: /\d\. Review/ }).click();
+  await expect(page.getByText("Revised goal", { exact: true })).toBeVisible();
 });

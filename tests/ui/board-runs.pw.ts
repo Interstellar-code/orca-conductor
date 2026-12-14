@@ -21,7 +21,7 @@ test("embedded report opens the run's Teams entry and returns to the selected ru
   const report = page.getByRole("region", { name: "Run report" });
   await report.getByRole("button", { name: "Build →" }).click();
   await expect(page.getByRole("button", { name: "Open team editor" })).toBeVisible();
-  await expect(page.getByText(".conductor/teams/build.team.json", { exact: true })).toBeVisible();
+  await expect(page.getByText(".conductor/teams/plan-build.team.json", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Back to Runs/ }).click();
   await expect(report).toContainText("Second live run");
 });

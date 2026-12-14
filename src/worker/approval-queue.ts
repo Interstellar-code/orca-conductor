@@ -111,7 +111,7 @@ function teamName(lead: LeadSession | undefined): string | null {
 
 /** Read-only projection. Actions re-resolve the source, then validate the exact visit/revision under the owning lock. */
 export function createApprovalQueue(deps: ApprovalQueueDeps) {
-  async function collect(context: ApprovalQueueScope, at: string, cardId?: string) {
+  async function collect(context: ApprovalQueueScope, at: string, cardId?: string, activityItems?: readonly WorkItem[]) {
     const rows: ApprovalSource[] = [];
     const problems: string[] = [];
     const runsById = new Map<string, Run>();
@@ -126,7 +126,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
-    for (const lead of context.leads) {
+    for (const lead of activityItems ? [] : context.leads) {
       const id = `brief:${lead.terminalId}`;
       if (cardId !== undefined && cardId !== id) continue;
       const pending = lead.brief;
@@ -153,7 +153,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       }
       return pending;
     }
-    const items = (await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; }))
+    const items = (activityItems ?? await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; }))
       .filter((item) => inScope(context, approvalItemProject(item, context)));
     for (let item of items) {
       if (cardId !== undefined && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`)
@@ -262,6 +262,10 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         comingUp: comingUp(data.items, (item) => data.graphs.get(approvalItemProject(item, context) ?? ""),
           data.runs.map((run) => ({ run, team: teamName(leadOf(run)) })), Math.min(200, Math.max(0, query.comingUpLimit ?? 5))),
         memberPlans: plans, problems: data.problems };
+    },
+    async activityCards(context: ApprovalQueueScope, items: readonly WorkItem[]) {
+      const { rows } = await collect(context, deps.clock(), undefined, items);
+      return new Map(rows.flatMap(({ card }) => card.item ? [[card.item.id, card.id] as const] : []));
     },
     async resolve(context: ApprovalQueueScope, cardId: string): Promise<ApprovalSource | null> {
       const data = await collect(context, deps.clock(), cardId);

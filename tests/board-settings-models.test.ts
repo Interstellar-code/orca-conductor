@@ -7,6 +7,7 @@ import { buildRoutingRule, buildRoutingRows, type RuleDraft } from "../src/ui/bo
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const intake = defaultFactorySettings().intake;
+intake.github.repository = "example/project";
 const intakeRows: IntakeAutomationRow[] = [
   { name: "Intake sweep", trigger: "Every 5 min", precheck: "/plugin/bin/orca-conductor factory pending --project project",
     command: "/plugin/bin/orca-conductor intake sweep --project project", runs: "Conductor command", status: "exists" },
@@ -24,26 +25,27 @@ describe("automation rows", () => {
   it("joins the design rows by name, never showing rows owned by future sections", () => {
     const result = buildAutomationRows(intake, { automations: intakeRows }, { automations: summaryRows }, now);
     expect(result.rows).toMatchObject([
-      { name: "Intake sweep", chip: "on", needs: null, trigger: "Every 5 min", runs: "Conductor command",
+      { name: "Intake sweep", chip: "installed", needs: null, trigger: "Every 5 min", runs: "Conductor command",
         lastRun: { state: "ran", age: "1 min ago", detail: "3 routed" }, precheck: intakeRows[0].precheck },
-      { name: "GitHub label trigger", chip: "on", needs: null, trigger: "github.labeled label=factory", runs: "Conductor command",
+      { name: "GitHub label trigger", chip: "installed", needs: null, trigger: "github.labeled repository=example/project label=factory", runs: "Conductor command",
         lastRun: { state: "error", reason: "offline" } },
-      { name: "Stage hand-off", chip: "on", needs: null, trigger: "ci_passed, pr_merged", lastRun: { state: "never" } },
+      { name: "Stage hand-off", chip: "installed", needs: null, trigger: "ci_passed, pr_merged", lastRun: { state: "never" } },
     ]);
   });
 
   it("shows needs and probe status independently, retaining result-level failure reason and commands", () => {
     const off = { ...intake, github: { ...intake.github, enabled: false, label: "factory requests" }, manual: { enabled: false }, sweepMinutes: 9 };
     const intakeResult = {
-      automations: [{ ...intakeRows[0], status: "unknown" as const }, { ...intakeRows[1], status: "missing" as const }],
+      automations: [{ ...intakeRows[0], status: "unknown" as const, trigger: "Every 9 min" },
+        { ...intakeRows[1], status: "missing" as const, trigger: "github.labeled repository=example/project label=factory requests" }],
       reason: "Automation creation failed",
     };
     const result = buildAutomationRows(off, intakeResult, { automations: [] }, now);
     expect(result.reason).toBe("Automation creation failed");
     expect(result.rows).toMatchObject([
-      { name: "Intake sweep", needs: "github-or-manual", trigger: "Every 9 min", chip: "set-up-by-hand",
+      { name: "Intake sweep", needs: "github-or-manual", trigger: "Every 9 min", chip: "unverified",
         lastRun: { state: "never" }, command: intakeRows[0].command },
-      { name: "GitHub label trigger", needs: "github", trigger: "github.labeled label=factory requests", chip: "not-created",
+      { name: "GitHub label trigger", needs: "github", trigger: "github.labeled repository=example/project label=factory requests", chip: "not-created",
         lastRun: { state: "never" }, command: intakeRows[1].command },
     ]);
     const manualOnly = buildAutomationRows({ ...off, manual: { enabled: true } }, intakeResult, undefined, now);
@@ -52,10 +54,19 @@ describe("automation rows", () => {
 
   it("does not advertise a live GitHub label trigger without a configured repository", () => {
     const row: IntakeAutomationRow = { ...intakeRows[1], status: "unconfigured", trigger: "No GitHub repository", command: null };
-    expect(buildAutomationRows(intake, { automations: [row] }, undefined, now).rows).toMatchObject([
-      { trigger: "No GitHub repository", chip: "not-created", command: null },
+    expect(buildAutomationRows(defaultFactorySettings().intake, { automations: [row] }, null, now).rows).toMatchObject([
+      { trigger: "No GitHub repository", chip: "unconfigured", command: null, needs: "github", lastRun: { state: "unavailable" } },
     ]);
   });
+  it("preserves reported history without assuming an omitted row has never run when the summary has warnings", () => {
+    const { rows } = buildAutomationRows(intake, { automations: intakeRows },
+      { automations: [summaryRows[2]], problems: ["Project project: Cannot read factory settings at this path."] }, now);
+    expect(rows).toMatchObject([
+      { name: "Intake sweep", lastRun: { state: "ran", age: "1 min ago" } },
+      { name: "GitHub label trigger", lastRun: { state: "unavailable" } },
+    ]);
+  });
+
   it("does not infer an installed hand-off or manufacture intake rows from summary alone", () => {
     const disabledHandoff = { ...summaryRows[0], enabled: false };
     expect(buildAutomationRows(intake, undefined, { automations: [summaryRows[2], disabledHandoff] }, now).rows).toEqual([]);
@@ -74,7 +85,7 @@ const routing: Extract<RoutingView, { ok: true }> = {
     { id: "feature-label", when: "label: feature or enhancement", workstreamId: "development", workstream: "Development", firstStage: "Planning", active: true, problem: null },
     { id: "bug-kind", when: "kind: bug", workstreamId: "support", workstream: "Support", firstStage: "Triage", active: true, problem: null },
   ],
-  manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+  manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" },
 };
 const colors = [{ id: "development", color: "blue" }, { id: "support", color: "amber" }];
 
@@ -88,7 +99,7 @@ describe("routing rows", () => {
       { id: "bug-kind", workstreamName: "Support", firstStage: "Triage", active: true, canUp: true, canDown: true },
       { id: "feature-kind", workstreamName: "Development", firstStage: "Planning", active: true, canUp: true, canDown: false },
     ]);
-    expect(result.manual).toEqual({ when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" });
+    expect(result.manual?.workstream).toBe("Use the selected target, otherwise the first matching rule");
   });
 
   it("uses OR within two labels and AND before the kind and file-prefix chips", () => {

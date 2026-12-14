@@ -4,6 +4,7 @@ import { expectLook, expectNoSideScroll, openOverview, setFocus, SIDEBAR_WIDTHS 
 interface Request { name: string; input: Record<string, unknown> }
 interface OverviewHost {
   __overviewRequests: Request[];
+  __boardOpenRequests: Record<string, unknown>[];
   __inboxRequests: Request[];
   __sidebarActions: Request[];
   __runDetailRequests: { runId: string }[];
@@ -66,6 +67,14 @@ test("Worker change bursts stay within the Orca frame budget and refresh the fin
   });
   await page.clock.runFor(2_100);
   await expect(exportCard(page)).toHaveCount(0);
+});
+
+test("opens Factory Board Activity for the focused project and surfaces navigation errors", async ({ page }) => {
+  await openOverview(page, "board");
+  await panel(page).getByRole("button", { name: "Open Activity", exact: true }).click();
+  await expect(panel(page).getByRole("alert")).toContainText("Board refused");
+  expect(await page.evaluate(() => (window as unknown as OverviewHost).__boardOpenRequests))
+    .toEqual([{ projectId: "project", route: { tab: "activity" } }]);
 });
 
 const scenes = ["board", "quiet", "long-text", "no-project", "all-projects", "paused", "pause-fails", "resume-fails", "status-unreadable",
@@ -215,6 +224,16 @@ test("Paused header follows every tab and reads after exact focused writes in Al
   await pause(page).click();
   await expect(banner(page)).toContainText("Paused 1 min ago · 2 held");
   expect(writes(await requests(page))).toEqual([{ name: "api.resume", input: { projectId: "project" } }, { name: "api.pause", input: { projectId: "project" } }]);
+});
+
+test("all-projects live teams shows failed inventory without hiding healthy projects", async ({ page }) => {
+  await openOverview(page, "all-projects", 480, { teamsPartial: "1" });
+  const overview = panel(page);
+  await expect(overview.getByRole("heading", { name: "web · Shared", exact: true })).toBeVisible();
+  await expect(overview.getByRole("heading", { name: "support · Shared", exact: true })).toHaveCount(0);
+  await expect(overview.getByRole("alert")).toContainText("support: Could not read .conductor/teams/ (ENOTDIR).");
+  await expectNoSideScroll(page);
+  await expectLook(page, overview, "overview-partial-teams-480.png");
 });
 
 test("A→B→A holds the write guard, rebinds readback, and discards obsolete status", async ({ page }) => {

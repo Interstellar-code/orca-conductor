@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../kit";
 import { edgePath, type EdgeLayout, type EdgeTone } from "./edge-layout";
@@ -88,24 +88,28 @@ export function FlowCanvas({ model, fitKey, selectedId, onSelect, onCross }: {
   const drag = useRef<{ id: number; x: number; y: number; origin: Camera } | null>(null);
   const selected = useRef(selectedId);
   selected.current = selectedId;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current;
     if (!element) return;
     const { width, height } = element.getBoundingClientRect();
     if (width && height) setCamera(fitCamera(model.bounds, width, height));
+  }, [model.bounds.x, model.bounds.y, model.bounds.width, model.bounds.height, fitKey]);
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
     const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
       if (!width || !height) return;
-      const keepCenter = selected.current !== null;
+      const keepCenter = selected.current !== null && !drag.current;
       setCamera((c) => {
         if (width === c.width && height === c.height) return c;
-        if (!keepCenter) return fitCamera(model.bounds, width, height);
-        // Opening the inspector must not zoom or move the selected block away from the center.
+        // Keep the selected block centered, but preserve the origin during a drag.
+        if (!keepCenter) return { ...c, width, height };
         return { ...c, width, height, x: c.x + (c.width - width) / (2 * c.zoom), y: c.y + (c.height - height) / (2 * c.zoom) };
       });
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [model.bounds.x, model.bounds.y, model.bounds.width, model.bounds.height, fitKey]);
+  }, []);
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -117,7 +121,7 @@ export function FlowCanvas({ model, fitKey, selectedId, onSelect, onCross }: {
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = model.nodes.find((item) => item.id === selectedId);
     if (node) setCamera((c) => ({ ...c, x: node.x + node.w / 2 - c.width / (2 * c.zoom), y: node.y + node.h / 2 - c.height / (2 * c.zoom) }));
   }, [selectedId]);

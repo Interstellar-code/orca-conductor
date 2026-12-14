@@ -13,14 +13,17 @@ export function Feed({ data, filter, item, onFilter, onItem, go, scrollTop, onSc
 }) {
   const now = useNow();
   const list = useRef<HTMLDivElement>(null);
-  const previousFilter = useRef({ filter, item });
-  useLayoutEffect(() => { if (list.current) list.current.scrollTop = scrollTop; }, []);
+  const pendingScroll = useRef({ filter, item, top: scrollTop, applied: false });
   useLayoutEffect(() => {
-    if (previousFilter.current.filter !== filter || previousFilter.current.item !== item) {
-      previousFilter.current = { filter, item };
+    const pending = pendingScroll.current;
+    if (pending.filter !== filter || pending.item !== item) {
+      pendingScroll.current = { filter, item, top: 0, applied: true };
       if (list.current) list.current.scrollTop = 0;
+    } else if (data.page && !pending.applied && list.current) {
+      pending.applied = true;
+      list.current.scrollTop = pending.top;
     }
-  }, [filter, item]);
+  }, [filter, item, data.page]);
   const groups = groupByDay(data.page?.rows ?? [], now);
   return <section className="activity-feed">
     <h3>{t("board.activity.events")}</h3>

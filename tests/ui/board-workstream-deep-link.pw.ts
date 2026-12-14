@@ -61,6 +61,41 @@ test("explicit workstream targets beat saved selection and open the scoped team 
   await expect(page.getByRole("button", { name: /open team editor/i })).toHaveCount(0);
 });
 
+test("switching to a workstream with identical bounds resets the camera", async ({ page }) => {
+  await openBoardPage(page, { scenario: "all-projects", production: true, width: 800 });
+  await page.evaluate((development) => {
+    const host = window as unknown as {
+      orca: { plugin: { request(name: string, input: Record<string, unknown>): Promise<unknown> } };
+      __boardFixture: { routeTo(route: Record<string, string>): void };
+    };
+    const bridge = host.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = (name, input) => {
+      if (name === "api.flows") return Promise.resolve({ ok: true, root: "/api", bad: [], flows: [
+        { id: development.id, flow: development.flow, problems: [], stageNumbers: development.stages, path: development.id },
+        { id: "mirror", flow: { ...development.flow, name: "Mirror" }, problems: [], stageNumbers: development.stages, path: "mirror" },
+      ] });
+      if (name === "api.workstreams") return Promise.resolve({ workstreams: [], teams: [] });
+      return request(name, input);
+    };
+    host.__boardFixture.routeTo({ tab: "workstreams", projectId: "api", workstream: "development" });
+  }, flowFixtures.development);
+  const canvas = page.getByRole("group", { name: "Workstream flow" });
+  const intakeOffset = () => canvas.getByRole("button", { name: "Intake", exact: true }).evaluate((node) =>
+    node.getBoundingClientRect().left - node.closest("svg")!.getBoundingClientRect().left);
+  const zoom = () => canvas.evaluate((svg: SVGSVGElement) => svg.getScreenCTM()!.a);
+  await expect.poll(intakeOffset).toBeCloseTo(12, 0);
+  await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await page.getByRole("button", { name: "Pan right", exact: true }).click();
+  await expect.poll(zoom).toBeLessThan(.8);
+  await expect.poll(intakeOffset).toBeLessThan(0);
+  const mirror = page.getByRole("navigation", { name: "Workstreams" }).getByRole("button", { name: "Mirror", exact: true });
+  await mirror.click();
+  await expect(mirror).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(zoom).toBeCloseTo(.8, 3);
+  await expect.poll(intakeOffset).toBeCloseTo(12, 0);
+});
+
 test("wheeling over the canvas zooms it instead of scrolling the board", async ({ page }) => {
   await openBoardPage(page, { scenario: "all-projects", production: true });
   const development = flowFixtures.development;

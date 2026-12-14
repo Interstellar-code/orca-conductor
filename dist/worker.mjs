@@ -23196,7 +23196,7 @@ exec tail -f /dev/null`],
 // src/worker/api.ts
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
+import { lstat as lstat7, mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
 import { dirname as dirname4, isAbsolute as isAbsolute9, join as join21 } from "node:path";
 
 // src/shared/gates.ts
@@ -25216,6 +25216,7 @@ var settingsIntentSchema = external_exports.strictObject({
   version: external_exports.literal(1),
   operationId: external_exports.uuid(),
   projectId: external_exports.string().min(1),
+  section: external_exports.literal("intake").optional(),
   at: external_exports.string().refine(isTimestamp),
   file: external_exports.strictObject({ dev: external_exports.string(), ino: external_exports.string(), birth: external_exports.string() }),
   committed: external_exports.boolean()
@@ -25368,6 +25369,7 @@ async function saveWithAudit(path, edit, options, audit) {
             operationId: randomUUID2(),
             at: (/* @__PURE__ */ new Date()).toISOString(),
             projectId: audit.projectId,
+            section: audit.section,
             file: file2,
             committed: false
           };
@@ -25497,6 +25499,22 @@ var boards = {
     x: 0,
     y: 0,
     is_interactive: true
+  },
+  "FactoryActivityStates.dc.html": {
+    h: 900,
+    page: "factory",
+    title: "Factory · Activity states",
+    w: 1400,
+    x: 8880,
+    y: 1e3
+  },
+  "FactoryArchiveStates.dc.html": {
+    w: 1400,
+    h: 1800,
+    page: "factory",
+    title: "Factory · Archive states",
+    x: 0,
+    y: 986
   },
   "Main.dc.html": {
     h: 1860,
@@ -26137,16 +26155,37 @@ none
 // src/worker/teams.ts
 import { mkdir as mkdir3, readdir, readFile as readFile3, writeFile } from "node:fs/promises";
 import { join as join5 } from "node:path";
+var TeamDirectoryReadError = class extends Error {
+};
 async function teamFiles(root) {
   const dir = join5(root, TEAMS_DIR);
-  const names = await readdir(dir).catch(() => []);
+  const entries = await readdir(dir, { withFileTypes: true }).catch((error62) => {
+    if (error62.code === "ENOENT") return [];
+    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
+  });
   const files = [];
-  for (const name2 of names.filter((entry) => entry.endsWith(TEAM_SUFFIX)).sort()) {
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+    const { name: name2 } = entry;
+    if (!name2.endsWith(TEAM_SUFFIX)) continue;
     const file2 = `${TEAMS_DIR}/${name2}`;
-    const parsed = parseTeam(await readFile3(join5(dir, name2), "utf8").catch(() => ""));
-    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: name2.slice(0, -TEAM_SUFFIX.length), team: null, errors: parsed.errors });
+    const title2 = name2.slice(0, -TEAM_SUFFIX.length);
+    let text2;
+    try {
+      if (!entry.isFile()) throw new Error("Not a regular file.");
+      text2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile3(join5(dir, name2)));
+    } catch (reason2) {
+      const error62 = reason2;
+      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true });
+      continue;
+    }
+    const parsed = parseTeam(text2);
+    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: title2, team: null, errors: parsed.errors });
   }
   return files;
+}
+function findTeamFile(files, name2) {
+  const key4 = name2.toLowerCase();
+  return files.find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key4 || candidate.file.toLowerCase().endsWith(`/${key4}${TEAM_SUFFIX}`));
 }
 async function ensureIgnored(root) {
   const ignore = join5(root, PROJECT_DIR, ".gitignore");
@@ -26337,8 +26376,10 @@ function formatPlanErrors(errors) {
 var InvalidPlanTeamFileError = class extends Error {
 };
 async function resolvePlanTeam(root, name2, presets) {
-  const key4 = name2.toLowerCase();
-  const file2 = (await teamFiles(root)).find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key4 || candidate.file.toLowerCase().endsWith(`/${key4}${TEAM_SUFFIX}`));
+  return resolvePlanTeamFromFiles(await teamFiles(root), name2, presets);
+}
+async function resolvePlanTeamFromFiles(files, name2, presets) {
+  const file2 = findTeamFile(files, name2);
   if (file2) {
     if (!file2.team) throw new InvalidPlanTeamFileError(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
     return { team: file2.team, source: { kind: "file", file: file2.file } };
@@ -27880,7 +27921,7 @@ function teamName(lead) {
   return lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null;
 }
 function createApprovalQueue(deps) {
-  async function collect(context, at3, cardId) {
+  async function collect(context, at3, cardId, activityItems) {
     const rows = [];
     const problems = [];
     const runsById = /* @__PURE__ */ new Map();
@@ -27895,7 +27936,7 @@ function createApprovalQueue(deps) {
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
-    for (const lead of context.leads) {
+    for (const lead of activityItems ? [] : context.leads) {
       const id9 = `brief:${lead.terminalId}`;
       if (cardId !== void 0 && cardId !== id9) continue;
       const pending = lead.brief;
@@ -27932,7 +27973,7 @@ function createApprovalQueue(deps) {
       }
       return pending;
     }
-    const items = (await deps.items.all().catch((error62) => {
+    const items = (activityItems ?? await deps.items.all().catch((error62) => {
       problems.push(`Work items: ${String(error62)}`);
       return [];
     })).filter((item) => inScope(context, approvalItemProject(item, context)));
@@ -28064,6 +28105,10 @@ function createApprovalQueue(deps) {
         memberPlans: plans,
         problems: data.problems
       };
+    },
+    async activityCards(context, items) {
+      const { rows } = await collect(context, deps.clock(), void 0, items);
+      return new Map(rows.flatMap(({ card: card2 }) => card2.item ? [[card2.item.id, card2.id]] : []));
     },
     async resolve(context, cardId) {
       const data = await collect(context, deps.clock(), cardId);
@@ -28536,6 +28581,17 @@ var WorkItems = class {
   async get(id9) {
     if (!isWorkItemId(id9)) return void 0;
     return (await this.read(id9))?.item;
+  }
+  async getForArchive(id9) {
+    if (!isWorkItemId(id9)) throw new Error("Invalid work item id.");
+    try {
+      const record2 = await this.read(id9);
+      if (record2 === null) throw new Error("The work item record is damaged.");
+      return record2?.item ?? null;
+    } catch (error62) {
+      if (error62.code === "ENOENT") return null;
+      throw error62;
+    }
   }
   async queuedItems(projectId) {
     return (await this.queuedRouteEntries(projectId)).map(({ item }) => item);
@@ -33715,8 +33771,8 @@ function archivedEntry(row3, lead, projectId = null) {
     members: row3.members
   };
 }
-function encodeCursor(entry) {
-  return Buffer.from(JSON.stringify({ createdAt: entry.createdAt, id: entry.id })).toString("base64url");
+function encodeCursor(entry, activity = false) {
+  return Buffer.from(JSON.stringify(activity ? { createdAt: entry.updatedAt, id: entry.id, status: entry.status } : { createdAt: entry.createdAt, id: entry.id })).toString("base64url");
 }
 function decodeCursor(text2) {
   let parsed;
@@ -33726,9 +33782,9 @@ function decodeCursor(text2) {
     throw new Error("This cursor is not valid: start from the first page.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This cursor is not valid: start from the first page.");
-  const { createdAt, id: id9 } = parsed;
-  if (typeof createdAt !== "string" || !createdAt || typeof id9 !== "string" || !id9) throw new Error("This cursor is not valid: start from the first page.");
-  return { createdAt, id: id9 };
+  const { createdAt, id: id9, status } = parsed;
+  if (typeof createdAt !== "string" || !createdAt || typeof id9 !== "string" || !id9 || status !== void 0 && status !== "active" && status !== "closed") throw new Error("This cursor is not valid: start from the first page.");
+  return { createdAt, id: id9, status };
 }
 function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], waitsForChecks2) {
   const scope = readScope(query.scope);
@@ -33741,7 +33797,10 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   const endedAfter = query.endedAfter === void 0 ? void 0 : Date.parse(readText(query.endedAfter, "endedAfter"));
   if (Number.isNaN(endedAfter)) throw new Error(`Invalid endedAfter "${query.endedAfter}": use an ISO date.`);
   const limit = readLimit(query.limit);
+  if (query.order !== void 0 && query.order !== "activity") throw new Error('order must be "activity".');
+  const activity = query.order === "activity";
   const cursor = query.cursor === void 0 ? null : decodeCursor(readText(query.cursor, "cursor"));
+  if (cursor && activity !== (cursor.status !== void 0)) throw new Error("This cursor is not valid: start from the first page.");
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
   const entries = [];
@@ -33773,11 +33832,14 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
     if (projectPath && entry.projectPath !== projectPath) return false;
     return true;
   });
-  matching.sort((a, b) => a.createdAt === b.createdAt ? a.id < b.id ? 1 : a.id > b.id ? -1 : 0 : a.createdAt < b.createdAt ? 1 : -1);
+  const descending = (a, b) => a < b ? 1 : a > b ? -1 : 0;
+  const date5 = (entry) => activity ? entry.updatedAt : entry.createdAt;
+  const rank = (status2) => Number(activity && status2 === "closed");
+  matching.sort((a, b) => rank(a.status) - rank(b.status) || descending(date5(a), date5(b)) || descending(a.id, b.id));
   const total = matching.length;
-  const after = cursor ? matching.filter((entry) => entry.createdAt < cursor.createdAt || entry.createdAt === cursor.createdAt && entry.id < cursor.id) : matching;
+  const after = cursor ? matching.filter((entry) => (rank(entry.status) - rank(cursor.status) || descending(date5(entry), cursor.createdAt) || descending(entry.id, cursor.id)) > 0) : matching;
   const page = after.slice(0, limit);
-  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1]) : null;
+  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1], activity) : null;
   return { entries: page, total, nextCursor };
 }
 function readScope(value) {
@@ -34080,8 +34142,10 @@ var EventLog = class {
     }
     return count2;
   }
-  async scan({ before, limit, budget, include }) {
+  async scan({ before, through, limit, budget, include }) {
     if (before !== void 0 && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    if (through !== void 0 && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
+    const throughMonth = through?.slice(0, 7);
     const months = await this.months();
     const events = [];
     let remaining = budget;
@@ -34090,6 +34154,7 @@ var EventLog = class {
       const month = months[m];
       if (!pastCursor && month > before.slice(0, 7)) continue;
       if (!pastCursor && month < before.slice(0, 7)) break;
+      if (throughMonth && month < throughMonth) break;
       const { lines } = await this.lines(month);
       let index = lines.length - 1;
       if (!pastCursor) {
@@ -34098,13 +34163,14 @@ var EventLog = class {
         index = slot - 2;
         pastCursor = true;
       }
-      for (; index >= 0; index--) {
+      const floor = month === throughMonth ? Number(through.slice(8)) - 1 : -1;
+      for (; index >= 0 && index >= floor; index--) {
         const event = this.record(month, index, lines[index]);
         if (event && include(event)) {
           delete event.dedupKey;
           events.push(event);
         }
-        if (--remaining === 0 || events.length === limit) {
+        if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
         }
       }
@@ -36633,7 +36699,8 @@ async function listWorkstreamFlows(project4, resolveTeam) {
     const present = /* @__PURE__ */ new Set([...Object.keys(flows), ...bad.map(({ id: id9 }) => id9)]);
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
     return { ...project4, flows: files.map((file2) => flowView(file2, context)), bad, presets };
-  } catch {
+  } catch (error62) {
+    if (error62 instanceof TeamDirectoryReadError) return failure4("read_failed", join16(root, TEAMS_DIR), error62.message);
     return failure4("read_failed", join16(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }
@@ -36784,6 +36851,7 @@ async function commandResults(projectId, deps, items, blocks) {
 }
 async function readWorkstreams(project4, deps) {
   const { projectId, projectName, root } = project4;
+  const files = await teamFiles(root);
   const teams = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
   function resolveTeam(name2) {
@@ -36795,7 +36863,7 @@ async function readWorkstreams(project4, deps) {
         const preset2 = deps.presets.find(({ id: id9 }) => id9 === presetId);
         entry = Promise.resolve(preset2 ? { team: preset2.team, source: { kind: "preset", presetId: preset2.id } } : null);
       } else {
-        entry = resolvePlanTeam(root, name2, deps.presets).catch((error62) => {
+        entry = resolvePlanTeamFromFiles(files, name2, deps.presets).catch((error62) => {
           if (error62 instanceof InvalidPlanTeamFileError) return null;
           throw error62;
         });
@@ -36806,7 +36874,7 @@ async function readWorkstreams(project4, deps) {
   }
   const result = await listWorkstreamFlows(project4, async (name2) => !!await resolveTeam(name2));
   if (!result.ok) throw new Error(result.error.message);
-  for (const { file: file2 } of await teamFiles(root)) teams.set(file2, { projectId, teamKey: file2, stages: [] });
+  for (const { file: file2 } of files) teams.set(file2, { projectId, teamKey: file2, stages: [] });
   for (const { id: id9 } of deps.presets) {
     const teamKey = `preset:${id9}`;
     teams.set(teamKey, { projectId, teamKey, stages: [] });
@@ -37133,7 +37201,12 @@ async function saveBoardTeamFile(context, input2) {
       });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    return { ok: true, file: input2.file, digest: createHash7("sha256").update(input2.text).digest("hex") };
+    return {
+      ok: true,
+      file: input2.file,
+      digest: createHash7("sha256").update(input2.text).digest("hex"),
+      entry: { file: input2.file, title: teamTitle(parsed.team, input2.file), team: parsed.team, errors: [] }
+    };
   } finally {
     await lock.release();
   }
@@ -37228,6 +37301,7 @@ var querySchema = external_exports.strictObject({
   filter: external_exports.enum(ACTIVITY_FILTERS).default("all"),
   itemId: external_exports.string().regex(WORK_ITEM_ID).optional(),
   before: external_exports.string().regex(EVENT_ID).optional(),
+  through: external_exports.string().regex(EVENT_ID).optional(),
   limit: external_exports.int().min(0).max(100).default(50),
   tabs: external_exports.array(external_exports.enum(BOARD_TABS.map((tab) => tab.id))).optional(),
   projectId: external_exports.string().min(1).optional(),
@@ -37259,6 +37333,7 @@ function boardActivity(deps) {
     if (input2.limit === 0) return { rows: [], nextBefore: null, count: count2, item };
     const { events, nextBefore } = await deps.eventLog.scan({
       before: input2.before,
+      through: input2.through,
       limit: input2.limit,
       budget: 2e3,
       include(event) {
@@ -37267,6 +37342,13 @@ function boardActivity(deps) {
         return filter !== null && (input2.filter === "all" || input2.filter === filter);
       }
     });
+    let approvalCards;
+    async function readApprovalCards() {
+      const values = await Promise.all(items.values());
+      const waiting = values.filter((value) => value?.status === "needs" || value?.status === "escalated");
+      return deps.approvalCards(scope, waiting);
+    }
+    const projected = events.map((event) => ({ event, item: event.itemId ? getItem(event.itemId) : null }));
     const runs = /* @__PURE__ */ new Map();
     let archived;
     function runTarget(id9) {
@@ -37286,8 +37368,9 @@ function boardActivity(deps) {
       if (!value) return null;
       if (value.status === "open") return { tab: "inbox" };
       if (value.status === "needs" || value.status === "escalated") {
-        const card2 = await deps.approvalCard?.(value, input2);
-        return card2 ? { tab: "approvals", card: card2 } : null;
+        if (input2.tabs && !input2.tabs.includes("approvals")) return null;
+        const card2 = (await (approvalCards ??= readApprovalCards())).get(value.id);
+        return card2 ? { tab: "approvals", card: card2, ...projectId === void 0 && value.projectId && { projectId: value.projectId } } : null;
       }
       const visit5 = value.status === "working" || value.status === "waiting" ? currentVisit(value) : value.visits.at(-1);
       const route = runTarget(visit5?.runId ?? null);
@@ -37296,13 +37379,15 @@ function boardActivity(deps) {
       const block2 = visit5?.stage ?? value.goesTo?.block;
       return projectId !== void 0 && workstream && block2 ? { tab: "workstreams", workstream, block: block2 } : null;
     }
-    const rows = await Promise.all(events.map(async (event) => {
-      const value = event.itemId ? await getItem(event.itemId) : null;
+    const rows = await Promise.all(projected.map(async ({ event, item: item2 }) => {
+      const value = await item2;
       let target4 = null;
       try {
         if (event.action === "paused" || event.action === "resumed") target4 = null;
-        else if (event.kind === "automation" && event.action === "sweep-ran" || event.kind === "you" && event.action === "settings-changed") target4 = projectId === void 0 ? null : { tab: "settings", section: "automations" };
-        else if (targetOrderFor(event) === "item") target4 = await itemTarget(value) ?? runTarget(event.runId);
+        else if (event.kind === "automation" && event.action === "sweep-ran") target4 = projectId === void 0 ? null : { tab: "settings", section: "automations" };
+        else if (event.kind === "you" && event.action === "settings-changed") {
+          if (projectId !== void 0 && event.data?.section === "intake") target4 = { tab: "settings", section: "intake" };
+        } else if (targetOrderFor(event) === "item") target4 = await itemTarget(value) ?? runTarget(event.runId);
         else target4 = runTarget(event.runId) ?? await itemTarget(value);
       } catch {
         target4 = null;
@@ -37327,6 +37412,7 @@ function boardActivity(deps) {
 }
 
 // src/worker/board-archive-api.ts
+import { createHash as createHash9 } from "node:crypto";
 var reopenMessages = {
   "run-gone": "The ended run is no longer available.",
   "item-gone": "The work item is no longer available.",
@@ -37357,14 +37443,25 @@ var querySchema2 = external_exports.strictObject({
   cursor: external_exports.string().optional()
 }).refine((value) => !value.allProjects || !value.projectId, "Select one project or all projects.");
 var scopeSchema = external_exports.object({ projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).refine((value) => !value.allProjects || !value.projectId, "Select one project or all projects.");
+var followUpSchema = scopeSchema.safeExtend({ runId: external_exports.string().min(1) }).strict();
+var cursorSchema = external_exports.object({ at: external_exports.string().nullable(), id: external_exports.string(), query: external_exports.string() });
+function archiveTime(value) {
+  if (!value) return null;
+  const at3 = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value;
+  return timestampOf(at3) === null ? null : at3;
+}
 function createBoardArchiveApi(deps) {
+  const followingUp = /* @__PURE__ */ new Set();
   async function projectFor(scope) {
     const input2 = scopeSchema.parse(scope);
     return input2.allProjects ? void 0 : deps.resolveProject(input2.projectId);
   }
   async function list(query = {}) {
     const input2 = querySchema2.parse(query);
-    const all = await deps.rows(await projectFor(input2));
+    const endedAfter = archiveTime(input2.endedAfter);
+    if (input2.endedAfter && endedAfter === null) throw new Error("Invalid archive cutoff.");
+    const projectId = await projectFor(input2);
+    const all = await deps.rows(projectId);
     const counts = /* @__PURE__ */ new Map();
     for (const row3 of all) if (row3.itemId) counts.set(row3.itemId, (counts.get(row3.itemId) ?? 0) + 1);
     const workstreams = /* @__PURE__ */ new Map();
@@ -37378,19 +37475,45 @@ function createBoardArchiveApi(deps) {
       if (row3.team) teams.set(row3.team, (teams.get(row3.team) ?? 0) + 1);
       if (!row3.outcome) unknown2++;
     }
-    const q = input2.q?.trim().toLocaleLowerCase();
-    const filtered = all.filter((row3) => (!input2.workstream || (input2.workstream === "none" ? !row3.workstream : row3.workstream?.id === input2.workstream)) && (!input2.team || row3.team === input2.team) && (!input2.outcome?.length || input2.outcome.includes(row3.outcome ?? "unknown")) && (!input2.endedAfter || (row3.endedAt ?? row3.createdAt) >= input2.endedAfter) && (!q || [row3.id, row3.title, row3.itemLabel, row3.itemTitle, row3.team, row3.workstream?.name, row3.stage, row3.notes].some((value) => value?.toLocaleLowerCase().includes(q))));
-    filtered.sort((a, b) => ((a.endedAt ?? a.createdAt).localeCompare(b.endedAt ?? b.createdAt) || a.id.localeCompare(b.id)) * (input2.sort === "oldest" ? 1 : -1));
-    let offset = 0;
-    if (input2.cursor) {
-      offset = filtered.findIndex((row3) => row3.id === input2.cursor) + 1;
-      if (!offset) throw new Error("Invalid archive cursor");
+    const q = input2.q?.trim().toLocaleLowerCase() || void 0;
+    const direction = input2.sort === "oldest" ? 1 : -1;
+    const queryKey = createHash9("sha256").update(JSON.stringify([
+      projectId,
+      q,
+      input2.workstream,
+      input2.team,
+      [...new Set(input2.outcome)].sort(),
+      endedAfter,
+      direction
+    ])).digest("base64url");
+    const compare = (entry, at3, id9) => ((entry.at === null ? at3 === null ? 0 : -1 : at3 === null ? 1 : compareTimestamps(entry.at, at3)) || entry.row.id.localeCompare(id9)) * direction;
+    let cursor;
+    if (input2.cursor !== void 0) {
+      try {
+        const parsed = cursorSchema.parse(JSON.parse(Buffer.from(input2.cursor, "base64url").toString("utf8")));
+        const at3 = archiveTime(parsed.at);
+        if (parsed.query !== queryKey || parsed.at !== null && at3 === null) throw new Error();
+        cursor = { ...parsed, at: at3 };
+      } catch {
+        throw new Error("Invalid archive cursor: start from the first page.");
+      }
     }
-    const page = filtered.slice(offset, offset + input2.limit).map((row3) => ({ ...row3, itemRuns: row3.itemId ? counts.get(row3.itemId) ?? 0 : 0 }));
+    const filtered = [];
+    for (const row3 of all) {
+      if (input2.workstream && (input2.workstream === "none" ? row3.workstream : row3.workstream?.id !== input2.workstream) || input2.team && row3.team !== input2.team || input2.outcome?.length && !input2.outcome.includes(row3.outcome ?? "unknown") || q && ![row3.id, row3.title, row3.itemLabel, row3.itemTitle, row3.team, row3.workstream?.name, row3.stage, row3.notes].some((value) => value?.toLocaleLowerCase().includes(q))) continue;
+      const at3 = archiveTime(row3.endedAt) ?? archiveTime(row3.createdAt);
+      if (endedAfter !== null && (at3 === null || compareTimestamps(at3, endedAfter) < 0)) continue;
+      filtered.push({ row: row3, at: at3 });
+    }
+    filtered.sort((a, b) => compare(a, b.at, b.row.id));
+    const key4 = cursor;
+    const first = key4 ? filtered.findIndex((row3) => compare(row3, key4.at, key4.id) > 0) : 0;
+    const page = first < 0 ? [] : filtered.slice(first, first + input2.limit);
+    const last2 = page.at(-1);
     return {
-      rows: page,
+      rows: page.map(({ row: row3 }) => ({ ...row3, itemRuns: row3.itemId ? counts.get(row3.itemId) ?? 0 : 0 })),
       total: filtered.length,
-      nextCursor: offset + page.length < filtered.length ? page[page.length - 1].id : null,
+      nextCursor: last2 && first + page.length < filtered.length ? Buffer.from(JSON.stringify({ at: last2.at, id: last2.row.id, query: queryKey })).toString("base64url") : null,
       facets: { workstreams: [...workstreams.values()], none, teams: [...teams].map(([title2, count2]) => ({ title: title2, count: count2 })), unknown: unknown2 }
     };
   }
@@ -37400,14 +37523,18 @@ function createBoardArchiveApi(deps) {
     if (!row3) return null;
     const raw = await deps.rawRun(input2.runId);
     if (!raw || raw.status !== "closed") return null;
-    const projected = await deps.runDetail({ runId: input2.runId });
-    if (!projected) return null;
-    const projectRows = raw.itemId ? await deps.journey(raw.itemId, projectId) : [];
     const problems = [];
-    const [itemResult, eventsResult, liveResult] = await Promise.allSettled([raw.itemId ? deps.item(raw.itemId) : Promise.resolve(null), deps.events(input2.runId), raw.itemId ? deps.liveRuns() : Promise.resolve([])]);
+    const [itemResult, eventsResult, liveResult, journeyResult, teamResult] = await Promise.allSettled([
+      raw.itemId ? deps.item(raw.itemId) : Promise.resolve(null),
+      deps.events(raw.id),
+      raw.itemId ? deps.liveRuns() : Promise.resolve([]),
+      raw.itemId ? deps.journey(raw.itemId, row3.projectId ?? projectId) : Promise.resolve([]),
+      row3.projectId ? deps.teamFile?.(raw, row3.projectId) : void 0
+    ]);
     if (itemResult.status === "rejected") problems.push({ part: "item", message: String(itemResult.reason) });
     if (eventsResult.status === "rejected") problems.push({ part: "events", message: String(eventsResult.reason) });
     if (liveResult.status === "rejected") problems.push({ part: "item", message: String(liveResult.reason) });
+    if (journeyResult.status === "rejected") problems.push({ part: "journey", message: String(journeyResult.reason) });
     const item = itemResult.status === "fulfilled" ? itemResult.value : null;
     const sameProject = !item || item.projectId === row3.projectId;
     const now2 = raw.itemId && sameProject && itemResult.status === "fulfilled" && liveResult.status === "fulfilled" ? itemNowOf(item, liveResult.value.filter((run) => run.projectId === row3.projectId)) : null;
@@ -37420,15 +37547,19 @@ function createBoardArchiveApi(deps) {
     return {
       row: row3,
       lead: lead && { agent: lead.agent, model: lead.model },
+      ...teamResult.status === "fulfilled" && teamResult.value ? { teamFile: teamResult.value } : {},
       closing: closingOf(raw),
       hasBrief: !!raw.brief,
       criteria: criteriaOf(raw),
-      journey: raw.itemId ? journeyOf(projectRows, raw.itemId) : [],
+      journey: raw.itemId && journeyResult.status === "fulfilled" ? journeyOf(journeyResult.value, raw.itemId) : [],
       now: now2,
       followUp,
       reopen,
-      members: projected.members.map((member) => ({ role: member.role, agent: member.agent, model: member.model, state: member.retired ? "retired" : member.state, result: member.result })),
-      tasks: projected.tasks.map((task) => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
+      members: raw.members.map((member) => {
+        const record2 = deps.member(member.agentId);
+        return { role: member.role, agent: record2?.agent ?? null, model: record2?.model ?? null, state: member.retired && !member.closedAt ? "retired" : member.state, result: member.result };
+      }),
+      tasks: raw.tasks.map((task) => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
       decisions: decisionsOf(events),
       changes: changesOf(raw.tasks),
       timeline: timelineOf(raw, events, raw.id),
@@ -37439,15 +37570,21 @@ function createBoardArchiveApi(deps) {
     archiveRuns: list,
     archiveDetail: detail,
     async archiveFollowUp(input2) {
-      const parsed = external_exports.strictObject({ runId: external_exports.string().min(1), projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).parse(input2);
-      const view = await detail(parsed);
-      if (!view) return cannotReopen("run-gone");
-      if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
-      const run = await deps.rawRun(view.row.id);
-      if (!run || run.status !== "closed") return cannotReopen("run-gone");
-      if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
-      const result = await deps.followUp(run, view.row.projectId);
-      return result.ok ? result : cannotReopen(result.reason);
+      const parsed = followUpSchema.parse(input2);
+      if (followingUp.has(parsed.runId)) return { ok: false, reason: "busy", message: "A follow-up is already starting for this run." };
+      followingUp.add(parsed.runId);
+      try {
+        const view = await detail(parsed);
+        if (!view) return cannotReopen("run-gone");
+        if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
+        const run = await deps.rawRun(view.row.id);
+        if (!run || run.status !== "closed") return cannotReopen("run-gone");
+        if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
+        const result = await deps.followUp(run, view.row.projectId);
+        return result.ok ? result : cannotReopen(result.reason);
+      } finally {
+        followingUp.delete(parsed.runId);
+      }
     },
     async archiveReopen(input2) {
       const parsed = external_exports.strictObject({ runId: external_exports.string().min(1), projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).parse(input2);
@@ -38317,6 +38454,9 @@ function createApprovalReads({ adapter, store: store2, workItems, eventLog, rout
       return queue.read(await context({ projectId, workspacePath, allProjects }), fields2);
     },
     readResolved: queue.read,
+    async activityCards(selector2, items) {
+      return queue.activityCards(await context(selector2), items);
+    },
     async resolve(selector2, cardId) {
       return queue.resolve(await context(selector2), cardId);
     }
@@ -38443,12 +38583,14 @@ function createApi(deps) {
       audit: {
         namespace: store2.dir,
         projectId: project4.projectId,
-        append: ({ operationId, projectId, at: at3 }) => factoryWriter2.recordOnce(`settings-save:${operationId}`, {
+        section: action2 === "saveFactorySettings" ? void 0 : "intake",
+        append: ({ operationId, projectId, at: at3, section }) => factoryWriter2.recordOnce(`settings-save:${operationId}`, {
           kind: "you",
           action: "settings-changed",
           text: "Factory settings changed",
           actor: "user",
-          projectId
+          projectId,
+          ...section && { data: { section } }
         }, at3)
       }
     });
@@ -38472,7 +38614,7 @@ function createApi(deps) {
       ok: true,
       projectId: project4.projectId,
       ...await routing.list(project4),
-      manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" }
+      manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" }
     }));
   }
   function flowTeamResolver(root) {
@@ -38492,8 +38634,14 @@ function createApi(deps) {
     const views = [];
     for (const project4 of list) {
       const root = workspaces.find((workspace) => workspace.projectId === project4.id && workspace.path === project4.path)?.path ?? project4.path;
-      const files = await teamFiles(root);
-      views.push({ id: project4.id, name: project4.name, path: project4.path, kind: project4.kind, hostId: project4.hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
+      const { id: id9, name: name2, path, kind: kind2, hostId } = project4;
+      try {
+        const files = await teamFiles(root);
+        views.push({ id: id9, name: name2, path, kind: kind2, hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
+      } catch (error62) {
+        if (!(error62 instanceof TeamDirectoryReadError)) throw error62;
+        views.push({ id: id9, name: name2, path, kind: kind2, hostId, teams: [], teamProblem: error62.message });
+      }
     }
     return views;
   }
@@ -38718,9 +38866,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const row3 = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
     return row3 ? { id: row3.id, path: row3.path } : null;
   }
-  async function openFileAt(root, file2) {
+  async function openFileAt(root, file2, projectId) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row3 = workspaces.find((entry) => entry.path === root);
+    const row3 = workspaces.find((entry) => entry.path === root && (projectId === void 0 || entry.projectId === projectId && (entry.hostId === "local" || entry.hostId === null)));
     if (!row3) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
       await adapter.openFile(row3.id, file2);
@@ -38899,6 +39047,17 @@ ${prompt}`, focus: false });
       const project4 = await factoryRoot(adapter, selector2);
       return project4.ok ? settingsView(project4, await readFactorySettings(project4.root)) : project4;
     },
+    async settingsOpenFile({ projectId } = {}) {
+      if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };
+      const project4 = await factoryRoot(adapter, { projectId });
+      if (!project4.ok) return { ok: false, error: project4.error.message };
+      const file2 = `${PROJECT_DIR}/factory.json`;
+      try {
+        if ((await lstat7(join21(project4.root, PROJECT_DIR))).isDirectory() && (await lstat7(join21(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
+      } catch {
+      }
+      return { ok: false, error: "There is no accessible factory.json file in this project." };
+    },
     factoryStatus: (selector2 = {}) => factoryControl(selector2),
     pause: (selector2 = {}, source = "socket") => factoryControl(selector2, true, source),
     saveFactorySettings: (input2, ownerContext) => {
@@ -38956,8 +39115,20 @@ ${prompt}`, focus: false });
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
       const runs = store2.allRuns();
-      const views = await Promise.all(readers.map((project4) => readWorkstreams(project4, { items, runs, presets, eventLog })));
-      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
+      const views = await Promise.all(readers.map(async (project4) => {
+        try {
+          return await readWorkstreams(project4, { items, runs, presets, eventLog });
+        } catch (error62) {
+          if (!allProjects || !(error62 instanceof TeamDirectoryReadError)) throw error62;
+          return { workstreams: [], teams: [], projectProblems: [{ projectId: project4.projectId, projectName: project4.projectName, message: error62.message }] };
+        }
+      }));
+      const projectProblems = views.flatMap((view) => view.projectProblems ?? []);
+      return {
+        workstreams: views.flatMap((view) => view.workstreams),
+        teams: views.flatMap((view) => view.teams),
+        ...projectProblems.length && { projectProblems }
+      };
     },
     saveFlow: async (input2, ownerContext) => {
       const project4 = await factoryRoot(adapter, input2);
@@ -39146,24 +39317,24 @@ ${prompt}`, focus: false });
   }
   async function archiveRows(projectId, selector2) {
     await store2.load();
-    const [workspaces, items] = await Promise.all([
-      adapter.listWorkspaces().catch(() => []),
-      workItems.all()
-    ]);
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
     const leads = new Map(resolveProjects(store2.leads(), workspaces).map((lead) => [lead.terminalId, lead]));
     const paths = projectsByPath(workspaces);
-    const itemIndex = new Map(items.map((item) => [item.id, item]));
+    const items = /* @__PURE__ */ new Map();
     const project4 = projectViews();
     const rows = [];
     const live = store2.allRuns();
     async function add(entry, summary) {
       const itemId = summary?.itemId ?? null;
-      if (selector2 && ("runId" in selector2 ? selector2.runId !== entry.id : selector2.itemId !== itemId)) return;
-      const candidate = itemId ? itemIndex.get(itemId) : void 0;
-      const owningProject = summary?.projectId ?? entry.projectId ?? candidate?.projectId ?? null;
+      const knownProject = summary?.projectId ?? entry.projectId;
+      if (projectId !== void 0 && knownProject != null && knownProject !== projectId) return;
+      if (itemId && !items.has(itemId)) items.set(itemId, await workItems.getForArchive(itemId).catch(() => null));
+      const candidate = itemId ? items.get(itemId) : null;
+      const owningProject = knownProject ?? candidate?.projectId ?? null;
       if (projectId !== void 0 && owningProject !== projectId) return;
       const item = candidate?.projectId === owningProject ? candidate : void 0;
       const flow = owningProject && summary?.workstream ? (await project4(owningProject))?.flows.get(summary.workstream) : void 0;
+      const stage = flow?.blocks.find(({ id: id9 }) => id9 === summary?.block);
       rows.push({
         ...entry,
         projectId: owningProject,
@@ -39172,7 +39343,8 @@ ${prompt}`, focus: false });
         itemTitle: item?.title ?? null,
         itemRuns: 0,
         workstream: summary?.workstream ? { id: summary.workstream, name: summary.workstreamName ?? flow?.name ?? summary.workstream, color: flow?.color ?? "" } : null,
-        stage: summary?.blockTitle ?? flow?.blocks.find(({ id: id9 }) => id9 === summary?.block)?.title ?? summary?.block ?? null,
+        stage: summary?.blockTitle ?? stage?.title ?? summary?.block ?? null,
+        ...stage && { stageId: stage.id },
         followUpOf: summary?.followUpOf ?? null,
         notes: summary?.notes ?? "",
         round: summary?.round ?? 1,
@@ -39180,10 +39352,14 @@ ${prompt}`, focus: false });
       });
     }
     const ids = new Set(live.map((run) => run.id));
-    await Promise.all([
-      ...live.filter((run) => run.status === "closed" && (!selector2 || ("runId" in selector2 ? run.id === selector2.runId : run.itemId === selector2.itemId))).map((run) => add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run))),
-      ...store2.archivedRuns().filter((row3) => !ids.has(row3.id) && (!selector2 || ("runId" in selector2 ? row3.id === selector2.runId : row3.archiveSummary?.itemId === selector2.itemId))).map((row3) => add(archivedEntry(row3, leads.get(row3.leadAgentId), row3.projectPath ? paths.get(row3.projectPath) : null), row3.archiveSummary))
-    ]);
+    for (const run of live) {
+      if (run.status !== "closed" || selector2 && ("runId" in selector2 ? run.id !== selector2.runId : run.itemId !== selector2.itemId)) continue;
+      await add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run));
+    }
+    for (const row3 of store2.archivedRuns()) {
+      if (ids.has(row3.id) || selector2 && ("runId" in selector2 ? row3.id !== selector2.runId : row3.archiveSummary?.itemId !== selector2.itemId)) continue;
+      await add(archivedEntry(row3, leads.get(row3.leadAgentId), row3.projectPath ? paths.get(row3.projectPath) : null), row3.archiveSummary);
+    }
     return rows;
   }
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
@@ -39269,14 +39445,22 @@ ${prompt}`, focus: false });
       rows: (projectId) => archiveRows(projectId),
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),
-      runDetail: api.runDetail,
       rawRun,
+      member: (id9) => store2.member(id9) ?? null,
       lead(id9) {
         const lead = store2.lead(id9);
         return lead ? { agent: lead.team.lead.agent, model: lead.team.lead.model ?? null, path: lead.path, projectId: lead.projectId } : null;
       },
+      async teamFile(run, projectId) {
+        const lead = store2.lead(run.leadAgentId);
+        if (!lead || lead.projectId && lead.projectId !== projectId || lead.source.kind !== "file") return;
+        const { file: file2 } = lead.source;
+        if (file2 !== `${TEAMS_DIR}/${baseName(file2)}` || !file2.endsWith(TEAM_SUFFIX)) return;
+        const selected = await factoryRoot(adapter, { projectId });
+        if (selected.ok && existsSync3(join21(selected.root, file2))) return file2;
+      },
       workspaceExists: existsSync3,
-      item: async (id9) => await workItems.get(id9) ?? null,
+      item: (id9) => workItems.getForArchive(id9),
       events: (runId) => history(void 0, runId),
       liveRuns: async () => {
         await store2.load();
@@ -39342,7 +39526,7 @@ ${prompt}`, focus: false });
     }),
     boardActivity: async (query) => {
       await store2.load();
-      return boardActivity({ eventLog, store: store2, workItems, resolveProject })(query);
+      return boardActivity({ eventLog, store: store2, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
     },
     ...createOverviewApi({
       now: () => /* @__PURE__ */ new Date(),
@@ -39378,15 +39562,18 @@ ${prompt}`, focus: false });
     }),
     async boardTeams({ projectId }) {
       const { root } = await requireProject({ projectId });
-      const [files, presets, streams] = await Promise.all([
+      const [files, presets, catalog2] = await Promise.all([
         teamFiles(root),
         readPresets(orca2),
-        api.workstreams({ projectId }).catch(() => null)
+        readWorkstreamCatalog(root).catch(() => null)
       ]);
-      const usage = streams && Object.fromEntries(streams.teams.map(({ teamKey, stages }) => [
-        teamKey,
-        stages.map(({ workstreamId, blockId: blockId2, workstream }) => ({ workstreamId, blockId: blockId2, label: workstream }))
-      ]));
+      if (!catalog2 || catalog2.bad.length || files.some((file2) => file2.unreadable)) return { files, presets, usage: null };
+      const usage = {};
+      for (const { id: id9, flow } of catalog2.files) for (const block2 of flow.blocks) {
+        if (block2.kind !== "team" || !block2.team || block2.team.startsWith("preset:")) continue;
+        const entry = findTeamFile(files, block2.team);
+        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id9, blockId: block2.id, label: `${flow.name} › ${block2.title}` });
+      }
       return { files, presets, usage };
     },
     async boardTeamRead(input2) {
@@ -39418,7 +39605,8 @@ ${prompt}`, focus: false });
     },
     async openBoardTeam({ projectId, file: file2 }) {
       const { root } = await requireProject({ projectId });
-      if (!(await teamFiles(root)).some((entry) => entry.file === file2)) return { ok: false, error: "Team file not found." };
+      const entry = (await teamFiles(root)).find((entry2) => entry2.file === file2);
+      if (!entry?.team) return { ok: false, error: entry?.unreadable ? "Could not read the team file." : entry ? "The team file is invalid. View its source instead." : "Team file not found." };
       return openFileAt(root, file2);
     }
   };
@@ -39630,13 +39818,13 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID11 } from "node:crypto";
-import { lstat as lstat8, mkdir as mkdir12, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
+import { lstat as lstat9, mkdir as mkdir12, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
 import { join as join24 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants6 } from "node:fs";
-import { lstat as lstat7, mkdir as mkdir11, open as open8, readdir as readdir7, rename as rename4 } from "node:fs/promises";
+import { lstat as lstat8, mkdir as mkdir11, open as open8, readdir as readdir7, rename as rename4 } from "node:fs/promises";
 import { join as join23 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
@@ -39721,7 +39909,7 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat4 = await lstat7(this.folder);
+    const stat4 = await lstat8(this.folder);
     if (!stat4.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
     checkPrivate(stat4, 448);
     const names = await readdir7(this.folder);
@@ -40311,7 +40499,7 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat4 = await lstat8(this.folder).catch((error62) => {
+    const stat4 = await lstat9(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
@@ -40603,8 +40791,9 @@ async function nativeLead(deps, input2) {
   try {
     found = await resolveNamedTeam(deps.orca, input2.path, input2.directive.name, settings.defaultTeam);
   } catch (error62) {
-    if (error62 instanceof AmbiguousPresetError) await deps.notifyPresetProblem?.("Conductor: ambiguous preset", error62.message);
-    else if (error62 instanceof PresetStoreError) await deps.notifyPresetProblem?.("Conductor: unreadable preset store", error62.message);
+    if (error62 instanceof AmbiguousPresetError) await deps.notifyTeamProblem?.("Conductor: ambiguous preset", error62.message);
+    else if (error62 instanceof PresetStoreError) await deps.notifyTeamProblem?.("Conductor: unreadable preset store", error62.message);
+    else if (error62 instanceof TeamDirectoryReadError) await deps.notifyTeamProblem?.("Conductor: team not started", error62.message);
     else throw error62;
     return null;
   }
@@ -41256,7 +41445,7 @@ function routingLines(view) {
   return [
     `${view.projectId} · fallback: ${view.fallback}`,
     ...view.rules.map((rule) => `${rule.when} → ${rule.workstream}${rule.firstStage ? ` › ${rule.firstStage}` : ""}${rule.active ? "" : ` · inactive: ${rule.problem}`}`),
-    `${view.manual.when} → ${view.manual.workstream} → ${view.manual.firstStage}`
+    `${view.manual.when}: ${view.manual.workstream}.`
   ];
 }
 async function handleRouting(api, cwd, { words, flags }) {
@@ -41373,7 +41562,8 @@ async function handleClient(request2, deps) {
       for (const project4 of state.projects) {
         lines.push(`${project4.name}  ${project4.path}`);
         for (const team of project4.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
-        if (!project4.teams.length) lines.push("  no team file yet");
+        if (project4.teamProblem) lines.push(`  ${project4.teamProblem}`);
+        else if (!project4.teams.length) lines.push("  no team file yet");
       }
       if (state.presetProblem !== void 0) lines.push("", state.presetProblem);
       else if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset2) => `  ${teamTitle(preset2.team)} (${preset2.id}) · ${preset2.team.mode}`));
@@ -41511,6 +41701,7 @@ async function handleClient(request2, deps) {
         const presetWanted = text(flags.preset);
         if (flags.preset !== void 0 && !presetWanted) return fail2(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
         if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
+        if (!presetWanted && project4.teamProblem) return fail2(`${project4.name}: ${project4.teamProblem}`);
         const wanted = presetWanted ?? text(flags.team) ?? (project4.teams.length === 1 ? project4.teams[0].file : state.settings.defaultTeam || void 0);
         if (!wanted) {
           const hint = `${project4.name} has ${project4.teams.length ? `${project4.teams.length} teams` : "no team file"}: name one with --team (${project4.teams.map((team) => team.title).join(", ") || "none"})`;
@@ -41643,8 +41834,10 @@ async function handleClient(request2, deps) {
         if (allProjects !== void 0 && (allProjects !== true || flags.project !== void 0)) return fail2("Use --project or --all-projects, not both.");
         const result2 = await api.workstreams(allProjects ? { allProjects: true } : selector2);
         const workstreams = target4 === void 0 ? result2.workstreams : result2.workstreams.filter(({ id: id9 }) => id9 === target4);
-        if (target4 !== void 0 && !workstreams.length) return fail2(`No workstream "${target4}".`);
-        return ok2(flags.json === true ? [] : workstreamTables(workstreams), { ...result2, workstreams });
+        const problems = result2.projectProblems?.map(({ projectName, message: message2 }) => `${projectName}: ${message2}`) ?? [];
+        if (target4 !== void 0 && !workstreams.length) return fail2(problems.length ? [`No readable workstream "${target4}".`, ...problems].join("\n") : `No workstream "${target4}".`);
+        const lines2 = workstreams.length || !problems.length ? workstreamTables(workstreams) : [];
+        return ok2(flags.json === true ? [] : [...lines2, ...problems], { ...result2, workstreams });
       }
       if (action2 === "install") {
         const id9 = text(flags.as);
@@ -43114,7 +43307,7 @@ async function gatePass({ items, writer, project: project4, state, clock, log })
 }
 
 // src/worker/board-inbox-actions.ts
-import { createHash as createHash9, randomUUID as randomUUID13 } from "node:crypto";
+import { createHash as createHash10, randomUUID as randomUUID13 } from "node:crypto";
 import { closeSync as closeSync2, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync2, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join27, resolve as resolve4 } from "node:path";
 var queues2 = /* @__PURE__ */ new Map();
@@ -43133,7 +43326,7 @@ function syncDirectory2(dir) {
 function createBoardInboxActions(dir, api, stateRoot, store2) {
   const root = resolve4(dir, "board-inbox-journal");
   const file2 = (key4) => {
-    const name2 = createHash9("sha256").update(key4).digest("hex") + ".json";
+    const name2 = createHash10("sha256").update(key4).digest("hex") + ".json";
     validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name2);
     return join27(root, name2);
   };
@@ -44715,6 +44908,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "routing",
     "runDetail",
     "runs",
+    "settingsOpenFile",
     "teamFiles",
     "workstreamEditContext",
     "workstreams"
@@ -44801,7 +44995,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.panels.handle(`api.${name2}`, async (input2, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave") && !board) {
+      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave" || name2 === "settingsOpenFile") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name2 === "intakeAutomations" && input2?.create === true) throw new Error("Automation creation is only available from the CLI.");
@@ -44887,7 +45081,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyPresetProblem: (title2, message2) => adapter.notify(title2, message2),
+    notifyTeamProblem: (title2, message2) => adapter.notify(title2, message2),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };

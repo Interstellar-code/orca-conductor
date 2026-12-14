@@ -81,12 +81,14 @@ export function archivedEntry(row: ArchivedRunView, lead: LeadLike | undefined, 
 }
 
 /** The cursor of a page: where the next one starts, as the last entry's key. */
-export function encodeCursor(entry: RunListEntry): string {
-  return Buffer.from(JSON.stringify({ createdAt: entry.createdAt, id: entry.id })).toString("base64url");
+export function encodeCursor(entry: RunListEntry, activity = false): string {
+  return Buffer.from(JSON.stringify(activity
+    ? { createdAt: entry.updatedAt, id: entry.id, status: entry.status }
+    : { createdAt: entry.createdAt, id: entry.id })).toString("base64url");
 }
 
 /** The key a cursor names; anything else is not a cursor. */
-export function decodeCursor(text: string): { createdAt: string; id: string } {
+export function decodeCursor(text: string): { createdAt: string; id: string; status?: RunListEntry["status"] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
@@ -94,9 +96,10 @@ export function decodeCursor(text: string): { createdAt: string; id: string } {
     throw new Error("This cursor is not valid: start from the first page.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This cursor is not valid: start from the first page.");
-  const { createdAt, id } = parsed as { createdAt?: unknown; id?: unknown };
-  if (typeof createdAt !== "string" || !createdAt || typeof id !== "string" || !id) throw new Error("This cursor is not valid: start from the first page.");
-  return { createdAt, id };
+  const { createdAt, id, status } = parsed as { createdAt?: unknown; id?: unknown; status?: unknown };
+  if (typeof createdAt !== "string" || !createdAt || typeof id !== "string" || !id
+    || (status !== undefined && status !== "active" && status !== "closed")) throw new Error("This cursor is not valid: start from the first page.");
+  return { createdAt, id, status };
 }
 
 /**
@@ -115,7 +118,10 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
   const endedAfter = query.endedAfter === undefined ? undefined : Date.parse(readText(query.endedAfter, "endedAfter"));
   if (Number.isNaN(endedAfter)) throw new Error(`Invalid endedAfter "${query.endedAfter}": use an ISO date.`);
   const limit = readLimit(query.limit);
+  if (query.order !== undefined && query.order !== "activity") throw new Error('order must be "activity".');
+  const activity = query.order === "activity";
   const cursor = query.cursor === undefined ? null : decodeCursor(readText(query.cursor, "cursor"));
+  if (cursor && activity !== (cursor.status !== undefined)) throw new Error("This cursor is not valid: start from the first page.");
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
 
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
@@ -151,12 +157,16 @@ export function listRuns(liveRuns: Run[], archivedRows: ArchivedRunView[], leads
     if (projectPath && entry.projectPath !== projectPath) return false;
     return true;
   });
-  matching.sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.createdAt < b.createdAt ? 1 : -1));
+  const descending = (a: string, b: string) => a < b ? 1 : a > b ? -1 : 0;
+  const date = (entry: RunListEntry) => activity ? entry.updatedAt : entry.createdAt;
+  const rank = (status: RunListEntry["status"] | undefined) => Number(activity && status === "closed");
+  matching.sort((a, b) => rank(a.status) - rank(b.status) || descending(date(a), date(b)) || descending(a.id, b.id));
 
   const total = matching.length;
-  const after = cursor ? matching.filter((entry) => entry.createdAt < cursor.createdAt || (entry.createdAt === cursor.createdAt && entry.id < cursor.id)) : matching;
+  const after = cursor ? matching.filter((entry) =>
+    (rank(entry.status) - rank(cursor.status) || descending(date(entry), cursor.createdAt) || descending(entry.id, cursor.id)) > 0) : matching;
   const page = after.slice(0, limit);
-  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1]) : null;
+  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1], activity) : null;
   return { entries: page, total, nextCursor };
 }
 
