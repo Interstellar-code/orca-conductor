@@ -9,7 +9,8 @@ import type { EventLog } from "./event-log";
 
 const querySchema = z.strictObject({
   filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(),
-  before: z.string().regex(EVENT_ID).optional(), limit: z.int().min(0).max(100).default(50),
+  before: z.string().regex(EVENT_ID).optional(), through: z.string().regex(EVENT_ID).optional(),
+  limit: z.int().min(0).max(100).default(50),
   tabs: z.array(z.enum(BOARD_TABS.map((tab) => tab.id) as [typeof BOARD_TABS[number]["id"], ...typeof BOARD_TABS[number]["id"][]])).optional(),
   projectId: z.string().min(1).optional(), workspacePath: z.string().refine(isAbsolute).optional(), allProjects: z.boolean().optional(),
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
@@ -19,7 +20,7 @@ export interface ActivityDeps {
   store: { get(id: string): { status: string } | undefined; archivedRuns(): { id: string }[] };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
-  approvalCard?(item: WorkItem, selector: ActivityQuery): Promise<string | null>;
+  approvalCards(selector: ProjectSelector & { allProjects?: boolean }, items: readonly WorkItem[]): Promise<ReadonlyMap<string, string>>;
 }
 
 export function boardActivity(deps: ActivityDeps) {
@@ -49,6 +50,7 @@ export function boardActivity(deps: ActivityDeps) {
 
     const { events, nextBefore } = await deps.eventLog.scan({
       before: input.before,
+      through: input.through,
       limit: input.limit,
       budget: 2000,
       include(event) {
@@ -57,6 +59,14 @@ export function boardActivity(deps: ActivityDeps) {
         return filter !== null && (input.filter === "all" || input.filter === filter);
       },
     });
+
+    let approvalCards: Promise<ReadonlyMap<string, string>> | undefined;
+    async function readApprovalCards() {
+      const values = await Promise.all(items.values());
+      const waiting = values.filter((value): value is WorkItem => value?.status === "needs" || value?.status === "escalated");
+      return deps.approvalCards(scope, waiting);
+    }
+    const projected = events.map((event) => ({ event, item: event.itemId ? getItem(event.itemId) : null }));
 
     const runs = new Map<string, BoardRoute | null>();
     let archived: Set<string> | undefined;
@@ -77,8 +87,9 @@ export function boardActivity(deps: ActivityDeps) {
       if (!value) return null;
       if (value.status === "open") return { tab: "inbox" };
       if (value.status === "needs" || value.status === "escalated") {
-        const card = await deps.approvalCard?.(value, input);
-        return card ? { tab: "approvals", card } : null;
+        if (input.tabs && !input.tabs.includes("approvals")) return null;
+        const card = (await (approvalCards ??= readApprovalCards())).get(value.id);
+        return card ? { tab: "approvals", card, ...(projectId === undefined && value.projectId && { projectId: value.projectId }) } : null;
       }
       const visit = value.status === "working" || value.status === "waiting" ? currentVisit(value) : value.visits.at(-1);
       const route = runTarget(visit?.runId ?? null);
@@ -87,12 +98,15 @@ export function boardActivity(deps: ActivityDeps) {
       const block = visit?.stage ?? value.goesTo?.block;
       return projectId !== undefined && workstream && block ? { tab: "workstreams", workstream, block } : null;
     }
-    const rows: ActivityRow[] = await Promise.all(events.map(async (event) => {
-      const value = event.itemId ? await getItem(event.itemId) : null;
+    const rows: ActivityRow[] = await Promise.all(projected.map(async ({ event, item }) => {
+      const value = await item;
       let target: BoardRoute | null = null;
       try {
         if (event.action === "paused" || event.action === "resumed") target = null;
-        else if ((event.kind === "automation" && event.action === "sweep-ran") || (event.kind === "you" && event.action === "settings-changed")) target = projectId === undefined ? null : { tab: "settings", section: "automations" };
+        else if (event.kind === "automation" && event.action === "sweep-ran") target = projectId === undefined ? null : { tab: "settings", section: "automations" };
+        else if (event.kind === "you" && event.action === "settings-changed") {
+          if (projectId !== undefined && event.data?.section === "intake") target = { tab: "settings", section: "intake" };
+        }
         else if (targetOrderFor(event) === "item") target = await itemTarget(value) ?? runTarget(event.runId);
         else target = runTarget(event.runId) ?? await itemTarget(value);
       } catch { target = null; }

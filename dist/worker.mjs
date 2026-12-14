@@ -24781,6 +24781,7 @@ var settingsIntentSchema = external_exports.strictObject({
   version: external_exports.literal(1),
   operationId: external_exports.uuid(),
   projectId: external_exports.string().min(1),
+  section: external_exports.literal("intake").optional(),
   at: external_exports.string().refine(isTimestamp),
   file: external_exports.strictObject({ dev: external_exports.string(), ino: external_exports.string(), birth: external_exports.string() }),
   committed: external_exports.boolean()
@@ -24933,6 +24934,7 @@ async function saveWithAudit(path, edit, options, audit) {
             operationId: randomUUID2(),
             at: (/* @__PURE__ */ new Date()).toISOString(),
             projectId: audit.projectId,
+            section: audit.section,
             file: file2,
             committed: false
           };
@@ -25062,6 +25064,14 @@ var boards = {
     x: 0,
     y: 0,
     is_interactive: true
+  },
+  "FactoryActivityStates.dc.html": {
+    h: 900,
+    page: "factory",
+    title: "Factory · Activity states",
+    w: 1400,
+    x: 8880,
+    y: 1e3
   },
   "FactoryArchiveStates.dc.html": {
     w: 1400,
@@ -27476,7 +27486,7 @@ function teamName(lead) {
   return lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null;
 }
 function createApprovalQueue(deps) {
-  async function collect(context, at3, cardId) {
+  async function collect(context, at3, cardId, activityItems) {
     const rows = [];
     const problems = [];
     const runsById = /* @__PURE__ */ new Map();
@@ -27491,7 +27501,7 @@ function createApprovalQueue(deps) {
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
-    for (const lead of context.leads) {
+    for (const lead of activityItems ? [] : context.leads) {
       const id9 = `brief:${lead.terminalId}`;
       if (cardId !== void 0 && cardId !== id9) continue;
       const pending = lead.brief;
@@ -27528,7 +27538,7 @@ function createApprovalQueue(deps) {
       }
       return pending;
     }
-    const items = (await deps.items.all().catch((error62) => {
+    const items = (activityItems ?? await deps.items.all().catch((error62) => {
       problems.push(`Work items: ${String(error62)}`);
       return [];
     })).filter((item) => inScope(context, approvalItemProject(item, context)));
@@ -27660,6 +27670,10 @@ function createApprovalQueue(deps) {
         memberPlans: plans,
         problems: data.problems
       };
+    },
+    async activityCards(context, items) {
+      const { rows } = await collect(context, deps.clock(), void 0, items);
+      return new Map(rows.flatMap(({ card: card2 }) => card2.item ? [[card2.item.id, card2.id]] : []));
     },
     async resolve(context, cardId) {
       const data = await collect(context, deps.clock(), cardId);
@@ -33322,8 +33336,8 @@ function archivedEntry(row3, lead, projectId = null) {
     members: row3.members
   };
 }
-function encodeCursor(entry) {
-  return Buffer.from(JSON.stringify({ createdAt: entry.createdAt, id: entry.id })).toString("base64url");
+function encodeCursor(entry, activity = false) {
+  return Buffer.from(JSON.stringify(activity ? { createdAt: entry.updatedAt, id: entry.id, status: entry.status } : { createdAt: entry.createdAt, id: entry.id })).toString("base64url");
 }
 function decodeCursor(text2) {
   let parsed;
@@ -33333,9 +33347,9 @@ function decodeCursor(text2) {
     throw new Error("This cursor is not valid: start from the first page.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("This cursor is not valid: start from the first page.");
-  const { createdAt, id: id9 } = parsed;
-  if (typeof createdAt !== "string" || !createdAt || typeof id9 !== "string" || !id9) throw new Error("This cursor is not valid: start from the first page.");
-  return { createdAt, id: id9 };
+  const { createdAt, id: id9, status } = parsed;
+  if (typeof createdAt !== "string" || !createdAt || typeof id9 !== "string" || !id9 || status !== void 0 && status !== "active" && status !== "closed") throw new Error("This cursor is not valid: start from the first page.");
+  return { createdAt, id: id9, status };
 }
 function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], waitsForChecks2) {
   const scope = readScope(query.scope);
@@ -33348,7 +33362,10 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   const endedAfter = query.endedAfter === void 0 ? void 0 : Date.parse(readText(query.endedAfter, "endedAfter"));
   if (Number.isNaN(endedAfter)) throw new Error(`Invalid endedAfter "${query.endedAfter}": use an ISO date.`);
   const limit = readLimit(query.limit);
+  if (query.order !== void 0 && query.order !== "activity") throw new Error('order must be "activity".');
+  const activity = query.order === "activity";
   const cursor = query.cursor === void 0 ? null : decodeCursor(readText(query.cursor, "cursor"));
+  if (cursor && activity !== (cursor.status !== void 0)) throw new Error("This cursor is not valid: start from the first page.");
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
   const entries = [];
@@ -33380,11 +33397,14 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
     if (projectPath && entry.projectPath !== projectPath) return false;
     return true;
   });
-  matching.sort((a, b) => a.createdAt === b.createdAt ? a.id < b.id ? 1 : a.id > b.id ? -1 : 0 : a.createdAt < b.createdAt ? 1 : -1);
+  const descending = (a, b) => a < b ? 1 : a > b ? -1 : 0;
+  const date5 = (entry) => activity ? entry.updatedAt : entry.createdAt;
+  const rank = (status2) => Number(activity && status2 === "closed");
+  matching.sort((a, b) => rank(a.status) - rank(b.status) || descending(date5(a), date5(b)) || descending(a.id, b.id));
   const total = matching.length;
-  const after = cursor ? matching.filter((entry) => entry.createdAt < cursor.createdAt || entry.createdAt === cursor.createdAt && entry.id < cursor.id) : matching;
+  const after = cursor ? matching.filter((entry) => (rank(entry.status) - rank(cursor.status) || descending(date5(entry), cursor.createdAt) || descending(entry.id, cursor.id)) > 0) : matching;
   const page = after.slice(0, limit);
-  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1]) : null;
+  const nextCursor = page.length > 0 && after.length > page.length ? encodeCursor(page[page.length - 1], activity) : null;
   return { entries: page, total, nextCursor };
 }
 function readScope(value) {
@@ -33687,8 +33707,10 @@ var EventLog = class {
     }
     return count2;
   }
-  async scan({ before, limit, budget, include }) {
+  async scan({ before, through, limit, budget, include }) {
     if (before !== void 0 && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    if (through !== void 0 && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
+    const throughMonth = through?.slice(0, 7);
     const months = await this.months();
     const events = [];
     let remaining = budget;
@@ -33697,6 +33719,7 @@ var EventLog = class {
       const month = months[m];
       if (!pastCursor && month > before.slice(0, 7)) continue;
       if (!pastCursor && month < before.slice(0, 7)) break;
+      if (throughMonth && month < throughMonth) break;
       const { lines } = await this.lines(month);
       let index = lines.length - 1;
       if (!pastCursor) {
@@ -33705,13 +33728,14 @@ var EventLog = class {
         index = slot - 2;
         pastCursor = true;
       }
-      for (; index >= 0; index--) {
+      const floor = month === throughMonth ? Number(through.slice(8)) - 1 : -1;
+      for (; index >= 0 && index >= floor; index--) {
         const event = this.record(month, index, lines[index]);
         if (event && include(event)) {
           delete event.dedupKey;
           events.push(event);
         }
-        if (--remaining === 0 || events.length === limit) {
+        if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
         }
       }
@@ -36608,6 +36632,7 @@ var querySchema = external_exports.strictObject({
   filter: external_exports.enum(ACTIVITY_FILTERS).default("all"),
   itemId: external_exports.string().regex(WORK_ITEM_ID).optional(),
   before: external_exports.string().regex(EVENT_ID).optional(),
+  through: external_exports.string().regex(EVENT_ID).optional(),
   limit: external_exports.int().min(0).max(100).default(50),
   tabs: external_exports.array(external_exports.enum(BOARD_TABS.map((tab) => tab.id))).optional(),
   projectId: external_exports.string().min(1).optional(),
@@ -36639,6 +36664,7 @@ function boardActivity(deps) {
     if (input2.limit === 0) return { rows: [], nextBefore: null, count: count2, item };
     const { events, nextBefore } = await deps.eventLog.scan({
       before: input2.before,
+      through: input2.through,
       limit: input2.limit,
       budget: 2e3,
       include(event) {
@@ -36647,6 +36673,13 @@ function boardActivity(deps) {
         return filter !== null && (input2.filter === "all" || input2.filter === filter);
       }
     });
+    let approvalCards;
+    async function readApprovalCards() {
+      const values = await Promise.all(items.values());
+      const waiting = values.filter((value) => value?.status === "needs" || value?.status === "escalated");
+      return deps.approvalCards(scope, waiting);
+    }
+    const projected = events.map((event) => ({ event, item: event.itemId ? getItem(event.itemId) : null }));
     const runs = /* @__PURE__ */ new Map();
     let archived;
     function runTarget(id9) {
@@ -36666,8 +36699,9 @@ function boardActivity(deps) {
       if (!value) return null;
       if (value.status === "open") return { tab: "inbox" };
       if (value.status === "needs" || value.status === "escalated") {
-        const card2 = await deps.approvalCard?.(value, input2);
-        return card2 ? { tab: "approvals", card: card2 } : null;
+        if (input2.tabs && !input2.tabs.includes("approvals")) return null;
+        const card2 = (await (approvalCards ??= readApprovalCards())).get(value.id);
+        return card2 ? { tab: "approvals", card: card2, ...projectId === void 0 && value.projectId && { projectId: value.projectId } } : null;
       }
       const visit5 = value.status === "working" || value.status === "waiting" ? currentVisit(value) : value.visits.at(-1);
       const route = runTarget(visit5?.runId ?? null);
@@ -36676,13 +36710,15 @@ function boardActivity(deps) {
       const block2 = visit5?.stage ?? value.goesTo?.block;
       return projectId !== void 0 && workstream && block2 ? { tab: "workstreams", workstream, block: block2 } : null;
     }
-    const rows = await Promise.all(events.map(async (event) => {
-      const value = event.itemId ? await getItem(event.itemId) : null;
+    const rows = await Promise.all(projected.map(async ({ event, item: item2 }) => {
+      const value = await item2;
       let target4 = null;
       try {
         if (event.action === "paused" || event.action === "resumed") target4 = null;
-        else if (event.kind === "automation" && event.action === "sweep-ran" || event.kind === "you" && event.action === "settings-changed") target4 = projectId === void 0 ? null : { tab: "settings", section: "automations" };
-        else if (targetOrderFor(event) === "item") target4 = await itemTarget(value) ?? runTarget(event.runId);
+        else if (event.kind === "automation" && event.action === "sweep-ran") target4 = projectId === void 0 ? null : { tab: "settings", section: "automations" };
+        else if (event.kind === "you" && event.action === "settings-changed") {
+          if (projectId !== void 0 && event.data?.section === "intake") target4 = { tab: "settings", section: "intake" };
+        } else if (targetOrderFor(event) === "item") target4 = await itemTarget(value) ?? runTarget(event.runId);
         else target4 = runTarget(event.runId) ?? await itemTarget(value);
       } catch {
         target4 = null;
@@ -37749,6 +37785,9 @@ function createApprovalReads({ adapter, store: store2, workItems, eventLog, rout
       return queue.read(await context({ projectId, workspacePath, allProjects }), fields2);
     },
     readResolved: queue.read,
+    async activityCards(selector2, items) {
+      return queue.activityCards(await context(selector2), items);
+    },
     async resolve(selector2, cardId) {
       return queue.resolve(await context(selector2), cardId);
     }
@@ -37875,12 +37914,14 @@ function createApi(deps) {
       audit: {
         namespace: store2.dir,
         projectId: project3.projectId,
-        append: ({ operationId, projectId, at: at3 }) => factoryWriter2.recordOnce(`settings-save:${operationId}`, {
+        section: action2 === "saveFactorySettings" ? void 0 : "intake",
+        append: ({ operationId, projectId, at: at3, section }) => factoryWriter2.recordOnce(`settings-save:${operationId}`, {
           kind: "you",
           action: "settings-changed",
           text: "Factory settings changed",
           actor: "user",
-          projectId
+          projectId,
+          ...section && { data: { section } }
         }, at3)
       }
     });
@@ -38816,7 +38857,7 @@ ${prompt}`, focus: false });
     }),
     boardActivity: async (query) => {
       await store2.load();
-      return boardActivity({ eventLog, store: store2, workItems, resolveProject })(query);
+      return boardActivity({ eventLog, store: store2, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
     },
     ...createOverviewApi({
       now: () => /* @__PURE__ */ new Date(),

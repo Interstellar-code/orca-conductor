@@ -490,6 +490,8 @@ export type RunScope = "live" | "archived" | "all";
 
 export interface RunListQuery {
   scope?: RunScope;
+  /** Activity picker: active first, then most recently updated. */
+  order?: "activity";
   status?: "active" | "closed";
   /** Inclusive ISO end-time boundary; entries without an end time do not match. */
   endedAfter?: string;
