@@ -115,7 +115,7 @@ export async function readWorkstreamCatalog(root: string): Promise<Catalog> {
   return { files, bad };
 }
 
-async function flowContext(flows: Record<string, Flow>, settings: FactorySettings, resolveTeam: ResolveTeam): Promise<Omit<FlowContext, "workstreamId">> {
+export async function flowContext(flows: Record<string, Flow>, settings: FactorySettings, resolveTeam: ResolveTeam): Promise<Omit<FlowContext, "workstreamId">> {
   const names = new Set<string>();
   for (const flow of Object.values(flows)) {
     for (const block of flow.blocks) if (block.kind === "team" && block.team.trim()) names.add(block.team);

@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { canonicalJson } from "./approvals";
+import { canonicalJson, digestBrief } from "./approvals";
 import type { RoutingRule } from "./factory-settings";
 import { currentVisit, itemLabel, type WorkItem, type WorkItemStatus } from "./work-items";
 import type { Flow, FlowBlock } from "./workstream-flow";
@@ -18,59 +17,71 @@ export interface WorkstreamImpact {
   token: string;
 }
 export interface ImpactSibling { id: string; flow: Flow }
+type QueuedTargets = ReadonlyMap<string, RoutingRule["goesTo"]>;
+type PlannedItem = { row: ImpactItem; identity: readonly unknown[] };
 
-function belongs(item: WorkItem, project: ImpactProject): boolean {
-  return item.projectId != null ? item.projectId === project.projectId : item.projectPath === project.projectPath;
+function inScope(item: WorkItem, project: ImpactProject): boolean {
+  return item.status !== "shipped" && item.status !== "ended"
+    && (item.projectId != null ? item.projectId === project.projectId : item.projectPath === project.projectPath);
 }
 
-function row(item: WorkItem, blockId: string | null, blocks: Map<string, FlowBlock>, effect: ImpactItem["effect"]): ImpactItem {
+function planned(item: WorkItem, blockId: string | null, blocks: Map<string, FlowBlock>, effect: ImpactItem["effect"]): PlannedItem {
   const visit = currentVisit(item);
-  return { itemId: item.id, label: itemLabel(item), title: item.title, status: item.status, blockId,
-    blockTitle: blockId ? blocks.get(blockId)?.title ?? null : null, effect,
-    liveRunId: visit && visit.workstream === item.flow?.workstream && visit.stage === blockId ? visit.runId : null };
+  return {
+    row: { itemId: item.id, label: itemLabel(item), title: item.title, status: item.status, blockId,
+      blockTitle: blockId ? blocks.get(blockId)?.title ?? null : null, effect,
+      liveRunId: visit && visit.workstream === item.flow?.workstream && visit.stage === blockId ? visit.runId : null },
+    identity: [item.visits.length, visit?.at, item.flow?.seq, item.updatedAt],
+  };
 }
 
-function result(items: ImpactItem[], rules: WorkstreamImpact["rules"] = [], crossLinks: WorkstreamImpact["crossLinks"] = []): WorkstreamImpact {
-  items.sort((a, b) => a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
-  const token = `sha256:${createHash("sha256").update(canonicalJson(items.map(({ itemId, effect }) => [itemId, effect]))).digest("hex")}`;
-  return { items, rules, crossLinks, token };
+function result(entries: PlannedItem[], rules: WorkstreamImpact["rules"] = [], crossLinks: WorkstreamImpact["crossLinks"] = []): WorkstreamImpact {
+  entries.sort((a, b) => a.row.itemId < b.row.itemId ? -1 : a.row.itemId > b.row.itemId ? 1 : 0);
+  return { items: entries.map(entry => entry.row), rules, crossLinks, token: digestBrief({ entries, rules, crossLinks }) };
 }
 
 function changedBlock(old: Flow, next: Flow, block: FlowBlock): boolean {
   const updated = next.blocks.find(candidate => candidate.id === block.id);
   if (!updated) return false;
-  const teamFields = (value: FlowBlock) => value.kind === "team"
-    ? { kind: value.kind, team: value.team, exit: value.exit, skills: value.skills, reworkMax: value.reworkMax }
-    : { kind: value.kind };
-  const links = (flow: Flow) => flow.links.filter(link => link.from === block.id).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  return canonicalJson(teamFields(block)) !== canonicalJson(teamFields(updated)) || canonicalJson(links(old)) !== canonicalJson(links(next));
+  const behavior = ({ title: _title, x: _x, y: _y, ...value }: FlowBlock) => {
+    if (value.kind === "start" || value.kind === "end") return { kind: value.kind };
+    if (value.kind !== "team") return value;
+    const { stage: _stage, ...team } = value;
+    return team;
+  };
+  const links = (flow: Flow) => flow.links.filter(link => link.from === block.id).sort((a, b) => a.on < b.on ? -1 : a.on > b.on ? 1 : 0);
+  return canonicalJson(behavior(block)) !== canonicalJson(behavior(updated)) || canonicalJson(links(old)) !== canonicalJson(links(next));
 }
 
-export function planSave(project: ImpactProject, id: string, old: Flow, next: Flow, items: readonly WorkItem[]): WorkstreamImpact {
+export function planSave(project: ImpactProject, id: string, old: Flow | undefined, next: Flow, items: readonly WorkItem[], queued: QueuedTargets): WorkstreamImpact {
+  if (!old) return result([]);
   const blocks = new Map(old.blocks.map(block => [block.id, block]));
   const nextIds = new Set(next.blocks.map(block => block.id));
   const changed = new Set(old.blocks.filter(block => changedBlock(old, next, block)).map(block => block.id));
-  const impact: ImpactItem[] = [];
+  const impact: PlannedItem[] = [];
   for (const item of items) {
-    if (!belongs(item, project)) continue;
+    if (!inScope(item, project)) continue;
     const activeBlock = item.flow?.workstream === id ? item.flow.block : null;
-    const queuedBlock = !item.flow?.workstream && item.goesTo?.workstream === id ? item.goesTo.block : null;
-    const block = activeBlock ?? queuedBlock;
-    if (!block) continue;
-    if (!nextIds.has(block)) impact.push(row(item, block, blocks, item.flow?.takenOver ? "taken-over" : "returns-to-inbox"));
-    else if (activeBlock && changed.has(block)) impact.push(row(item, block, blocks, item.flow?.takenOver ? "taken-over" : "edited-block"));
+    const route = queued.get(item.id);
+    const block = activeBlock ?? (!item.flow && route?.workstream === id ? route.block : null);
+    if (!block || !blocks.has(block)) continue;
+    if (!nextIds.has(block)) impact.push(planned(item, block, blocks, item.flow?.takenOver ? "taken-over" : "returns-to-inbox"));
+    else if (activeBlock && changed.has(block)) impact.push(planned(item, block, blocks, item.flow?.takenOver ? "taken-over" : "edited-block"));
   }
   return result(impact);
 }
 
-export function planDelete(project: ImpactProject, id: string, old: Flow, items: readonly WorkItem[], rules: readonly RoutingRule[], siblings: readonly ImpactSibling[]): WorkstreamImpact {
+export function planDelete(project: ImpactProject, id: string, old: Flow, items: readonly WorkItem[], queued: QueuedTargets, rules: readonly RoutingRule[], siblings: readonly ImpactSibling[]): WorkstreamImpact {
   const blocks = new Map(old.blocks.map(block => [block.id, block]));
-  const impact: ImpactItem[] = [];
+  const impact: PlannedItem[] = [];
   for (const item of items) {
-    if (!belongs(item, project)) continue;
-    if (item.flow?.workstream === id) impact.push(row(item, item.flow.block, blocks, item.flow.takenOver ? "taken-over" : "returns-to-inbox"));
-    else if (!item.flow?.workstream && item.goesTo?.workstream === id) {
-      impact.push(row(item, item.goesTo.block, blocks, item.status === "open" ? "goes-to-resets" : "returns-to-inbox"));
+    if (!inScope(item, project)) continue;
+    if (item.flow?.workstream === id) {
+      impact.push(planned(item, item.flow.block, blocks, item.flow.takenOver ? "taken-over" : "returns-to-inbox"));
+    } else if (!item.flow?.workstream) {
+      const route = queued.get(item.id);
+      if (route?.workstream === id) impact.push(planned(item, route.block, blocks, "returns-to-inbox"));
+      else if (!route && item.goesTo?.workstream === id) impact.push(planned(item, item.goesTo.block, blocks, "goes-to-resets"));
     }
   }
   const pointing: WorkstreamImpact["rules"] = rules.filter(rule => rule.goesTo.workstream === id).map(rule => ({ ruleId: rule.id, effect: "left-pointing-here" }));

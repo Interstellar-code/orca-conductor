@@ -2286,6 +2286,14 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(commands.has("api.installFlowPreset")).toBe(false);
     const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    const impact = { projectId, op: { kind: "delete", id: "support" } };
+    await expect(commands.get("api.workstreamImpact")!(impact, board)).resolves.toMatchObject({ ok: true, items: [] });
+    await expect(commands.get("api.workstreamImpact")!({ ...impact, panel: { surface: "editor", contributionId: "factory-board" } }))
+      .rejects.toThrow("only available in the Factory Board");
+    expect(commands.has("api.saveWorkstream")).toBe(false);
+    expect(commands.has("api.deleteWorkstream")).toBe(false);
+    await expect(commands.get("api.saveFlow")!({ projectId, id: "support", flow: support.flow, panel: { surface: "panel", contributionId: "dashboard" } }, board))
+      .rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.settingsOpenFile")!({ projectId, panel: board })).rejects.toThrow("only available in the Factory Board");
     for (const action of ["api.archiveReopen", "api.archiveFollowUp"]) {
       await expect(commands.get(action)!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
