@@ -20,6 +20,17 @@
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
+  let inboxLocked = params.get("feature") === "inbox" && requested === "refresh-held";
+  const inboxRepository = "example/software";
+  const inboxIssue = (number, title, labels, state) => ({
+    number, title, labels, state, author: "robin", createdAt: new Date(openedAt - 86_400_000).toISOString(),
+    url: `https://github.com/${inboxRepository}/issues/${number}`, labeledAt: null, item: null,
+  });
+  const inboxRows = [
+    inboxIssue(48, "Keep report filters after a refresh", ["bug"], "not-in-factory"),
+    inboxIssue(45, "Pin an agent per role", ["enhancement"], "not-in-factory"),
+    inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
+  ];
   let releaseRefresh;
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
@@ -65,6 +76,32 @@
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
             return null;
           case "api.boardProjects": return fixture.projects;
+          case "api.intakeStatus": {
+            const status = {
+              manual: { enabled: true },
+              github: { enabled: true, repository: inboxRepository, label: "factory", readiness: "ready", error: null },
+              paused: false, pausedReason: null, sweepMinutes: 5, sweepResult: "ran", sweepReason: null,
+              lastSweepAt: new Date(openedAt - 60_000).toISOString(), nextSweepAt: new Date(openedAt + 240_000).toISOString(),
+            };
+            return input.allProjects ? [] : status;
+          }
+          case "api.intakePending": {
+            if (inboxLocked) {
+              inboxLocked = false;
+              throw new Error("The Conductor state lock /private/example/work.lock is held by another worker (pid 42).");
+            }
+            return { work: true, count: 1, paused: false, pausedReason: null, githubError: null, blocked: [], github: [],
+              manual: [{ source: "manual", requestId: "I00000004", title: "Export the run report as Markdown", kind: "feature",
+                issue: null, goesTo: null, createdAt: new Date(openedAt - 60_000).toISOString(), projectId: "web", projectName: "web" }] };
+          }
+          case "api.intakeIssues": {
+            const rows = inboxRows.filter((row) => (input.filter === "all" ||
+              (input.filter === "in") === (row.state !== "not-in-factory")) &&
+              row.title.toLowerCase().includes((input.search ?? "").toLowerCase()));
+            return { repository: inboxRepository, label: "factory", counts: { notIn: 2, in: 1, all: 3 }, issues: rows };
+          }
+          case "api.boardGithubUrl":
+            return { url: `https://github.com/${inboxRepository}/issues${input.issue ? `/${input.issue}` : "?q=is%3Aissue"}` };
           case "api.boardTakenOver": return { scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId, reason: null }, rows: [] };
           case "api.boardRoute": {
             const route = boardRoute;
