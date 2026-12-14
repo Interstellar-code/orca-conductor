@@ -381,6 +381,7 @@ export interface ApprovalReads {
   context(selector?: ApprovalSelector): Promise<ApprovalQueueScope>;
   read(query?: ApprovalsQuery): Promise<ApprovalsView>;
   resolve(selector: ApprovalSelector, cardId: string): Promise<ApprovalSource | null>;
+  activityCards(selector: ApprovalSelector, items: readonly WorkItem[]): Promise<ReadonlyMap<string, string>>;
 }
 
 export function createApprovalReads(
@@ -437,6 +438,9 @@ export function createApprovalReads(
       return queue.read(await context({ projectId, workspacePath, allProjects }), fields);
     },
     readResolved: queue.read,
+    async activityCards(selector, items) {
+      return queue.activityCards(await context(selector), items);
+    },
     async resolve(selector, cardId) {
       return queue.resolve(await context(selector), cardId);
     },
@@ -560,9 +564,10 @@ export function createApi(deps: ApiDeps) {
     const saved = await save(project.root, {
       validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
       audit: {
-        namespace: store.dir, projectId: project.projectId,
-        append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
+        namespace: store.dir, projectId: project.projectId, section: action === "saveFactorySettings" ? undefined : "intake",
+        append: ({ operationId, projectId, at, section }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
           kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
+          ...(section && { data: { section } }),
         }, at),
       },
     });
@@ -1484,7 +1489,7 @@ export function createApi(deps: ApiDeps) {
     }),
     boardActivity: async (query?: ActivityQuery) => {
       await store.load();
-      return boardActivity({ eventLog, store, workItems, resolveProject })(query);
+      return boardActivity({ eventLog, store, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
     },
     ...createOverviewApi({
       now: () => new Date(),

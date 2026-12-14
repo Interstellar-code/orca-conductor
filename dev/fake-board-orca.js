@@ -1,7 +1,7 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }) {
@@ -52,6 +52,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  const activityScene = params.get("tab") === "activity" && (scenario === "board" || scenario.startsWith("activity-"));
+  let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
@@ -220,7 +222,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
               return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
-            const detail = boardRunDetail(input.runId);
+            const detail = activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
             return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
           }
           case "api.focus": throw new Error("Terminal is gone.");
@@ -256,7 +258,14 @@ function projectWorkstreams({ projectId, name: projectName }) {
             const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
             return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
           }
-          case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.runs": {
+            if (!activityScene || scenario === "activity-empty" || (input.projectId && input.projectId !== "web")) return { entries: [], total: 0, nextCursor: null };
+            const onPage = input.cursor ? ["ended"] : ["second", "first"];
+            return { entries: onPage.map((id) => {
+              const { factory, boardLocator, ...run } = activityRunDetail(id);
+              return { ...run, team: boardLocator.team.title, factory };
+            }), total: 3, nextCursor: input.cursor ? null : "more-runs" };
+          }
           case "api.archiveRuns":
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
@@ -267,6 +276,17 @@ function projectWorkstreams({ projectId, name: projectName }) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            if (activityScene) {
+              if (scenario === "activity-loading") return new Promise(() => {});
+              if (scenario === "activity-empty") return { rows: [], nextBefore: null, count: null, item: null };
+              if (failActivity && (scenario === "activity-error" || input.before)) {
+                failActivity = false;
+                throw new Error("The event log is locked.");
+              }
+              const page = activityPage(input, scenario === "activity-long-text");
+              if (scenario === "activity-older-error" && !input.before) return { ...page, nextBefore: page.rows.at(-1)?.id };
+              return page;
+            }
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
               id: "2026-12-000001", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor",

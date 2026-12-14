@@ -177,13 +177,16 @@ export class EventLog {
     return count;
   }
 
-  async scan({ before, limit, budget, include }: {
+  async scan({ before, through, limit, budget, include }: {
     before?: string;
+    through?: string;
     limit: number;
     budget: number;
     include: (event: FactoryEvent) => boolean;
   }): Promise<FactoryEventPage> {
     if (before !== undefined && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    if (through !== undefined && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
+    const throughMonth = through?.slice(0, 7);
     const months = await this.months();
     const events: FactoryEvent[] = [];
     let remaining = budget;
@@ -192,6 +195,7 @@ export class EventLog {
       const month = months[m];
       if (!pastCursor && month > before!.slice(0, 7)) continue;
       if (!pastCursor && month < before!.slice(0, 7)) break;
+      if (throughMonth && month < throughMonth) break;
       const { lines } = await this.lines(month);
       let index = lines.length - 1;
       if (!pastCursor) {
@@ -200,13 +204,14 @@ export class EventLog {
         index = slot - 2;
         pastCursor = true;
       }
-      for (; index >= 0; index--) {
+      const floor = month === throughMonth ? Number(through!.slice(8)) - 1 : -1;
+      for (; index >= 0 && index >= floor; index--) {
         const event = this.record(month, index, lines[index]);
         if (event && include(event)) {
           delete event.dedupKey;
           events.push(event);
         }
-        if (--remaining === 0 || events.length === limit) {
+        if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
         }
       }

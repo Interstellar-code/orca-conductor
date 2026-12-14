@@ -73,6 +73,7 @@ export interface ActivityQuery {
   filter?: ActivityFilter;
   itemId?: string;
   before?: string;
+  through?: string;
   limit?: number;
   tabs?: BoardTab[];
   projectId?: string;

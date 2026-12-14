@@ -7,6 +7,7 @@ import { call } from "../orca";
 import { ApprovalCardCompact } from "./approval-card";
 import { readApprovals } from "./approvals-data";
 import { groupLiveByTeam, pickActivity } from "./overview-model";
+import { OpenFactory } from "./open-factory";
 import { age } from "./runs-model";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { ScopeLease, usePolled } from "./use-polled";
@@ -138,7 +139,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
         </>}</ReadSection>
       </section>
       <section className="stack">
-        <SectionHeader label={t("overview.activity")} />
+        <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} activityProject={scope.projectId} /> : null} />
         <ReadSection label={t("overview.activity")} result={activity}>{(events) => events.length ?
           <div className="stack">{events.map((event) => <div key={event.id} className="row between">
             <span className="grow ellipsis" title={event.text}>{event.text}</span>
