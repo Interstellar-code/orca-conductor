@@ -53,6 +53,11 @@ beforeEach(async () => {
   await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, intake: offlineIntake }));
   const seed = new Store(namespace);
   await seed.load();
+  // Retention is unrelated to owner actions; its startup write may otherwise race removal of the temporary home.
+  const retainedAt = new Date().toISOString();
+  await writeFile(join(namespace, "retention-state.json"), JSON.stringify({
+    lastRunAt: retainedAt, lastOkAt: retainedAt, removed: 0, bytes: 0, error: null,
+  }), { mode: 0o600 });
   await seed.setLead({ terminalId, workspaceId: "ws", projectId, projectName: "Owner fixture", path: root,
     source: { kind: "inline" }, team, mode: null, locked: "team", roles: [], agentSessionId: null, createdAt: at, endedAt: null,
     brief: { brief: { title: "Legacy brief", goal: "Keep legacy confirmation", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
