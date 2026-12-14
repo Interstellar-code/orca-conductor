@@ -39,9 +39,9 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
   "approveCard",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
-  "pauseAsOwner", "resume", "gateDecide", "retry", "reopen",
+  "pauseAsOwner", "resume", "returnToFactory", "gateDecide", "retry", "reopen",
 ];
-const panelOnlyFactoryActions = ["gateDecide", "retry", "reopen"] as const;
+const panelOnlyFactoryActions = ["gateDecide", "retry", "reopen", "returnToFactory"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
 type OwnerHandlerName = keyof OwnerApi;
 const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
@@ -151,7 +151,7 @@ let logs: string[];
 let sentMessages: Array<{ terminalId: string; text: string }>;
 type EffectSpy = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
 let effectSpies: Record<"approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard"
-  | "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen", EffectSpy>;
+  | "pauseAsOwner" | "resume" | "returnToFactory" | "gateDecide" | "retry" | "reopen", EffectSpy>;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-boundary-"));
@@ -189,6 +189,7 @@ beforeEach(async () => {
     routeCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ routed: true })),
     pauseAsOwner: vi.fn(async () => ({ paused: true })),
     resume: vi.fn(async () => ({ resumed: true })),
+    returnToFactory: vi.fn(async () => ({ lands: "block" })),
     gateDecide: vi.fn(async () => ({ decided: true })),
     retry: vi.fn(async () => ({ retried: true })),
     reopen: vi.fn(async () => ({ reopened: true })),
@@ -214,6 +215,7 @@ beforeEach(async () => {
       routeCard: { execute: effectSpies.routeCard },
       pauseAsOwner: { execute: effectSpies.pauseAsOwner },
       resume: { execute: effectSpies.resume },
+      returnToFactory: { execute: effectSpies.returnToFactory, panelOnly: true },
       gateDecide: { execute: effectSpies.gateDecide },
       retry: { execute: effectSpies.retry },
       reopen: { execute: effectSpies.reopen },
@@ -294,6 +296,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     routeCard: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
     pauseAsOwner: {},
     resume: {},
+    returnToFactory: { projectId: "repo", itemId: "WI-0001", seq: 1 },
     gateDecide: { ...gate, decision: "changes", note: "Needs test" },
     retry: { ...gate, escalatedAt: startedAt },
     reopen: { ...gate, actionId: "act-1" },

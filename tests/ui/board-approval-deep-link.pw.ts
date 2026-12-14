@@ -2,6 +2,29 @@ import { expect, test } from "@playwright/test";
 import { APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { openBoardPage } from "./board-harness";
 
+test("taken-over work is read-only on the board", async ({ page }) => {
+  await openBoardPage(page, { production: true });
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      orca: { plugin: { request(name: string, input: Record<string, unknown>): Promise<unknown> } };
+      __boardFixture: { routeTo(route: { tab: string }): void };
+    };
+    const bridge = host.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = (name, input) => name === "api.boardTakenOver" ? Promise.resolve({
+      scope: { projectId: "web", allProjects: false, reason: null },
+      rows: [{ projectId: "web", itemId: "W42", label: "#42", title: "Fix checkout", workstream: "build", block: "review",
+        parkedAt: "2026-12-08T16:00:00Z", parkedBy: "taken-over", worktreePath: "/checkout", workspaceId: null,
+        seq: 7, canReturn: true, why: null, lands: "block" }],
+    }) : request(name, input);
+    host.__boardFixture.routeTo({ tab: "approvals" });
+  });
+  const row = page.getByRole("article", { name: "#42 Fix checkout" });
+  await expect(row).toBeVisible();
+  await expect(row.getByText(/Return.*sidebar Approvals/)).toBeVisible();
+  await expect(row.getByRole("button", { name: /return/i })).toHaveCount(0);
+});
+
 test("an approval outside the first page opens only in its selected scope", async ({ page }) => {
   await openBoardPage(page, { production: true });
   const fixture = APPROVALS_FIXTURES.factory;

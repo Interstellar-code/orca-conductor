@@ -916,6 +916,20 @@ export const STRINGS = {
     "host-failed": "Orca could not complete the request.",
     "failed": "Could not complete the approval action."
    },
+   "parked": {
+    "heading": "Taken over by you",
+    "empty": "No work is currently taken over.",
+    "takenOver": "Taken over",
+    "stopped": "Stopped",
+    "sidebarOnly": "Return to factory is unavailable on the board. Use sidebar Approvals.",
+    "return": "Return to factory",
+    "confirm": "Return {{title}} to the factory?",
+    "confirmButton": "Confirm return",
+    "willReturnBlock": "It will return to its block.",
+    "willReturnInbox": "It will return to the inbox.",
+    "returnedBlock": "Returned to the block.",
+    "returnedInbox": "Returned to the inbox."
+   },
    "unknownOutcome": "The outcome is unknown. Check the current state before retrying.",
    "openFailed": "Could not open the approval link: {{error}}",
    "reportFailed": "Could not open the run report: {{error}}",

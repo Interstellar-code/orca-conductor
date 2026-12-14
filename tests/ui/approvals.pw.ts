@@ -18,6 +18,53 @@ const requests = (page: Page) => page.evaluate(() => {
 const workerCalls = async (page: Page, name: string) => (await requests(page)).filter((row) => row.name === `api.${name}`).map(({ input }) => input);
 const approvalAria = (name: string) => readFileSync(`tests/ui/__snapshots__/approvals/${name}.aria.yml`, "utf8");
 
+test("parked work can be returned only after confirmation and refreshes the list", async ({ page }) => {
+  await open(page, "empty", { takenOver: "yes" });
+  const row = panel(page).getByRole("article", { name: "#42 Fix checkout" });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Return to factory" }).click();
+  await expect(row.getByText(/Return .* to the factory/)).toBeVisible();
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Return to factory" }).click();
+  await row.getByRole("button", { name: "Confirm return" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(panel(page).getByText("Returned to the block.")).toBeVisible();
+  expect(await workerCalls(page, "returnToFactory")).toEqual([{ projectId: "project", itemId: "W42", seq: 7 }]);
+});
+
+test("unavailable parked work explains why it cannot be returned", async ({ page }) => {
+  await open(page, "empty", { takenOver: "disabled" });
+  const row = panel(page).getByRole("article", { name: "#42 Fix checkout" });
+  await expect(row.getByText("The worktree is still in use.")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Return to factory" })).toBeDisabled();
+});
+
+test("return refusals retain the item and show the worker's reason", async ({ page }) => {
+  await open(page, "empty", { takenOver: "refused" });
+  const row = panel(page).getByRole("article", { name: "#42 Fix checkout" });
+  await row.getByRole("button", { name: "Return to factory" }).click();
+  await row.getByRole("button", { name: "Confirm return" }).click();
+  await expect(panel(page).getByText("This item changed.")).toBeVisible();
+  await expect(row).toBeVisible();
+});
+
+test("returning to inbox reports the actual destination", async ({ page }) => {
+  await open(page, "empty", { takenOver: "inbox" });
+  const row = panel(page).getByRole("article", { name: "#42 Fix checkout" });
+  await row.getByRole("button", { name: "Return to factory" }).click();
+  await row.getByRole("button", { name: "Confirm return" }).click();
+  await expect(panel(page).getByText("Returned to the inbox.")).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+test("parked work read failures are visible and retryable", async ({ page }) => {
+  await open(page, "empty", { takenOver: "read-error" });
+  const section = panel(page).getByRole("region", { name: "Taken over by you" });
+  await expect(section.getByText("Parked work is unavailable.")).toBeVisible();
+  await expect(section.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
 for (const [family, fixtures] of [["worker", APPROVALS_FIXTURES], ["design", APPROVALS_DESIGN_FIXTURES]] as const) {
   for (const [key, fixture] of Object.entries(fixtures)) for (const width of SIDEBAR_WIDTHS) {
     test(`${family}:${key} at ${width}px`, async ({ page }) => {

@@ -24458,12 +24458,12 @@ function step(context, state, input2) {
     if (removeBlock(state, source)) return result;
     const block2 = findBlock(source);
     if (input2.type === "returned") {
-      if (state.takenOver && block2 && !visitProblem(source) && context.items && !context.paused && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input2.at)) {
+      if (state.takenOver && block2 && !visitProblem(source) && context.items && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input2.at)) {
         const current = edit();
         current.workspacePath ??= state.takenOver.worktreePath;
         current.takenOver = null;
         current.retry = null;
-        openBlock(source, block2, "Returned to factory", null, true, false);
+        openBlock(source, block2, "The owner took this over, worked in the worktree by hand and returned it. Check git status and git log first.", null, true, false);
       }
     } else if (block2 && !state.takenOver) transition(state, source, block2);
   }
@@ -24475,6 +24475,9 @@ function step(context, state, input2) {
 }
 function holdsCapacity(item, workstream) {
   return item.flow?.workstream === workstream && !item.flow.takenOver && !item.flow.terminal && item.status !== "shipped" && item.status !== "ended";
+}
+function workstreamBusy(workstream, items, exceptItemId) {
+  return items.some((item) => item.id !== exceptItemId && holdsCapacity(item, workstream));
 }
 function compareAdmissions(a, b) {
   return compareTimestamps(a.at, b.at) || (a.itemId < b.itemId ? -1 : a.itemId === b.itemId ? 0 : 1);
@@ -27945,7 +27948,7 @@ function closeVisit(item, at3, note) {
   return true;
 }
 function retainWorktree(item, nextFlow) {
-  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath;
+  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath ?? item.flow?.takenOver?.worktreePath;
   if (path != null) item.workspacePath = path;
 }
 function queuedEntry({ item, receipts }) {
@@ -28844,6 +28847,7 @@ var schemas = {
   routeCard: routeAction,
   pauseAsOwner: external_exports.strictObject(project),
   resume: external_exports.strictObject(project),
+  returnToFactory: external_exports.strictObject({ ...project, projectId: id6, itemId: id6, seq: external_exports.int().nonnegative() }),
   gateDecide: external_exports.discriminatedUnion("decision", [
     external_exports.strictObject({ ...factoryVisit, decision: external_exports.literal("approved"), note: external_exports.string().trim().optional() }),
     external_exports.strictObject({ ...factoryVisit, decision: external_exports.literal("changes"), note: external_exports.string().trim().min(1) })
@@ -36398,6 +36402,50 @@ function githubIssuesUrl(repository, enabled, issue3) {
 }
 function createBoardInboxApprovalsReads(deps) {
   return {
+    async boardTakenOver(selector2 = {}) {
+      const context = await deps.approvals.context(selector2);
+      const items = await deps.items.all();
+      const projects = /* @__PURE__ */ new Map();
+      const projectItems = /* @__PURE__ */ new Map();
+      const rows = [];
+      for (const item of items) {
+        const flow = item.flow;
+        const marker = flow?.takenOver;
+        const projectId = approvalItemProject(item, context);
+        if (!flow || !marker || !projectId || !context.scope.allProjects && context.scope.projectId !== projectId) continue;
+        let pending = projects.get(projectId);
+        if (!pending) projects.set(projectId, pending = deps.project(projectId));
+        const project3 = await pending;
+        const loaded = flow.workstream && project3?.flows[flow.workstream];
+        const definition = loaded && "flow" in loaded ? loaded : null;
+        const block2 = definition?.flow.blocks.find((entry) => entry.id === flow.block);
+        const invalid = definition?.problems?.some(({ blockId: blockId2, code }) => blockId2 === flow.block || blockId2 === null && code === "NO_PATH_TO_END");
+        const lands = block2 && !invalid ? "block" : "inbox";
+        let related = projectItems.get(projectId);
+        if (!related) projectItems.set(projectId, related = items.filter((candidate) => candidate.projectId === projectId));
+        const busy3 = lands === "block" && workstreamBusy(flow.workstream, related, item.id);
+        const available = !!project3 && !!item.projectId && !!flow.workstream && !!flow.block;
+        const cleaning = marker.cleanup && !marker.cleanup.finished;
+        rows.push({
+          projectId,
+          itemId: item.id,
+          label: itemLabel(item),
+          title: item.title,
+          workstream: definition?.flow.name ?? flow.workstream ?? "",
+          block: block2?.title ?? flow.block,
+          parkedAt: marker.at,
+          parkedBy: marker.cleanup?.runId && deps.runReason(marker.cleanup.runId) === "stopped" ? "stopped" : "taken-over",
+          worktreePath: marker.worktreePath,
+          workspaceId: marker.cleanup?.workspaceId ?? item.workspaceId,
+          seq: flow.seq,
+          canReturn: available && !busy3 && !cleaning,
+          why: cleaning ? "Take over has not finished closing the old run." : !available ? "The workstream is unavailable." : busy3 ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
+          lands
+        });
+      }
+      rows.sort((a, b) => compareTimestamps(a.parkedAt, b.parkedAt) || a.itemId.localeCompare(b.itemId));
+      return { scope: context.scope, rows };
+    },
     async boardComingUp(selector2) {
       const context = await deps.approvals.context(selector2);
       const view = await deps.approvals.readResolved(context, { comingUpLimit: 200 });
@@ -38025,7 +38073,26 @@ ${prompt}`, focus: false });
     ...api,
     ...board,
     ...createWorkstreamEditApi({ adapter }),
-    ...createBoardInboxApprovalsReads({ approvals: approvalReads, settings: api.factorySettings }),
+    ...createBoardInboxApprovalsReads({
+      approvals: approvalReads,
+      settings: api.factorySettings,
+      items: workItems,
+      async project(projectId) {
+        const selected = await factoryRoot(adapter, { projectId });
+        if (!selected.ok) return null;
+        const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected, async () => true), readFactorySettings(selected.root)]);
+        if (!catalog2.ok || !config2.ok) return null;
+        return {
+          root: selected.root,
+          settings: config2.settings,
+          flows: Object.fromEntries([
+            ...catalog2.flows.map(({ id: id9, flow, problems }) => [id9, { flow, problems }]),
+            ...catalog2.bad.map(({ id: id9, message: message2 }) => [id9, { error: message2 }])
+          ])
+        };
+      },
+      runReason: (runId) => store2.get(runId)?.endReason ?? null
+    }),
     ...createBoardRunsApi({
       runs: api.runs,
       runDetail: api.runDetail,
@@ -38123,6 +38190,53 @@ ${prompt}`, focus: false });
       if (!(await teamFiles(root)).some((entry) => entry.file === file2)) return { ok: false, error: "Team file not found." };
       return openFileAt(root, file2);
     }
+  };
+}
+
+// src/worker/return-to-factory.ts
+function createReturnToFactory({ items, writer, clock, project: project3, log }) {
+  return async ({ itemId, seq: seq2, projectId }) => {
+    const result = await items.withFlowLock(async (save) => {
+      const snapshot = await items.routeSnapshot(itemId);
+      if (!snapshot || snapshot.item.projectId !== projectId) return { ok: false, reason: "gone" };
+      const { item, revision } = snapshot;
+      const flow = item.flow;
+      if (!flow?.takenOver) return { ok: false, reason: "not-taken-over" };
+      if (flow.seq !== seq2) return { ok: false, reason: "stale" };
+      if (flow.takenOver.cleanup && !flow.takenOver.cleanup.finished) return { ok: false, reason: "cleanup-pending" };
+      if (!flow.workstream || !flow.block) return { ok: false, reason: "flow-unavailable" };
+      const selected = await project3(projectId);
+      if (!selected) return { ok: false, reason: "flow-unavailable" };
+      const at3 = clock();
+      const loaded = selected.flows[flow.workstream];
+      const block2 = loaded && "flow" in loaded && loaded.flow.blocks.find((entry) => entry.id === flow.block);
+      const invalid = loaded && "flow" in loaded && loaded.problems?.some(({ blockId: blockId2, code }) => blockId2 === flow.block || blockId2 === null && code === "NO_PATH_TO_END");
+      const event = { operationId: `owner-return:${itemId}:${seq2}`, at: at3, event: {
+        kind: "you",
+        action: "returned-to-factory",
+        actor: "you",
+        text: "Returned to factory",
+        data: { workstream: flow.workstream, blockId: flow.block }
+      } };
+      if (!block2 || invalid) {
+        await save(itemId, null, "open", at3, { expectedRevision: revision, closeNote: "The selected flow or block is no longer available.", events: [event] });
+        return { ok: true, lands: "inbox" };
+      }
+      const related = (await items.all()).filter((candidate) => candidate.projectId === projectId);
+      if (workstreamBusy(flow.workstream, related, itemId)) return { ok: false, reason: "workstream-busy" };
+      const entries = await items.engineRouteEntries(projectId);
+      const queued = entries.map((entry) => ({ itemId: entry.item.id, workstream: entry.target.workstream, at: entry.item.visits[entry.identity.ordinal].at }));
+      const outcome = step({ ...selected, itemId, projectId, at: at3, items: related, queued }, flow, { type: "returned", at: at3 });
+      if (outcome.state === flow) return { ok: false, reason: "workstream-busy" };
+      await save(itemId, outcome.state, outcome.status, at3, {
+        expectedRevision: revision,
+        ...outcome.visit,
+        events: [...outcome.events.map(({ operationId, at: at4, ...event2 }) => ({ operationId, at: at4, event: event2 })), event]
+      });
+      return { ok: true, lands: "block" };
+    });
+    if (result.ok) await items.replayFlowEvents((operationId, event, at3) => writer.recordOnce(operationId, event, at3)).catch((error62) => log?.(`Return to factory audit pending: ${String(error62)}`));
+    return result;
   };
 }
 
@@ -42536,7 +42650,24 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     const approvalReads = createApprovalReads({ adapter, store: store2, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store2.leads(), clock };
     if (cancelled) throw cancelledError;
+    const returnToFactory = createReturnToFactory({ items: workItems, writer: factoryWriter, clock, project: projects.project, log });
     const factoryActions = {
+      returnToFactory: { panelOnly: true, execute: async ({ itemId, seq: seq2 }, { projectId }) => {
+        const result = await returnToFactory({ itemId, seq: seq2, projectId });
+        if (!result.ok) {
+          const message2 = {
+            gone: "This item is no longer taken over.",
+            "not-taken-over": "This item is no longer taken over.",
+            stale: "This changed after you looked. Review it again.",
+            "workstream-busy": "Another item is ahead in this workstream. Return this one when the workstream is free.",
+            "cleanup-pending": "Take over has not finished closing the old run. Try again after cleanup finishes.",
+            "flow-unavailable": "Could not read the item's workstream. Try again after checking its factory settings."
+          }[result.reason];
+          throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", message2);
+        }
+        void engine.tick().catch((error62) => log(`Factory return dispatch: ${String(error62)}`));
+        return { lands: result.lands };
+      } },
       resume: { execute: async (_, { projectId, operationId, principal }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
@@ -42816,6 +42947,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardRoute",
     "boardRunDetail",
     "boardRuns",
+    "boardTakenOver",
     "boardTeams",
     "factorySettings",
     "factoryStatus",

@@ -399,6 +399,7 @@
     }
     return view;
   };
+  let returnedWork = false;
   const queueRefusal = (error, message) => ({ ok: false, error, message });
   const queueAction = {
     confirmBriefCard: "confirm-brief", approveCard: "approve", sendBackCard: "send-back", retryCard: "retry", takeOverCard: "take-over",
@@ -951,6 +952,25 @@
           return inboxRequest(name, input);
         }
         const method = name.startsWith("api.") ? name.slice(4) : "";
+        if (method === "boardTakenOver") {
+          const scope = scopeOf(input);
+          const mode = params.get("takenOver");
+          if (mode === "read-error") throw new Error("Parked work is unavailable.");
+          return { scope, rows: mode && !returnedWork && (scope.allProjects || scope.projectId === "project")
+            ? [{ projectId: "project", itemId: "W42", label: "#42", title: "Fix checkout", workstream: "build", block: "review",
+              parkedAt: "2026-12-08T16:00:00Z", parkedBy: "taken-over", worktreePath: "/checkout", workspaceId: null,
+              seq: 7, canReturn: mode !== "disabled", why: mode === "disabled" ? "The worktree is still in use." : null,
+              lands: mode === "inbox" ? "inbox" : "block" }] : [] };
+        }
+        if (method === "returnToFactory") {
+          approvalRequests.push({ name, input });
+          if (input.projectId !== "project" || input.itemId !== "W42" || input.seq !== 7 || returnedWork)
+            return { ok: false, code: "STALE", error: "This item changed." };
+          if (params.get("takenOver") === "refused") return { ok: false, code: "STALE", error: "This item changed." };
+          returnedWork = true;
+          changed();
+          return { ok: true, lands: params.get("takenOver") === "inbox" ? "inbox" : "block" };
+        }
         if (sidebar && (["workstreams", "events", "factoryStatus", "pause", "resume"].includes(method) ||
           (method === "factorySummary" && (overview || !params.has("approvals"))))) return overviewRequest(method, input);
         if (sidebar && method === "approvals" && input.actionableOnly && input.limit === 3) {

@@ -632,13 +632,13 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     if (removeBlock(state, source)) return result;
     const block = findBlock(source);
     if (input.type === "returned") {
-      if (state.takenOver && block && !visitProblem(source) && context.items && !context.paused
+      if (state.takenOver && block && !visitProblem(source) && context.items
         && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input.at)) {
         const current = edit();
         current.workspacePath ??= state.takenOver.worktreePath;
         current.takenOver = null;
         current.retry = null;
-        openBlock(source, block, "Returned to factory", null, true, false);
+        openBlock(source, block, "The owner took this over, worked in the worktree by hand and returned it. Check git status and git log first.", null, true, false);
       }
     } else if (block && !state.takenOver) transition(state, source, block);
   }

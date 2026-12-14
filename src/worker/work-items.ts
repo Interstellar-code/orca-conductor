@@ -191,7 +191,7 @@ function closeVisit(item: WorkItem, at: string, note?: string): boolean {
 }
 
 function retainWorktree(item: WorkItem, nextFlow?: ItemFlow | null): void {
-  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath;
+  const path = nextFlow?.workspacePath ?? item.flow?.workspacePath ?? item.flow?.takenOver?.worktreePath;
   if (path != null) item.workspacePath = path;
 }
 

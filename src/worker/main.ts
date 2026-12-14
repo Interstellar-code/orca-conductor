@@ -17,6 +17,7 @@ import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi, createApprovalReads, type Api } from "./api";
 import { createApprovalActions } from "./approval-actions";
+import { createReturnToFactory } from "./return-to-factory";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
 import { createApprovalOwnerActions } from "./approval-owner-actions";
 import { ApprovalJournal } from "./approvals-log";
@@ -250,7 +251,24 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
-    const factoryActions: Pick<FactoryOwnerActions, "resume"> = {
+    const returnToFactory = createReturnToFactory({ items: workItems, writer: factoryWriter, clock, project: projects.project, log });
+    const factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory"> = {
+      returnToFactory: { panelOnly: true, execute: async ({ itemId, seq }, { projectId }) => {
+        const result = await returnToFactory({ itemId, seq, projectId });
+        if (!result.ok) {
+          const message = {
+            gone: "This item is no longer taken over.",
+            "not-taken-over": "This item is no longer taken over.",
+            stale: "This changed after you looked. Review it again.",
+            "workstream-busy": "Another item is ahead in this workstream. Return this one when the workstream is free.",
+            "cleanup-pending": "Take over has not finished closing the old run. Try again after cleanup finishes.",
+            "flow-unavailable": "Could not read the item's workstream. Try again after checking its factory settings.",
+          }[result.reason];
+          throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", message);
+        }
+        void engine.tick().catch((error) => log(`Factory return dispatch: ${String(error)}`));
+        return { lands: result.lands };
+      } },
       resume: { execute: async (_, { projectId, operationId, principal }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
@@ -388,7 +406,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
-  factoryActions: Pick<FactoryOwnerActions, "resume">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
+  factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
@@ -520,7 +538,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const boardMethods = new Set<string>([
     "approvals", "archiveDetail", "archiveExport", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
-    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTeams",
+    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openTeamFile",
     "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
