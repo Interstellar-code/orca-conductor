@@ -32521,6 +32521,51 @@ var EventLog = class {
     this.onChange?.();
     return event;
   }
+  async countItem(itemId, scope, include) {
+    if (!eventScopeSchema.safeParse(scope).success) throw new Error("Invalid event scope.");
+    const projectId = scope.projectId;
+    let count2 = 0;
+    for (const month of await this.months()) {
+      const { lines } = await this.lines(month);
+      for (let index = 0; index < lines.length; index++) {
+        const event = this.record(month, index, lines[index]);
+        if (event?.itemId === itemId && (projectId === void 0 || event.projectId === projectId) && include(event)) count2++;
+      }
+    }
+    return count2;
+  }
+  async scan({ before, limit, budget, include }) {
+    if (before !== void 0 && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    const months = await this.months();
+    const events = [];
+    let remaining = budget;
+    let pastCursor = before === void 0;
+    for (let m = 0; m < months.length; m++) {
+      const month = months[m];
+      if (!pastCursor && month > before.slice(0, 7)) continue;
+      if (!pastCursor && month < before.slice(0, 7)) break;
+      const { lines } = await this.lines(month);
+      let index = lines.length - 1;
+      if (!pastCursor) {
+        const slot = Number(before.slice(8));
+        if (slot < 1 || slot > lines.length) break;
+        index = slot - 2;
+        pastCursor = true;
+      }
+      for (; index >= 0; index--) {
+        const event = this.record(month, index, lines[index]);
+        if (event && include(event)) {
+          delete event.dedupKey;
+          events.push(event);
+        }
+        if (--remaining === 0 || events.length === limit) {
+          return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
+        }
+      }
+    }
+    if (!pastCursor) throw new Error(`The before cursor ${before} was not found.`);
+    return { events, nextBefore: null };
+  }
   async list({ limit = 50, before, itemId, runId, kind: kind2, scope, since } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== void 0 && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");

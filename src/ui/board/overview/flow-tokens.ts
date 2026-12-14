@@ -11,9 +11,9 @@ export const flowColors = {
   support: "#f472b6",
   docs: "#34d399",
   shared: "#9aa3ad",
-  canvas: "#0f1115",
-  border: "#2a2f37",
-  card: "#161a20",
+  canvas: "var(--bg)",
+  border: "var(--border)",
+  card: "var(--card)",
 } as const;
 
 export function mixOn(colour: string, percent: number, base: string): string {

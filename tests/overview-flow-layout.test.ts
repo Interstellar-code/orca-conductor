@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { layoutFlow } from "../src/ui/board/overview/flow-layout";
 import { mixOn } from "../src/ui/board/overview/flow-tokens";
+import { countText } from "../src/ui/board/overview/flow-nodes";
+import type { BoardOverviewView } from "../src/shared/board-views";
 
 const sample = {
   groups: [
@@ -24,7 +26,23 @@ describe("layoutFlow", () => {
     expect(layout.nodes.conductor).toEqual({ x: 485, y: 118, width: 230, height: 200 });
     expect(layout.paths["intake-github"].d).toBe("M230,97 C354.5,97 354.5,160 479,160");
     expect(layout.paths["to-you"].d).toBe("M485,250 C360.5,250 360.5,319 236,319");
-    expect(layout.paths.tick).toEqual({ d: "M600,350 L600,324", label: { x: 608, y: 340 } });
+    expect(layout.paths.tick).toEqual({ d: "M600,350 L600,324", label: { x: 608, y: 340 }, midpoint: { x: 600, y: 337 } });
+    expect(layout.paths["intake-github"].midpoint).toEqual({ x: 354.5, y: 128.5 });
+  });
+
+  it("distinguishes a workstream named shared from the shared team group", () => {
+    const layout = layoutFlow({ groups: [
+      { id: "shared", shared: false, teams: [{ name: "workstream-team" }] },
+      { id: "shared", shared: true, teams: [{ name: "shared-team" }] },
+    ], edges: [] });
+    expect(layout.groups[0].id).not.toBe(layout.groups[1].id);
+    expect(layout.teams.map((team) => team.groupId)).toEqual(layout.groups.map((group) => group.id));
+  });
+
+  it("marks every sampled event count as a lower bound when the scan is truncated", () => {
+    const view = { errors: { events: null }, truncated: true } as BoardOverviewView;
+    expect(countText(view, 12)).toBe("12+");
+    expect(countText(view, 0)).toBe("0+");
   });
 
   it("grows for twelve teams without overlapping cards and keeps the conductor centered", () => {

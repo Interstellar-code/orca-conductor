@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BOARD_TABS, parseBoardLink, type BoardProjectView, type BoardRoute } from "../src/shared/board-views";
 import { BoardHeader } from "../src/ui/board/header";
+import { OverviewTab } from "../src/ui/board/overview/OverviewTab";
 import { useLeaveGuard } from "../src/ui/board/leave-guard";
 import { BoardShell } from "../src/ui/board/shell";
 import { BoardStrip } from "../src/ui/board/strip";
@@ -10,11 +11,11 @@ import { useBoardData, type BoardReads } from "../src/ui/board/use-board-data";
 import { t } from "../src/ui/i18n";
 import { Button, Empty, Spinner, useNow } from "../src/ui/kit";
 import { call, orca } from "../src/ui/orca";
-import type { BoardScenario } from "./board-fixtures";
+import type { BoardScenario, OverviewScenario } from "./board-fixtures";
 
 declare global {
   interface Window {
-    __boardFixture: { scenario: BoardScenario; projects: BoardProjectView[]; navigate(route: BoardRoute): void };
+    __boardFixture: { scenario: BoardScenario | OverviewScenario; projects: BoardProjectView[]; navigate(route: BoardRoute): void };
   }
 }
 
@@ -84,8 +85,16 @@ if (scenario === "long-text") {
   registry.workstreams = { Component: Placeholder, label: "Workstreams and automation configuration history across all environments" };
 }
 
-const tab = BOARD_TABS.find(({ id }) => id === new URLSearchParams(location.search).get("tab"))?.id;
+const params = new URLSearchParams(location.search);
+const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
 const initialRoute = tab ? { tab } : undefined;
+if (tab === "overview" && params.get("feature") === "overview" && registry.overview) {
+  if (params.get("scenario") === "workstreams-off") delete registry.workstreams;
+  if (params.get("runs") === "off") delete registry.runs;
+  registry.overview = { Component: (props) => <OverviewTab {...props} projects={projects}
+    hasTab={(id) => registry[id] !== undefined}
+    read={(selector) => orca().plugin.request("api.boardOverview", selector)} /> };
+}
 function subscribeNavigation(go: (route: BoardRoute) => void) {
   const sub = orca().plugin.on("board-navigate", go);
   return () => sub.dispose();
