@@ -1588,7 +1588,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const result = await importPlan({
         root: ctx.lead.path, path, phase, entry, source: "lead-draft",
-        resolveTeam: async (name) => resolvePlanTeam(ctx.lead.path, name, await readPresets(orca().orca)),
+        resolveTeam: (name) => resolvePlanTeam(ctx.lead.path, name, () => readPresets(orca().orca)),
       });
       if (!result.ok) return fail(formatPlanErrors(result.errors));
       const selected = result.team.source;

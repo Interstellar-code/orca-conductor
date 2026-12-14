@@ -33,7 +33,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { mutatePresets, PresetStoreError, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
@@ -641,6 +641,11 @@ export function createApi(deps: ApiDeps) {
     const leads = await Promise.all(picked.map((lead) => leadView({ ...deps, live: liveState }, lead, describe, fullIds.has(lead.terminalId) ? "full" : "compact")));
     const inFocus = (lead: LeadView) => (focusedPath ? lead.path === focusedPath : false);
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
+    const presets = await readPresets(orca).catch((error: unknown) => {
+      if (!(error instanceof PresetStoreError)) throw error;
+      return error.message;
+    });
+    const problems = deps.problems();
     return fitState({
       focused: context ? {
         workspaceId: focusedId,
@@ -656,9 +661,10 @@ export function createApi(deps: ApiDeps) {
       leads,
       planners: store.planners().filter((job) => job.root === focusedPath).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5),
       projects: projectList,
-      presets: await readPresets(orca),
+      presets: typeof presets === "string" ? [] : presets,
+      ...(typeof presets === "string" && { presetProblem: presets }),
       settings,
-      pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() },
+      pluginReady: { cli: adapter.cliPath !== null, problems: typeof presets === "string" && !problems.includes(presets) ? [...problems, presets] : problems },
     });
   }
 

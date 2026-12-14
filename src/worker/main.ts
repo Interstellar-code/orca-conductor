@@ -48,7 +48,7 @@ import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
-import { AmbiguousPresetError, readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
+import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
@@ -131,7 +131,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
-      dir: namespace, resolveTeam: async (projectRoot, name) => resolvePlanTeam(projectRoot, name, await readPresets(orca)),
+      dir: namespace, resolveTeam: (projectRoot, name) => resolvePlanTeam(projectRoot, name, () => readPresets(orca)),
       baselineFor: async (item, path) => {
         for (const lead of store.leads()) if (lead.factory?.itemId === item.id && lead.path === path) {
           const mark = await verifyStageBinding(namespace, lead);
@@ -476,7 +476,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const owner = createOwnerRegistry({
     approvals, store,
     workspace: (selector) => approvalWorkspace(adapter, selector),
-    resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
+    resolveTeam: (root, name) => resolvePlanTeam(root, name, () => readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
     queue: approvalQueue,
     routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }),
@@ -539,14 +539,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
+    notifyPresetProblem: (title, message) => adapter.notify(title, message),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
     },
   };
-  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch(async (error: unknown) => {
+  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error: unknown) => {
     orca.log(`launch hook: ${String(error)}`);
-    if (error instanceof AmbiguousPresetError) await adapter.notify("Conductor: ambiguous preset", error.message);
     return event;
   })));
   orca.hooks.on("agent.prompt.before", async (event, next) => {
@@ -556,8 +556,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       const workspaceId = row?.workspaceId ?? context?.workspaceId ?? null;
       const path = workspaceId?.includes("::") ? workspaceId.slice(workspaceId.indexOf("::") + 2) : null;
       return path ? { workspaceId, path } : null;
-    }).catch(async (error: unknown) => {
-      if (error instanceof AmbiguousPresetError) await adapter.notify("Conductor: ambiguous preset", error.message);
+    }).catch((error: unknown) => {
+      orca.log(`prompt hook: ${String(error)}`);
       return null;
     });
     return next(changedPrompt ?? event);

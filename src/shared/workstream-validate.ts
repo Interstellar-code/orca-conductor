@@ -4,6 +4,7 @@ import { qualifyFlowTarget, type Flow, type FlowBlock, type FlowLink } from "./w
 
 export interface FlowContext {
   hasTeam(name: string): boolean;
+  teamProblem?(name: string): string | undefined;
   resolveCommand(id: string, workstreamId: string): FactoryCommand | undefined;
   decisionPoints: ReadonlySet<string>;
   flows: Readonly<Record<string, Flow>>;
@@ -75,7 +76,9 @@ export function validateFlow(flow: Flow, context?: FlowContext): FlowProblem[] {
     if (block.kind !== "end" && !edges.length) issue(node, "LEADS_NOWHERE", "it leads nowhere");
     switch (block.kind) {
       case "team": {
-        if (!block.team.trim() || (context && !context.hasTeam(block.team))) issue(node, "PICK_TEAM", "pick a team");
+        const teamProblem = context?.teamProblem?.(block.team);
+        if (teamProblem) issue(node, "AMBIGUOUS_TEAM", teamProblem);
+        else if (!block.team.trim() || (context && !context.hasTeam(block.team))) issue(node, "PICK_TEAM", "pick a team");
         if (block.exit.by !== "command") break;
         const id = block.exit.command;
         if (!id?.trim()) issue(node, "PICK_EXIT_COMMAND", "pick an exit command");

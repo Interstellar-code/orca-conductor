@@ -11,6 +11,7 @@ import { checkTeam, parseTeam, PresetSchema, serializeTeam, type Preset, type Te
 import { validateFlow } from "../src/shared/workstream-validate";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
+import { handleClient } from "../src/worker/client";
 import { EventLog } from "../src/worker/event-log";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import { resolvePlanTeam } from "../src/worker/plan-import";
@@ -138,8 +139,16 @@ describe("seeding the built-in preset teams", () => {
   it("exposes the eight through the panel API after a fake activate", async () => {
     const { orca, stored } = fakeStorage();
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
+    const hooks = new Map<string, Parameters<OrcaWorker["hooks"]["on"]>[1]>();
+    const focused = vi.spyOn(OrcaAdapter.prototype, "focusedWorkspace");
+    const notify = vi.spyOn(OrcaAdapter.prototype, "notify").mockResolvedValue(undefined);
     const worker = {
       ...orca,
+      host: { ...orca.host, call: async () => ({ settings: {} }) },
+      hooks: { on: (name: string, handler: Parameters<OrcaWorker["hooks"]["on"]>[1]) => {
+        hooks.set(name, handler);
+        return { dispose() {} };
+      } },
       panels: {
         handle: (name: string, handler: (input: unknown) => Promise<unknown>) => {
           handlers.set(name, handler);
@@ -167,10 +176,37 @@ describe("seeding the built-in preset teams", () => {
       await activateWorker(worker);
       expect(stored.get(PRESETS_KEY)).toEqual(before);
       expect((await handlers.get("api.presets")?.({})) as Preset[]).toHaveLength(8);
+      const workspaceId = `project::${dir}`;
+      focused.mockResolvedValue({ workspaceId, branch: "main", displayName: "Project", terminals: [] });
+      const prompt = hooks.get("agent.prompt.before")!;
+      const launch = hooks.get("agent.launch.before")!;
+      const next = (event: unknown) => event;
+      const event = { agent: "claude", terminalId: "native", prompt: "Hello", inputKind: "text" };
+      stored.set(PRESETS_KEY, { version: 2, presets: [], seeded: [] });
+      expect(await prompt(event, next)).toEqual(event);
+      expect(notify).not.toHaveBeenCalled();
+      const named = { ...event, prompt: "@team docs-write\nWrite docs" };
+      expect(await prompt(named, next)).toEqual(named);
+      expect.soft(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/preset store.*version 2/));
+      await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+      await writeFile(join(dir, ".conductor/teams/local.team.json"), serializeTeam(draft("Local Choice")));
+      expect.soft(await prompt({ ...event, prompt: "@team local\nWrite docs" }, next)).toMatchObject({
+        prompt: expect.stringContaining("Local Choice"),
+      });
+      stored.set(PRESETS_KEY, [
+        { id: "p-one", team: draft("Review") }, { id: "p-two", team: draft("review") },
+      ]);
+      const launching = { agent: "claude", terminalId: "launching", workspaceId, command: "claude '@team REVIEW\nCheck this'", env: { PATH: "/usr/bin" } };
+      expect(await launch(launching, next)).toMatchObject({
+        command: launching.command, env: { PATH: expect.stringMatching(/bin.*\/usr\/bin/), AGENT_TEAM_SOCKET: expect.any(String) },
+      });
+      expect(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/p-one.*p-two/));
     } finally {
       deactivateWorker();
       runCli.mockRestore();
       rawCli.mockRestore();
+      focused.mockRestore();
+      notify.mockRestore();
       if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
       if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;
     }
@@ -227,6 +263,38 @@ describe("a stored preset value", () => {
     expect(stored.get(PRESETS_KEY)).toEqual(value);
   });
 
+  it("keeps aggregate state and project-file CLI starts usable when preset storage is unreadable", async () => {
+    const { orca } = fakeStorage({ version: 2, presets: [], seeded: [] });
+    const project = { id: "p", name: "App", path: dir, kind: "folder", hostId: "local" };
+    vi.spyOn(orca.host, "call").mockImplementation(async <T,>() => ({ projects: [project] }) as T);
+    const { api, store } = apiFor(orca, "aggregate-state");
+    await store.load();
+    await store.setLead({
+      terminalId: "existing", workspaceId: null, projectId: "p", projectName: "App", path: dir,
+      source: { kind: "preset", presetId: "p-1" }, team: draft("Original preset team"), mode: null, locked: null,
+      roles: [], brief: null, agentSessionId: null, createdAt: "2026-03-01T10:00:00Z", endedAt: "2026-03-01T11:00:00Z",
+    });
+    await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+    const file = ".conductor/teams/local.team.json";
+    await writeFile(join(dir, file), serializeTeam(draft("Local")));
+    const start = vi.spyOn(api, "start").mockImplementation(async (input) => ({ terminalId: "started", workspaceId: "local", path: input.workspacePath! }));
+    const run = (command: string, ...args: string[]) => handleClient(
+      { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: dir, client: true },
+      { api, workspaces: async () => [], lastReply: async () => null, send: async () => false, state: () => null },
+    );
+    const message = /preset store.*version 2.*update Conductor/i;
+
+    expect(await api.state()).toMatchObject({ projects: [{ id: "p" }], pluginReady: { problems: [expect.stringMatching(message)] } });
+    await expect(api.presets()).rejects.toThrow(message);
+    expect(await run("sessions", "--all")).toMatchObject({ isError: false, text: expect.stringContaining("Original preset team") });
+    expect(await run("projects")).toMatchObject({ isError: false, text: expect.stringMatching(message) });
+    expect(await run("start", project.name, "--team", file, "Do it")).toMatchObject({ isError: false });
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ team: { kind: "file", file, root: dir } }));
+    expect(await run("start", project.name, "--preset", "p-1", "Do it")).toMatchObject({ isError: true, text: expect.stringMatching(message) });
+    expect(await run("presets")).toMatchObject({ isError: true, text: expect.stringMatching(message) });
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it("writes nothing when the read itself fails", async () => {
     const { orca, stored, writes } = fakeStorage();
     vi.spyOn(orca.storage, "get").mockRejectedValue(new Error("storage is gone"));
@@ -256,7 +324,7 @@ describe("what the user changed", () => {
 
   it("deletes a damaged legacy built-in by ID and remembers the deletion", async () => {
     const other = { id: "untouched", team: false };
-    const { orca, stored } = fakeStorage([{ id: "docs-write", team: false }, other]);
+    const { orca, stored } = fakeStorage([{ id: " docs-write ", team: false }, other]);
     const { api } = apiFor(orca, "delete-damaged");
     expect(await api.deletePreset({ id: "docs-write" })).toEqual({ ok: true });
     expect(canonical(stored)).toEqual({ version: 1, presets: [other], seeded: ["docs-write"] });
@@ -454,12 +522,14 @@ function apiFor(orca: OrcaWorker, name: string) {
   const adapter = new OrcaAdapter(orca);
   const openFile = vi.spyOn(adapter, "openFile").mockResolvedValue(undefined);
   vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([]);
+  const store = new Store(join(dir, name));
   return {
     adapter,
     openFile,
+    store,
     api: createApi({
       adapter,
-      store: new Store(join(dir, name)),
+      store,
       workItems: new WorkItems(join(dir, name)),
       eventLog: new EventLog(join(dir, name)),
       intake: {} as never,

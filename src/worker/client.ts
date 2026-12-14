@@ -789,12 +789,17 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         for (const team of project.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
         if (!project.teams.length) lines.push("  no team file yet");
       }
-      if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset) => `  ${teamTitle(preset.team)} (${preset.id}) · ${preset.team.mode}`));
-      return ok(lines.length ? lines : ["Orca has no projects yet."], { projects: state.projects, presets: state.presets.map((preset) => ({ id: preset.id, name: teamTitle(preset.team), mode: preset.team.mode })) });
+      if (state.presetProblem !== undefined) lines.push("", state.presetProblem);
+      else if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset) => `  ${teamTitle(preset.team)} (${preset.id}) · ${preset.team.mode}`));
+      return ok(lines.length ? lines : ["Orca has no projects yet."], {
+        projects: state.projects, presets: state.presets.map((preset) => ({ id: preset.id, name: teamTitle(preset.team), mode: preset.team.mode })),
+        ...(state.presetProblem !== undefined && { presetProblem: state.presetProblem }),
+      });
     }
 
     case "presets": {
-      const { presets } = await api.state();
+      const { presets, presetProblem } = await api.state();
+      if (presetProblem !== undefined) return fail(presetProblem);
       return ok(presets.length ? presets.map(presetLine) : ["No presets yet. Save a team as a preset from the team editor."], {
         presets: presets.map((preset) => ({ id: preset.id, name: teamTitle(preset.team), mode: preset.team.mode, lead: preset.team.lead, roles: preset.team.roles.map((role) => ({ name: role.name, agent: role.agent, model: role.model })), candidates: preset.team.candidates.map((entry) => ({ name: entry.name, agent: entry.agent, model: entry.model })) })),
       });
@@ -908,7 +913,10 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         if (flags.entry !== undefined && !entry) return fail("--entry takes a git ref.");
         const imported = await importPlan({
           root: path, path: planPath, phase, entry, source: "start-plan",
-          resolveTeam: (name) => resolvePlanTeam(path, name, state.presets),
+          resolveTeam: (name) => resolvePlanTeam(path, name, async () => {
+            if (state.presetProblem !== undefined) throw new Error(state.presetProblem);
+            return state.presets;
+          }),
         });
         if (!imported.ok) return fail(formatPlanErrors(imported.errors));
         const source = imported.team.source;
@@ -927,10 +935,15 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         if (flags.preset !== undefined && !presetWanted) return fail(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
         if (presetWanted && flags.team !== undefined) return fail("Give --team or --preset, not both.");
         const wanted = presetWanted ?? text(flags.team) ?? (project.teams.length === 1 ? project.teams[0]!.file : state.settings.defaultTeam || undefined);
-        if (!wanted) return fail(`${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"}) or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
+        if (!wanted) {
+          const hint = `${project.name} has ${project.teams.length ? `${project.teams.length} teams` : "no team file"}: name one with --team (${project.teams.map((team) => team.title).join(", ") || "none"})`;
+          return fail(state.presetProblem !== undefined ? `${hint}. ${state.presetProblem}`
+            : `${hint} or a preset with --preset (${state.presets.map((entry) => teamTitle(entry.team)).join(", ") || "none"}).`);
+        }
         const key = wanted.toLowerCase();
         const file = presetWanted ? undefined
           : project.teams.find((team) => team.file === wanted || team.title.toLowerCase() === key || team.file.toLowerCase().endsWith(`/${key}.team.json`));
+        if (!file && state.presetProblem !== undefined) return fail(state.presetProblem);
         const preset = file ? undefined : matchPreset(state.presets, wanted, "prefix");
         if (typeof preset === "string") return fail(preset);
         if (!file && !preset) {

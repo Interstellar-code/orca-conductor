@@ -70,7 +70,7 @@ const runsPage: RunListPage = {
   nextCursor: "c1",
 };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
   const queries: RunListQuery[] = [];
@@ -85,7 +85,7 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; preset
       { id: "p-9", team: { ...team, name: "Fast pair", candidates: [{ name: "", agent: "codex", model: "gpt-5.5", notes: "" }] }, updatedAt: "" },
       { id: "p-7", team: { ...team, name: "Fast review", mode: "delegation" }, updatedAt: "" },
       { id: "p-5", team: { ...team, name: "web" }, updatedAt: "" },
-    ], settings: { directive: true, defaultTeam: "" } }),
+    ], presetProblem: options.presetProblem, settings: { directive: true, defaultTeam: "" } }),
     start: async (input: StartInput) => {
       started.push(input);
       return { terminalId: "term_new", workspaceId: "w1", path: input.workspacePath ?? "/wt/new" };
@@ -231,6 +231,16 @@ none
       brief: { at, roles: ["builder"], plan: { source: "start-plan", phase: 1, phases: 2, labels: [1], path } },
     }]);
     expect(started[0]).not.toHaveProperty("newWorkspace");
+  });
+
+  it("keeps project-file plans usable and reports the store error for preset plans", async () => {
+    const presetProblem = "The preset store uses unsupported version 2. Update Conductor.";
+    const { run, started } = harness({ projects: [project], workspaces: [{ path: root, projectId: project.id }], presets: [], presetProblem });
+    expect(await run("start", root, "--plan", path, "--phase", "1")).toMatchObject({ isError: false });
+    expect(await run("start", root, "--plan", path, "--phase", "2", "--entry", "HEAD")).toMatchObject({
+      isError: true, text: expect.stringContaining(`[TEAM_RESOLVE]: ${presetProblem}`),
+    });
+    expect(started).toHaveLength(1);
   });
 
   it("does not call start when flags conflict, the workspace is not registered, or plan validation fails", async () => {

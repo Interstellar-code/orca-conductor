@@ -68,24 +68,31 @@ const StoredPresets = z.strictObject({
 });
 const presetWrites = new WeakMap<OrcaWorker["storage"], Promise<unknown>>();
 
+export class PresetStoreError extends Error {}
+
 function unpackPresets(value: unknown): { presets: readonly unknown[]; seeded: readonly string[] } {
   if (value == null) return { presets: [], seeded: [] };
   if (Array.isArray(value)) return { presets: value, seeded: [] };
   const parsed = StoredPresets.safeParse(value);
   if (parsed.success) return parsed.data;
   if (typeof value === "object" && "version" in value && typeof value.version === "number" && value.version !== 1) {
-    throw new Error(`The preset store uses unsupported version ${value.version}. Update Conductor to a version that supports it.`);
+    throw new PresetStoreError(`The preset store uses unsupported version ${value.version}. Update Conductor to a version that supports it.`);
   }
   const fields = parsed.error.issues.map(({ path, message }) => path.length ? `${path.join(".")}: ${message}` : message).join("; ");
-  throw new Error(`The preset store is malformed (${fields}). Restore it from a backup before editing presets.`);
+  throw new PresetStoreError(`The preset store is malformed (${fields}). Restore it from a backup before editing presets.`);
 }
 
 function storedPresetId(entry: unknown): string | undefined {
-  return entry !== null && typeof entry === "object" && "id" in entry && typeof entry.id === "string" ? entry.id : undefined;
+  if (entry === null || typeof entry !== "object" || !("id" in entry)) return undefined;
+  const parsed = PresetSchema.shape.id.safeParse(entry.id);
+  return parsed.data;
 }
 
 export async function readPresets(orca: OrcaWorker): Promise<Preset[]> {
-  const { presets } = unpackPresets(await orca.storage.get(PRESETS_KEY));
+  const raw = await orca.storage.get(PRESETS_KEY).catch((cause: unknown) => {
+    throw new PresetStoreError(cause instanceof Error ? cause.message : String(cause), { cause });
+  });
+  const { presets } = unpackPresets(raw);
   return presets.flatMap((entry) => {
     const parsed = PresetSchema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
@@ -179,7 +186,12 @@ export async function teamOfLead(orca: OrcaWorker, lead: LeadSession): Promise<{
     return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
   }
   if (source.kind === "preset") {
-    const preset = (await readPresets(orca)).find((entry) => entry.id === source.presetId);
+    const presets = await readPresets(orca).catch((error: unknown) => {
+      if (!(error instanceof PresetStoreError)) throw error;
+      return null;
+    });
+    if (!presets) return { team: lead.team, source: "an unreadable preset store (using the copy taken when the session started)" };
+    const preset = presets.find((entry) => entry.id === source.presetId);
     if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: `the preset "${teamTitle(preset.team)}"` };
     return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
   }
@@ -195,7 +207,7 @@ export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: str
   if (wanted) {
     const folded = wanted.toLowerCase();
     const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
-    const file = files.find((entry) => entry.file.toLowerCase() === wantedFile)
+    const file = files.find((entry) => entry.file === wanted || entry.file.toLowerCase() === wantedFile)
       ?? files.find((entry) => entry.title.toLowerCase() === folded);
     if (file) return { team: file.team!, source: { kind: "file", file: file.file } };
   }

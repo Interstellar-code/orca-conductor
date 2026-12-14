@@ -8,7 +8,7 @@ import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { MAX_PLAN_BYTES, parsePlan, projectPlan, validatePlan } from "../shared/plan-template";
 import { matchPreset, TEAM_SUFFIX, type Preset, type Team } from "../shared/team";
 import type { TeamSource } from "./store";
-import { teamFiles } from "./teams";
+import { AmbiguousPresetError, teamFiles } from "./teams";
 
 interface ImportIssue {
   path: string;
@@ -40,16 +40,18 @@ export function formatPlanErrors(errors: readonly ImportIssue[]): string {
   return errors.map(({ path, line, code, message }) => `${path}${line === null ? "" : `:${line}`} [${code}]: ${message}`).join("\n");
 }
 
+export class InvalidPlanTeamFileError extends Error {}
+
 /** As with --team: explicit checkout file, title or filename stem, then a preset. */
-export async function resolvePlanTeam(root: string, name: string, presets: readonly Preset[]): Promise<ResolvedPlanTeam | null> {
+export async function resolvePlanTeam(root: string, name: string, presets: readonly Preset[] | (() => Promise<readonly Preset[]>)): Promise<ResolvedPlanTeam | null> {
   const key = name.toLowerCase();
   const file = (await teamFiles(root)).find((candidate) => candidate.file === name || candidate.title.toLowerCase() === key || candidate.file.toLowerCase().endsWith(`/${key}${TEAM_SUFFIX}`));
   if (file) {
-    if (!file.team) throw new Error(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
+    if (!file.team) throw new InvalidPlanTeamFileError(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
     return { team: file.team, source: { kind: "file", file: file.file } };
   }
-  const preset = matchPreset(presets, name, "prefix");
-  if (typeof preset === "string") throw new Error(preset);
+  const preset = matchPreset(typeof presets === "function" ? await presets() : presets, name, "prefix");
+  if (typeof preset === "string") throw new AmbiguousPresetError(preset);
   return preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null;
 }
 
