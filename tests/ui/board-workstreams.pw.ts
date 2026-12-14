@@ -2,8 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
-async function openWideFlow(page: Page) {
-  const errors = await openBoardPage(page, { tab: "workstreams", production: true, width: 800 });
+async function openWideFlow(page: Page, width = 800) {
+  const errors = await openBoardPage(page, { tab: "workstreams", production: true, width });
   const canvas = page.getByRole("group", { name: "Workstream flow", exact: true });
   const intake = canvas.getByRole("button", { name: "Intake", exact: true });
   const farBlock = canvas.getByRole("button", { name: "Tests pass?", exact: true });
@@ -89,6 +89,31 @@ test("dragging the canvas background pans without selecting a block", async ({ p
   await page.mouse.up();
   await expect.poll(async () => (await position(intake)).left).toBeCloseTo(-168, 0);
   await expect(canvas.getByRole("button", { pressed: true })).toHaveCount(0);
+});
+
+test("starting a drag with the inspector open keeps the camera stable when the canvas widens", async ({ page }) => {
+  const { canvas, intake, position, scale } = await openWideFlow(page, 1400);
+  await page.getByRole("complementary", { name: "Running now" }).getByRole("button", { name: /Planning/ }).click();
+  const inspector = page.getByRole("complementary", { name: "Planning" });
+  await expect(inspector).toBeVisible();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect.poll(scale).toBeGreaterThan(.8);
+  const zoom = await scale();
+  const viewport = (await canvas.boundingBox())!;
+  const before = await position(intake);
+  const x = viewport.x + viewport.width * .8;
+  const y = viewport.y + viewport.height * .8;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(inspector).toHaveCount(0);
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(viewport.width);
+  await expect.poll(() => canvas.evaluate((svg: SVGSVGElement) => svg.viewBox.baseVal.width / svg.getBoundingClientRect().width)).toBeCloseTo(1 / zoom, 3);
+  await expect.poll(async () => (await position(intake)).left).toBeCloseTo(before.left, 0);
+  await expect.poll(async () => (await position(intake)).top).toBeCloseTo(before.top, 0);
+  await page.mouse.move(x - 80, y - 45);
+  await expect.poll(async () => (await position(intake)).left).toBeCloseTo(before.left - 80, 0);
+  await expect.poll(async () => (await position(intake)).top).toBeCloseTo(before.top - 45, 0);
+  await page.mouse.up();
 });
 
 for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const) {
@@ -186,7 +211,7 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
       await expect(inspector).toHaveCount(0);
     });
 
-    test("the team modal names its shared stages and restores focus on Escape", async ({ page }) => {
+    test("the team modal names its shared stages, contains focus, and restores it on close", async ({ page }) => {
       const { board, rail, errors } = await open(page);
       await board.getByRole("navigation", { name: "Workstreams" }).getByRole("button", { name: "Support" }).click();
       await rail.getByRole("button", { name: /QA.*escalated/ }).click();
@@ -204,10 +229,22 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
           - button "Close"
           - button "Edit in Teams →"
       `);
+      const close = dialog.getByRole("button", { name: "Close" });
+      const edit = dialog.getByRole("button", { name: /Edit in Teams/ });
       await expect(dialog).toHaveAttribute("aria-modal", "true");
-      await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+      await expect(close).toBeFocused();
       await capture(page, page.locator(".wf-modal-backdrop"), "team-modal", errors);
+      await page.keyboard.press("Shift+Tab");
+      await expect(edit).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(close).toBeFocused();
+      await trigger.evaluate((button: HTMLButtonElement) => button.focus());
+      await expect(close).toBeFocused();
       await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await trigger.click();
+      await close.click();
       await expect(dialog).toHaveCount(0);
       await expect(trigger).toBeFocused();
     });
