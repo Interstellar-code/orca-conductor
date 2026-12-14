@@ -223,6 +223,8 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   approvalId?: string | null;
   factoryVisit?: { blockId: string; visitAt: string };
   factoryRetryId?: string;
+  /** Initial factory roles selected at kickoff that have not joined yet. */
+  initialStaffing?: string[];
   /** Team: the round in progress. Delegation: the batch of tasks in progress. */
   round: number;
   /** Team: rounds to run before the lead integrates. Delegation: always equal to `round`. */
@@ -478,7 +480,7 @@ export function roundComplete(run: Run): boolean {
 
 /** Every member finished the run's last round or batch and no open task is waiting for an idle member; a follow-up may still reopen it. */
 export function runFinished(run: Run): boolean {
-  return roundComplete(run) && (run.mode === "delegation" || (run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length));
+  return !run.initialStaffing?.length && roundComplete(run) && (run.mode === "delegation" || (run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length));
 }
 
 export function workingMembers(run: Run): RunMember[] {
@@ -558,7 +560,7 @@ export function nextStep(run: Run): NextStep {
     if (plans.length || verdicts.length) return { kind: "none" };
   }
   if (tell) return tell;
-  if (!roundComplete(run)) return { kind: "none" };
+  if (run.initialStaffing?.length || !roundComplete(run)) return { kind: "none" };
   // The next (review) round starts once the round's work is done: an open task goes to the lead instead.
   if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
   if (run.notifiedRound >= run.round) return { kind: "none" };

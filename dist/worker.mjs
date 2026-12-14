@@ -20201,7 +20201,7 @@ function roundComplete(run) {
   return run.members.length > 0 && !run.members.some(busy);
 }
 function runFinished(run) {
-  return roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
+  return !run.initialStaffing?.length && roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
 }
 function workingMembers(run) {
   return run.members.filter(busy);
@@ -20246,7 +20246,7 @@ function nextStep(run) {
     if (plans.length || verdicts.length) return { kind: "none" };
   }
   if (tell) return tell;
-  if (!roundComplete(run)) return { kind: "none" };
+  if (run.initialStaffing?.length || !roundComplete(run)) return { kind: "none" };
   if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
   if (run.notifiedRound >= run.round) return { kind: "none" };
   if (!run.members.some((member) => !member.collected)) return { kind: "none" };
@@ -24647,6 +24647,16 @@ async function startHold(state, projectId, _now) {
 }
 async function startAllowed(state, projectId, now2) {
   return await startHold(state, projectId, now2) === null;
+}
+function factoryStaffingAllowed(items, state, run, now2) {
+  return items.withFlowLock(async () => {
+    if (!run.itemId || !run.projectId) return false;
+    const item = await items.get(run.itemId);
+    if (!item || item.projectId !== run.projectId || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return false;
+    const visit5 = currentVisit(item);
+    if (!visit5 || visit5.runId !== null && visit5.runId !== run.id || (run.factoryVisit ? visit5.stage !== run.factoryVisit.blockId || visit5.at !== run.factoryVisit.visitAt || visit5.workstream !== run.workstream : visit5.runId !== run.id)) return false;
+    return startAllowed(state, item.projectId, now2);
+  });
 }
 
 // src/worker/plan-import.ts
@@ -30189,12 +30199,14 @@ async function memberTurnEnded(terminalId, member) {
   const worked = (seenWorking.get(terminalId) ?? 0) >= since;
   return { ended: agent !== "claude" && worked && Date.now() - since > 15e3, text: null };
 }
-var canEndRun = (run) => run.members.length === 0 || roundComplete(run);
+var factoryStaffingInFlight = (run) => Boolean(run.itemId) && isStaffing(run.id);
+var canEndRun = (run) => !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
 async function closeActive(leadId, runs = store) {
   const active = runs.leadRun(leadId, true);
   if (!active) return { error: null, closedId: null };
   const closed = await runs.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
+    if (factoryStaffingInFlight(closed)) return { error: "Members are still starting. Wait for staffing to finish.", closedId: null };
     const working = workingMembers(closed).map((member) => member.title).join(", ");
     return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
   }
@@ -30249,6 +30261,23 @@ async function selectedFactoryVisit(ctx, pending, mark) {
   }
   return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
 }
+function initialTeamRoles(run, roles, lazy2) {
+  if (!lazy2) return [...roles];
+  const ready = new Set(unstaffedRoles(run).map(key));
+  return roles.filter((role2) => ready.has(key(role2)) || !run.tasks.some((task) => task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(role2)));
+}
+function recoverInitialStaffing(run, lead) {
+  if (run.initialStaffing || !lead.brief) return run;
+  const teamRoles = lead.team.roles;
+  const roles = /* @__PURE__ */ new Set();
+  for (const name2 of [...lead.brief.roles, ...run.tasks.flatMap(({ role: role2 }) => role2 ? [role2] : [])]) {
+    const home2 = homeRole(run, name2);
+    const role2 = teamRoles.find(({ name: name3 }) => home2 !== null && key(name3) === key(home2));
+    if (role2) roles.add(role2.name);
+  }
+  const initialStaffing = initialTeamRoles(run, [...roles], sessionsOf(lead.team).lazyStart);
+  return initialStaffing.length ? { ...run, initialStaffing } : run;
+}
 var KickoffNotStarted = class extends ApprovalError {
 };
 function kickoffDisposition(result) {
@@ -30296,7 +30325,7 @@ async function materializeApprovalKickoff(runs, intent, deps) {
     if (digest4 !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH", true);
     const closing = await closeActive(run.leadAgentId, runs);
     if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH", true);
-    persisted = await runs.create(run);
+    persisted = await runs.create(signedScope && lead ? recoverInitialStaffing(run, lead) : run);
     await markSuperseded(closing.closedId, persisted.id, runs);
   }
   const pending = runs.pendingBrief(run.leadAgentId);
@@ -30317,7 +30346,11 @@ async function endOrphanedRuns() {
   }
 }
 var staffing = /* @__PURE__ */ new Set();
-var isStaffing = (runId) => [...staffing].some((lock) => lock.startsWith(`${runId}:`));
+function isStaffing(runId) {
+  const prefix = `${runId}:`;
+  for (const lock of staffing) if (lock.startsWith(prefix)) return true;
+  return false;
+}
 function staffableRoles(ctx, run) {
   if (run.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) return [];
   return unstaffedRoles(run).filter((role2) => {
@@ -30325,31 +30358,84 @@ function staffableRoles(ctx, run) {
     return spec !== null && spec.name !== HELPER;
   });
 }
+async function dispatchForRun(ctx, run, spec, prompt) {
+  if (run.itemId) {
+    if (!await approvalKickoff?.admitStaffing?.(run) || store.get(run.id)?.status !== "active") return null;
+  }
+  try {
+    return await dispatch(ctx, run.leadAgentId, spec, prompt);
+  } catch (error62) {
+    await failInitialStaffing(run, spec.name, error62 instanceof Error ? error62.message : String(error62));
+    throw error62;
+  }
+}
+function staffedInitialRole(run, role2) {
+  if (!run.initialStaffing?.includes(role2)) return run;
+  const remaining = run.initialStaffing.filter((name2) => name2 !== role2);
+  return { ...run, initialStaffing: remaining.length ? remaining : void 0 };
+}
+async function failInitialStaffing(run, role2, reason2) {
+  if (!run.initialStaffing?.includes(role2)) return;
+  await store.mutate(run.id, (current) => {
+    const next = staffedInitialRole(current, role2);
+    return next === current ? current : addPost(next, {
+      author: "plugin",
+      agentId: "plugin",
+      kind: "note",
+      text: `${role2} could not start: ${reason2}`,
+      to: ["lead"],
+      files: []
+    }, now()).run;
+  });
+}
+var resumedStaffing = /* @__PURE__ */ new Set();
+function wakeResumedStaffing(runId) {
+  if (!resumedStaffing.has(runId) || isStaffing(runId)) return;
+  resumedStaffing.delete(runId);
+  return advance(runId).catch((error62) => orca().orca.log(`Factory staffing after Resume (${runId}): ${String(error62)}`));
+}
+async function resumeFactoryStaffing(projectId) {
+  const started = [];
+  for (const run of store.activeRuns()) {
+    if (!run.itemId || run.projectId !== projectId) continue;
+    resumedStaffing.add(run.id);
+    const wake = wakeResumedStaffing(run.id);
+    if (wake) started.push(wake);
+  }
+  await Promise.all(started);
+}
 async function staff(runId) {
   const run = store.get(runId);
   if (!run || run.mode !== "team" || run.status !== "active" || !run.brief) return;
-  const roles = unstaffedRoles(run).filter((role2) => !staffing.has(`${runId}:${key(role2)}`));
-  if (!roles.length) return;
+  const readyRoles = unstaffedRoles(run);
+  if (!readyRoles.length && !run.initialStaffing?.length) return;
+  const roles = run.initialStaffing ? /* @__PURE__ */ new Set([...run.initialStaffing, ...readyRoles]) : readyRoles;
   const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
   for (const role2 of roles) {
     const current = store.get(runId);
-    if (current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) break;
+    if (!current || current.status !== "active") break;
+    if (!current.initialStaffing?.includes(role2) && current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) continue;
     const spec = tabSpec(ctx, current.tabs ?? {}, role2);
-    if (!spec) continue;
+    if (!spec) {
+      await failInitialStaffing(current, role2, "Role is no longer configured.");
+      continue;
+    }
     const lock = `${runId}:${key(spec.name)}`;
-    if (staffing.has(lock)) continue;
+    if (staffing.has(lock) || current.members.some((member) => !member.retired && member.state !== "failed" && key(member.role) === key(spec.name))) continue;
     staffing.add(lock);
     try {
-      const started = await dispatch(ctx, run.leadAgentId, spec, teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
+      const started = await dispatchForRun(ctx, current, spec, teamKickoffPrompt(current, current.brief, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
+      if (!started) continue;
       await store.mutate(runId, (latest) => {
         const reopened2 = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
-        return addPost(upsertMember(reopened2, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
+        return addPost(upsertMember(staffedInitialRole(reopened2, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error62) {
       console.error(`[conductor] run ${runId}: could not staff ${role2}`, error62);
     } finally {
       staffing.delete(lock);
+      void wakeResumedStaffing(runId);
     }
   }
 }
@@ -31257,6 +31343,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         }
         const board = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp);
         if (board.errors.length) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(board.errors.join("\n"));
+        const initial = initialTeamRoles(board.run, specs.map(({ name: name2 }) => name2), sessionsOf(ctx.team).lazyStart);
+        if (mark && initial.length && (!reservation || reservation.run.initialStaffing)) board.run.initialStaffing = initial;
         if (reservation && !isDeepStrictEqual4(reservation.run, board.run)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
         run = reservation?.run ?? board.run;
         if (mark && !reservation) await store.reserveFactoryKickoff(agent.id, candidate, mark.effectId, run);
@@ -31319,21 +31407,23 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
               if (digest4 !== pending.plan.digest) return refuseKickoff(digest4 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
-            run = await store.create(run);
+            run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
             if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
           const roster = rosterOf(ctx, run, specs);
-          const readyNow = new Set(unstaffedRoles(run).map(key));
-          const hasTasks = (spec) => run.tasks.some((task) => task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(spec.name));
           for (const spec of specs) {
-            if (sessionsOf(ctx.team).lazyStart && hasTasks(spec) && !readyNow.has(key(spec.name))) {
+            if (!initial.includes(spec.name)) {
               lines.push(`- ${spec.name}: starts when its first task is ready`);
               continue;
             }
             try {
-              const started = await dispatch(ctx, agent.id, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
-              run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              const started = await dispatchForRun(ctx, run, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
+              if (!started) {
+                lines.push(`- ${spec.name}: staffing held until the factory can start members`);
+                continue;
+              }
+              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
               lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
               if (started.note) lines.push(`  ${started.note}`);
               const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
@@ -31344,6 +31434,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           }
         } finally {
           for (const lock of locks) staffing.delete(lock);
+          void wakeResumedStaffing(run.id);
         }
         return ok([
           `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
@@ -31621,6 +31712,7 @@ ${page.text}`));
         return endRun(noted, { endReason: "lead-closed", now: at3, lead: outcome ? { outcome, note: closingNote } : void 0 });
       });
       if (run.status === "active") {
+        if (factoryStaffingInFlight(run)) return fail("Members are still starting. Wait for staffing to finish.");
         return fail(`${workingMembers(run).map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
       }
       let archived = 0;
@@ -40509,6 +40601,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       item: (id8) => workItems.get(id8),
       refreshGate: changed,
       kickoffChanged: changed,
+      admitStaffing: (run) => factoryStaffingAllowed(workItems, factoryState, run, clock()),
       consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
       refusePlanStart: async (id8, effectId, visit5, code) => {
         await engine.handle(id8, { type: "plan-approval-refused", effectId, visit: visit5, detail: new ApprovalError(code).message });
@@ -40559,6 +40652,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (!current.paused) return { projectId, changed: false };
         const result = await engine.resume(projectId, operationId, true, principal.via);
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
+        if (result.changed) void resumeFactoryStaffing(projectId);
         return { projectId, changed: result.changed };
       } }
     };

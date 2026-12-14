@@ -81,6 +81,7 @@ let orchestra: Orchestra | null = null;
 export interface ApprovalKickoffDeps {
   approvals: ApprovalService;
   item(id: string): Promise<WorkItem | undefined>;
+  admitStaffing?(run: Run): Promise<boolean>;
   refreshGate?(itemId: string, code: ApprovalErrorCode): void | Promise<void>;
   consumeFactoryPlan?(intent: ApprovalKickoffIntent): Promise<unknown>;
   rejectContinuation?(itemId: string, effectId: string, code: ApprovalErrorCode): Promise<void>;
@@ -506,7 +507,8 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
   return { ended: agent !== "claude" && worked && Date.now() - since > 15_000, text: null };
 }
 
-const canEndRun = (run: Run) => run.members.length === 0 || roundComplete(run);
+const factoryStaffingInFlight = (run: Run) => Boolean(run.itemId) && isStaffing(run.id);
+const canEndRun = (run: Run) => !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
 
 /** Closes the lead's active run so a new one can start; refuses while its members still work. */
 async function closeActive(leadId: string, runs = store): Promise<{ error: string | null; closedId: string | null }> {
@@ -514,6 +516,7 @@ async function closeActive(leadId: string, runs = store): Promise<{ error: strin
   if (!active) return { error: null, closedId: null };
   const closed = await runs.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.status === "active") {
+    if (factoryStaffingInFlight(closed)) return { error: "Members are still starting. Wait for staffing to finish.", closedId: null };
     const working = workingMembers(closed).map((member) => member.title).join(", ");
     return { error: `Run ${closed.id} (${closed.mode} mode) is still working (${working}). End your turn until it finishes (the plugin tells you), or use ${LEAD_TOOLS.send} to adjust it.`, closedId: null };
   }
@@ -583,6 +586,27 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
   return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
 }
 
+function initialTeamRoles(run: Run, roles: readonly string[], lazy: boolean): string[] {
+  if (!lazy) return [...roles];
+  const ready = new Set(unstaffedRoles(run).map(key));
+  return roles.filter((role) => ready.has(key(role)) || !run.tasks.some((task) =>
+    task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(role)));
+}
+
+/** Older signed reservations did not save their initial roster. Recover it from the bound brief and cached team. */
+function recoverInitialStaffing(run: Run, lead: LeadSession): Run {
+  if (run.initialStaffing || !lead.brief) return run;
+  const teamRoles = lead.team.roles;
+  const roles = new Set<string>();
+  for (const name of [...lead.brief.roles, ...run.tasks.flatMap(({ role }) => role ? [role] : [])]) {
+    const home = homeRole(run, name);
+    const role = teamRoles.find(({ name }) => home !== null && key(name) === key(home));
+    if (role) roles.add(role.name);
+  }
+  const initialStaffing = initialTeamRoles(run, [...roles], sessionsOf(lead.team).lazyStart);
+  return initialStaffing.length ? { ...run, initialStaffing } : run;
+}
+
 class KickoffNotStarted extends ApprovalError {}
 
 export function kickoffDisposition(result: Run | ApprovalError): ApprovalErrorCode | "pending" | void {
@@ -631,7 +655,7 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
     if (digest !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH", true);
     const closing = await closeActive(run.leadAgentId, runs);
     if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH", true);
-    persisted = await runs.create(run);
+    persisted = await runs.create(signedScope && lead ? recoverInitialStaffing(run, lead) : run);
     await markSuperseded(closing.closedId, persisted.id, runs);
   }
   const pending = runs.pendingBrief(run.leadAgentId);
@@ -658,7 +682,11 @@ export async function endOrphanedRuns(): Promise<void> {
 // Moving a run along
 
 const staffing = new Set<string>();
-const isStaffing = (runId: string) => [...staffing].some((lock) => lock.startsWith(`${runId}:`));
+function isStaffing(runId: string): boolean {
+  const prefix = `${runId}:`;
+  for (const lock of staffing) if (lock.startsWith(prefix)) return true;
+  return false;
+}
 
 /** Roles with ready work and no member that the plugin can still staff: known roles, while the run has room. */
 function staffableRoles(ctx: LeadContext, run: Run): string[] {
@@ -666,33 +694,87 @@ function staffableRoles(ctx: LeadContext, run: Run): string[] {
   return unstaffedRoles(run).filter((role) => { const spec = tabSpec(ctx, run.tabs ?? {}, role); return spec !== null && spec.name !== HELPER; });
 }
 
-/** Starts a member for each role that has a ready task but no member in the run yet, up to MAX_TEAM_SIZE. */
+async function dispatchForRun(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<Awaited<ReturnType<typeof dispatch>> | null> {
+  if (run.itemId) {
+    if (!await approvalKickoff?.admitStaffing?.(run) || store.get(run.id)?.status !== "active") return null;
+  }
+  try {
+    return await dispatch(ctx, run.leadAgentId, spec, prompt);
+  } catch (error) {
+    await failInitialStaffing(run, spec.name, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+}
+
+function staffedInitialRole(run: Run, role: string): Run {
+  if (!run.initialStaffing?.includes(role)) return run;
+  const remaining = run.initialStaffing.filter((name) => name !== role);
+  return { ...run, initialStaffing: remaining.length ? remaining : undefined };
+}
+
+async function failInitialStaffing(run: Run, role: string, reason: string): Promise<void> {
+  if (!run.initialStaffing?.includes(role)) return;
+  await store.mutate(run.id, (current) => {
+    const next = staffedInitialRole(current, role);
+    return next === current ? current : addPost(next, { author: "plugin", agentId: "plugin",
+      kind: "note", text: `${role} could not start: ${reason}`, to: ["lead"], files: [] }, now()).run;
+  });
+}
+
+const resumedStaffing = new Set<string>();
+
+function wakeResumedStaffing(runId: string): Promise<void> | undefined {
+  if (!resumedStaffing.has(runId) || isStaffing(runId)) return;
+  resumedStaffing.delete(runId);
+  return advance(runId).catch((error) => orca().orca.log(`Factory staffing after Resume (${runId}): ${String(error)}`));
+}
+
+export async function resumeFactoryStaffing(projectId: string): Promise<void> {
+  const started: Promise<void>[] = [];
+  for (const run of store.activeRuns()) {
+    if (!run.itemId || run.projectId !== projectId) continue;
+    resumedStaffing.add(run.id);
+    const wake = wakeResumedStaffing(run.id);
+    if (wake) started.push(wake);
+  }
+  await Promise.all(started);
+}
+
+/** Starts held initial roles and roles with ready work, up to MAX_TEAM_SIZE. */
 async function staff(runId: string): Promise<void> {
   const run = store.get(runId);
   if (!run || run.mode !== "team" || run.status !== "active" || !run.brief) return;
-  const roles = unstaffedRoles(run).filter((role) => !staffing.has(`${runId}:${key(role)}`));
-  if (!roles.length) return;
+  const readyRoles = unstaffedRoles(run);
+  if (!readyRoles.length && !run.initialStaffing?.length) return;
+  const roles = run.initialStaffing ? new Set([...run.initialStaffing, ...readyRoles]) : readyRoles;
   const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
   for (const role of roles) {
-    const current = store.get(runId)!;
-    if (current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) break;
+    const current = store.get(runId);
+    if (!current || current.status !== "active") break;
+    if (!current.initialStaffing?.includes(role) && current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) continue;
     const spec = tabSpec(ctx, current.tabs ?? {}, role);
-    if (!spec) continue; // An unknown role: the task stays open, and the lead sees it on the board.
+    if (!spec) {
+      // The task stays open; a removed initial role must not keep the whole run waiting.
+      await failInitialStaffing(current, role, "Role is no longer configured.");
+      continue;
+    }
     const lock = `${runId}:${key(spec.name)}`;
-    if (staffing.has(lock)) continue;
+    if (staffing.has(lock) || current.members.some((member) => !member.retired && member.state !== "failed" && key(member.role) === key(spec.name))) continue;
     staffing.add(lock);
     try {
-      const started = await dispatch(ctx, run.leadAgentId, spec, P.teamKickoffPrompt(current, current.brief!, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
+      const started = await dispatchForRun(ctx, current, spec, P.teamKickoffPrompt(current, current.brief!, rosterOf(ctx, current, [spec]), spec, headerFor(spec)));
+      if (!started) continue;
       await store.mutate(runId, (latest) => {
         // New work after the lead was told the run finished opens a new round, so the lead hears back again.
         const reopened = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
-        return addPost(upsertMember(reopened, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
+        return addPost(upsertMember(staffedInitialRole(reopened, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()), { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: spec.name })} joined the run for its open tasks.`, to: [], files: [] }, now()).run;
       });
       if (!started.continued) await attachWorker(ctx, run.leadAgentId, started, spec);
     } catch (error) {
       console.error(`[conductor] run ${runId}: could not staff ${role}`, error);
     } finally {
       staffing.delete(lock);
+      void wakeResumedStaffing(runId);
     }
   }
 }
@@ -1724,6 +1806,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
         const board = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp);
         if (board.errors.length) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(board.errors.join("\n"));
+        const initial = initialTeamRoles(board.run, specs.map(({ name }) => name), sessionsOf(ctx.team).lazyStart);
+        if (mark && initial.length && (!reservation || reservation.run.initialStaffing)) board.run.initialStaffing = initial;
         if (reservation && !isDeepStrictEqual(reservation.run, board.run)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
         run = reservation?.run ?? board.run;
         if (mark && !reservation) await store.reserveFactoryKickoff(agent.id, candidate!, mark.effectId, run);
@@ -1788,22 +1872,24 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
               if (digest !== pending.plan.digest) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
-            run = await store.create(run);
+            run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
             if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
           const roster = rosterOf(ctx, run, specs);
           // With lazy start, a role whose tasks all wait for others opens when its first task is ready (staff() does it).
-          const readyNow = new Set(unstaffedRoles(run).map(key));
-          const hasTasks = (spec: MemberSpec) => run.tasks.some((task) => task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(spec.name));
           for (const spec of specs) {
-            if (sessionsOf(ctx.team).lazyStart && hasTasks(spec) && !readyNow.has(key(spec.name))) {
+            if (!initial.includes(spec.name)) {
               lines.push(`- ${spec.name}: starts when its first task is ready`);
               continue;
             }
             try {
-              const started = await dispatch(ctx, agent.id, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
-              run = await store.mutate(run.id, (current) => upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              const started = await dispatchForRun(ctx, run, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
+              if (!started) {
+                lines.push(`- ${spec.name}: staffing held until the factory can start members`);
+                continue;
+              }
+              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
               lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
               if (started.note) lines.push(`  ${started.note}`);
               const attached = started.continued ? null : await attachWorker(ctx, agent.id, started, spec);
@@ -1814,6 +1900,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           }
         } finally {
           for (const lock of locks) staffing.delete(lock);
+          void wakeResumedStaffing(run.id);
         }
         return ok([
           `Team run ${run.id} "${run.title}" started, ${run.rounds} round${run.rounds === 1 ? "" : "s"}${run.planApproval ? ", plans need your approval" : ""}. The brief is post #1 on the board.`,
@@ -2100,6 +2187,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         return endRun(noted, { endReason: "lead-closed", now: at, lead: outcome ? { outcome, note: closingNote } : undefined });
       });
       if (run.status === "active") {
+        if (factoryStaffingInFlight(run)) return fail("Members are still starting. Wait for staffing to finish.");
         return fail(`${workingMembers(run).map((member) => member.title).join(", ")} still work: end your turn until they report (the plugin tells you).`);
       }
       let archived = 0;
