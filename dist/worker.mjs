@@ -39986,8 +39986,9 @@ async function nativeLead(deps, input2) {
   try {
     found = await resolveNamedTeam(deps.orca, input2.path, input2.directive.name, settings.defaultTeam);
   } catch (error62) {
-    if (error62 instanceof AmbiguousPresetError) await deps.notifyPresetProblem?.("Conductor: ambiguous preset", error62.message);
-    else if (error62 instanceof PresetStoreError) await deps.notifyPresetProblem?.("Conductor: unreadable preset store", error62.message);
+    if (error62 instanceof AmbiguousPresetError) await deps.notifyTeamProblem?.("Conductor: ambiguous preset", error62.message);
+    else if (error62 instanceof PresetStoreError) await deps.notifyTeamProblem?.("Conductor: unreadable preset store", error62.message);
+    else if (error62 instanceof TeamDirectoryReadError) await deps.notifyTeamProblem?.("Conductor: team not started", error62.message);
     else throw error62;
     return null;
   }
@@ -43960,7 +43961,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyPresetProblem: (title2, message2) => adapter.notify(title2, message2),
+    notifyTeamProblem: (title2, message2) => adapter.notify(title2, message2),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
