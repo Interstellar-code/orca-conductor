@@ -1,4 +1,4 @@
-import type { BoardTask, Run as CurrentRun, RunMember } from "./collab";
+import type { BoardTask, Run, RunMember } from "./collab";
 import { startOf, type Start, type Team } from "./team";
 
 export interface StartProblem {
@@ -66,14 +66,6 @@ export function startProblems(team: Team, options?: { commandIds?: readonly stri
   }
   return problems;
 }
-
-// Task 5: replace with the Run type once the new fields land in collab.ts.
-type Run = Pick<CurrentRun, "mode" | "members" | "batches" | "tabs"> & {
-  tasks: (BoardTask & { verdict?: "pass" | "fail"; acceptedAt?: string })[];
-  roleStart?: Record<string, Start>;
-  startReleased?: string[];
-  startChecks?: Record<string, { state: "running" | "pass" | "fail" | "unclear"; detail?: string }>;
-};
 
 export type RoleResult = "empty" | "pending" | "failed" | "passed" | "done";
 export type RoleGate =
@@ -216,6 +208,7 @@ export function closableMembers(run: Run): RunMember[] {
       return summarized;
     }
     if (!member.collected) return false;
+    if (run.tasks.some((task) => task.role === null && ready(run, task) && openRole(run)(member.role))) return false;
     const role = key(member.role);
     return run.tasks.every((task) => task.role === null || homeRoleKey(run.tabs, key(task.role)) !== role
       || task.state === "dropped" || (task.state === "done" && !!task.acceptedAt));

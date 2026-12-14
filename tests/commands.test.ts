@@ -97,12 +97,26 @@ describe("CommandRunner", () => {
     expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
   });
 
-  it("closes the terminal when its output stays unreadable past the time limit", async () => {
+  it("rechecks authorization after loading command settings before launch", async () => {
+    const { runner, adapter } = setup();
+    await expect(runner.start({ path, projectRoot, commandId: "verify", beforeLaunch: async () => false })).rejects.toMatchObject({ code: "launch-cancelled" });
+    expect(adapter.runInTerminal).not.toHaveBeenCalled();
+  });
+
+  it("returns a known exit even if terminal cleanup fails", async () => {
+    const { runner, adapter } = setup();
+    const command = await runner.start({ path, projectRoot, commandId: "verify" });
+    adapter.readTerminal.mockResolvedValue(["[conductor:cmd:" + command.token + "] exit 0"]);
+    adapter.closeTerminal.mockRejectedValue(new Error("close unavailable"));
+    expect(await runner.poll(command)).toMatchObject({ exitCode: 0, timedOut: false });
+  });
+
+  it("returns timeout when output stays unreadable past the time limit", async () => {
     const { runner, adapter, advance } = setup();
     const command = await runner.start({ path, projectRoot, commandId: "verify" });
     adapter.readTerminal.mockRejectedValue(new Error("output unavailable"));
     advance(60_000);
-    await expect(runner.poll(command)).rejects.toThrow("output unavailable");
+    expect(await runner.poll(command)).toMatchObject({ exitCode: null, timedOut: true });
     expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
   });
 });

@@ -8,8 +8,8 @@ import {
   DEFAULT_TEAM_ROUNDS, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MAX_TEAM_SIZE, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, reviewPlan, roundComplete, RUN_OUTCOMES, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
-  taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, workingMembers, mayTake,
-  boardPage, homeRole, servesRole, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
+  taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, waitingOn, workingMembers, mayTake,
+  acceptTasks, boardPage, closeMember, homeRole, releaseRoles, servesRole, type BoardTask, type Brief, type NewTask, type PendingBrief, type Run, type RunMember, type TaskChange,
 } from "../shared/collab";
 import { checksPass } from "../shared/exit-checks";
 import { logEvents, type FlowParty, type NewEvent } from "../shared/flow";
@@ -18,7 +18,8 @@ import * as P from "../shared/prompt";
 import type { RoleNote } from "../shared/prompt";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
-import { parseTeam, runtimeLabel, sessionsOf, tabAliases, type Team } from "../shared/team";
+import { closableMembers, openRole, roleGate, waitingOnRole } from "../shared/role-start";
+import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -31,6 +32,10 @@ import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
 import { verifyStageBinding, type StageBinding } from "./stage-runner";
+import type { CommandRunner } from "./commands";
+import { factoryRoot } from "./factory-root";
+import { readFactorySettings } from "./factory-settings";
+import { createRoleStartCheck } from "./role-start-check";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
 import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
@@ -90,12 +95,15 @@ export interface ApprovalKickoffDeps {
 }
 let approvalKickoff: ApprovalKickoffDeps | undefined;
 const starting = new Set<string>();
+let roleChecks: ReturnType<typeof createRoleStartCheck> | undefined;
 
-export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps): void {
+export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps, commands?: CommandRunner): void {
   adapterRef = adapter;
   store = runs;
   readTeamRef = readTeam;
   approvalKickoff = approvals;
+  roleChecks = commands && createRoleStartCheck({ store: runs, commands, settings: readFactorySettings,
+    advance, log: (message) => adapter.orca.log(message) });
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   // A probe belongs to the Orca it asked: a second init (another Orca, or a test) asks again.
   resetOrchestrationSupport();
@@ -281,8 +289,10 @@ export function noteAgentWorking(terminalId: string): void {
 async function reusableMember(leadId: string, spec: MemberSpec): Promise<string | "busy" | null> {
   const lead = store.lead(leadId);
   const mine = store.members().filter((member) => member.leadTerminalId === leadId && key(member.role) === key(spec.name) && sameRuntime(member, spec)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const run = store.leadRun(leadId, false);
   let busy = false;
   for (const member of mine) {
+    if (closingMembers.has(member.terminalId) || (run && memberOf(run, member.terminalId)?.closedAt)) continue;
     if (!(await agentAlive(member.terminalId, lead?.workspaceId ?? null))) continue;
     if (await isIdleAgent(member.terminalId, lead?.workspaceId ?? null)) return member.terminalId;
     busy = true;
@@ -407,10 +417,11 @@ function specBrief(spec: MemberSpec): string {
  *
  * Without Orca's orchestration (an older Orca) every member takes the plugin's path.
  */
-async function sendMember(id: string, text: string, leadId?: string): Promise<boolean> {
+async function sendMember(id: string, text: string, leadId?: string, valid: () => boolean = () => true): Promise<boolean> {
   const member = store.member(id);
   const lead = member ? store.lead(member.leadTerminalId) : undefined;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
+    if (!valid()) return false;
     const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text);
     if (sent) {
       noteAgentWorking(id);
@@ -420,7 +431,7 @@ async function sendMember(id: string, text: string, leadId?: string): Promise<bo
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
-  if (!(await isIdleAgent(id, workspaceId))) return false;
+  if (!(await isIdleAgent(id, workspaceId)) || !valid()) return false;
   const typed = await orca().send(id, text);
   // Typed into the agent by the plugin: its dispatch speaks of an earlier turn from now on.
   if (typed && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
@@ -428,17 +439,19 @@ async function sendMember(id: string, text: string, leadId?: string): Promise<bo
 }
 
 /** Sends to an idle agent only, so a message never interrupts a turn; returns whether it went in. */
-async function sendIfIdle(id: string, text: string): Promise<boolean> {
-  if (store.member(id)) return sendMember(id, text);
+async function sendIfIdle(id: string, text: string, valid: () => boolean = () => true): Promise<boolean> {
+  if (store.member(id)) return sendMember(id, text, undefined, valid);
   const workspaceId = store.lead(id)?.workspaceId ?? null;
-  if (!(await isIdleAgent(id, workspaceId))) return false;
+  if (!(await isIdleAgent(id, workspaceId)) || !valid()) return false;
   return orca().send(id, text);
 }
 
 /** Like sendIfIdle, but gives an agent whose turn just ended a few seconds to report idle. */
-async function sendWhenIdle(id: string, text: string, attempts = 8): Promise<boolean> {
+async function sendWhenIdle(id: string, text: string, attempts = 8, valid: () => boolean = () => true): Promise<boolean> {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (await sendIfIdle(id, text)) return true;
+    if (!valid()) return false;
+    if (await sendIfIdle(id, text, valid)) return true;
+    if (!valid()) return false;
     const member = store.member(id);
     if (member && !(await agentAlive(id, store.lead(member.leadTerminalId)?.workspaceId ?? null))) return false;
     await sleep(750);
@@ -494,6 +507,13 @@ function amendReport(run: Run, agentId: string, result: string): Run {
     tasks: run.tasks.map((task) => (task.owner === agentId && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId && entry.state === "done") ? { ...task, result: text } : task)),
     events: index < 0 ? run.events : run.events.map((event, at) => (at === index ? { ...event, note: excerpt(result.replace(/\s+/g, " "), 160) } : event)),
   };
+}
+
+function recordDelegationVerdict(run: Run, taskId: string | undefined, verdict: BoardTask["verdict"]): Run {
+  const task = taskId ? taskOf(run, taskId) : undefined;
+  if (!task || task.state !== "done") return run;
+  const done = verdict === undefined || verdict === task.verdict ? task : { ...task, verdict };
+  return noteRoleVerdict(done === task ? run : { ...run, tasks: run.tasks.map((entry) => entry === task ? done : entry) }, done);
 }
 
 /** A member's turn has ended: its transcript says so, or (no transcript) it worked since its dispatch and went idle. */
@@ -586,11 +606,37 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
   return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
 }
 
+function snapshotRoleStarts(team: Team): Pick<Run, "roleStart"> {
+  const starts = team.roles.flatMap(({ name, start }) => start && start.kind !== "lead" ? [[key(name), start] as const] : []);
+  return starts.length ? { roleStart: Object.fromEntries(starts) } : {};
+}
+
 function initialTeamRoles(run: Run, roles: readonly string[], lazy: boolean): string[] {
-  if (!lazy) return [...roles];
-  const ready = new Set(unstaffedRoles(run).map(key));
-  return roles.filter((role) => ready.has(key(role)) || !run.tasks.some((task) =>
-    task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(role)));
+  const gate = openRole(run);
+  const ready = new Set(unstaffedRoles(run, gate).map(key));
+  return roles.filter((role) => ready.has(key(role)) || (gate(role) && (!lazy || !run.tasks.some((task) =>
+    task.state !== "dropped" && task.role !== null && key(homeRole(run, task.role) ?? "") === key(role)))));
+}
+
+function releaseRoleStarts(run: Run, roles: readonly string[], actor: string): Run {
+  let next = run;
+  for (const role of roles) {
+    const released = releaseRoles(next, [role], now());
+    if (released !== next) next = addPost(released, { author: "lead", agentId: actor, kind: "note",
+      text: `The lead started ${role}.`, to: [], files: [] }, now()).run;
+  }
+  return next;
+}
+
+function noteRoleVerdict(run: Run, task: BoardTask | undefined): Run {
+  if (!task?.role || task.verdict === "pass") return run;
+  const waiting = waitingOnRole(run, task.role).filter(({ result }) => result === "passed");
+  if (!waiting.length) return run;
+  const text = task.verdict === "fail"
+    ? `${task.role} finished ${task.id} with a failing result; ${waiting.map(({ role }) => role).join(", ")} waits for Passed.`
+    : `${task.role} finished ${task.id} without saying pass or fail.`;
+  return run.posts.some((post) => post.author === "plugin" && post.text === text) ? run
+    : addPost(run, { author: "plugin", agentId: "plugin", kind: "note", text, to: ["lead"], files: [] }, now()).run;
 }
 
 /** Older signed reservations did not save their initial roster. Recover it from the bound brief and cached team. */
@@ -691,7 +737,7 @@ function isStaffing(runId: string): boolean {
 /** Roles with ready work and no member that the plugin can still staff: known roles, while the run has room. */
 function staffableRoles(ctx: LeadContext, run: Run): string[] {
   if (run.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) return [];
-  return unstaffedRoles(run).filter((role) => { const spec = tabSpec(ctx, run.tabs ?? {}, role); return spec !== null && spec.name !== HELPER; });
+  return unstaffedRoles(run, openRole(run)).filter((role) => { const spec = tabSpec(ctx, run.tabs ?? {}, role); return spec !== null && spec.name !== HELPER; });
 }
 
 async function dispatchForRun(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<Awaited<ReturnType<typeof dispatch>> | null> {
@@ -744,13 +790,15 @@ export async function resumeFactoryStaffing(projectId: string): Promise<void> {
 async function staff(runId: string): Promise<void> {
   const run = store.get(runId);
   if (!run || run.mode !== "team" || run.status !== "active" || !run.brief) return;
-  const readyRoles = unstaffedRoles(run);
+  const readyRoles = unstaffedRoles(run, openRole(run));
   if (!readyRoles.length && !run.initialStaffing?.length) return;
   const roles = run.initialStaffing ? new Set([...run.initialStaffing, ...readyRoles]) : readyRoles;
   const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
   for (const role of roles) {
     const current = store.get(runId);
     if (!current || current.status !== "active") break;
+    const gate = openRole(current);
+    if (!gate(role) && !unstaffedRoles(current, gate).some((name) => key(name) === key(role))) continue;
     if (!current.initialStaffing?.includes(role) && current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) continue;
     const spec = tabSpec(ctx, current.tabs ?? {}, role);
     if (!spec) {
@@ -797,12 +845,78 @@ function advance(runId: string, depth = 0): Promise<void> {
   return asActor("plugin", () => moveAlong(runId, depth));
 }
 
+async function roleCheckLocation(run: Run): Promise<{ path: string; projectRoot?: string }> {
+  const lead = store.lead(run.leadAgentId);
+  const path = lead?.path ?? "";
+  if (!isAbsolute(path)) return { path };
+  const projectId = run.projectId ?? lead?.projectId;
+  const project = await factoryRoot(orca(), projectId ? { projectId } : { workspacePath: path }).catch((error) => {
+    orca().orca.log(`[conductor] run ${run.id}: could not resolve project root: ${String(error)}`);
+    return undefined;
+  });
+  return project?.ok ? { path, projectRoot: project.root } : { path };
+}
+
+const closingMembers = new Set<string>();
+
+async function closeMemberTab(runId: string, agentId: string, automatic: boolean): Promise<{ closed: boolean; stopped: boolean }> {
+  let stopped = false;
+  const unchanged = () => ({ closed: false, stopped });
+  if (closingMembers.has(agentId)) return unchanged();
+  const canClose = () => {
+    const run = store.get(runId);
+    if (!run) return;
+    const member = memberOf(run, agentId);
+    return member && !member.closedAt && member.state !== "working" && member.state !== "attention"
+      && (!automatic || closableMembers(run).some((entry) => entry.agentId === agentId)) ? run : undefined;
+  };
+  closingMembers.add(agentId);
+  try {
+    let run = canClose();
+    if (!run) return unchanged();
+    const workspaceId = store.lead(run.leadAgentId)?.workspaceId ?? null;
+    const session = store.member(agentId);
+    if (automatic && session?.surface === "chat") return unchanged();
+    if (!(await isIdleAgent(agentId, workspaceId)) || !canClose()) return unchanged();
+    if (orchestra?.holds(session)) {
+      const result = await orchestra.stop(session.dispatchId);
+      if (!result.ok) throw new Error(result.error ?? result.state);
+      stopped = true;
+    }
+    run = canClose();
+    if (!run || !(await isIdleAgent(agentId, workspaceId)) || !canClose()) return unchanged();
+    await orca().closeTerminal(agentId);
+    await store.mutate(runId, (current) => {
+      const next = closeMember(current, agentId, now());
+      if (next === current || !automatic) return next;
+      const member = memberOf(current, agentId)!;
+      return addPost(next, { author: "lead", agentId: current.leadAgentId, kind: "note",
+        text: `Closed ${member.title}'s tab after its work was accepted.`, to: [], files: [] }, now()).run;
+    });
+    return { closed: true, stopped };
+  } catch (error) {
+    orca().orca.log(`[conductor] run ${runId}: could not close member ${agentId}: ${String(error)}`);
+    return unchanged();
+  } finally { closingMembers.delete(agentId); }
+}
+
 async function moveAlong(runId: string, depth: number): Promise<void> {
   if (depth > 6) return;
+  const runAtStart = store.get(runId);
+  if (!runAtStart || runAtStart.status !== "active") return;
   await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
+  const location = runAtStart.roleStart ? await roleCheckLocation(runAtStart) : undefined;
+  if (roleChecks && location && Object.values(runAtStart.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
+    for (const role of Object.keys(runAtStart.roleStart ?? {})) await roleChecks.evaluate(runAtStart, role, location);
+  }
+  const settings = !roleChecks && location?.projectRoot ? await readFactorySettings(location.projectRoot) : undefined;
+  const fallback = roleChecks && location ? await roleChecks.fallback(location.projectRoot)
+    : settings?.ok && settings.settings.decisions.rolestart?.fallback === "hold" ? "hold" : "team-lead";
   let action: Action | null = null;
-  await store.mutate(runId, (current) => {
-    const step = nextStep(current);
+  try {
+    await store.mutate(runId, (current) => {
+    if (current.members.some((member) => closingMembers.has(member.agentId))) return current;
+    const step = nextStep(current, { fallback, commandNotices: !!roleChecks });
     if (step.kind === "dispatch") {
       const next = assignTasks(current, step.assignments, now());
       action = { kind: "dispatch", run: next, assignments: step.assignments };
@@ -860,8 +974,16 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       return { ...current, notifiedRound: current.round };
     }
     return current;
-  }).catch(() => undefined);
+    });
+  } catch (error) {
+    console.error(`[conductor] advancing ${runId} failed`, error);
+    return;
+  }
   const taken = action as Action | null;
+  if (taken?.kind !== "dispatch") {
+    const current = store.get(runId);
+    if (current) for (const member of closableMembers(current)) await closeMemberTab(runId, member.agentId, true);
+  }
   if (!taken) return;
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
@@ -871,11 +993,24 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       // assignTasks skips an assignment that went stale between planning and applying it.
       if (!member || !task || task.owner !== agentId || task.state !== "doing") continue;
       const spec = ctx ? roleSpec(ctx, member.role) : null;
-      const sent = await sendWhenIdle(agentId, P.assignmentPrompt(taken.run, task, spec ? headerFor(spec) : "")).catch(() => false);
+      const sameAssignment = (current: Run) => taskOf(current, task.id) === task
+        && memberOf(current, agentId)?.dispatchedAt === member.dispatchedAt;
+      const valid = () => {
+        const current = store.get(runId);
+        const currentMember = current && memberOf(current, agentId);
+        return !!current && current.status === "active" && sameAssignment(current)
+          && currentMember?.state === "working" && !currentMember.retired
+          && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
+      };
+      const sent = await sendWhenIdle(agentId, P.assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
       if (sent) continue;
-      // The member couldn't take it: the task goes back on the board, and the member is busy (or gone).
-      await store.mutate(runId, (current) => releaseTask(current, agentId, task.id, now()).run);
-      await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
+      const stale = !valid();
+      await store.mutate(runId, (current) => {
+        if (!sameAssignment(current)) return current;
+        const released = releaseTask(current, agentId, task.id, now()).run;
+        return stale ? updateMember(released, agentId, { state: "done" }, now()) : released;
+      });
+      if (!stale) await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
     }
     await advance(runId, depth + 1);
     return;
@@ -952,7 +1087,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     return;
   }
   const run = store.get(runId)!;
-  const sent = await sendWhenIdle(run.leadAgentId, P.leadNoticePrompt(run), 4).catch(() => false);
+  const sent = await sendWhenIdle(run.leadAgentId, P.leadNoticePrompt(run, fallback), 4).catch(() => false);
   // Not sent (the lead is busy): give the notice back, so the lead's turn end or the sweep sends it.
   if (!sent) await store.mutate(runId, (current) => (current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current));
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : `batch ${taken.round}`, note: "" }]);
@@ -1011,6 +1146,10 @@ async function finishIfCurrent(runId: string, seen: RunMember, endedAt: number, 
 async function reconcile(runId: string): Promise<void> {
   const run = store.get(runId);
   if (!run) return;
+  if (roleChecks && Object.values(run.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
+    const location = await roleCheckLocation(run);
+    await roleChecks.poll(run, location);
+  }
   const workspaceId = store.lead(run.leadAgentId)?.workspaceId ?? null;
   if (workingMembers(run).length) await refreshAgents(workspaceId);
   for (const member of workingMembers(run)) {
@@ -1180,6 +1319,7 @@ async function trySummarize(leadId: string): Promise<boolean> {
   const summary = turn.ended === true ? turn.text : turn.ended === null && orca().isIdle(leadId) ? await lastMessage(leadId) : null;
   if (!summary) return false;
   await asActor("lead", () => store.mutate(newest.id, (current) => summarizeBatch(current, summary, now())));
+  await advance(newest.id);
   return true;
 }
 
@@ -1530,8 +1670,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       })).min(1).max(8),
       title: z.string().optional().describe("A short title for the user's request"),
       reason: z.string().optional().describe("In auto mode: why delegation fits this request"),
+      startNow: z.array(z.string().min(1)).optional().describe("Release these roles' start conditions before delegating"),
     }),
-    async execute({ tasks, title, reason }, { agent }) {
+    async execute({ tasks, title, reason, startNow = [] }, { agent }) {
       const ctx = await leadContext(agent);
       if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "delegation")) return fail(refusal(ctx));
@@ -1545,7 +1686,22 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         group.tasks.push(entry.task.trim());
         byRole.set(key(spec.name), group);
       });
+      const releases = startNow.map((name) => roleSpec(resolved.ctx, name)?.name);
+      const unknown = releases.indexOf(undefined);
+      if (unknown !== -1) return fail(unknownRole(ctx, startNow[unknown]!));
+      const released = releases as string[];
       let run = store.leadRun(agent.id, true);
+      const fresh = createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation",
+        title: title?.trim() || excerpt(tasks[0]!.task, 60), reason, now: now() });
+      Object.assign(fresh, snapshotRoleStarts(ctx.team));
+      const eligible = releaseRoles(run?.mode === "delegation" ? run : fresh, released, now());
+      for (const { spec } of byRole.values()) {
+        const gate = roleGate(eligible, spec.name);
+        if (gate.state === "open") continue;
+        const start = eligible.roleStart?.[key(spec.name)];
+        const why = "reason" in gate ? gate.reason : start ? startSummary(start) : "its condition has not passed";
+        return fail(`${spec.name} starts ${why}. Delegate it in a later batch, or pass startNow for it.`);
+      }
       let replacedRunId: string | null = null;
       if (run && run.mode !== "delegation") {
         const closing = await closeActive(agent.id);
@@ -1560,10 +1716,11 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await lockIfAuto(ctx, agent.id, "delegation");
       if (run) {
-        run = await store.mutate(run.id, (current) => ({ ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason?.trim() || current.reason }));
+        run = await store.mutate(run.id, (current) => releaseRoleStarts({
+          ...startBatch(current, now()), title: title?.trim() || current.title, reason: reason?.trim() || current.reason,
+        }, released, agent.id));
       } else {
-        const first = tasks[0]!.task;
-        run = await store.create(createRun({ id: store.newId(), leadAgentId: agent.id, workspaceId: ctx.workspaceId, mode: "delegation", title: title?.trim() || excerpt(first, 60), reason, now: now() }));
+        run = await store.create(releaseRoleStarts(fresh, released, agent.id));
         await markSuperseded(replacedRunId, run.id);
       }
       const overlaps = overlappingRoles([...byRole.values()].map((group) => group.spec));
@@ -1575,7 +1732,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         const task = parts.length === 1 ? parts[0]! : parts.map((part, index) => `### Part ${index + 1}\n${part}`).join("\n\n");
         const header = headerFor(spec);
         try {
-          const started = await dispatch(ctx, agent.id, spec, P.delegationTaskPrompt(run, header ? `${header}\n\n${task}` : task));
+          const started = await dispatch(ctx, agent.id, spec, P.delegationTaskPrompt(run, header ? `${header}\n\n${task}` : task, spec.name));
           run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task }, now()), spec.name, started.agentId, started.title, task));
           run = await store.log(run.id, [contextEvent(started.agentId, spec, started.continued)]);
           lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
@@ -1799,6 +1956,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         let run = createRun({ id: reservation?.run.id ?? store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
           reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team),
           factoryLink: visit ? { ...ctx.lead.runLink, itemId: visit.itemId } : undefined, now: stamp });
+        Object.assign(run, reservation ? { roleStart: reservation.run.roleStart } : snapshotRoleStarts(ctx.team));
+        if (reservation && run.roleStart === undefined) delete run.roleStart;
         if (repo && !visit) run.projectId = repo;
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
@@ -1941,8 +2100,10 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         approve: z.boolean(),
         feedback: z.string().optional().describe("Required when sending a plan back"),
       })).optional(),
+      startNow: z.array(z.string().min(1)).optional().describe("Release these roles' start conditions"),
+      accept: z.array(z.string().min(1)).optional().describe("Accept completed task IDs"),
     }),
-    async execute({ add, update, review }, { agent }) {
+    async execute({ add, update, review, startNow = [], accept }, { agent }) {
       const ctx = await leadContext(agent);
       const run = leadTeamRun(agent.id);
       if (!run || run.status !== "active") return fail(`There is no team run in progress. Start one with ${L.kickoff} after intake.`);
@@ -1953,6 +2114,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (typeof resolved === "string") return fail(resolved);
       const helperRole = named.find((entry) => roleSpec(resolved.ctx, entry.role)?.name === HELPER);
       if (helperRole) return fail(unknownRole(ctx, helperRole.role));
+      const releases = startNow.map((name) => roleSpec(resolved.ctx, name)?.name);
+      const unknown = releases.indexOf(undefined);
+      if (unknown !== -1) return fail(unknownRole(ctx, startNow[unknown]!));
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       // Tasks name the role as it is spelled where it was made.
       const roleName = (role: string) => roleSpec(resolved.ctx, role)?.name ?? role;
@@ -1987,6 +2151,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text, to: [before.ownerTitle], files: [] }, now()).run;
           }
         }
+        if (accept?.length) {
+          const result = acceptTasks(state, accept, now());
+          state = result.run;
+          errors.push(...result.errors);
+        }
+        state = releaseRoleStarts(state, releases as string[], agent.id);
         // A verdict reaches its owner through the plugin: the next tool result of a working owner, or a wake-up when idle.
         for (const verdict of review ?? []) {
           const result = reviewPlan(state, verdict.id, verdict.approve, verdict.feedback ?? "", now());
@@ -2194,17 +2364,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       let stopped = 0;
       if (archiveMembers) {
         for (const member of run.members) {
-          // Orca's orchestration stops the member's worker first, so its dispatch is fenced and nothing else reaches
-          // the agent. It closes only a terminal Orca started itself; the plugin's close below covers the rest. A stop
-          // that fails is the plugin's to log, never the lead's to hear about.
-          const session = store.member(member.agentId);
-          if (orchestra?.holds(session)) {
-            const result = await orchestra.stop(session.dispatchId);
-            if (result.ok) stopped += 1;
-            else orca().orca.log(`[conductor] run ${run.id}: Orca did not stop the worker of ${member.title} (${session.dispatchId}): ${result.error ?? result.state}`);
-          }
-          if (!(await isIdleAgent(member.agentId, store.lead(agent.id)?.workspaceId ?? null))) continue;
-          await orca().closeTerminal(member.agentId).then(() => { archived += 1; }, () => undefined);
+          const result = await closeMemberTab(run.id, member.agentId, false);
+          if (result.closed) archived += 1;
+          if (result.stopped) stopped += 1;
         }
       }
       const open = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
@@ -2334,6 +2496,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       action: z.enum(["claim", "done", "release", "add", "plan", "reject", "show"]),
       id: z.string().optional().describe("The task, such as T3"),
       result: z.string().optional().describe('For "done": what you changed and how you checked it'),
+      verdict: z.enum(["pass", "fail"]).optional().describe('For "done": the check result'),
       text: z.string().optional().describe('For "plan": what you will change and how you will check it'),
       reason: z.string().optional().describe('For "reject": what is wrong'),
       title: z.string().optional().describe('For "add"'),
@@ -2370,7 +2533,11 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
       } else if (input.action === "done") {
         error = need(input.id, "the task id") ?? need(input.result, "a result: what you changed and how you checked it") ?? undefined;
-        if (!error) await store.mutate(runId, (current) => { const result = completeTask(current, agent.id, input.id!, input.result!, now()); error = result.error; return result.run; });
+        if (!error) await store.mutate(runId, (current) => {
+          const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict);
+          error = result.error;
+          return noteRoleVerdict(result.run, result.task);
+        });
         if (!error) {
           const run = store.get(runId)!;
           const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
@@ -2429,8 +2596,11 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     name: MEMBER_TOOLS.report,
     title: "Report your result",
     description: "Hand your result to the lead: what you changed (files), how you checked it, and anything left or blocked. In a delegation run it finishes your task at once; in a team run it posts \"done\" with it. End your turn after it.",
-    input: z.object({ result: z.string().min(1).describe("Your report, at most 300 words") }),
-    async execute({ result }, { agent }) {
+    input: z.object({
+      result: z.string().min(1).describe("Your report, at most 300 words"),
+      verdict: z.enum(["pass", "fail"]).optional().describe("Delegation: the check result"),
+    }),
+    async execute({ result, verdict }, { agent }) {
       await store.load();
       const run = store.memberRun(agent.id);
       const member = run ? memberOf(run, agent.id) : undefined;
@@ -2441,11 +2611,18 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         return withMail(run.id, agent.id, ok("Posted as done. End your turn unless a task is ready for you."));
       }
       if (member.state === "working" || member.state === "attention") {
-        await store.mutate(run.id, (current) => finishMember(current, agent.id, "completed", result, now()));
+        await store.mutate(run.id, (current) => {
+          const packet = current.tasks.findLast((task) => task.owner === agent.id && task.state === "doing");
+          return recordDelegationVerdict(finishMember(current, agent.id, "completed", result, now()), packet?.id, verdict);
+        });
         await advance(run.id);
       } else {
         // Already counted as finished (its turn looked over): the report replaces what was taken from its screen.
-        await store.mutate(run.id, (current) => amendReport(current, agent.id, result), { trace: false });
+        await store.mutate(run.id, (current) => {
+          const packet = current.tasks.findLast((task) => task.owner === agent.id && task.state === "done");
+          return recordDelegationVerdict(amendReport(current, agent.id, result), packet?.id, verdict);
+        }, { trace: false });
+        await advance(run.id);
       }
       // Orca's side of the same report: worker_done from this member's own shell settles its dispatch, and Orca shows
       // the result in the lead's chat as an update from the worker.

@@ -48,6 +48,29 @@ test("Team editor saves a rename and saves its undo without discarding other fie
   await expect.poll(savedDocument).toMatchObject({ name: "Web app", x_note: "unknown fields are kept" });
 });
 
+test("Fixed roles save advice-only capabilities and start dependencies", async ({ page }) => {
+  await openEditor(page);
+  const card = page.locator(".te-card").filter({ has: page.getByRole("textbox", { name: "Role name" }) }).first();
+  await card.getByRole("switch", { name: "Assign skills" }).click();
+  await card.getByLabel("Skill name").fill("codegraph");
+  await card.getByRole("button", { name: "Add skill", exact: true }).click();
+  await card.getByRole("radio", { name: "Only these" }).first().click();
+  await expect(card.getByText(/not enforced/i).first()).toBeVisible();
+  await card.getByLabel("Starts when").selectOption("after");
+  await card.getByLabel("Wait for role").selectOption({ index: 1 });
+  await save(page).click();
+  await expect.poll(() => page.evaluate(() => {
+    if ("__lastTeam" in window && typeof window.__lastTeam === "function") {
+      const team = window.__lastTeam();
+      return { version: team.version, role: team.roles[0] };
+    }
+    throw new Error("Missing team editor document harness");
+  })).toMatchObject({
+    version: 2,
+    role: { skills: { mode: "only", names: ["codegraph"] }, start: { kind: "after", result: "done" } },
+  });
+});
+
 test("Read-only team remains inspectable but cannot be edited or saved", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 900 });
   await openEditor(page, "rich", true);

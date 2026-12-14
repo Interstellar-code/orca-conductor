@@ -11,6 +11,7 @@ import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from 
 import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { PRESET_TEAM_IDS } from "../shared/preset-teams";
+import { startProblems } from "../shared/role-start";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
@@ -33,7 +34,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, PresetStoreError, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
@@ -120,7 +121,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired, agent: record?.agent ?? null, model: record?.model ?? null };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
@@ -161,7 +162,7 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId) };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId) };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
@@ -440,6 +441,13 @@ export function createApi(deps: ApiDeps) {
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => new Date().toISOString());
   const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir, { writer: factoryWriter, items: workItems });
+
+  async function teamSettingsRoot(root: string, team: Team): Promise<string> {
+    if (team.mode === "none" || !team.roles.some((role) => role.start?.kind === "condition" && role.start.check === "command" && role.start.command)) return root;
+    const project = await factoryRoot(adapter, { workspacePath: root });
+    if (!project.ok) throw new Error(project.error.message);
+    return project.root;
+  }
 
   async function loadProjectView(id: string): Promise<ProjectionProject | null> {
     const selected = await factoryRoot(adapter, { projectId: id });
@@ -951,7 +959,7 @@ export function createApi(deps: ApiDeps) {
       if (presetId !== undefined && !preset) throw new Error(`Preset ${JSON.stringify(presetId)} was not found. Choose an existing preset.`);
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
       const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
-      const file = await saveTeamFile(root, team, { slug });
+      const file = await saveTeamFile(root, team, { slug, projectRoot: await teamSettingsRoot(root, team) });
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };
     },
@@ -1144,16 +1152,28 @@ export function createApi(deps: ApiDeps) {
       modelChoices(agent, wait === true, { orca: (name, waiting) => orcaModels.list(name, waiting), cli: (name) => adapter.agentModels(name) }),
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
-    validateTeam: async ({ team }: { team: unknown }) => {
+    validateTeam: async ({ team, root }: { team: unknown; root?: string }) => {
       const checked = checkTeam(team);
-      return checked.ok ? { ok: true as const, team: checked.team } : { ok: false as const, errors: checked.errors };
+      if (!checked.ok) return { ok: false as const, errors: checked.errors };
+      let errors = startProblems(checked.team).map((problem) => problem.message);
+      if (root && checked.team.mode !== "none" && checked.team.roles.some((role) => role.start?.kind === "condition" && role.start.check === "command" && role.start.command)) {
+        const project = await factoryRoot(adapter, { workspacePath: root });
+        errors = project.ok ? await projectStartProblems(project.root, checked.team) : [...errors, project.error.message];
+      }
+      return errors.length ? { ok: false as const, errors } : { ok: true as const, team: checked.team };
     },
-    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => ({ file: await saveTeamFile(root, team, { file }) }),
+    saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => {
+      const checked = checkTeam(team);
+      if (!checked.ok) throw new Error(checked.errors.join("\n"));
+      return { file: await saveTeamFile(root, checked.team, { file, projectRoot: await teamSettingsRoot(root, checked.team) }) };
+    },
     teamFiles: async ({ root }: { root: string }) => teamFiles(root),
     presets: async () => readPresets(orca),
     savePreset: async ({ preset }: { preset: { id?: string; team: Team } }) => {
       const checked = checkTeam(preset.team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
+      const errors = startProblems(checked.team).map((problem) => problem.message);
+      if (errors.length) return { ok: false as const, errors };
       return mutatePresets<{ ok: true; id: string } | { ok: false; errors: string[] }>(orca, (list) => {
         const match = preset.id === undefined ? matchPreset(list, teamTitle(checked.team), "title") : undefined;
         if (typeof match === "string") return { result: { ok: false, errors: [match] } };
@@ -1167,6 +1187,8 @@ export function createApi(deps: ApiDeps) {
     updatePreset: async ({ id, team }: { id: string; team: unknown }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
+      const errors = startProblems(checked.team).map((problem) => problem.message);
+      if (errors.length) return { ok: false as const, errors };
       return mutatePresets<{ ok: true; preset: Preset } | { ok: false; errors: string[] }>(orca, (list) => {
         const preset = list.find((item) => item.id === id);
         if (!preset) return { result: { ok: false, errors: ["preset: no preset has this id"] } };

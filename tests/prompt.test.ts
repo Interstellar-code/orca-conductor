@@ -119,6 +119,37 @@ describe("agent prompts", () => {
   });
 });
 
+describe("role start prompts", () => {
+  it("explains gated starts and how the lead releases and accepts work", () => {
+    const team = makeTeam();
+    team.roles[0].start = { kind: "condition", text: "Tests pass", check: "command", command: "unit" };
+    const prompt = en.orchestratorPrompt(team, "team");
+    expect(prompt).toContain("| Role | Agent/model | Folders | Starts |");
+    expect(prompt).toContain("when: Tests pass (the plugin runs command unit; if it cannot, you decide)");
+    expect(prompt).toContain(`"startNow":["<role>"]`);
+    expect(prompt).toContain(`"accept":["T3"]`);
+    expect(prompt).toContain("delegate it in a later batch");
+  });
+
+  it("asks the lead to decide a condition unless the fallback holds it", () => {
+    const run = makeRun(false);
+    run.roleStart = { api: { kind: "condition", text: "Ready to ship", check: "jev", command: undefined } };
+    expect(en.leadNoticePrompt(run)).toContain("condition: Ready to ship");
+    expect(en.leadNoticePrompt(run)).toContain(`"startNow":["<role>"]`);
+    expect(en.leadNoticePrompt(run, "hold")).not.toContain("Roles waiting for their start");
+  });
+
+  it("asks a prerequisite member for a verdict when another role waits for Passed", () => {
+    const run = makeRun(false);
+    run.roleStart = { fast: { kind: "after", roles: ["api"], result: "passed" } };
+    expect(en.teamKickoffPrompt(run, brief, [role], role)).toContain("verdict pass or fail");
+    expect(en.assignmentPrompt(run, run.tasks[0])).toContain("verdict pass or fail");
+    expect(en.delegationTaskPrompt(run, "Do the work", "api")).toContain(`"verdict":"pass"`);
+    expect(en.delegationTaskPrompt(run, "Do the work")).not.toContain("verdict");
+    expect(en.teamKickoffPrompt(run, brief, [freeRole], freeRole)).not.toContain("verdict pass or fail");
+  });
+});
+
 describe("lead plan intake", () => {
   const prompt = en.orchestratorPrompt(makeTeam(), ".conductor/teams/web.team.json");
 

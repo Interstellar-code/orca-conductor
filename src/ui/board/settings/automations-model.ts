@@ -34,6 +34,7 @@ const chips: Record<IntakeAutomationRow["status"], AutomationChip> = {
   exists: "on",
   created: "on",
   missing: "not-created",
+  unconfigured: "not-created",
   unknown: "set-up-by-hand",
 };
 

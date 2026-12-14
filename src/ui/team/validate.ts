@@ -1,5 +1,7 @@
 // Checks a draft with the team schema and maps each problem to the field it belongs to, plus a few warnings that don't
 // make a team invalid but usually mean it won't work as meant.
+import { capabilityProblems, type CapabilityFacts } from "../../shared/capabilities";
+import { startProblems } from "../../shared/role-start";
 import { TeamSchema, type Team } from "../../shared/team";
 import { t } from "../i18n";
 import type { TeamDraft } from "./draft";
@@ -37,20 +39,30 @@ function errorMessage(path: (string | number | symbol)[], code: string, message:
   return message;
 }
 
-export function checkDraft(team: TeamDraft): Check {
+export function checkDraft(team: TeamDraft, facts: CapabilityFacts = { skills: null, mcp: null }): Check {
   const issues: Issue[] = [];
   const result = TeamSchema.safeParse(team);
   if (!result.success) {
     for (const issue of result.error.issues) {
       const path = issue.path.map(String);
       // An empty folder entry belongs to the folder list it sits in.
-      const field = path[0] === "roles" && path[2] === "folders" ? path.slice(0, 3).join(".") : path.join(".") || "name";
+      const field = path[0] === "roles" && path[2] === "folders" ? path.slice(0, 3).join(".") : path[0] === "roles" && (path[2] === "skills" || path[2] === "mcp") && path[3] === "names" ? path.slice(0, 4).join(".") : path.join(".") || "name";
       issues.push({ field, level: "error", message: errorMessage(issue.path, issue.code, issue.message) });
     }
   }
   team.roles.forEach((role, index) => {
     if (!role.instructions.trim()) issues.push({ field: `roles.${index}.instructions`, level: "warning", message: t("editor.v.noInstructions") });
   });
+  if (result.success) {
+    for (const problem of startProblems(result.data)) {
+      const index = result.data.roles.findIndex((role) => role.name === problem.role);
+      issues.push({ field: `roles.${index}.start`, level: "error", message: problem.message });
+    }
+    for (const message of capabilityProblems(result.data, facts)) {
+      const index = result.data.roles.findIndex((role) => message.startsWith(`${role.name}: `));
+      issues.push({ field: `roles.${index}`, level: "warning", message });
+    }
+  }
   // Orca passes pi only a provider/id model; a bare id is completed at start when one provider has it.
   const piModel = (runtime: { agent: string; model?: string }, field: string) => {
     if (runtime.agent.trim() === "pi" && runtime.model?.trim() && !runtime.model.includes("/")) issues.push({ field: `${field}.model`, level: "warning", message: t("editor.v.piModel", { model: runtime.model.trim() }) });
@@ -60,7 +72,7 @@ export function checkDraft(team: TeamDraft): Check {
   team.candidates.forEach((candidate, index) => piModel(candidate, `candidates.${index}`));
   if (team.mode === "none" && (team.roles.length || team.candidates.length)) issues.push({ field: "mode", level: "warning", message: t("editor.v.modeNone") });
   const errors = issues.filter((issue) => issue.level === "error").length;
-  return { issues, errors, warnings: issues.length - errors, team: result.success ? result.data : null };
+  return { issues, errors, warnings: issues.length - errors, team: result.success && !errors ? result.data : null };
 }
 
 /** Where an issue is, in words: "Role 2 · frontend". */

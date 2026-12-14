@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import { toJson } from "../shared/json";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../shared/preset-teams";
+import { startProblems } from "../shared/role-start";
 import { checkTeam, matchPreset, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
+import { readFactorySettings } from "./factory-settings";
 
 export interface TeamFile {
   /** Relative to the workspace root, such as `.conductor/teams/web.team.json`. */
@@ -34,10 +36,20 @@ async function ensureIgnored(root: string): Promise<void> {
   await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => undefined);
 }
 
+export async function projectStartProblems(root: string, team: Team): Promise<string[]> {
+  const problems = startProblems(team).map((problem) => problem.message);
+  if (team.mode === "none" || !team.roles.some((role) => role.start?.kind === "condition" && role.start.check === "command" && role.start.command)) return problems;
+  const settings = await readFactorySettings(root);
+  if (!settings.ok) return [...problems, settings.error.message];
+  return startProblems(team, { commandIds: settings.settings.commands.map((command) => command.id) }).map((problem) => problem.message);
+}
+
 /** Edits an explicit file or creates a new file without overwriting an existing team. */
-export async function saveTeamFile(root: string, team: Team, { file, slug }: { file?: string; slug?: string } = {}): Promise<string> {
+export async function saveTeamFile(root: string, team: Team, { file, slug, projectRoot = root }: { file?: string; slug?: string; projectRoot?: string } = {}): Promise<string> {
   const checked = checkTeam(team);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
+  const problems = await projectStartProblems(projectRoot, checked.team);
+  if (problems.length) throw new Error(problems.join("\n"));
   await mkdir(join(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
   const text = serializeTeam(checked.team);

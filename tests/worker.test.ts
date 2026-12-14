@@ -1069,6 +1069,49 @@ describe("members that ride Orca's orchestration", () => {
     resetOrchestrationSupport();
   });
 
+  it("does not deliver an assignment when its durable reservation fails", async () => {
+    const run = await memberRun("term_reservation");
+    await store.mutate(run.id, (current) => addTasks(updateMember(current, "term_reservation", { state: "done" }, new Date().toISOString()), [{ title: "Work", role: "writer" }], "lead", new Date().toISOString()).run);
+    const mutate = store.mutate.bind(store);
+    vi.spyOn(store, "mutate").mockImplementation((id, change, options) => mutate(id, (current) => {
+      const next = change(current);
+      if (next.tasks.some((task) => task.state === "doing")) throw new Error("disk full");
+      return next;
+    }, options));
+    await onAgentStatus({ terminalId: "lead1", state: "done" });
+    expect(on.sent.some((entry) => entry.terminalId === "term_reservation")).toBe(false);
+    expect(store.get(run.id)!.tasks[0].state).toBe("todo");
+  });
+
+  it("does not deliver or retain an assignment whose role gate closes during lookup", async () => {
+    const run = await memberRun("term_gate");
+    await store.mutate(run.id, (current) => addTasks(updateMember(current, "term_gate", { state: "done" }, new Date().toISOString()), [{ title: "Work", role: "writer" }], "lead", new Date().toISOString()).run);
+    initCollaboration(on, store, async (session) => {
+      const current = store.get(run.id)!;
+      if (current.tasks[0].state === "doing") await store.mutate(run.id, (latest) => ({
+        ...latest, roleStart: { writer: { kind: "condition", check: "jev", text: "Wait", command: undefined } },
+      }));
+      return { team: session.team, source: "the test team" };
+    }, "/plugins/conductor/bin/agent-team");
+    await onAgentStatus({ terminalId: "lead1", state: "done" });
+    expect(on.sent.some((entry) => entry.terminalId === "term_gate")).toBe(false);
+    expect(store.get(run.id)!.tasks[0]).toMatchObject({ state: "todo", owner: null });
+  });
+
+  it("does not undo a newer assignment while an earlier delivery is pending", async () => {
+    const run = await memberRun("term_old");
+    await store.mutate(run.id, (current) => addTasks(updateMember(current, "term_old", { state: "done" }, new Date().toISOString()), [{ title: "Work", role: "writer" }], "lead", new Date().toISOString()).run);
+    initCollaboration(on, store, async (session) => {
+      if (store.get(run.id)!.tasks[0].owner === "term_old") await store.mutate(run.id, (latest) => ({
+        ...latest, tasks: latest.tasks.map((task) => ({ ...task, owner: "term_new", ownerTitle: "new writer" })),
+      }));
+      return { team: session.team, source: "the test team" };
+    }, "/plugins/conductor/bin/agent-team");
+    await onAgentStatus({ terminalId: "lead1", state: "done" });
+    expect(on.sent.some((entry) => entry.terminalId === "term_old")).toBe(false);
+    expect(store.get(run.id)!.tasks[0]).toMatchObject({ state: "doing", owner: "term_new" });
+  });
+
   it("judges a member's end of turn by its dispatch, not by the agent's screen", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-19T12:00:00Z"));
     const run = await memberRun("term_d1", "ctx_live");
