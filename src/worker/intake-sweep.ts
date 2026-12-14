@@ -57,7 +57,8 @@ export class IntakeSweep {
     return this.runProject(await this.deps.intake.resolveProject(selector));
   }
 
-  startScheduled(listProjects: () => Promise<IntakeProject[]>, log: (message: string) => void): () => void {
+  startScheduled(listProjects: () => Promise<IntakeProject[]>, log: (message: string) => void,
+    schedule: (run: () => Promise<void>) => Promise<void> = (run) => run()): () => void {
     if (typeof this.deps.receipt?.route !== "function") return () => {};
     let ticking = false;
     let stopped = false;
@@ -67,7 +68,9 @@ export class IntakeSweep {
       void (async () => {
         for (const project of await listProjects()) {
           if (stopped) return;
-          await this.runProject(project, true).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
+          await schedule(async () => {
+            if (!stopped) await this.runProject(project, true);
+          }).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
         }
       })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`)).finally(() => { ticking = false; });
     }, 60_000);

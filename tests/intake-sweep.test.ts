@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { initCollaboration } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -10,7 +12,9 @@ import { GithubError, type GithubIssue } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
 import { IntakeSweep, intakeRoutingReceipt, type IntakeReceiptPort } from "../src/worker/intake-sweep";
+import { startFactorySweeps } from "../src/worker/main";
 import { createRouting } from "../src/worker/routing";
+import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { listWorkstreamFlows } from "../src/worker/workstream-flows";
 
@@ -87,6 +91,41 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
 const routed = () => vi.fn<IntakeReceiptPort["route"]>(async () => "routed");
+
+it("serializes recurring engine and intake work, coalesces ticks and recovers after failure", async () => {
+  const runs = new Store(worker);
+  await runs.load();
+  const log = vi.fn();
+  initCollaboration({ orca: { log } } as unknown as OrcaAdapter, runs, async (lead) => ({ team: lead.team, source: "Test" }));
+  const engine = gate();
+  const project = gate();
+  const tick = vi.fn(async () => {}).mockImplementationOnce(async () => {
+    await engine.promise;
+    throw new Error("failed tick");
+  });
+  const intake = new IntakeService(deps);
+  const context = vi.spyOn(intake, "contextFor").mockRejectedValue(new Error("precheck"));
+  vi.spyOn(intake, "recordPrecheckError").mockImplementation(() => project.promise);
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = startFactorySweeps(tick, sweep, async () => [await intake.resolveProject(scope)], log);
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tick).toHaveBeenCalledOnce();
+    expect(context).not.toHaveBeenCalled();
+    engine.open();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(log).toHaveBeenCalledWith("factory sweep: Error: failed tick");
+    expect(context).toHaveBeenCalledOnce();
+    expect(tick).toHaveBeenCalledOnce();
+    project.open();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tick).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
 const audit = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
 
 it("does not claim work without an explicitly injected receipt implementation", async () => {

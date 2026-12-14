@@ -393,6 +393,9 @@ export class ApprovalService {
       const names = await this.names();
       const intents: ApprovalKickoffIntent[] = [];
       for (const name of names) {
+        // Audit-only entries cannot publish grants or resume kickoffs. Validate and
+        // deliver them in flush below, outside the namespace lock.
+        if (!approvalName.test(name)) continue;
         const entry = await this.readJournal(name);
         if (entry?.type !== "approval") continue;
         if (!entry.publicationPending && !entry.kickoff) continue;

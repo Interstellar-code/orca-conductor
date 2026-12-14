@@ -125,6 +125,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await held?.release();
   deactivate();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await rm(home, { force: true, recursive: true });
 });
@@ -303,6 +304,8 @@ it("keeps independent Send outcomes after interrupted transport, and accepts onl
 });
 
 it("reports source enablement, readiness and sweep fields independently; reads and invalid requests do not create queue state", async () => {
+  // Keep the independent 03:00 local retention pass out of the directory comparison.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 1) });
   await settings(firstProject, false, true);
   await settings(secondProject, true, false);
   await start();

@@ -310,6 +310,31 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   }
 }
 
+// The 30s engine and 60s intake timers share a namespace. Queue one project at a
+// time so an engine tick can run between projects, and coalesce overdue ticks.
+export function startFactorySweeps(tick: () => Promise<void>, intake: IntakeSweep,
+  listProjects: Parameters<IntakeSweep["startScheduled"]>[0], log: (message: string) => void) {
+  let tail = Promise.resolve();
+  let ticking = false;
+  let stopped = false;
+  const schedule = (run: () => Promise<void>) => {
+    const result = tail.then(() => stopped ? undefined : run());
+    tail = result.catch(() => {});
+    return result;
+  };
+  const stopSweep = startSweep(async () => {
+    if (ticking) return;
+    ticking = true;
+    try { await schedule(tick); } finally { ticking = false; }
+  });
+  const stopIntake = intake.startScheduled(listProjects, log, schedule);
+  return () => {
+    stopped = true;
+    stopIntake();
+    stopSweep();
+  };
+}
+
 export function registerGatePass(engine: { onTick(name: string, handler: () => Promise<void>): () => void }, deps: GatePassDeps,
   recoverAudit?: () => Promise<void>) {
   return engine.onTick("factory-gates", async () => {
@@ -713,9 +738,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
-  const stopSweep = startSweep(() => engine.tick());
+  const stopSweep = startFactorySweeps(() => engine.tick(), intakeSweep, listProjects, (message) => orca.log(message));
   retention.start();
-  const stopIntakeSweep = intakeSweep.startScheduled(listProjects, (message) => orca.log(message));
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
   // A lead ends after two sweeps in a row that find its terminal gone (it may be starting or reattaching).
@@ -749,7 +773,6 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     serve,
     stop: () => {
       owner.dispose();
-      stopIntakeSweep();
       stopSweep();
       retention.stop();
       stopLiveness();
