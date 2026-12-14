@@ -19,12 +19,14 @@ const duration = (row: ArchiveRow) => {
 const outcome = (row: ArchiveRow) => row.outcome ? t(`runEnd.outcome.${row.outcome}`) : "Unknown";
 const location = (row: ArchiveRow) => [row.workstream?.name, row.stage].filter(Boolean).join(" › ");
 
-export function ArchiveTab(props: BoardTabProps) {
+type ArchiveTabProps = BoardTabProps & { hasActivity: boolean };
+
+export function ArchiveTab(props: ArchiveTabProps) {
   const key = "allProjects" in props.scope ? "*" : props.scope.projectId ?? "";
   return <ScopedArchive key={key} {...props} />;
 }
 
-function ScopedArchive({ scope, route, refreshKey }: BoardTabProps) {
+function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTabProps) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [workstream, setWorkstream] = useState("");
@@ -37,6 +39,8 @@ function ScopedArchive({ scope, route, refreshKey }: BoardTabProps) {
   const [selected, setSelected] = useState<string | null>(route.tab === "archive" ? route.run ?? null : null);
   const [detailResult, setDetail] = useState<{ runId: string; value: Omit<ArchiveDetail, "followUp" | "reopen"> } | null>(null);
   const detail = detailResult?.runId === selected ? detailResult.value : null;
+  const itemId = detail?.row.itemId;
+  const openActivity = hasActivity && itemId ? () => go({ tab: "activity", item: itemId }, { from: "archive" }) : undefined;
   const [error, setError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [nextError, setNextError] = useState<string | null>(null);
@@ -130,11 +134,11 @@ function ScopedArchive({ scope, route, refreshKey }: BoardTabProps) {
         {[...groups.entries()].map(([key, rows]) => <div key={key}>{group && rows[0].itemId && <h3>{rows[0].itemLabel} {rows[0].itemTitle} · {rows[0].itemRuns} runs</h3>}{rows.map(row => <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}><span><strong>{outcome(row)}</strong> <b title={row.itemTitle || row.title}>{row.itemTitle || row.title}</b></span><span>{date(row.endedAt ?? row.createdAt)} · {duration(row)}</span><span>{[row.itemLabel, location(row), row.team, row.tasks.total ? `tasks ${row.tasks.done}/${row.tasks.total}` : null, row.mode === "team" && row.rounds ? `review rounds ${row.round} of ${row.rounds}` : null].filter(Boolean).join(" · ")}</span></button>)}</div>)}
         {page.nextCursor && <button disabled={more} onClick={() => void loadMore()}>Load older runs</button>}{nextError && <p role="alert">Could not load more runs: {nextError} <button onClick={() => void loadMore()}>Retry</button></p>}</>}
     </div>
-    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} />}</div>
+    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} openActivity={openActivity} />}</div>
   </section>;
 }
 
-function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveDetail, "followUp" | "reopen">; select(id: string): void; scopeKey: string }) {
+function ArchiveDetailPane({ detail, select, scopeKey, openActivity }: { detail: Omit<ArchiveDetail, "followUp" | "reopen">; select(id: string): void; scopeKey: string; openActivity?: () => void }) {
   const [tab, setTab] = useState("Members");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -199,7 +203,10 @@ function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveD
       <button type="button" onClick={() => void copyExport()}>Copy</button><textarea aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
     <section><h3>What happened</h3><p>{detail.closing.text}</p><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></section>
     {detail.problems.filter(problem => problem.part === "item").map((problem, index) => <p key={index}>Could not load item: {problem.message}</p>)}
-    {row.itemId && (detail.journey.length > 1 || detail.now) && <section><h3>Journey of {row.itemLabel} {row.itemTitle}</h3>{detail.journey.map(run => <button key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>{location(run)} · {date(run.endedAt ?? run.createdAt)} · {outcome(run)}</button>)}{detail.now && <p>Now: {detail.now.kind}{detail.now.stage ? ` · ${detail.now.stage}` : ""}</p>}</section>}
+    {row.itemId && (detail.journey.length > 1 || detail.now || openActivity) && <section><h3>Journey of {row.itemLabel} {row.itemTitle}</h3>
+      {openActivity && <button type="button" onClick={openActivity}>Activity for this item →</button>}
+      {detail.journey.map(run => <button key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>{location(run)} · {date(run.endedAt ?? run.createdAt)} · {outcome(run)}</button>)}{detail.now && <p>Now: {detail.now.kind}{detail.now.stage ? ` · ${detail.now.stage}` : ""}</p>}
+    </section>}
     <section><h3>Brief against result</h3>{!detail.hasBrief ? <p>This run had no brief.</p> : <ul>{detail.criteria.map(item => <li key={item.index}><span aria-label={item.verdict ? item.verdict.met === null ? "Not checked" : item.verdict.met ? "Met" : "Not met" : "No verdict recorded"}>{item.verdict ? item.verdict.met === null ? "?" : item.verdict.met ? "✓" : "✕" : "•"}</span> {item.text} {item.verdict?.evidence}</li>)}</ul>}</section>
     <div role="tablist" className="ba-tabs" onKeyDown={event => { const index = tabs.indexOf(tab); const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); setTab(tabs[next]); (event.currentTarget.children[next] as HTMLElement).focus(); } }}>{tabs.map(name => <button key={name} role="tab" aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)}>{name}</button>)}</div>
     <div role="tabpanel">{detail.problems.filter(problem => (tab === "Decisions and checks" || tab === "Timeline") && problem.part === "events").map(problem => <p key={problem.part}>Could not load {problem.part}: {problem.message}</p>)}
