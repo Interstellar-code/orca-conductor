@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../../../shared/board-views";
+import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow, BoardTab } from "../../../shared/board-views";
 import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
 import { t } from "../../i18n";
@@ -19,14 +19,28 @@ const duration = (row: ArchiveRow) => {
 const outcome = (row: ArchiveRow) => row.outcome ? t(`runEnd.outcome.${row.outcome}`) : "Unknown";
 const location = (row: ArchiveRow) => [row.workstream?.name, row.stage].filter(Boolean).join(" › ");
 
-type ArchiveTabProps = BoardTabProps & { hasActivity: boolean };
+const archiveReason: Record<Extract<ArchiveAction, { ok: false }>["reason"], string> = {
+  "item-live": "This item is in a live run.",
+  "item-moved": "This item has moved on from this run.",
+  "item-shipped": "This item has already shipped.",
+  "no-item": "This run was not linked to an item.",
+  "item-gone": "The original item no longer exists.",
+  "item-unavailable": "Could not verify the current state of the item.",
+  "team-gone": "The original team session is no longer available.",
+  "workspace-gone": "The original checkout is no longer available.",
+};
+
+type ArchiveTabProps = BoardTabProps & { hasTab(tab: BoardTab): boolean };
 
 export function ArchiveTab(props: ArchiveTabProps) {
   const key = "allProjects" in props.scope ? "*" : props.scope.projectId ?? "";
   return <ScopedArchive key={key} {...props} />;
 }
 
-function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTabProps) {
+function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setViewState }: ArchiveTabProps) {
+  const scopeKey = "allProjects" in scope ? "*" : scope.projectId;
+  const saved = viewState as { scopeKey: string; selected: string } | undefined;
+  const restored = saved?.scopeKey === scopeKey ? saved?.selected : undefined;
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [workstream, setWorkstream] = useState("");
@@ -36,11 +50,13 @@ function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTab
   const [sort, setSort] = useState<"newest" | "oldest">("newest");
   const [group, setGroup] = useState(false);
   const [page, setPage] = useState<ArchivePage | null>(null);
-  const [selected, setSelected] = useState<string | null>(route.tab === "archive" ? route.run ?? null : null);
-  const [detailResult, setDetail] = useState<{ runId: string; value: Omit<ArchiveDetail, "followUp" | "reopen"> } | null>(null);
+  const [selected, setSelected] = useState<string | null>((route.tab === "archive" ? route.run : undefined) ?? restored ?? null);
+  const [detailResult, setDetail] = useState<{ runId: string; value: ArchiveDetail } | null>(null);
   const detail = detailResult?.runId === selected ? detailResult.value : null;
   const itemId = detail?.row.itemId;
-  const openActivity = hasActivity && itemId ? () => go({ tab: "activity", item: itemId }, { from: "archive" }) : undefined;
+  const liveRun = detail?.now?.runId;
+  const openActivity = itemId && hasTab("activity") ? () => go({ tab: "activity", item: itemId }, { from: "archive" }) : undefined;
+  const openLive = liveRun && hasTab("runs") ? () => go({ tab: "runs", run: liveRun }, { from: "archive" }) : undefined;
   const [error, setError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [nextError, setNextError] = useState<string | null>(null);
@@ -48,10 +64,9 @@ function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTab
   const [more, setMore] = useState(false);
   const [reload, setReload] = useState(0);
   const [detailReload, setDetailReload] = useState(0);
-  const [narrowDetail, setNarrowDetail] = useState(false);
+  const [narrowDetail, setNarrowDetail] = useState(!!selected);
   const generation = useRef(0);
   const loaded = useRef(50);
-  const scopeKey = "allProjects" in scope ? "*" : scope.projectId;
   const query = useCallback((limit: number, cursor?: string): Query => ({
     ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }), q: debouncedSearch || undefined,
     workstream: workstream || undefined, team: team || undefined,
@@ -97,12 +112,16 @@ function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTab
   useEffect(() => {
     let active = true;
     setDetail(null); setDetailError(null);
-    if (selected && scopeKey) request<Omit<ArchiveDetail, "followUp" | "reopen"> | null>("archiveDetail", { runId: selected, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) }).then(result => {
+    if (selected && scopeKey) call("archiveDetail", { runId: selected, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) }).then(result => {
       if (active) result ? setDetail({ runId: selected, value: result }) : setDetailError("Run not found.");
     }, reason => { if (active) setDetailError(message(reason)); });
     return () => { active = false; };
   }, [selected, detailReload, reload, refreshKey, scopeKey]);
-  const select = (id: string) => { setSelected(id); setNarrowDetail(true); };
+  const select = (id: string) => {
+    setSelected(id);
+    setNarrowDetail(true);
+    setViewState({ scopeKey, selected: id });
+  };
   async function loadMore() {
     if (!page?.nextCursor || more) return;
     setMore(true); setNextError(null);
@@ -134,11 +153,13 @@ function ScopedArchive({ scope, route, refreshKey, go, hasActivity }: ArchiveTab
         {[...groups.entries()].map(([key, rows]) => <div key={key}>{group && rows[0].itemId && <h3>{rows[0].itemLabel} {rows[0].itemTitle} · {rows[0].itemRuns} runs</h3>}{rows.map(row => <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}><span><strong>{outcome(row)}</strong> <b title={row.itemTitle || row.title}>{row.itemTitle || row.title}</b></span><span>{date(row.endedAt ?? row.createdAt)} · {duration(row)}</span><span>{[row.itemLabel, location(row), row.team, row.tasks.total ? `tasks ${row.tasks.done}/${row.tasks.total}` : null, row.mode === "team" && row.rounds ? `review rounds ${row.round} of ${row.rounds}` : null].filter(Boolean).join(" · ")}</span></button>)}</div>)}
         {page.nextCursor && <button disabled={more} onClick={() => void loadMore()}>Load older runs</button>}{nextError && <p role="alert">Could not load more runs: {nextError} <button onClick={() => void loadMore()}>Retry</button></p>}</>}
     </div>
-    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} openActivity={openActivity} />}</div>
+    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} openActivity={openActivity} openLive={openLive} />}</div>
   </section>;
 }
 
-function ArchiveDetailPane({ detail, select, scopeKey, openActivity }: { detail: Omit<ArchiveDetail, "followUp" | "reopen">; select(id: string): void; scopeKey: string; openActivity?: () => void }) {
+function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }: {
+  detail: ArchiveDetail; select(id: string): void; scopeKey: string; openActivity?: () => void; openLive?: () => void;
+}) {
   const [tab, setTab] = useState("Members");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -196,7 +217,11 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity }: { detail:
   }
   const tabs = ["Members", "Tasks", "Decisions and checks", "Changes", "Timeline"];
   return <><header><p>{outcome(row)} · {row.itemLabel} {location(row)} · {row.id}</p><h2>{row.itemTitle || row.title}</h2><p>{[row.team, detail.lead && [detail.lead.agent, detail.lead.model].filter(Boolean).join(" / "), row.mode, `${date(row.createdAt)} → ${date(row.endedAt ?? row.createdAt)} · ${duration(row)}`, row.rounds && `rounds ${row.round} of ${row.rounds}`].filter(Boolean).join(" · ")}</p>
-    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button disabled title="Reopening is unavailable in this editor.">Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div><p>Reopening is unavailable in this editor.</p>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
+    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button disabled>Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div>
+    {!detail.followUp.ok && (detail.reopen.ok || detail.reopen.reason !== detail.followUp.reason) && <p>Follow-up run: {archiveReason[detail.followUp.reason]}</p>}
+    <p>{detail.reopen.ok ? "Reopening is unavailable in this editor." : `Reopen item: ${archiveReason[detail.reopen.reason]}`}</p>
+    {openLive && <button type="button" onClick={openLive}>Open its live run →</button>}
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
     {draft !== null && <section className="ba-export"><h3>Follow-up draft</h3><p>This draft does not start a run or link one to the original. Copy it to a new run and review it before confirming.</p><textarea aria-label="Follow-up draft" readOnly value={draft} onFocus={event => event.currentTarget.select()} /></section>}
     {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3>
       {orca().files ? <button type="button" disabled={savingExport} onClick={() => void saveExport()}>Save file</button> : <p>Copy the exported text and save it as a file.</p>}

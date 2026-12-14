@@ -13,7 +13,7 @@ test("follow-up draft preserves the brief and unfinished work without starting a
         const row = { id: "R1", title: "Original", team: "Builders", itemTitle: "Original", itemLabel: "", createdAt: "2026-12-01T00:00:00Z", endedAt: "2026-12-02T00:00:00Z", outcome: "done", tasks: { total: 2, done: 1 } };
         value.plugin.request = async (name: string, input: { runId?: string; format?: string }) => {
           if (name === "api.archiveRuns") return { rows: [row], total: 1, nextCursor: null, facets: { none: 1, workstreams: [], teams: [], unknown: 0 } };
-          if (name === "api.archiveDetail") return { row, lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: true, criteria: [], journey: [], now: null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [] };
+          if (name === "api.archiveDetail") return { row, lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: true, criteria: [], journey: [], now: null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [], followUp: { ok: false, reason: "team-gone" }, reopen: { ok: false, reason: "no-item" } };
           if (name === "api.archiveExport" && input.format === "json") return { text: JSON.stringify({ id: "R1", brief: { title: "Original", goal: "Build it", requirements: ["Accessible"], acceptance: ["Works"], constraints: [], outOfScope: [], userConfirmation: "Approved" }, tasks: [{ id: "T1", title: "Finished work", state: "done" }, { id: "T2", title: "Remaining work", detail: "Fix the edge case", state: "open" }] }) };
           if (name === "api.start" || name === "api.archiveFollowUp") throw new Error("Draft must not launch a run");
           return request(name, input);

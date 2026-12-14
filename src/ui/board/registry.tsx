@@ -22,7 +22,7 @@ export function boardRegistry(projects: BoardProjectView[]): BoardTabs {
     teams: { Component: (props) => <TeamsTab {...props} projects={projects} hasWorkstreams read={(projectId) => call("boardTeams", { projectId })}
       openTeam={(projectId, file) => call("openBoardTeam", { projectId, file })} /> },
     runs: { Component: (props) => <RunsTab {...props} hasTab={hasTab} read={(scope) => call("boardRuns", scope)} /> },
-    archive: { Component: (props) => <ArchiveTab {...props} hasActivity={hasTab("activity")} /> },
+    archive: { Component: (props) => <ArchiveTab {...props} hasTab={hasTab} /> },
     activity: { Component: (props) => <ActivityTab {...props} readyTabs={readyTabs} /> },
     settings: { Component: SettingsTab },
   };

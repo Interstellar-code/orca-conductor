@@ -21,7 +21,14 @@ test("archive export remains selectable when copying fails and does not follow a
         const rows = ["R1", "R2"].map((id) => ({ id, title: `Run ${id}`, itemTitle: `Run ${id}`, itemId: id === "R2" ? "W000001" : null, itemLabel: id === "R2" ? "#1" : "", createdAt: "2026-12-01T00:00:00Z", endedAt: "2026-12-02T00:00:00Z", outcome: "done", tasks: { total: 0, done: 0 } }));
         value.plugin.request = async (name: string, input: { runId?: string }) => {
           if (name === "api.archiveRuns") return { rows, total: 2, nextCursor: null, facets: { none: 0, workstreams: [], teams: [], unknown: 0 } };
-          if (name === "api.archiveDetail") return { row: rows.find((row) => row.id === input.runId), lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: false, criteria: [], journey: [], now: input.runId === "R2" ? { kind: "ended" } : null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [] };
+          if (name === "api.archiveDetail") {
+            const linked = input.runId === "R2";
+            return { row: rows.find((row) => row.id === input.runId), lead: linked ? { agent: "claude-code", model: "opus" } : null,
+              closing: { text: "Finished", source: "lead" }, hasBrief: false, criteria: [], journey: [],
+              now: linked ? { kind: "live", runId: "second" } : null, members: [], tasks: [], decisions: [], changes: [], timeline: [], problems: [],
+              followUp: linked ? { ok: false, reason: "item-live" } : { ok: true },
+              reopen: { ok: false, reason: linked ? "item-live" : "no-item" } };
+          }
           if (name === "api.archiveExport") return { filename: `${input.runId}.md`, mime: "text/markdown", text: `Export of ${input.runId}` };
           return request(name, input);
         };
@@ -46,7 +53,13 @@ test("archive export remains selectable when copying fails and does not follow a
   await expect(activity).toHaveCount(0);
   await page.getByRole("button", { name: /Run R2/ }).click();
   await expect(page.getByRole("heading", { name: "Run R2", exact: true })).toBeVisible();
+  await expect(page.getByText(/claude-code \/ opus/)).toBeVisible();
+  await expect(page.getByText("Reopen item: This item is in a live run.")).toBeVisible();
   await expect(text).toHaveCount(0);
+  await page.getByRole("button", { name: "Open its live run →" }).click();
+  await expect(page.getByRole("region", { name: "Run report" })).toContainText("Second live run");
+  await page.getByRole("button", { name: /Back to Archive/ }).click();
+  await expect(page.getByRole("heading", { name: "Run R2", exact: true })).toBeVisible();
   await activity.click({ timeout: 2500 });
   await expect(page.getByRole("button", { name: "Show every item" })).toContainText("W000001");
   await expect(page.getByRole("button", { name: /Back to Archive/ })).toBeVisible();

@@ -219,7 +219,7 @@ export interface ArchivePage {
   };
 }
 
-export type ArchiveAction = { ok: true } | { ok: false; reason: "item-live" | "item-moved" | "item-shipped" | "no-item" | "item-gone" | "team-gone" | "workspace-gone" };
+export type ArchiveAction = { ok: true } | { ok: false; reason: "item-live" | "item-moved" | "item-shipped" | "no-item" | "item-gone" | "item-unavailable" | "team-gone" | "workspace-gone" };
 export interface ItemNow {
   kind: "inbox" | "live" | "moved" | "shipped" | "ended" | "gone";
   runId: string | null;

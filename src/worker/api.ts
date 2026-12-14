@@ -1367,6 +1367,11 @@ export function createApi(deps: ApiDeps) {
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),
       runDetail: api.runDetail, rawRun,
+      lead(id) {
+        const lead = store.lead(id);
+        return lead ? { agent: lead.team.lead.agent, model: lead.team.lead.model ?? null, path: lead.path, projectId: lead.projectId } : null;
+      },
+      workspaceExists: existsSync,
       item: async (id) => await workItems.get(id) ?? null,
       events: (runId) => history(undefined, runId),
       liveRuns: async () => { await store.load(); return store.allRuns().filter((run) => run.status === "active"); },

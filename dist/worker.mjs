@@ -36366,15 +36366,24 @@ function createBoardArchiveApi(deps) {
     if (eventsResult.status === "rejected") problems.push({ part: "events", message: String(eventsResult.reason) });
     if (liveResult.status === "rejected") problems.push({ part: "item", message: String(liveResult.reason) });
     const item = itemResult.status === "fulfilled" ? itemResult.value : null;
+    const sameProject = !item || item.projectId === row3.projectId;
+    const now2 = raw.itemId && sameProject && itemResult.status === "fulfilled" && liveResult.status === "fulfilled" ? itemNowOf(item, liveResult.value.filter((run) => run.projectId === row3.projectId)) : null;
+    const leadRecord = deps.lead(raw.leadAgentId);
+    const lead = leadRecord && (!leadRecord.projectId || leadRecord.projectId === row3.projectId) ? leadRecord : null;
+    const itemBlock = !raw.itemId ? null : !sameProject ? "item-moved" : !now2 ? "item-unavailable" : now2.kind === "live" ? "item-live" : now2.kind === "shipped" ? "item-shipped" : now2.kind === "gone" || now2.kind === "ended" && item?.visits.at(-1)?.runId === raw.id ? null : "item-moved";
+    const followUp = itemBlock ? { ok: false, reason: itemBlock } : !lead ? { ok: false, reason: "team-gone" } : !lead.path || !deps.workspaceExists(lead.path) ? { ok: false, reason: "workspace-gone" } : { ok: true };
+    const reopen = itemBlock ? { ok: false, reason: itemBlock } : !raw.itemId ? { ok: false, reason: "no-item" } : !item ? { ok: false, reason: "item-gone" } : { ok: true };
     const events = eventsResult.status === "fulfilled" ? eventsResult.value : [];
     return {
       row: row3,
-      lead: null,
+      lead: lead && { agent: lead.agent, model: lead.model },
       closing: closingOf(raw),
       hasBrief: !!raw.brief,
       criteria: criteriaOf(raw),
       journey: raw.itemId ? journeyOf(projectRows, raw.itemId) : [],
-      now: raw.itemId && itemResult.status === "fulfilled" && liveResult.status === "fulfilled" ? itemNowOf(item, liveResult.value) : null,
+      now: now2,
+      followUp,
+      reopen,
       members: projected.members.map((member) => ({ role: member.role, agent: member.agent, model: member.model, state: member.retired ? "retired" : member.state, result: member.result })),
       tasks: projected.tasks.map((task) => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
       decisions: decisionsOf(events),
@@ -38162,6 +38171,11 @@ ${prompt}`, focus: false });
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),
       runDetail: api.runDetail,
       rawRun,
+      lead(id9) {
+        const lead = store2.lead(id9);
+        return lead ? { agent: lead.team.lead.agent, model: lead.team.lead.model ?? null, path: lead.path, projectId: lead.projectId } : null;
+      },
+      workspaceExists: existsSync3,
       item: async (id9) => await workItems.get(id9) ?? null,
       events: (runId) => history(void 0, runId),
       liveRuns: async () => {
