@@ -336,6 +336,7 @@ export interface WorkstreamsView {
     running: WorkstreamRunningItem[];
   }[];
   teams: WorkstreamTeamUsage[];
+  projectProblems?: { projectId: string; projectName: string; message: string }[];
 }
 
 /** Present only when the run's factory item can be joined. */
@@ -447,7 +448,11 @@ export interface RunDetail extends RunEndFields {
   itemId: string | null;
   factory?: RunFactory;
   /** Navigation context resolved from persisted run/session identity, never from the focused workspace. */
-  boardLocator?: { projectId: string | null; team: { title: string; file: string | null } | null };
+  boardLocator?: {
+    projectId: string | null;
+    team: { title: string; file: string | null } | null;
+    where?: { workstream: string; block: string };
+  };
   archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;
@@ -489,6 +494,8 @@ export type RunScope = "live" | "archived" | "all";
 
 export interface RunListQuery {
   scope?: RunScope;
+  /** Activity picker: active first, then most recently updated. */
+  order?: "activity";
   status?: "active" | "closed";
   /** Inclusive ISO end-time boundary; entries without an end time do not match. */
   endedAfter?: string;
@@ -513,6 +520,7 @@ export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | 
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;
+  runId?: string;
   limit?: number;
   comingUpLimit?: number;
   actionableOnly?: boolean;
@@ -749,6 +757,8 @@ export interface ProjectView {
   kind: "git" | "folder";
   hostId: string;
   teams: { file: string; title: string; errors: string[]; mode: TeamMode | null }[];
+  /** Team inventory could not be read; the empty list is not authoritative. */
+  teamProblem?: string;
 }
 
 export interface WorkspaceAgentView {

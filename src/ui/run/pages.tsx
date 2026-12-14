@@ -790,14 +790,14 @@ export function SummaryPage({ run, now }: PageProps) {
 const PARTY_ORDER = (party: string) => (party === "user" ? 0 : party === "lead" ? 1 : party === "plugin" ? 3 : 2);
 
 /** Who wrote into and received from each component, as a table. */
-function FlowMatrix({ run, components, focus, onFocus }: { run: RunDetail; components: RunComponent[]; focus: RunComponent | null; onFocus(component: RunComponent | null): void }) {
+function FlowMatrix({ run, components, focus, onFocus, title }: { run: RunDetail; components: RunComponent[]; focus: RunComponent | null; onFocus(component: RunComponent | null): void; title?: string }) {
   const totals = flowTotals(run.events);
   const parties = [...totals.keys()].sort((a, b) => PARTY_ORDER(a) - PARTY_ORDER(b) || run.members.findIndex((member) => member.agentId === a) - run.members.findIndex((member) => member.agentId === b));
   const max = Math.max(1, ...[...totals.values()].flatMap((row) => [...row.values()].map((cell) => cell.in + cell.out)));
   if (!parties.length) return null;
   return (
     <section className="r-panel">
-      <SectionTitle icon="users" right={<span className="tiny muted">{t("report.matrixHint")}</span>}>{t("flow.usage")}</SectionTitle>
+      <SectionTitle icon="users" right={<span className="tiny muted">{t("report.matrixHint")}</span>}>{title ?? t("flow.usage")}</SectionTitle>
       <div className="r-matrix-wrap">
         <table className="r-matrix">
           <thead>
@@ -861,8 +861,7 @@ export function FlowPage({ run, now, wide, usageTitle, historyTitle }: PageProps
           </Chip>
         ))}
       </div>
-      {usageTitle && <h3>{usageTitle}</h3>}
-      {wide ? <FlowMatrix run={run} components={components} focus={component} onFocus={setComponent} /> : <Usage events={events} members={run.members} />}
+      {wide ? <FlowMatrix run={run} components={components} focus={component} onFocus={setComponent} title={usageTitle} /> : <Usage events={events} members={run.members} />}
       <History events={events} members={run.members} mode={run.mode} now={now} title={historyTitle ?? t("flow.allTitle")} limit={wide ? 60 : 30} />
     </div>
   );

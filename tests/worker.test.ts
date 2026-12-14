@@ -19,7 +19,7 @@ import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
-import { dataDir } from "../src/shared/paths";
+import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
@@ -237,6 +237,46 @@ it("starts an Archive follow-up with a linked but unconfirmed brief and no copie
   const followUp = store.leadRun("term_m1", true);
   expect(followUp).toMatchObject({ followUpOf: original.id, itemId: null, title: "Revised" });
   expect(followUp?.approvalId ?? null).toBeNull();
+});
+
+it("keeps live and stored Archive records readable when a linked item disappears or is damaged", async () => {
+  const projectId = "archive-project";
+  const createdAt = "2026-12-01T10:00:00Z";
+  const endedAt = "2026-12-02T10:00:00Z";
+  const { api, workItems } = factoryApi();
+  vi.spyOn(fake.orca.host, "call").mockResolvedValue({ projects: [{ id: projectId, path: root, hostId: "local" }] });
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", kind: "worktree", name: "test", projectId, path: root, branch: "main", hostId: "local" }]);
+  await store.setLead({ ...lead("team"), projectId });
+  const item = await workItems.create({ title: "Work item", kind: "feature", source: "manual", projectId }, createdAt);
+  const unreadable = await workItems.create({ title: "Unrelated item", kind: "bug", source: "manual", projectId }, createdAt);
+  const path = workItemFile(join(root, ".data"), item.id);
+  const otherPath = workItemFile(join(root, ".data"), unreadable.id);
+  rmSync(otherPath);
+  mkdirSync(otherPath);
+  const run = createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Keep the history", now: createdAt });
+  await store.create({ ...endRun(run, { endReason: "lead-closed", now: endedAt }), projectId, itemId: item.id, closingNote: "Consumer-visible evidence." });
+  const input = { runId: run.id, projectId };
+
+  writeFileSync(path, "{damaged");
+  for (const archived of [false, true]) {
+    if (archived) await store.archiveRun(run.id);
+    expect((await api.archiveRuns({ projectId })).rows).toEqual([expect.objectContaining({ id: run.id, itemId: item.id })]);
+    expect(await api.archiveDetail(input)).toMatchObject({
+      closing: { text: "Consumer-visible evidence." }, problems: [expect.objectContaining({ part: "item" })],
+      followUp: { ok: false, reason: "item-unavailable" }, reopen: { ok: false, reason: "item-unavailable" },
+    });
+    expect((await api.archiveExport({ ...input, format: "markdown" })).text).toContain("Consumer-visible evidence.");
+    expect(await api.archiveFollowUp(input)).toMatchObject({ ok: false, reason: "item-unavailable" });
+    expect(await api.archiveReopen(input)).toMatchObject({ ok: false, reason: "item-unavailable" });
+  }
+  rmSync(path);
+  mkdirSync(path);
+  expect(await api.archiveDetail(input)).toMatchObject({ now: null, followUp: { ok: false, reason: "item-unavailable" } });
+  rmSync(path, { recursive: true });
+  expect(await api.archiveDetail(input)).toMatchObject({
+    now: { kind: "gone" }, problems: [], followUp: { ok: true }, reopen: { ok: false, reason: "item-gone" },
+  });
+  expect(fake.launched).toHaveLength(0);
 });
 
 it("preserves a formed role for follow-ups to runs on a candidate-only team", async () => {
@@ -615,6 +655,17 @@ beforeEach(async () => {
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+});
+
+it("reports terminal focus outcome from Orca's CLI when the host cannot focus it", async () => {
+  const call = vi.fn().mockRejectedValue(new Error("Host focus unavailable"));
+  const adapter = new OrcaAdapter({ ...worker, host: { ...worker.host, call } });
+  const cli = vi.spyOn(adapter, "runCli");
+  cli.mockResolvedValueOnce({ navigated: true }).mockResolvedValueOnce({ navigated: false }).mockRejectedValueOnce(new Error("Terminal is gone"));
+  await adapter.focusTerminal("lead1");
+  expect(cli).toHaveBeenCalledWith(["terminal", "switch", "--terminal", "lead1"]);
+  await expect(adapter.focusTerminal("lead1")).rejects.toThrow("could not show that terminal");
+  await expect(adapter.focusTerminal("lead1")).rejects.toThrow("Terminal is gone");
 });
 
 describe("openWorktree", () => {
@@ -2194,10 +2245,12 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       ...worker.host,
       call: async <T,>(method: string) => (method === "project.list"
         ? { projects: [{ id: projectId, name: "Intake fixture", hostId: "local", path: projectPath }] }
+        : method === "workspace.readContext" ? { workspaceId: projectId + "::checkout" }
         : method === "workspace.list" ? { workspaces: [] } : {}) as T,
     },
     panels: {
       ...worker.panels,
+      post: vi.fn(),
       handle: (name, handler) => {
         commands.set(name, (input, context = {}) => handler(input, context));
         return { dispose() { commands.delete(name); } };
@@ -2241,22 +2294,51 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(commands.has("api.deleteWorkstream")).toBe(false);
     await expect(commands.get("api.saveFlow")!({ projectId, id: "support", flow: support.flow, panel: { surface: "panel", contributionId: "dashboard" } }, board))
       .rejects.toThrow("not available in the Factory Board");
-    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
-    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    await expect(commands.get("api.settingsOpenFile")!({ projectId, panel: board })).rejects.toThrow("only available in the Factory Board");
+    for (const action of ["api.archiveReopen", "api.archiveFollowUp"]) {
+      await expect(commands.get(action)!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
+      await expect(commands.get(action)!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    }
     const file = ".conductor/teams/copied-team.team.json";
     const text = JSON.stringify({ ...team("team"), futureField: { keep: true } });
     const create = { projectId, file, text, create: true };
     await expect(commands.get("api.boardTeamSave")!(create)).rejects.toThrow("only available in the Factory Board");
     expect(existsSync(join(projectPath, file))).toBe(false);
-    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file });
+    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file, entry: { file, team: { mode: "team" } } });
+    await expect(commands.get("api.boardTeamRead")!({ projectId, file, panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(commands.get("api.boardTeamRead")!({ projectId, file }, board)).resolves.toMatchObject({ ok: true, text });
     await expect(commands.get("api.boardTeamSave")!({ ...create, text: JSON.stringify(team("team")) }, board)).resolves.toMatchObject({ ok: false, error: "exists" });
     expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    const inbox = commands.get("api.boardInbox")!;
+    const confirmed = async (input: unknown) => {
+      const result = inbox(input, board);
+      const dashboard = { panel: { id: "dash", surface: "panel", contributionId: "dashboard" } } as never;
+      await vi.waitFor(async () => expect(await commands.get("api.inboxReview")!({}, dashboard)).toBe(true));
+      const delivery = vi.mocked(fakeHost.panels.post).mock.calls.findLast(([name]) => name === "inbox-review");
+      const { token } = delivery![1] as { token: string };
+      await commands.get("api.answerInbox")!({ token, projectId, approve: true }, dashboard);
+      return result;
+    };
+    const check = { projectId, action: "checkAdd" };
+    await expect(inbox({ ...check, panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(inbox({ ...check, allProjects: true }, board)).rejects.toThrow();
+    await expect(inbox(check, board)).resolves.toBeNull();
+    await expect(inbox({ projectId, action: "checkSend" }, board)).resolves.toBeNull();
+    for (const name of ["intakeAdd", "intakeSend", "intakeResume", "intakeAbandon", "intakeSweep"]) {
+      expect(commands.has(`api.${name}`)).toBe(false);
+    }
     const persisted = new WorkItems(namespace);
     if (!enabled) {
       expect(scheduledTick).toBeUndefined();
-      expect(await commands.get("api.intakeSweep")!({ projectId })).toMatchObject({ skipped: "receipt-unwired" });
+      expect(await confirmed({ projectId, action: "sweep" })).toMatchObject({ skipped: "receipt-unwired" });
+      const fields = { title: "Keep report filters", kind: "feature", details: "", goesTo: null, openIssue: false };
+      await expect(confirmed({ projectId, action: "add", fields, target: null })).resolves.toMatchObject({
+        state: "committed", request: { title: fields.title, issue: null },
+      });
+      await expect(inbox(check, board)).resolves.toMatchObject({ state: "committed", fields });
+      await expect(inbox({ projectId, action: "send", target: { repository: "acme/other", label: "factory" }, numbers: [44] }, board)).rejects.toThrow();
       expect(listIssues).not.toHaveBeenCalled();
       expect(await persisted.all()).toEqual([]);
       return;

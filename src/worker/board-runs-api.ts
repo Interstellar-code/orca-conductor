@@ -7,7 +7,9 @@ import type { LeadSession } from "./store";
 
 export interface BoardRunRow {
   id: string;
+  leadId: string;
   kind: "run" | "starting";
+  briefCardId?: string;
   team: string | null;
   title: string;
   status: BoardRunStatus;
@@ -84,8 +86,9 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
       const result: BoardRunRow[] = Array.from(rows.values(), row => {
         const factory = row.factory ?? null;
         return {
-          id: row.id, kind: "run", team: row.team, title: factory ? `${factory.itemLabel} ${row.title}` : row.title,
-          status: boardRunStatus({ itemStatus: factory?.itemStatus ?? null, attention: row.members.attention > 0, briefWaiting: false, closed: row.status === "closed" }),
+          id: row.id, leadId: row.leadAgentId, kind: "run", team: row.team, title: factory ? `${factory.itemLabel} ${row.title}` : row.title,
+          status: boardRunStatus({ itemStatus: factory?.itemStatus ?? null, waitingOnChecks: factory?.waitingOn === "checks",
+            attention: row.members.attention > 0, briefWaiting: false, closed: row.status === "closed" }),
           factory, meta: { where: null, detail: null },
           round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
           tasks: row.tasks, endReason: row.endReason, startedAt: row.createdAt, endedAt: row.endedAt,
@@ -96,8 +99,9 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
         if (lead.endedAt || (projectId !== undefined && lead.projectId !== projectId)) continue;
         const waiting = !!lead.brief && !lead.brief.confirmedBy;
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined);
-        result.push({ id: `lead:${lead.terminalId}`, kind: "starting", team, title: lead.brief?.brief.title || team,
-          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, closed: false }),
+        result.push({ id: `lead:${lead.terminalId}`, leadId: lead.terminalId, kind: "starting", team, title: lead.brief?.brief.title || team,
+          ...(waiting && !lead.factory ? { briefCardId: `brief:${lead.terminalId}` } : {}),
+          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, waitingOnChecks: false, closed: false }),
           factory: null, meta: { where: null, detail: waiting ? "Waiting for the brief" : null }, round: null,
           tasks: { done: 0, total: 0 }, endReason: null, startedAt: lead.createdAt, endedAt: null, archived: false, projectId: lead.projectId });
       }

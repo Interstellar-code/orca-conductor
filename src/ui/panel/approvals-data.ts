@@ -6,7 +6,7 @@ import { usePolled } from "./use-polled";
 
 const APPROVALS_POLL_MS = 15_000;
 type Selector = { projectId: string } | { allProjects: true };
-type ReadOptions = Pick<ApprovalsQuery, "filter" | "limit" | "cardId" | "actionableOnly">;
+type ReadOptions = Pick<ApprovalsQuery, "filter" | "limit" | "cardId" | "actionableOnly" | "runId">;
 
 const scopeKey = (selector: Selector) => "allProjects" in selector ? "all" : `project:${selector.projectId}`;
 
@@ -19,10 +19,10 @@ export async function readApprovals(selector: Selector, query: ReadOptions) {
   return view;
 }
 
-export function useApprovals(scope: PanelScope, filter: ApprovalFilter) {
+export function useApprovals(scope: PanelScope, filter: ApprovalFilter, runId?: string) {
   const selector = selectorOf(scope);
-  return usePolled(selector ? `${scopeKey(selector)}:${filter}` : null,
-    () => readApprovals(selector!, { filter }), APPROVALS_POLL_MS);
+  return usePolled(selector ? JSON.stringify([scopeKey(selector), filter, runId]) : null,
+    () => readApprovals(selector!, { filter, runId }), APPROVALS_POLL_MS);
 }
 
 export const useApprovalsBadge: UseTabBadge = (scope) => {

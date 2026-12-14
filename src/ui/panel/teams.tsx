@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { runtimeLabel, teamTitle, type Preset, type Team } from "../../shared/team";
 import type { AppState } from "../../shared/views";
 import { t } from "../i18n";
-import { Badge, Button, Empty, Icon, Spinner } from "../kit";
+import { Badge, Banner, Button, Empty, Icon, Spinner } from "../kit";
 import { call } from "../orca";
 import { useTeamFiles } from "./team-files";
 
@@ -19,7 +19,7 @@ function Summary({ team }: { team: Team }) {
 
 export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; refresh(): void; onEditPreset(preset: Preset): void }) {
   const root = state.focused?.path ?? null;
-  const { files, reload: load } = useTeamFiles(root);
+  const { files, error: inventoryError, reload: load } = useTeamFiles(root);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +27,7 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
   const [goal, setGoal] = useState("");
   const [planName, setPlanName] = useState("");
   const [planning, setPlanning] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; error: string | null } | null>(null);
   useEffect(load, [state.presets.length]);
   const rename = (id: string, value: string) => {
@@ -59,7 +60,7 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
     <div className="stack" style={{ "--gap": "16px" } as CSSProperties}>
       <div className="stack" style={{ "--gap": "8px" } as CSSProperties}>
         <span className="h3">{state.focused?.name ? t("app.teams.projectTeams", { project: state.focused.projectName ?? state.focused.name }) : t("app.teams.noProject")}</span>
-        {!root ? null : files === null ? <Spinner /> : files.length ? (
+        {!root ? null : inventoryError !== null ? <Banner tone="error" action={<Button size="sm" onClick={load}>{t("app.retry")}</Button>}>{inventoryError}</Banner> : files === null ? <Spinner /> : files.length ? (
           <div className="stack" style={{ "--gap": "6px" } as CSSProperties}>
             {files.map((entry) => (
               <button key={entry.file} type="button" className="card click stack" style={{ "--gap": "3px", textAlign: "left" } as CSSProperties} onClick={() => open(entry.file)}>
@@ -106,9 +107,14 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
             <div key={job.terminalId} className="row small" style={{ "--gap": "6px" } as CSSProperties}>
               {job.status === "planning" ? <Spinner /> : <Icon name={job.status === "done" ? "check" : "alert"} style={{ color: job.status === "done" ? "var(--ok)" : "var(--bad)" }} />}
               <span className="grow ellipsis">{t(job.status === "planning" ? "app.teams.planning" : job.status === "done" ? "app.teams.planned" : "app.teams.planFailed", { file: job.file.split("/").pop() ?? job.file })}</span>
-              {job.status === "done" ? <Button size="sm" variant="ghost" icon="external" onClick={() => open(job.file)} /> : <Button size="sm" variant="ghost" icon="terminal" title={t("app.focus")} onClick={() => void call("focus", { terminalId: job.terminalId })} />}
+              {job.status === "done" ? <Button size="sm" variant="ghost" icon="external" onClick={() => open(job.file)} /> : <Button size="sm" variant="ghost" icon="terminal" title={t("app.focus")} onClick={() => {
+                setFocusError(null);
+                void call("focus", { terminalId: job.terminalId }).catch((reason: unknown) =>
+                  setFocusError(t("app.teams.planFocusFailed", { error: reason instanceof Error ? reason.message : String(reason) })));
+              }} />}
             </div>
           ))}
+          {focusError && <p role="alert" className="tiny bad">{focusError}</p>}
         </div>
       ) : null}
 

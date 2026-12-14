@@ -7,6 +7,7 @@ import { call } from "../orca";
 import { ApprovalCardCompact } from "./approval-card";
 import { readApprovals } from "./approvals-data";
 import { groupLiveByTeam, pickActivity } from "./overview-model";
+import { OpenFactory } from "./open-factory";
 import { age } from "./runs-model";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { ScopeLease, usePolled } from "./use-polled";
@@ -66,7 +67,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
     const view = await call("workstreams", selector!);
     if (projectId !== null && (view.workstreams.some((row) => row.projectId !== projectId) ||
       view.teams.some((team) => team.projectId !== projectId))) throw new Error(t("overview.wrongScope"));
-    return groupLiveByTeam(view);
+    return { groups: groupLiveByTeam(view), problems: view.projectProblems };
   }, POLL, OPTIONS);
   const activity = usePolled(key, (signal) => readActivity(selector!, signal), POLL, ACTIVITY_OPTIONS);
   const [reportError, setReportError] = useState<{ lease: AbortSignal; error: string } | null>(null);
@@ -115,26 +116,30 @@ export function OverviewTab({ scope, goTo }: TabProps) {
       <section className="stack">
         <SectionHeader label={t("overview.live")} />
         {reportError?.lease === lease ? <Banner tone="error">{t("overview.reportError", { error: reportError.error })}</Banner> : null}
-        <ReadSection label={t("overview.live")} result={live}>{(groups) => groups.length ? groups.map((group) => {
-          const label = group.workstreamName ?? t("overview.shared");
-          return <div className="stack" key={JSON.stringify([group.projectId, group.workstreamId])}>
-            <h3 className="label ellipsis">{scope.allProjects ? t("overview.group", { project: group.projectName, name: label }) : label}</h3>
-            {group.rows.map(({ teamKey, teamLabel, stageTitle, item, others }) => {
-              const meta = `${item ? `${item.label} ${item.title}` : t("overview.noItem")} · ${stageTitle}`;
-              const state = item?.state ?? "idle";
-              const badge = <span className="row">{others > 0 ? <span className="tiny muted">{t("overview.others", { count: others })}</span> : null}<StateChip state={state} /></span>;
-              return item?.go ? <ListRow key={teamKey} title={teamLabel} meta={<span title={meta}>{meta}</span>} state={state} badge={badge}
-                onOpen={() => { void open(item.go!); }} /> :
-                <div key={teamKey} className="card row kit-list-row">
-                  <span className="grow"><strong className="ellipsis">{teamLabel}</strong><span className="mono tiny muted ellipsis" title={meta}>{meta}</span></span>
-                  {badge}
-                </div>;
-            })}
-          </div>;
-        }) : <Empty>{t("overview.noTeams")}</Empty>}</ReadSection>
+        <ReadSection label={t("overview.live")} result={live}>{({ groups, problems }) => <>
+          {problems?.map(({ projectId, projectName, message }) => <Banner key={projectId} tone="error"
+            action={<Button variant="ghost" size="sm" onClick={live.retry}>{t("overview.retry")}</Button>}>{projectName}: {message}</Banner>)}
+          {groups.length ? groups.map((group) => {
+            const label = group.workstreamName ?? t("overview.shared");
+            return <div className="stack" key={JSON.stringify([group.projectId, group.workstreamId])}>
+              <h3 className="label ellipsis">{scope.allProjects ? t("overview.group", { project: group.projectName, name: label }) : label}</h3>
+              {group.rows.map(({ teamKey, teamLabel, stageTitle, item, others }) => {
+                const meta = `${item ? `${item.label} ${item.title}` : t("overview.noItem")} · ${stageTitle}`;
+                const state = item?.state ?? "idle";
+                const badge = <span className="row">{others > 0 ? <span className="tiny muted">{t("overview.others", { count: others })}</span> : null}<StateChip state={state} /></span>;
+                return item?.go ? <ListRow key={teamKey} title={teamLabel} meta={<span title={meta}>{meta}</span>} state={state} badge={badge}
+                  onOpen={() => { void open(item.go!); }} /> :
+                  <div key={teamKey} className="card row kit-list-row">
+                    <span className="grow"><strong className="ellipsis">{teamLabel}</strong><span className="mono tiny muted ellipsis" title={meta}>{meta}</span></span>
+                    {badge}
+                  </div>;
+              })}
+            </div>;
+          }) : !problems?.length && <Empty>{t("overview.noTeams")}</Empty>}
+        </>}</ReadSection>
       </section>
       <section className="stack">
-        <SectionHeader label={t("overview.activity")} />
+        <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} activityProject={scope.projectId} /> : null} />
         <ReadSection label={t("overview.activity")} result={activity}>{(events) => events.length ?
           <div className="stack">{events.map((event) => <div key={event.id} className="row between">
             <span className="grow ellipsis" title={event.text}>{event.text}</span>

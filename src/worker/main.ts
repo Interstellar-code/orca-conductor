@@ -1,6 +1,7 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ApprovalError } from "../shared/approvals";
+import { boardInboxCommand } from "../shared/board-inbox";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
@@ -39,6 +40,8 @@ import { factoryStaffingAllowed } from "./gates-settings";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
+import { createBoardInboxActions } from "./board-inbox-actions";
+import { registerInboxReview } from "./inbox-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
 import { createGateService } from "./gates";
@@ -574,10 +577,62 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardTeamRead", "boardTeamSave", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
+    "panelScope", "routeTargets", "routing", "runDetail", "runs", "settingsOpenFile", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";
+  const inbox = createBoardInboxActions(store.dir, {
+    ...intakeApi, factorySettings: api.factorySettings,
+    intakeAdd: (input, target, guard) => intake.add(input, target, guard),
+    intakeResume: (input, target) => intake.resume(input, target),
+    intakeSend: (input, target, guard) => intake.send(input, target, guard),
+    intakeSweep: (input, binding) => intakeSweep.run(input, binding),
+  }, stateRoot, intakeStore);
+  const reviews = registerInboxReview(orca.panels, async (command) => {
+    const selector = { projectId: command.projectId };
+    const recovery = command.action === "resume" || command.action === "discardAdd" ? await inbox.checkAdd(selector)
+      : command.action === "acknowledgeSend" || command.action === "setAsideSend" ? await inbox.checkSend(selector) : null;
+    if ((command.action === "resume" && (!recovery || !("state" in recovery) || recovery.state !== "incomplete" || recovery.requestId !== command.requestId))
+      || (command.action === "discardAdd" && (!recovery || !("state" in recovery) || recovery.state !== "not-seen" || recovery.attemptId !== command.attemptId))
+      || ("batchId" in command && (!recovery || !("batchId" in recovery) || recovery.batchId !== command.batchId))) {
+      throw new Error("The Inbox recovery record changed. Check its current status.");
+    }
+    const settings = await api.factorySettings({});
+    if (!settings.ok || settings.projectId !== command.projectId || settings.stateError || await api.panelScope({})) {
+      throw new Error("Focus the same local project and select This project before reviewing the Inbox.");
+    }
+    const { repository, label, enabled } = settings.settings.intake.github;
+    const target = "target" in command ? command.target : command.action === "resume" ? recovery?.target : null;
+    if (target && (!enabled || repository !== target.repository || label !== target.label)) {
+      throw new Error("The GitHub target changed. Refresh the Inbox.");
+    }
+    return { command, root: settings.root, revision: settings.revision, paused: settings.paused,
+      repository: enabled ? repository : null, label, recovery };
+  }, async (command, snapshot) => {
+    const selector = { projectId: command.projectId };
+    switch (command.action) {
+      case "add": return toJson(await inbox.add(selector, command.fields, command.target));
+      case "resume": return toJson(await inbox.resume(selector, command.requestId));
+      case "send": return toJson(await inbox.send(selector, command.target, command.numbers));
+      case "reviewDuplicate": return toJson(await intake.reviewDuplicate(command));
+      case "acknowledgeSend": return toJson(await inbox.acknowledgeSend(selector, command.batchId));
+      case "discardAdd": await inbox.discardAdd(selector, command.attemptId); return null;
+      case "setAsideSend": await inbox.setAsideSend(selector, command.batchId); return null;
+      case "sweep": return toJson(await inbox.sweep(selector, {
+        root: snapshot.root, revision: snapshot.revision, paused: snapshot.paused,
+        repository: snapshot.repository, label: snapshot.label,
+      }));
+    }
+  });
+  orca.panels.handle("api.boardInbox", async (input, context) => {
+    if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
+    const command = boardInboxCommand.parse(input);
+    const selector = { projectId: command.projectId };
+    await intake.resolveProject(selector);
+    if (command.action === "checkAdd") return toJson(await inbox.checkAdd(selector));
+    if (command.action === "checkSend") return toJson(await inbox.checkSend(selector));
+    return reviews.propose(command, context.signal);
+  });
   // The host exposes sidebar navigation through `orca plugin open`, not the frame API.
   orca.panels.handle("api.openConductorPanel", async (_input, context) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
@@ -585,13 +640,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     return null;
   });
   for (const [name, handler] of Object.entries(api)) {
-    // Preset installation is a CLI operation, not a frame capability.
-    if (name === "installFlowPreset") continue;
+    // Raw intake writes belong to the CLI. Frames must go through the Board journal.
+    if (name === "installFlowPreset" || name === "intakeAdd" || name === "intakeSend" ||
+      name === "intakeResume" || name === "intakeAbandon" || name === "intakeSweep") continue;
     const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave" || name === "workstreamImpact") && !board) {
+      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave" || name === "settingsOpenFile" || name === "workstreamImpact") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");
@@ -681,7 +737,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyPresetProblem: (title, message) => adapter.notify(title, message),
+    notifyTeamProblem: (title, message) => adapter.notify(title, message),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
@@ -772,6 +828,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      reviews.stop();
       owner.dispose();
       stopSweep();
       retention.stop();

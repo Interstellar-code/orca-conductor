@@ -201,6 +201,20 @@ it("attributes intake exit codes to the pending and sweep commands, not automati
 });
 
 describe("starting a team session", () => {
+  it("reports inventory failures when listing or selecting a local team without falling through to a preset", async () => {
+    const teamProblem = "Could not read .conductor/teams/ (ENOTDIR).";
+    const { run, started } = harness({ projects: [{ ...project, teams: [], teamProblem }] });
+    const listing = await run("projects");
+    expect(listing.text).toContain(teamProblem);
+    expect(listing.text).not.toContain("no team file yet");
+    const refusal = await run("start", "/code/app", "--team", "web", "Do it");
+    expect(refusal.isError).toBe(true);
+    expect(refusal.text).toContain(teamProblem);
+    await run("start", "/code/app", "--preset", "web", "Do it");
+    expect(started).toHaveLength(1);
+    expect(started[0]?.team).toEqual({ kind: "preset", presetId: "p-5" });
+  });
+
   it("uses the named team file of the project the path is in, with the request", async () => {
     const { run, started } = harness();
     const answer = await run("start", "/code/app", "--team", "docs", "--mode", "delegation", "Write", "the", "docs");
@@ -789,7 +803,9 @@ describe("the factory read commands", () => {
     const talk = harness({ leads: [lead()] });
     expect((await talk.run("say", "term_abc123", "--kind", "draft")).isError).toBe(false);
     expect(talk.sent).toEqual([["term_abc123", "draft"]]);
-    expect((await run("nothing-like-this")).text).toContain("Unknown command");
+    for (const name of ["nothing-like-this", "boardInbox", "inboxReview", "answerInbox", "api.answerInbox"]) {
+      expect((await run(name)).text).toContain("Unknown command");
+    }
   });
 });
 
@@ -823,7 +839,7 @@ describe("factory settings and workstreams CLI", () => {
         calls.push(["routing", input]);
         const view = { ok: true, projectId: "p1", fallback: "send-to-owner", rules: [
           { id: "bug-label", when: "label: bug", workstreamId: "support", workstream: "Support", firstStage: "Triage", active: true, problem: null },
-        ], manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" } };
+        ], manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" } };
         return input.allProjects ? { ok: true, projects: [view] } : view;
       },
       routingTest: async (input: unknown) => (calls.push(["routingTest", input]), {
@@ -865,6 +881,20 @@ describe("factory settings and workstreams CLI", () => {
     expect(await run("help")).toMatchObject({ text: expect.stringContaining("workstreams show [<id>]") });
   });
 
+  it("shows a partial workstream read alongside healthy workstreams", async () => {
+    const view = { ...factoryWorkstreamsView, projectProblems: [
+      { projectId: "broken", projectName: "Broken", message: "Could not read .conductor/teams/ (ENOTDIR)." },
+    ] };
+    const { run } = commands(view);
+    const output = await run("workstreams", "show", "--all-projects");
+    expect(output.text).toContain("Example · Support (support)");
+    expect(output.text).toContain("Broken: Could not read .conductor/teams/ (ENOTDIR).");
+    expect(await run("workstreams", "show", "--all-projects", "--json")).toMatchObject({ isError: false, data: view });
+    expect(await run("workstreams", "show", "missing", "--all-projects")).toMatchObject({
+      isError: true, text: expect.stringContaining('No readable workstream "missing".'),
+    });
+  });
+
   it("reports selected flow problems without inventing counts on the path selector", async () => {
     const [valid] = factoryWorkstreamsView.workstreams;
     const invalid = { ...valid, id: "broken", problems: file.problems, summary: { ...valid.summary, inFlight: null },
@@ -904,7 +934,9 @@ describe("factory settings and workstreams CLI", () => {
 
   it("reads scoped or all-project routing and tests facts without CLI rule writes", async () => {
     const { run, calls } = commands();
-    expect(await run("routing", "list", "--project", "p1")).toMatchObject({ isError: false, text: expect.stringContaining("label: bug → Support › Triage") });
+    const routes = await run("routing", "list", "--project", "p1");
+    expect(routes).toMatchObject({ isError: false, text: expect.stringContaining("label: bug → Support › Triage") });
+    expect(routes.text).toContain("Manual request: Use the selected target, otherwise the first matching rule.");
     expect(await run("routing", "list", "--all-projects")).toMatchObject({ isError: false, data: { projects: [{ projectId: "p1" }] } });
     expect(await run("routing", "test", "--label", "Bug, feature", "--files", "src/ui/a.tsx,docs/a.md", "--kind", "chore"))
       .toMatchObject({ isError: false, text: expect.stringContaining("Routed to support") });

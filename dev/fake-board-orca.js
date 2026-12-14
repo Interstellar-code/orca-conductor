@@ -1,6 +1,7 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
+import { archiveFixture } from "./board-archive-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }) {
@@ -51,6 +52,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  const activityScene = params.get("tab") === "activity" && (scenario === "board" || scenario.startsWith("activity-"));
+  let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
@@ -59,18 +62,118 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
+  let starting = scenario === "runs-starting" || scenario === "runs-chat";
+  let detailFailure = false;
+  let probeCalls = 0;
+  let retentionCalls = 0;
   let inboxLocked = params.get("feature") === "inbox" && requested === "refresh-held";
   const inboxRepository = "example/software";
   const inboxIssue = (number, title, labels, state) => ({
     number, title, labels, state, author: "robin", createdAt: new Date(openedAt - 86_400_000).toISOString(),
     url: `https://github.com/${inboxRepository}/issues/${number}`, labeledAt: null, item: null,
   });
-  const inboxRows = [
+  const inboxStateKey = `board-inbox:${location.href}`;
+  const saved = params.get("feature") === "inbox" ? JSON.parse(sessionStorage.getItem(inboxStateKey)) : null;
+  const inboxRows = saved?.rows ?? [
     inboxIssue(48, "Keep report filters after a refresh", ["bug"], "not-in-factory"),
     inboxIssue(45, "Pin an agent per role", ["enhancement"], "not-in-factory"),
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
+  if (!saved && requested === "inbox-duplicate") {
+    inboxRows[2].title = "Keep report filters after refresh";
+    inboxRows[0].duplicate = { number: 44, title: inboxRows[2].title, score: 88 };
+  }
+  const manual = saved?.manual ?? [{ source: "manual", requestId: "I00000004", title: "Export the run report as Markdown", kind: "feature",
+    issue: null, goesTo: null, createdAt: new Date(openedAt - 60_000).toISOString(), projectId: "web", projectName: "web" }];
+  let batch = saved?.batch ?? null;
+  let added = saved?.added ?? (requested === "inbox-resume" ? {
+    state: "incomplete", requestId: "I00000008", code: "network", message: "GitHub was unavailable.",
+    fields: { title: "Improve filtering", details: "Keep my filters", kind: "feature", openIssue: true, goesTo: null },
+    target: { repository: inboxRepository, label: "factory" },
+  } : null);
+  if (!saved && requested === "inbox-recovery") {
+    added = { state: "not-seen", attemptId: crypto.randomUUID(), target: null,
+      fields: { title: "Recover my draft", details: "Keep my filters", kind: "feature", openIssue: false, goesTo: null } };
+    batch = { batchId: crypto.randomUUID(), target: { repository: inboxRepository, label: "factory" },
+      confirmed: [], unresolved: [48], unsent: [], failed: [], error: "GitHub did not confirm the label." };
+  }
+  function saveInbox() {
+    sessionStorage.setItem(inboxStateKey, JSON.stringify({ rows: inboxRows, manual, batch, added }));
+  }
+  function boardInbox(input) {
+    if (input.projectId !== "web") throw new Error("Select the fixture project.");
+    const at = new Date().toISOString();
+    switch (input.action) {
+      case "reviewDuplicate": {
+        const index = inboxRows.findIndex((issue) => issue.number === input.number);
+        if (inboxRows[index]?.duplicate?.number !== input.original) throw new Error("The pair changed.");
+        if (input.decision === "close") inboxRows.splice(index, 1);
+        else delete inboxRows[index].duplicate;
+        saveInbox();
+        return { ok: true };
+      }
+      case "discardAdd":
+        if (added?.state !== "not-seen" || added.attemptId !== input.attemptId) throw new Error("Request changed.");
+        added = null;
+        saveInbox();
+        return null;
+      case "setAsideSend":
+        if (!batch?.unresolved.length || input.batchId !== batch.batchId) throw new Error("Send changed.");
+        batch = null;
+        saveInbox();
+        return null;
+      case "checkSend": return batch;
+      case "checkAdd": return added;
+      case "resume":
+      case "add": {
+        const resume = input.action === "resume";
+        if (resume && (added?.state !== "incomplete" || input.requestId !== added.requestId)) throw new Error("Request changed.");
+        const { fields, target } = resume ? added : input;
+        const id = resume ? added.requestId : `I${String(manual.length + 5).padStart(8, "0")}`;
+        const issue = fields.openIssue ? { number: 62, url: `https://github.com/${target.repository}/issues/62` } : null;
+        const request = { id, title: fields.title, goesTo: fields.goesTo, kind: fields.kind, createdAt: at, issue };
+        manual.push({ ...request, source: "manual", requestId: id, projectId: input.projectId, projectName: "web" });
+        added = { state: "committed", request, fields, target };
+        saveInbox();
+        return added;
+      }
+      case "send": {
+        const confirmed = input.numbers.map((number) => {
+          const row = inboxRows.find((issue) => issue.number === number);
+          row.state = "next-sweep";
+          row.labels.push(input.target.label);
+          row.labeledAt = at;
+          return { number, result: "labelled" };
+        });
+        batch = { batchId: crypto.randomUUID(), target: input.target, confirmed, unsent: [], unresolved: [], failed: [], error: null };
+        saveInbox();
+        return batch;
+      }
+      case "acknowledgeSend": {
+        if (!batch || input.batchId !== batch.batchId) throw new Error("Review the current batch.");
+        const result = batch;
+        batch = null;
+        saveInbox();
+        return result;
+      }
+      case "sweep": {
+        const claimed = manual.splice(0);
+        for (const row of inboxRows) if (row.state === "next-sweep") {
+          row.state = "in-factory";
+          claimed.push({ ...row, source: "github" });
+        }
+        saveInbox();
+        return { ran: true, skipped: null, claimed, routed: claimed.length, errors: [], at, nextAt: null };
+      }
+      default: throw new Error(`Unknown Inbox action: ${input.action}`);
+    }
+  }
   let releaseRefresh;
+  let archive;
+  let releaseArchiveSearch;
+  let failTeamOperation;
+  let teamsLoading = scenario === "teams-loading";
+  let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
@@ -83,9 +186,16 @@ function projectWorkstreams({ projectId, name: projectName }) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },
+    failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
+    restoreRunDetail: () => { detailFailure = false; },
+    releaseArchiveSearch: () => releaseArchiveSearch?.(),
+    failTeamOperation: () => failTeamOperation?.(),
+    restoreTeamUsage: () => { teamUsageUnavailable = false; },
   };
   window.orca = {
     locale: "en",
+    shell: { async openExternal(url) { window.__openedGithub = url; return { opened: false, reason: "cancelled" }; } },
     on(event, handler) { return window.orca.plugin.on(event, handler); },
     document: scenario === "missing-file" ? undefined : {
       get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
@@ -108,13 +218,19 @@ function projectWorkstreams({ projectId, name: projectName }) {
           return new Promise(() => {});
         }
         switch (name) {
-          case "api.approvals":
-            if (scenario === "approvals-loaded" || scenario === "approvals-empty") return fixture.approvals(input);
-            break;
+          case "api.approvals": return fixture.approvals(input);
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
             return null;
           case "api.boardProjects": return fixture.projects;
+          case "api.boardInbox": {
+            if (requested === "inbox-review" && !["checkAdd", "checkSend"].includes(input.action)) {
+              if (!await window.__requestInboxReview(input)) throw new Error("Inbox action declined in the sidebar.");
+            }
+            return boardInbox(input);
+          }
+          case "api.routeTargets": return { ok: true, projectId: input.projectId,
+            options: [{ workstream: "development", block: "planning", title: "Development · Planning" }] };
           case "api.intakeStatus": {
             const status = {
               manual: { enabled: true },
@@ -129,15 +245,18 @@ function projectWorkstreams({ projectId, name: projectName }) {
               inboxLocked = false;
               throw new Error("The Conductor state lock /private/example/work.lock is held by another worker (pid 42).");
             }
-            return { work: true, count: 1, paused: false, pausedReason: null, githubError: null, blocked: [], github: [],
-              manual: [{ source: "manual", requestId: "I00000004", title: "Export the run report as Markdown", kind: "feature",
-                issue: null, goesTo: null, createdAt: new Date(openedAt - 60_000).toISOString(), projectId: "web", projectName: "web" }] };
+            const github = inboxRows.filter((row) => row.state === "next-sweep").map((row) => ({
+              ...row, source: "github", projectId: "web", projectName: "web", labeledAt: row.labeledAt ?? row.createdAt,
+            }));
+            const count = manual.length + github.length;
+            return { work: count > 0, count, paused: false, pausedReason: null, githubError: null, blocked: [], github, manual: [...manual] };
           }
           case "api.intakeIssues": {
             const rows = inboxRows.filter((row) => (input.filter === "all" ||
               (input.filter === "in") === (row.state !== "not-in-factory")) &&
               row.title.toLowerCase().includes((input.search ?? "").toLowerCase()));
-            return { repository: inboxRepository, label: "factory", counts: { notIn: 2, in: 1, all: 3 }, issues: rows };
+            const notIn = inboxRows.filter((row) => row.state === "not-in-factory").length;
+            return { repository: inboxRepository, label: "factory", counts: { notIn, in: inboxRows.length - notIn, all: inboxRows.length }, issues: rows };
           }
           case "api.boardGithubUrl":
             return { url: `https://github.com/${inboxRepository}/issues${input.issue ? `/${input.issue}` : "?q=is%3Aissue"}` };
@@ -167,7 +286,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
               throw new Error("The summary could not be read.");
             }
-            if (scenario === "summary-error") throw new Error("The summary could not be read.");
+            if (scenario === "summary-error" || scenario === "settings-history-error") throw new Error("The summary could not be read.");
             const allProjects = input.allProjects === true;
             return { ...fixture.summary,
               ...(overview && overviewScenario === "needs-you" ? { waitingOnYou: 5 } : {}),
@@ -186,23 +305,91 @@ function projectWorkstreams({ projectId, name: projectName }) {
               ? workstreams().live : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
-          case "api.boardRuns":
+          case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
-            if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
-            return boardRunsFixture;
-          case "api.boardRunDetail":
+            if (!input.allProjects && input.projectId !== "web") return [];
+            if (starting) {
+              const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
+              const row = { ...boardRunsFixture[1], id: `lead:${leadId}`, leadId, kind: "starting", title: "Starting run",
+                factory: null, status: "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
+              return [row, boardRunsFixture[0]];
+            }
+            if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
+            return params.get("archive") === "paged"
+              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              : boardRunsFixture;
+          }
+          case "api.boardRunDetail": {
+            if (detailFailure) throw new Error("Run detail unavailable");
+            if (params.get("archive") === "paged" && input.runId === "R38" && (input.allProjects || input.projectId === "web")) {
+              return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
-            return boardRunDetail(input.runId);
+            const detail = activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
+          }
+          case "api.focus": throw new Error("Terminal is gone.");
           case "api.openRunWorktree":
             return (input.runId === "second" || input.runId === "lead:starting") && input.projectId === "web"
               ? { ok: true, opened: true, path: "/checkout/build" }
               : input.runId === "ended" && input.projectId === "web"
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
-          case "api.runDetail": return boardRunDetail(input.runId);
-          case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
-          case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.runDetail":
+            if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            return boardRunDetail(input.runId);
+          case "api.boardTeams": {
+            if (input.projectId !== "web") return emptyBoardTeams;
+            if (scenario === "teams-loading") {
+              if (!teamsLoading) return emptyBoardTeams;
+              const { promise, reject } = Promise.withResolvers();
+              failTeamOperation = () => { teamsLoading = false; reject(new Error("Connection lost")); };
+              return promise;
+            }
+            if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
+            return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
+          }
+          case "api.openBoardTeam": {
+            if (scenario !== "teams-open-error") return { ok: true };
+            const { promise, reject } = Promise.withResolvers();
+            failTeamOperation = () => reject(new Error("Editor unavailable"));
+            return promise;
+          }
+          case "api.boardTeamRead": {
+            if (input.projectId !== "web") return { ok: false, error: "missing" };
+            if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
+            const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
+            return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
+          }
+          case "api.runs": {
+            if (!activityScene || scenario === "activity-empty" || (input.projectId && input.projectId !== "web")) return { entries: [], total: 0, nextCursor: null };
+            const onPage = input.cursor ? ["ended"] : ["second", "first"];
+            return { entries: onPage.map((id) => {
+              const { factory, boardLocator, ...run } = activityRunDetail(id);
+              return { ...run, team: boardLocator.team.title, factory };
+            }), total: 3, nextCursor: input.cursor ? null : "more-runs" };
+          }
+          case "api.archiveRuns":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
+              await new Promise(resolve => { releaseArchiveSearch = resolve; });
+            }
+            return archive.list(input);
+          case "api.archiveDetail":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            return archive.detail(input.runId);
           case "api.boardActivity": {
+            if (activityScene) {
+              if (scenario === "activity-loading") return new Promise(() => {});
+              if (scenario === "activity-empty") return { rows: [], nextBefore: null, count: null, item: null };
+              if (failActivity && (scenario === "activity-error" || input.before)) {
+                failActivity = false;
+                throw new Error("The event log is locked.");
+              }
+              const page = activityPage(input, scenario === "activity-long-text");
+              if (scenario === "activity-older-error" && !input.before) return { ...page, nextBefore: page.rows.at(-1)?.id };
+              return page;
+            }
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
               id: "2026-12-000001", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor",
@@ -212,21 +399,53 @@ function projectWorkstreams({ projectId, name: projectName }) {
               ? input.before ? "2026-12-000002" : "2026-12-000003" : null;
             return { rows, nextBefore, count: null, item: null };
           }
-          case "api.intakeAutomations":
-            return { ok: true, reason: null, automations: scenario === "settings-unconfigured"
-              ? [{ name: "GitHub label trigger", status: "unconfigured" }] : [] };
-          case "api.routing": return { ok: true, rules: [], projectId: input.projectId };
+          case "api.intakeAutomations": {
+            if (scenario === "settings-refresh-held" && ++probeCalls > 1) {
+              await new Promise((resolve) => { releaseRefresh = resolve; });
+            }
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { sweepMinutes, github } = config.settings.intake;
+            return { ok: true, reason: null, automations: [
+              { name: "Intake sweep", status: "exists", trigger: `Every ${sweepMinutes} min`, runs: "Conductor command" },
+              { name: "GitHub label trigger", status: github.repository ? "unknown" : "unconfigured",
+                trigger: github.repository ? `github.labeled repository=${github.repository} label=${github.label}` : "No GitHub repository", runs: "Conductor command" },
+            ] };
+          }
+          case "api.routing": {
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const installed = workstreams().live.workstreams;
+            const rules = config.settings.routing.rules.map(({ id, goesTo: { workstream } }) => {
+              const view = installed.find((flow) => flow.id === workstream);
+              const active = workstream !== "docs" && view !== undefined;
+              return { id, workstreamId: workstream, workstream: active ? view.name : workstream, active,
+                firstStage: active ? view.blocks.find((block) => block.kind === "team")?.title ?? null : null,
+                problem: active ? null : `Unknown workstream: ${workstream}` };
+            });
+            return { ok: true, rules, projectId: input.projectId, fallback: config.decisions.find(({ id }) => id === "route").fallback,
+              manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" } };
+          }
+          case "api.settingsOpenFile":
+            return input.projectId === workstreamProject.projectId ? { ok: true } : { ok: false, error: "No file in this project." };
           case "api.factoryStatus": return fixture.status(input.projectId);
           case "api.archiveRetention": {
-            const limited = scenario !== "settings-defaults";
-            return { ok: true, keepDays: limited ? 45 : null, keepAtLeast: limited ? 150 : 200,
+            if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const { keepDays, keepAtLeast } = config.settings.archive;
+            const limited = keepDays !== null;
+            return { ok: true, keepDays, keepAtLeast,
               ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };
           }
-          case "api.factorySettings":
+          case "api.factorySettings": {
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
-            return fixture.settings(input.projectId);
+            const view = fixture.settings(input.projectId);
+            if (view.ok && params.get("feature") === "inbox") view.settings.intake.github.repository = inboxRepository;
+            return view;
+          }
         }
         throw new Error(`fake orca: no handler for ${name}`);
       },

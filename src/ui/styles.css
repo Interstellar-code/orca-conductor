@@ -184,6 +184,8 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .tabs button.on { color: var(--fg); border-color: var(--primary); }
 .tab-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .staged-sidebar { --gap: 0px; min-height: 100vh; }
+.staged-sidebar .inbox-review { --gap: 8px; margin: 14px 14px 0; overflow-wrap: anywhere; border-color: var(--primary); }
+.inbox-review summary { cursor: pointer; }
 .sidebar-header { --gap: 8px; padding: 10px 14px 0; border-bottom: 1px solid var(--border); }
 .sidebar-project { flex: 1; min-width: 0; }
 .sidebar-scope { --gap: 4px; flex: none; }

@@ -22,7 +22,7 @@ const flag = z.literal(true).optional();
 export const boardRouteSchema = z.discriminatedUnion("tab", [
   z.strictObject({ tab: z.literal("overview") }),
   z.strictObject({ tab: z.literal("inbox") }),
-  z.strictObject({ tab: z.literal("approvals"), card: id, projectId: id }),
+  z.strictObject({ tab: z.literal("approvals"), card: id, run: id, projectId: id }),
   z.strictObject({ tab: z.literal("workstreams"), workstream: id, block: id, edit: flag, problems: flag, projectId: id }),
   z.strictObject({ tab: z.literal("teams"), team: id, step: z.int().nonnegative().optional(), projectId: id }),
   z.strictObject({ tab: z.literal("runs"), run: id, start: flag }),
@@ -73,6 +73,7 @@ export interface ActivityQuery {
   filter?: ActivityFilter;
   itemId?: string;
   before?: string;
+  through?: string;
   limit?: number;
   tabs?: BoardTab[];
   projectId?: string;
@@ -201,6 +202,7 @@ export interface ArchiveRow extends RunListEntry {
   itemRuns: number;
   workstream: { id: string; name: string; color: string } | null;
   stage: string | null;
+  stageId?: string;
   followUpOf: string | null;
   notes: string;
   round: number;
@@ -233,6 +235,7 @@ export interface ArchiveTimelineEntry { at: string; text: string }
 export interface ArchiveDetail {
   row: ArchiveRow;
   lead: { agent: string | null; model: string | null } | null;
+  teamFile?: string;
   closing: { text: string; source: "lead" | "plugin" };
   hasBrief: boolean;
   criteria: ArchiveCriterion[];

@@ -557,10 +557,14 @@
     ];
     const state = {
       ...base, leads, projects,
+      planners: teamsScene === "planner-focus" ? [{
+        terminalId: "team-planner", file: ".conductor/teams/review.team.json", goal: "", status: "planning", errors: [], startedAt: "2026-12-08T14:00:00Z",
+      }] : [],
       presets: teamsScene === "none" ? [] : [sidebarPreset],
       pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
       focused: focused && {
         ...focused,
+        ...(params.get("review") === "inbox" && { projectId: "web" }),
         name: params.get("workspace") === "long" ? "feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit" : focused.name,
         projectName: projects.find((project) => project.id === focused.projectId)?.name,
         agents: main && params.get("agents") !== "none" && !launched.some((launch) => launch.terminalId === "loose-agent")
@@ -576,6 +580,9 @@
   };
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const teamsScene = params.get("teams");
+  let plannerFocusFails = teamsScene === "planner-focus";
+  let teamReadError = params.get("teamRead") === "error";
+  if (params.has("teamRead")) window.__setTeamReadError = (value) => { teamReadError = value; };
   let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
   const mainTeamFiles = [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
   const projectTeams = new Map([
@@ -672,6 +679,8 @@
   const inboxFixtures = window.__INBOX_FIXTURES;
   const inboxRequests = [];
   window.__inboxRequests = inboxRequests;
+  const reviewListeners = new Map();
+  if (params.get("review") === "inbox") window.__wakeInboxReview = () => reviewListeners.get("inbox-review-changed")?.();
   let releaseInbox;
   window.__releaseInbox = () => releaseInbox?.();
   window.__resolveInboxSend = () => sessionStorage.setItem(`fake.inbox/${inbox}/resolved`, "1");
@@ -940,6 +949,10 @@
       flows.workstreams[0].running[0].stageTitle += ` ${long}`;
     }
     for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => scope.allProjects || row.projectId === scope.projectId);
+    if (overview === "all-projects" && params.get("teamsPartial") && scope.allProjects) {
+      flows.projectProblems = [{ projectId: "other-project", projectName: "support", message: "Could not read .conductor/teams/ (ENOTDIR)." }];
+      for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => row.projectId !== "other-project");
+    }
     return overviewRead(method, input, flows);
   };
   window.orca = Object.freeze({
@@ -951,6 +964,13 @@
         if (sidebar && (name.startsWith("api.intake") || (inbox && ["api.routeTargets", "api.factorySettings"].includes(name)))) {
           return inboxRequest(name, input);
         }
+        if (name === "api.inboxReview") {
+          if (params.get("review") !== "inbox") return false;
+          const review = await window.__readInboxReview();
+          if (review) reviewListeners.get("inbox-review")?.(review);
+          return !!review;
+        }
+        if (name === "api.answerInbox" && params.get("review") === "inbox") return window.__answerInboxReview(input);
         const method = name.startsWith("api.") ? name.slice(4) : "";
         if (method === "boardTakenOver") {
           const scope = scopeOf(input);
@@ -1030,6 +1050,7 @@
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
+            if (teamReadError && input.root === "/project/settings") throw new Error("Could not read .conductor/teams/ (ENOTDIR).");
             if (teamsScene === "none") return [];
             return teamsScene === "board" ? projectTeams.get(input.root) ?? [] : mainTeamFiles;
           }
@@ -1127,6 +1148,9 @@
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
             projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
             team: { title: "web", file: ".conductor/teams/web.team.json" },
+            ...(detail.factory?.workstreamId && detail.factory?.blockId ? {
+              where: { workstream: detail.factory.workstreamId, block: detail.factory.blockId },
+            } : {}),
           } };
           if (checksSettled && input.runId === checksId) return { ...detail, factory: { ...detail.factory, waitingOn: null } };
           return JSON.parse(JSON.stringify(detail));
@@ -1145,10 +1169,21 @@
           location.assign(report.href);
           return { ok: true };
         }
-        if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
+        if (name === "api.focus") {
+          if (input.terminalId === "team-planner" && plannerFocusFails) {
+            plannerFocusFails = false;
+            throw new Error("Terminal unavailable.");
+          }
+          window.__focused.push(input.terminalId);
+          return { ok: true };
+        }
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {
+        if (event.startsWith("inbox-review")) {
+          reviewListeners.set(event, listener);
+          return { dispose() { reviewListeners.delete(event); } };
+        }
         if (event === "changed") changeListeners.add(listener);
         return { dispose() { changeListeners.delete(listener); } };
       },

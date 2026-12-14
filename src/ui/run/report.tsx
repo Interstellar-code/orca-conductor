@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { componentsOf } from "../../shared/flow";
 import type { RunDetail } from "../../shared/views";
 import type { BoardRoute } from "../../shared/board-views";
+import type { BoardScope } from "../board/tabs";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Empty, Icon, Spinner, TONE, useNow } from "../kit";
 import { call } from "../orca";
@@ -19,14 +20,15 @@ function focusAgent(terminalId: string) {
   call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
 }
 
-export function RunReport({ runId, embedded, team, boardHref, onBoardNavigate }: {
+export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavigate }: {
   runId: string;
+  scope?: BoardScope;
   embedded?: boolean;
   team?: string | null;
   boardHref?: (to: "where" | "team", run: RunDetail) => BoardRoute | null;
   onBoardNavigate?: (route: BoardRoute, run: RunDetail) => void;
 }) {
-  const { run, loading, error, refresh, loadedAt } = useRunDetail(runId);
+  const { run, loading, error, refresh, loadedAt } = useRunDetail(runId, scope);
   const now = useNow(2000);
   const box = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
@@ -36,19 +38,16 @@ export function RunReport({ runId, embedded, team, boardHref, onBoardNavigate }:
   const view = useMemo(() => (run ? overviewOf(run) : null), [run]);
   const live = useMemo(() => Object.fromEntries((run?.members ?? []).map((member) => [member.agentId, member.live])), [run]);
 
+  const failure = error && <div role="alert" className="r-callout" style={{ "--tone": "var(--bad)", maxWidth: 520 } as CSSProperties}>
+    <Icon name="alert" size={15} />
+    <div className="grow">{t("report.error", { error })}</div>
+    <Button size="sm" icon="refresh" onClick={() => void refresh()}>{t("app.retry")}</Button>
+  </div>;
   if (!run || !view) {
     return (
-      <div ref={box} className="r-root">
-        {loading ? <div className="r-center full"><Spinner /> <span className="muted">{t("report.loading")}</span></div> : null}
-        {!loading && error ? (
-          <div className="r-center full">
-            <div className="r-callout" style={{ "--tone": "var(--bad)", maxWidth: 520 } as CSSProperties}>
-              <Icon name="alert" size={15} />
-              <div className="grow">{t("report.error", { error })}</div>
-              <Button size="sm" icon="refresh" onClick={() => void refresh()}>{t("app.retry")}</Button>
-            </div>
-          </div>
-        ) : null}
+      <div ref={box} className={`r-root${embedded ? " board-run-embedded" : ""}`}>
+        {loading ? <div role="status" className="r-center full"><Spinner /> <span className="muted">{t("report.loading")}</span></div> : null}
+        {!loading && failure && <div className="r-center full">{failure}</div>}
         {!loading && !error ? <div className="r-center full"><Empty icon="alert">{t("report.notFound", { id: runId })}</Empty></div> : null}
       </div>
     );
@@ -75,6 +74,7 @@ export function RunReport({ runId, embedded, team, boardHref, onBoardNavigate }:
 
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
+      {failure}
       <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team ?? run.boardLocator?.team?.title} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
@@ -149,7 +149,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, t
         {factory ? factory.where && onWhere ? <>
           <FactoryFacts item={factory.item} where={null} />
           <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
-        </> : <FactoryFacts item={factory.item} where={factory.where} /> : null}
+        </> : <FactoryFacts item={factory.item} where={factory.where} /> : embedded && !run.itemId ? <FactoryFacts item={t("board.runs.noItem")} where={t("board.runs.oneOffWhere")} /> : null}
         {(embedded || run.boardLocator) && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>

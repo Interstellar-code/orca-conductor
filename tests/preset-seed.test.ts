@@ -136,7 +136,7 @@ describe("seeding the built-in preset teams", () => {
     expect(stored.get(PRESETS_KEY)).toEqual(afterFirst);
   });
 
-  it("exposes the eight through the panel API after a fake activate", async () => {
+  it("seeds the panel presets and reports native @team lookup failures", async () => {
     const { orca, stored } = fakeStorage();
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
     const hooks = new Map<string, Parameters<OrcaWorker["hooks"]["on"]>[1]>();
@@ -188,7 +188,25 @@ describe("seeding the built-in preset teams", () => {
       const named = { ...event, prompt: "@team docs-write\nWrite docs" };
       expect(await prompt(named, next)).toEqual(named);
       expect.soft(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/preset store.*version 2/));
-      await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+
+      const teamsPath = join(dir, ".conductor/teams");
+      await mkdir(join(dir, ".conductor"), { recursive: true });
+      await writeFile(teamsPath, "not a directory");
+      const chat = { ...named, inputKind: "chat" };
+      const terminal = { agent: "claude", terminalId: "unreadable", workspaceId, command: "claude '@team docs-write\nWrite docs'", env: { PATH: "/usr/bin" } };
+      stored.set(PRESETS_KEY, before);
+      notify.mockClear();
+      expect(await prompt(chat, next)).toEqual(chat);
+      expect(await launch(terminal, next)).toMatchObject({
+        command: terminal.command, env: { PATH: expect.stringMatching(/bin.*\/usr\/bin/), AGENT_TEAM_SOCKET: expect.any(String) },
+      });
+      expect(notify.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+        "Conductor: team not started", "Could not read .conductor/teams/ (ENOTDIR).",
+      ]));
+
+      await rm(teamsPath);
+      await mkdir(teamsPath);
+      stored.set(PRESETS_KEY, { version: 2, presets: [], seeded: [] });
       await writeFile(join(dir, ".conductor/teams/local.team.json"), serializeTeam(draft("Local Choice")));
       expect.soft(await prompt({ ...event, prompt: "@team local\nWrite docs" }, next)).toMatchObject({
         prompt: expect.stringContaining("Local Choice"),

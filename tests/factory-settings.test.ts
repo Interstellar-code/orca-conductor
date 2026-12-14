@@ -320,7 +320,8 @@ describe("factory settings API", () => {
     const api = createApi({
       adapter, store: new Store(dir), workItems, eventLog, intake,
       factoryState, factoryWriter: new FactoryWriter(workItems, eventLog, () => at),
-      authorizeFactoryWrite: async ({ action, projectId: target }, context) => action === "saveFactorySettings" && target === projectId && context === owner,
+      authorizeFactoryWrite: async ({ action, projectId: target }, context) =>
+        (action === "saveFactorySettings" || action === "routingRemove") && target === projectId && context === owner,
       validateFactoryRoutingTarget: async (_root, target) => validate.includes(target.workstream),
       settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [],
     });
@@ -450,12 +451,15 @@ describe("factory settings API", () => {
     expect(await fs.readFile(file, "utf8")).toBe(before);
   });
 
-  it("refuses a stale full snapshot after a targeted routing edit", async () => {
-    const { api } = settingsApi();
+  it("refuses a stale full snapshot after an owner routing edit and points Activity to Intake", async () => {
+    const { api, eventLog } = settingsApi();
     const snapshot = await api.factorySettings({ projectId });
     if (!snapshot.ok) throw new Error(snapshot.error.message);
-    const result = await editRoutingRules(root, { action: "remove", id: "docs-label" }, {});
+    expect(await api.routingRemove({ projectId, id: "docs-label" })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+    expect((await eventLog.list()).events).toEqual([]);
+    const result = await api.routingRemove({ projectId, id: "docs-label" }, owner);
     expect(result).toMatchObject({ ok: true, revision: expect.not.stringMatching(snapshot.revision) });
+    expect((await api.boardActivity({ projectId })).rows.map((row) => row.target)).toEqual([{ tab: "settings", section: "intake" }]);
     const before = await fs.readFile(file, "utf8");
     expect(await api.saveFactorySettings({
       projectId, expectedRevision: snapshot.revision,
@@ -464,6 +468,20 @@ describe("factory settings API", () => {
     expect(await fs.readFile(file, "utf8")).toBe(before);
     const current = await api.factorySettings({ projectId });
     expect(current).toMatchObject({ ok: true, settings: { routing: { rules: snapshot.settings.routing.rules.filter(({ id }) => id !== "docs-label") } } });
+  });
+
+  it("retains the Intake destination when a different settings write recovers a pending routing audit", async () => {
+    const { api, eventLog } = settingsApi();
+    const append = vi.spyOn(eventLog, "append").mockRejectedValueOnce(new Error("audit unavailable"));
+    const once = vi.spyOn(eventLog, "appendOnce").mockRejectedValueOnce(new Error("audit unavailable"));
+    expect(await api.routingRemove({ projectId, id: "docs-label" }, owner)).toMatchObject({ ok: false, error: { code: "event_failed" } });
+    append.mockRestore();
+    once.mockRestore();
+    const restarted = settingsApi().api;
+    const snapshot = await restarted.factorySettings({ projectId });
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    expect(await restarted.saveFactorySettings({ projectId, settings: snapshot.settings, expectedRevision: snapshot.revision }, owner)).toMatchObject({ ok: true });
+    expect((await restarted.boardActivity({ projectId })).rows.map((row) => row.target)).toEqual([{ tab: "settings", section: "intake" }]);
   });
 
   it("lists persisted stale rules, skips a missing flow, and does not skip a broken explicit block", async () => {

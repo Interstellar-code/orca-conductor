@@ -16,7 +16,16 @@ import type { BoardScenario, OverviewScenario } from "./board-fixtures";
 
 declare global {
   interface Window {
-    __boardFixture: { scenario: BoardScenario | OverviewScenario; projects: BoardProjectView[]; navigate(route: BoardRoute): void };
+    __boardFixture: {
+      scenario: BoardScenario | OverviewScenario;
+      projects: BoardProjectView[];
+      navigate(route: BoardRoute): void;
+      routeTo(route: BoardRoute): void;
+      releaseArchiveSearch(): void;
+      completeStarting(): void;
+      failRunDetail(): void;
+      restoreRunDetail(): void;
+    };
   }
 }
 
@@ -90,7 +99,7 @@ const params = new URLSearchParams(location.search);
 const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
 const initialRoute = tab ? { tab } : undefined;
 const feature = params.get("feature");
-if (tab && tab !== "overview" && (feature === tab || (tab === "activity" && (scenario === "board" || scenario === "older")))) {
+if (tab && tab !== "overview" && (feature === tab || (tab === "activity" && (scenario === "board" || scenario === "older" || scenario.startsWith("activity-"))))) {
   registry[tab] = boardRegistry(projects)[tab];
 }
 if (tab === "overview" && params.get("feature") === "overview" && registry.overview) {

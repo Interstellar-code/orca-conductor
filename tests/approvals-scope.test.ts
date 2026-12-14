@@ -6,9 +6,9 @@ import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam } from "../src/shared/team";
-import type { ApprovalsQuery, ApprovalsView } from "../src/shared/views";
+import type { ApprovalsQuery } from "../src/shared/views";
 import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
-import { createApi, createApprovalReads } from "../src/worker/api";
+import { createApi, createApprovalReads, type Api } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -20,7 +20,7 @@ let root: string;
 let saved: boolean;
 let focus: string | null;
 let rows: WorkspaceRow[];
-let api: { approvals(query?: ApprovalsQuery): Promise<ApprovalsView>; panelScope(input?: { allProjects?: boolean }): Promise<boolean> };
+let api: Pick<Api, "approvals" | "panelScope" | "boardActivity">;
 let ids: { first: string; second: string; legacy: string };
 
 beforeEach(async () => {
@@ -71,6 +71,9 @@ beforeEach(async () => {
   }
   ids = { first: await parked("First item", "first", first), second: await parked("Second item", "second", second),
     legacy: await parked("Legacy item", null, second) };
+  for (const projectId of ["first", "second"] as const) {
+    await eventLog.append({ kind: "conductor", action: "gate-waiting", text: "Waiting for release", actor: "conductor", projectId, itemId: ids[projectId] }, at);
+  }
   const checked = checkTeam({ version: 1, name: "scope", mode: "team", lead: { agent: "claude" }, roles: [
     { name: "writer", agent: "claude", folders: ["notes"], instructions: "Write notes." },
   ] });
@@ -86,6 +89,15 @@ beforeEach(async () => {
   await store.setLead(lead("unknown-lead", null, join(root, "unknown"), "unknown"));
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+it("links Activity to real waiting cards in its requested project, not the saved panel scope", async () => {
+  await api.panelScope({ allProjects: true });
+  const first = { tab: "approvals", card: `gate:${ids.first}:rgate:${at}` };
+  const second = { tab: "approvals", card: `gate:${ids.second}:rgate:${at}`, projectId: "second" };
+  expect((await api.boardActivity({ projectId: "first" })).rows.map((row) => row.target)).toEqual([first]);
+  expect((await api.boardActivity({ allProjects: true })).rows.map((row) => row.target)).toEqual([second, { ...first, projectId: "first" }]);
+  expect((await api.boardActivity({ projectId: "first", tabs: ["activity"] })).rows.map((row) => row.target)).toEqual([null]);
+});
 
 it("scopes cards and counts by focused project, selectors, and the saved switch", async () => {
   async function verify(query: ApprovalsQuery, expected: string[], waiting: number, scope: { projectId: string | null; allProjects: boolean; reason: string | null }) {

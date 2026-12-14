@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { openBoardPage } from "./board-harness";
+import { expectLook } from "./harness";
 
 test("Approvals describes the empty member-plans state", async ({ page }) => {
   await openBoardPage(page, { production: true });
@@ -15,6 +16,26 @@ test("Approvals describes the empty member-plans state", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Member plans" })).toBeVisible();
   await expect(page.getByText("No active team runs")).toBeVisible();
   await expect(page.getByText("Member plans appear here when a team run is active.")).toBeVisible();
+});
+
+test("out-of-scope run approvals show a status instead of waiting for a read", async ({ page }) => {
+  await openBoardPage(page, { production: true });
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __boardFixture: { routeTo(route: { tab: "approvals"; run: string; projectId: string }): void };
+    };
+    host.__boardFixture.routeTo({ tab: "approvals", run: "foreign-run", projectId: "api" });
+  });
+  const approvals = page.getByRole("region", { name: "Approvals", exact: true });
+  await expect(approvals.getByRole("status")).toHaveText("This run is outside the current project scope.");
+  await expect(approvals.locator(".spinner")).toHaveCount(0);
+  const requests = await page.evaluate(() => {
+    const host = window as unknown as { __boardRequests: { name: string; input: unknown }[] };
+    return host.__boardRequests;
+  });
+  expect(requests).not.toContainEqual(expect.objectContaining({ name: "api.approvals", input: expect.objectContaining({ runId: "foreign-run" }) }));
+  await expect(approvals).toMatchAriaSnapshot({ name: "board-approvals-run-outside-scope.aria.yml" });
+  await expectLook(page, approvals, "board-approvals-run-outside-scope.png");
 });
 
 test("taken-over work is read-only on the board", async ({ page }) => {

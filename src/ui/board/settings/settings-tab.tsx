@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
-import type { FactorySettingsView, FactorySummary, RoutingView } from "../../../shared/views";
-import type { IntakeAutomationsResult } from "../../../shared/intake";
-import { call, onChanged } from "../../orca";
-import type { BoardTabProps } from "../tabs";
+import { useEffect, useState, type ReactNode } from "react";
+import type { BoardTab } from "../../../shared/board-views";
+import type { FactorySettings } from "../../../shared/factory-settings";
+import { call } from "../../orca";
+import { RefreshEpoch, usePolled } from "../../panel/use-polled";
+import type { BoardGo, BoardTabProps } from "../tabs";
 import { buildAutomationRows } from "./automations-model";
+import { DecisionsSettings } from "./decisions-settings";
+import { GatesSettings } from "./gates-settings";
 import { buildRoutingRows } from "./rules-model";
 import "./settings.css";
 
@@ -14,107 +17,158 @@ const sections = [
   { id: "gates", title: "Gates and guardrails", group: "Safety" },
   { id: "decisions", title: "Decisions", group: "Safety" },
 ] as const;
-type Section = (typeof sections)[number]["id"];
-type Ready = Extract<FactorySettingsView, { ok: true }>;
-type Reads = { settings: Ready; automations: IntakeAutomationsResult | null; summary: FactorySummary | null; routing: Extract<RoutingView, { ok: true }> | null; errors: string[] };
-type State = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; data: Reads };
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const repairable = ["invalid_json", "invalid_settings", "unsupported_version", "read_failed"];
 
-export function SettingsTab({ scope, route, go, refreshKey }: BoardTabProps) {
+function useSettingsRead<T>(projectId: string, read: () => Promise<T>) {
+  const result = usePolled(projectId, read, 15_000);
+  const { retry } = result;
+  useEffect(() => {
+    window.addEventListener("focus", retry);
+    return () => window.removeEventListener("focus", retry);
+  }, [retry]);
+  return result;
+}
+
+function ReadError({ children, retry }: { children: ReactNode; retry: () => void }) {
+  return <div className="bs-alert" role="alert"><div>{children}</div><button type="button" className="btn sm" onClick={retry}>Retry</button></div>;
+}
+
+function SettingsHeader({ children }: { children?: ReactNode }) {
+  return <header className="bs-head"><div><h2>Factory settings</h2><p className="muted">What runs on a schedule, where work comes from, and where it stops for you. Saved in <code>.conductor/factory.json</code> in this project.</p></div><p className="bs-readonly">Read-only</p>{children}</header>;
+}
+
+export function SettingsTab({ scope, route, go, refreshKey, hasTab }: BoardTabProps & { hasTab: (id: BoardTab) => boolean }) {
   const projectId = "projectId" in scope ? scope.projectId : null;
-  const [state, setState] = useState<State>({ kind: "loading" });
-  const [refresh, setRefresh] = useState(0);
-  const [openError, setOpenError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!projectId) return;
-    let active = true;
-    setState({ kind: "loading" });
-    const selector = { projectId };
-    void Promise.allSettled([call("factorySettings", selector), call("intakeAutomations", selector), call("factorySummary", selector), call("routing", selector)] as const).then(([settings, automations, summary, routing]) => {
-      if (!active) return;
-      if (settings.status === "rejected") return setState({ kind: "error", message: message(settings.reason) });
-      if (!settings.value.ok) return setState({ kind: "error", message: settings.value.error.message });
-      const errors: string[] = [];
-      if (automations.status === "rejected") errors.push(`Could not load automations: ${message(automations.reason)}`);
-      if (summary.status === "rejected") errors.push(`Could not load automation history: ${message(summary.reason)}`);
-      if (routing.status === "rejected") errors.push(`Could not load routing: ${message(routing.reason)}`);
-      else if (!routing.value.ok) errors.push(`Could not load routing: ${routing.value.error.message}`);
-      setState({ kind: "ready", data: { settings: settings.value, automations: automations.status === "fulfilled" ? automations.value : null, summary: summary.status === "fulfilled" ? summary.value : null, routing: routing.status === "fulfilled" && routing.value.ok && "rules" in routing.value ? routing.value : null, errors } });
-    });
-    return () => { active = false; };
-  }, [projectId, refreshKey, refresh]);
-  useEffect(() => {
-    const reload = () => setRefresh((n) => n + 1);
-    const unsubscribe = onChanged(reload);
-    window.addEventListener("focus", reload);
-    const timer = window.setInterval(reload, 15000);
-    return () => { unsubscribe(); window.removeEventListener("focus", reload); window.clearInterval(timer); };
-  }, []);
-  const selected: Section = route.tab === "settings" && sections.some((section) => section.id === route.section) ? route.section as Section : "automations";
+  const selected = route.tab === "settings" ? sections.find(({ id }) => id === route.section)?.id ?? "automations" : "automations";
   return <section className="stack bs-settings">
-    <header className="bs-head"><h2>Factory settings</h2><p className="muted">The factory's controls, saved in <code>.conductor/factory.json</code> in this project.</p><p className="bs-readonly">Read-only</p></header>
-    {!projectId ? <p>Settings belong to one project. Pick a project in the header.</p> : state.kind === "loading" ? <p className="small muted" role="status">Loading settings…</p> : state.kind === "error" ? <div className="bs-alert" role="alert">{state.message} <button type="button" className="btn sm" onClick={() => setRefresh((n) => n + 1)}>Retry</button></div> : <>
-      {state.data.settings.source === "defaults" ? <p className="bs-note">No factory.json yet. These are the defaults.</p> : <button type="button" className="btn sm bs-open" onClick={() => {
-        setOpenError(null);
-        void call("openTeamFile", { root: state.data.settings.root, file: ".conductor/factory.json" }).then((result) => { if (!result.ok) setOpenError(result.error ?? "Could not open factory.json."); }, (error: unknown) => setOpenError(message(error)));
-      }}>Open factory.json</button>}
-      {openError && <p className="bs-alert" role="alert">{openError}</p>}
-      <div className="bs-layout">
-        <nav className="bs-nav" aria-label="Settings sections">
-          {["Factory", "Safety"].map((group) => <div className="bs-nav-group" key={group}><h3>{group}</h3>{sections.filter((section) => section.group === group).map((section) => <div key={section.id}><button type="button" className="bs-nav-item" aria-current={selected === section.id ? "page" : undefined} onClick={() => go({ tab: "settings", section: section.id })}>{section.title}</button></div>)}</div>)}
-        </nav>
-        <div className="bs-panel">
-          {state.data.errors.map((error) => <p className="bs-alert" role="alert" key={error}>{error} <button type="button" className="btn sm" onClick={() => setRefresh((n) => n + 1)}>Retry</button></p>)}
-          {selected === "archive"
-            ? <ArchiveSettings key={projectId} projectId={projectId} refreshKey={refreshKey} settings={state.data.settings.settings.archive} />
-            : <SettingsSection section={selected} data={state.data} go={go} />}
-        </div>
-      </div>
-    </>}
+    {!projectId ? <><SettingsHeader /><p>Settings belong to one project. Pick a project in the header.</p></> : <RefreshEpoch.Provider value={refreshKey}>
+      <ProjectSettings key={projectId} projectId={projectId} section={selected} go={go} hasWorkstreams={hasTab("workstreams")} />
+    </RefreshEpoch.Provider>}
   </section>;
 }
 
-function SettingsSection({ section, data, go }: { section: Exclude<Section, "archive">; data: Reads; go: BoardTabProps["go"] }) {
-  const { settings, automations, summary, routing } = data;
-  const values = settings.settings;
-  if (section === "automations") {
-    const rows = buildAutomationRows(values.intake, automations ?? undefined, summary ?? undefined, Date.now()).rows;
-    return <section aria-label="Automations"><h3>Automations</h3><p>Orca automations the factory owns. Each runs a precheck command first and skips the run when there is nothing to do. The sweep's check is <code>orca-conductor factory pending</code>.</p>
-      {automations?.reason && <p>{automations.reason}</p>}
-      {rows.map((row) => <article className="bs-row" key={row.name}><h4>{row.name}</h4><p>Trigger: {row.trigger} · Runs as: {row.runs ?? "Conductor"}</p><p>Last run: {row.lastRun.state === "never" ? "Never" : [row.lastRun.state, row.lastRun.age, row.lastRun.reason, row.lastRun.detail].filter(Boolean).join(" · ")}</p><p>{automations?.automations.find((item) => item.name === row.name)?.status === "unconfigured" ? "No GitHub repository configured" : row.chip === "on" ? "On" : row.chip === "not-created" ? "Not created" : "Set up by hand"}</p>{row.needs && <p>{row.needs === "github" ? "Needs GitHub intake" : "Needs GitHub or manual intake"} · <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "intake" }, { from: "settings" })}>Intake →</button></p>}</article>)}
-    </section>;
-  }
-  if (section === "intake") {
-    const rows = buildRoutingRows(values.routing.rules, routing ?? undefined, []);
-    return <section aria-label="Intake"><h3>Intake</h3><p>Where work items come from and where they go first.</p><p>GitHub issues: {values.intake.github.enabled ? "On" : "Off"} · {values.intake.github.repository ?? "this project's origin"} · label: {values.intake.github.label}</p><p>Manual: {values.intake.manual.enabled ? "On" : "Off"}. You add a request from the Inbox or with <code>orca-conductor intake add</code>.</p>{!values.intake.github.enabled && !values.intake.manual.enabled && <p>Both sources are off. Nothing new joins the factory.</p>}<h4>Routing rules</h4>{rows.rows.length === 0 && <p className="bs-none">No routing rules.</p>}{rows.rows.map((row) => <article className="bs-row" key={row.id}><p>{row.whenChips.map((chip, i) => <span className="bs-when" key={i}>{chip.join && ` ${chip.join} `}{chip.field}: {chip.value}</span>)} → {row.workstreamName} → {row.firstStage ?? "First stage unavailable"}</p>{row.problem && <p>{row.problem}</p>}</article>)}{rows.manual && <p className="bs-row">{rows.manual.when} → {rows.manual.workstream} → {rows.manual.firstStage}</p>}</section>;
-  }
-  if (section === "gates") return <section aria-label="Gates and guardrails"><h3>Gates and guardrails</h3><p>What needs you, and when the factory stops and asks.</p><p>Plan approval: {values.gates.planApproval ? "On" : "Off"}</p>{!values.gates.planApproval && <p>Off: plans go straight to Build. Merge and release still wait for you.</p>}<p>Merge and release: Always on</p><p>Rework limit per stage: {values.gates.reworkLimit} rounds</p><p>Escalate after: {values.gates.escalateAfterHours} h</p><p>One item per worktree: Always on</p><p>Two limits can send an item to you, and the first one reached wins: the rework limit after {values.gates.reworkLimit} rounds, or {values.gates.escalateAfterHours} h in one stage.</p></section>;
-  if (section === "decisions") return <section aria-label="Decisions"><h3>Decisions</h3><p>What the factory does when a rule cannot answer a question.</p><h4>Decisions are off</h4><p>No decision model is connected, so you and the team leads make every call. This is what the factory does at each point instead.</p>{settings.decisions.filter((point) => ["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].includes(point.id)).map((point) => <p key={point.id}>{point.name}: {point.fallback === "hold" ? "Hold the item for you" : point.fallback === "team-lead" ? "Team lead decides" : point.fallback === "escalate" ? "Escalate to you" : point.id === "route" ? "You pick in the Inbox" : "Sent to you"}</p>)}</section>;
-  return null;
+type Section = (typeof sections)[number]["id"];
+function ProjectSettings({ projectId, section, go, hasWorkstreams }: { projectId: string; section: Section; go: BoardGo; hasWorkstreams: boolean }) {
+  const { value, error, retry } = useSettingsRead(projectId, () => call("factorySettings", { projectId }));
+  const [openError, setOpenError] = useState<string | null>(null);
+  const failure = value && !value.ok ? value.error : null;
+  const canOpen = value?.ok ? value.source === "file" : failure && repairable.includes(failure.code);
+  return <>
+    <SettingsHeader>{canOpen && <button type="button" className="btn sm" onClick={() => {
+      setOpenError(null);
+      void call("settingsOpenFile", { projectId }).then((result) => {
+        if (!result.ok) setOpenError(result.error ?? "Could not open factory.json.");
+      }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason)));
+    }}>Open factory.json</button>}</SettingsHeader>
+    {openError && <p className="bs-alert" role="alert">{openError}</p>}
+    {failure && <ReadError retry={retry}>{failure.message}{failure.path && <div><code>{failure.path}</code></div>}</ReadError>}
+    {error && <ReadError retry={retry}>Could not load settings: {error}</ReadError>}
+    {!value && !error && <p className="small muted" role="status">Loading settings…</p>}
+    {value?.ok && <>
+      {value.source === "defaults" && <p className="bs-note">No factory.json yet. These are the defaults.</p>}
+      <div className="bs-layout">
+        <nav className="bs-nav" aria-label="Settings sections">
+          {(["Factory", "Safety"] as const).map((group) => <div className="bs-nav-group" key={group}><h3>{group}</h3>{sections.filter((item) => item.group === group).map((item) => <button key={item.id} type="button" className="bs-nav-item" aria-current={section === item.id ? "page" : undefined} onClick={() => go({ tab: "settings", section: item.id })}>{item.title}</button>)}</div>)}
+        </nav>
+        <div className="bs-panel">
+          {section === "automations" && <Automations projectId={projectId} intake={value.settings.intake} go={go} />}
+          {section === "intake" && <Intake projectId={projectId} settings={value.settings} go={go} hasWorkstreams={hasWorkstreams} />}
+          {section === "archive" && <ArchiveSettings projectId={projectId} settings={value.settings.archive} />}
+          {section === "gates" && <GatesSettings gates={value.settings.gates} />}
+          {section === "decisions" && <DecisionsSettings decisions={value.decisions} />}
+        </div>
+      </div>
+    </>}
+  </>;
 }
 
-type Preview = Awaited<ReturnType<typeof call<"archiveRetention">>>;
-function ArchiveSettings({ projectId, refreshKey, settings }: { projectId: string; refreshKey: BoardTabProps["refreshKey"]; settings: Ready["settings"]["archive"] }) {
-  const [preview, setPreview] = useState<Preview | string | null>(null);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setPreview(null);
-    void call("archiveRetention", { projectId }).then((result) => { if (active) setPreview(result); },
-      (error: unknown) => { if (active) setPreview(message(error)); });
-    return () => { active = false; };
-  }, [projectId, refreshKey, retry]);
+const automationStatus = {
+  installed: "Installed",
+  "not-created": "Not created",
+  unconfigured: "No GitHub repository configured",
+  unverified: "Status unverified",
+};
+const automationDescription = {
+  "Intake sweep": "Claims new work and routes it.",
+  "GitHub label trigger": "Starts the sweep when an issue gets the label.",
+  "Stage hand-off": "Moves an item on after a stage event.",
+};
+function Automations({ projectId, intake, go }: { projectId: string; intake: FactorySettings["intake"]; go: BoardGo }) {
+  const probe = useSettingsRead(projectId, () => call("intakeAutomations", { projectId }));
+  const summary = useSettingsRead(projectId, () => call("factorySummary", { projectId }));
+  const history = summary.error ? null : summary.value ?? undefined;
+  const { rows, reason } = buildAutomationRows(intake, probe.value ?? undefined, history, Date.now());
+  return <section aria-label="Automations">
+    <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>Orca automations the factory owns. The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
+    {probe.error && <ReadError retry={probe.retry}>Could not load automations: {probe.error}</ReadError>}
+    {summary.error && <ReadError retry={summary.retry}>Could not load automation history: {summary.error}</ReadError>}
+    {summary.value?.problems?.map((problem) => <p className="bs-note" key={problem}>{problem}</p>)}
+    {reason && <p className="bs-note">{reason}</p>}
+    {!probe.value && !probe.error && <p className="bs-note" role="status">Loading automation status…</p>}
+    {rows.length > 0 && <table className="bs-table bs-automations"><thead><tr><th scope="col">Automation</th><th scope="col">Configured trigger</th><th scope="col">Runs as configured</th><th scope="col">Last run</th><th scope="col">Status</th></tr></thead>
+      <tbody>{rows.map((row) => <tr key={row.name} className={row.needs ? "bs-inactive" : undefined}>
+        <th scope="row">{row.name}<small>{automationDescription[row.name]}</small>{row.needs && <small className="bs-warning">{row.needs === "github" ? "Needs GitHub intake" : "Needs GitHub or manual intake"} · <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "intake" })}>Intake →</button></small>}</th>
+        <td>{row.trigger}</td><td>{row.runs ?? "Conductor"}</td><td className={row.lastRun.state === "error" ? "bs-bad" : undefined}>{row.lastRun.state === "never" ? "Never" : row.lastRun.state === "unavailable" ? "History unavailable" : row.lastRun.state === "loading" ? "Loading history…" : [row.lastRun.state, row.lastRun.age, row.lastRun.reason, row.lastRun.detail].filter(Boolean).join(" · ")}</td>
+        <td><span className="bs-badge" data-state={row.chip}>{automationStatus[row.chip]}</span></td>
+      </tr>)}</tbody>
+    </table>}
+  </section>;
+}
+
+function Intake({ projectId, settings, go, hasWorkstreams }: { projectId: string; settings: FactorySettings; go: BoardGo; hasWorkstreams: boolean }) {
+  const routing = useSettingsRead(projectId, () => call("routing", { projectId }));
+  const workstreams = useSettingsRead(projectId, () => call("workstreams", { projectId }));
+  const details = routing.value?.ok && "rules" in routing.value ? routing.value : undefined;
+  const routingError = routing.error ?? (routing.value && !routing.value.ok ? routing.value.error.message : null);
+  const { rows, manual } = buildRoutingRows(settings.routing.rules, details, workstreams.value?.workstreams ?? []);
+  const noRule = details?.fallback === "escalate" ? "Escalate to you" : "Needs routing — pick a route in sidebar Approvals";
+  const { github, manual: manualIntake } = settings.intake;
+  return <section aria-label="Intake">
+    <div className="bs-section-head" data-icon="intake"><span aria-hidden="true">↳</span><div><h3>Intake</h3><p>Where work items come from and where they go first.</p></div></div>
+    <dl className="bs-rows"><div><dt>GitHub issues<small>{github.repository ? <code>{github.repository}</code> : "No GitHub repository configured"} · label: <code>{github.label}</code></small></dt><dd><span className="bs-badge">{github.enabled && github.repository ? "On" : "Off"}</span></dd></div>
+      <div><dt>Manual<small>You add a request from the Inbox or with <code>orca-conductor intake add</code>.</small></dt><dd><span className="bs-badge">{manualIntake.enabled ? "On" : "Off"}</span></dd></div></dl>
+    {(!github.enabled || !github.repository) && !manualIntake.enabled && <p className="bs-warning">Both sources are off. Nothing new joins the factory.</p>}
+    <h4>Routing rules</h4>
+    {routingError && <ReadError retry={routing.retry}>Could not load routing: {routingError}</ReadError>}
+    {workstreams.error && <ReadError retry={workstreams.retry}>Could not load workstreams: {workstreams.error}</ReadError>}
+    {!rows.length ? <p className="bs-note">No routing rules.</p> : <table className="bs-table bs-routing"><thead><tr><th scope="col">When</th><th scope="col">Goes to</th><th scope="col">First stage</th></tr></thead><tbody>
+      {rows.map((row) => <tr key={row.id} className={row.active === false ? "bs-inactive" : undefined}>
+        <td><div className="bs-conditions">{row.whenChips.map((chip, i) => <span className="bs-condition" key={i}>{chip.join && <span className="muted">{chip.join}</span>} <code>{chip.field === "files-under" ? "files under" : chip.field}: {chip.value}</code></span>)}</div>{row.problem && <small className="bs-warning">Inactive: {row.problem}</small>}</td>
+        <td><span className="bs-badge">{row.color && <span className="bs-swatch" aria-hidden="true" style={{ backgroundColor: row.color }} />}{row.workstreamName}</span></td>
+        <td>{row.firstStage ?? "Unavailable"}</td>
+      </tr>)}
+    </tbody></table>}
+    {manual && details && <p className="bs-note-box"><strong>{manual.when}:</strong> {manual.workstream}. If no rule matches: {noRule}. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "decisions" })}>Settings › Decisions →</button></p>}
+    {hasWorkstreams && <p className="bs-note-box">Hand-offs between workstreams are drawn on the canvas with each stage's team and exit check. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "workstreams", projectId }, { from: "settings" })}>Open the Workstreams canvas →</button></p>}
+  </section>;
+}
+
+function size(bytes: number): string {
+  const unit = bytes >= 1e9 ? [1e9, "GB"] as const : bytes >= 1e6 ? [1e6, "MB"] as const : bytes >= 1e3 ? [1e3, "KB"] as const : [1, "B"] as const;
+  return `${(bytes / unit[0]).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit[1]}`;
+}
+
+function ArchiveSettings({ projectId, settings }: { projectId: string; settings: FactorySettings["archive"] }) {
+  const { value, error, retry } = useSettingsRead(projectId, () => call("archiveRetention", { projectId }));
   const { keepDays, keepAtLeast } = settings;
-  return <section aria-label="Archive"><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p>
-    <dl className="bs-dl"><dt>Keep runs for</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd>
-      <dt>Always keep at least</dt><dd>{keepAtLeast} runs</dd></dl>
-    {keepDays === null && <p>Runs are not deleted automatically.</p>}
-    {preview === null ? <p className="small muted" role="status">Loading clean-up preview…</p>
-      : typeof preview === "string" || !preview.ok ? <p className="bs-alert" role="alert">Could not load clean-up preview: {typeof preview === "string" ? preview : preview.error.message} <button type="button" className="btn sm" onClick={() => setRetry((count) => count + 1)}>Retry</button></p>
-      : <>
-        {keepDays !== null && <p>Next clean-up would remove {preview.wouldRemove} runs ({preview.wouldRemoveBytes.toLocaleString()} bytes). {preview.keptByOpenItem} kept for open items; {preview.keptByMinimum} kept by the minimum.</p>}
-        <p>Last clean-up: {preview.last ? `${new Date(preview.last.at).toLocaleString()} · ${preview.last.removed} removed` : "Never"}</p>
-        {preview.last?.error && <p className="bs-alert" role="alert">{preview.last.error}</p>}
+  const previewError = error ?? (value && !value.ok ? value.error.message : null);
+  const current = value?.ok && value.keepDays === keepDays && value.keepAtLeast === keepAtLeast ? value : null;
+  return <section aria-label="Archive">
+    <div className="bs-section-head" data-icon="archive"><span aria-hidden="true">▤</span><div><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p></div></div>
+    <div className="bs-note-box stack">
+      <dl className="bs-rows"><div><dt>Keep ended runs</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd></div>
+        <div><dt>Always keep at least<small>The newest runs stay even when they are older than the limit.</small></dt><dd>{keepAtLeast} runs</dd></div></dl>
+      <p>Runs linked to an open item are never removed.</p>
+      {keepDays === null && <p>Runs are not deleted automatically.</p>}
+      {previewError ? <ReadError retry={retry}>Could not load clean-up preview: {previewError}</ReadError> : !current ? <p className="bs-note" role="status">Loading clean-up preview…</p> : <>
+        {keepDays !== null && <p role="status">{current.wouldRemove ? `Next clean-up would remove ${current.wouldRemove} runs (about ${size(current.wouldRemoveBytes)}).` : `Nothing would be removed. ${current.ended} ended runs are kept.`}</p>}
+        {current.keptByOpenItem > 0 && <p>{current.keptByOpenItem} kept for open items.</p>}
+        {current.keptByMinimum > 0 && <p className="bs-warning">{current.keptByMinimum} kept by the minimum, even though they are older than {keepDays} days.</p>}
+        {current.keptByChain > 0 && <p>{current.keptByChain} kept to preserve run history.</p>}
       </>}
+      {value?.ok && <><p>Last clean-up on this host: {value.last ? `${new Date(value.last.at).toLocaleString()} · ${value.last.removed} removed` : "Never"}</p>
+        {value.last?.error && <p className="bs-alert" role="alert">The last host clean-up reported an error: {value.last.error}</p>}</>}
+    </div>
+    <div className="bs-note-box"><h4>Where it is kept</h4><p>Run files stay {value?.ok ? <>under <code>{value.storePath}</code></> : "on the host that ran them"}. Use Export in the Archive tab for Markdown or JSON. Nothing is written into the repo.</p></div>
   </section>;
 }

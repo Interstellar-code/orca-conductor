@@ -17,6 +17,17 @@ button{font:inherit;color:inherit}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[role=menuitem]:focus-visible{outline:2px solid #6d8cff;outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.fs-badge{display:inline-flex;align-items:center;border-radius:999px;background:#232831;padding:2px 8px;font-size:11px;font-weight:600}
+.fs-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0}
+.fs-row+ .fs-row{border-top:1px solid #22272f}
+.fs-row small{display:block;color:#9aa3ad}
+.fs-table{width:100%;border-spacing:0 4px;table-layout:fixed;text-align:left;overflow-wrap:anywhere}
+.fs-table th,.fs-table td{padding:7px 9px}
+.fs-table thead th{color:#9aa3ad;font-size:11px;font-weight:550}
+.fs-table tbody tr>*{background:#0f1115;border-block:1px solid #2a2f37}
+.fs-table tbody tr>:first-child{border-inline-start:1px solid #2a2f37;border-radius:8px 0 0 8px}
+.fs-table tbody tr>:last-child{border-inline-end:1px solid #2a2f37;border-radius:0 8px 8px 0}
+.fs-note{padding:8px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115}
 @keyframes fx-spin{to{transform:rotate(360deg)}}
 
 .fm-members{position:absolute;top:0;left:0;width:230px;z-index:3;display:flex;flex-direction:column;gap:7px}
@@ -722,7 +733,7 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 </div>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
 <aside style="width:290px;flex:none;display:flex;flex-direction:column;gap:8px">
-<button type="button" onClick="{{ openStart }}" style="display:flex;align-items:center;justify-content:center;gap:6px;height:30px;flex:none;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:13px;font-weight:650;cursor:pointer"><span style="font-size:15px;line-height:1">+</span>Start a run</button>
+<div style="padding:8px 10px;border:1px solid #2a2f37;border-radius:6px;font-size:12px;color:#9aa3ad">Starting, stopping and replying are unavailable here. <strong style="color:#e6e6e6">Open in the Conductor panel</strong> to act.</div>
 <div role="group" aria-label="Show runs" style="display:flex;gap:6px"><button type="button" aria-pressed="{{ rf_allPressed }}" onClick="{{ rf_all }}" style="{{ rf_allStyle }}">{{ rf_allLabel }}</button><button type="button" aria-pressed="{{ rf_needsPressed }}" onClick="{{ rf_needs }}" style="{{ rf_needsStyle }}">{{ rf_needsLabel }}</button><button type="button" aria-pressed="{{ rf_workingPressed }}" onClick="{{ rf_working }}" style="{{ rf_workingStyle }}">{{ rf_workingLabel }}</button></div>
 <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
 <sc-for list="{{ runs }}" as="run" hint-placeholder-count="8">
@@ -831,6 +842,17 @@ Acceptance:
 </sc-if>
 <sc-if value="{{ isInbox }}" hint-placeholder-val="{{ false }}">
 <div aria-label="Inbox" style="display:flex;flex-direction:column;gap:12px;height:732px">
+<sc-if value="{{ reviewingInbox }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="padding:12px;border-radius:8px;color:#c3cad3;background:#161c30;border:1px solid #40518e">Review this action in the Conductor sidebar. The request expires after one minute.</div>
+<aside aria-label="Conductor sidebar" style="position:absolute;z-index:5;right:14px;top:80px;width:345px;padding:14px;display:flex;flex-direction:column;gap:8px;border-radius:10px;background:#161a20;border:1px solid #6d8cff;color:#e6e6e6;overflow-wrap:anywhere">
+<strong>Review Inbox action</strong>
+<span style="color:#a1aab5;font-size:12px">web · /checkout/web · Expires in 60s</span>
+<strong>{{ inboxReviewText }}</strong>
+<span>GitHub · example/software · label factory</span>
+<div style="display:flex;gap:8px">
+<button type="button" class="btn" onClick="{{ declineInbox }}">Decline</button>
+<button type="button" class="btn" onClick="{{ confirmInbox }}" style="background:#6d8cff;color:white">Confirm action</button>
+</div></aside></sc-if>
 <div style="display:flex;align-items:center;gap:10px"><div style="display:flex;flex-direction:column;gap:1px;flex:1"><h2 style="margin:0;font-size:15px;font-weight:700">Inbox</h2><span style="font-size:12px;color:#9aa3ad">Add work to the factory: write a request yourself, or pick GitHub issues. Picked issues get the <span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">factory</span> label; a request gets it too when you open it as an issue. The intake sweep picks both up.</span></div>
 <span role="status" style="{{ sweepChipStyle }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>{{ sweepLabel }}</span><sc-if value="{{ paused }}" hint-placeholder-val="{{ false }}"><span style="font-size:11.5px;color:#9aa3ad">{{ sweepReason }}</span></sc-if><button type="button" onClick="{{ sweepNow }}" style="{{ sweepBtnStyle }}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 3 14 9-14 9V3z"/></svg>Run sweep now</button></div>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
@@ -841,9 +863,14 @@ Acceptance:
 <label style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Details</span><textarea rows="4" placeholder="What should happen, and how you will know it works." style="width:100%;height:32px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;height:84px;padding:8px 10px;resize:none"></textarea></label>
 <div style="display:flex;gap:12px">
 <div style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Kind</span><div role="group" aria-label="Kind" style="display:inline-flex;padding:2px;border-radius:7px;background:#0f1115;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ kindFeaturePressed }}" onClick="{{ kindFeature }}" style="{{ kindFeatureStyle }}">Feature</button><button type="button" aria-pressed="{{ kindBugPressed }}" onClick="{{ kindBug }}" style="{{ kindBugStyle }}">Bug</button><button type="button" aria-pressed="{{ kindChorePressed }}" onClick="{{ kindChore }}" style="{{ kindChoreStyle }}">Chore</button></div></div>
-<div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Workstream</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
+<div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Goes to</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
 </div>
 <div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Also open a GitHub issue</span><span style="font-size:11px;color:#9aa3ad">{{ issueHelp }}</span></span><button type="button" role="switch" aria-checked="{{ tgFileIssueOn }}" aria-label="Also open a GitHub issue" onClick="{{ tgFileIssueFlip }}" style="{{ tgFileIssueTrack }}"><span style="{{ tgFileIssueKnob }}"></span></button></div>
+<sc-if value="{{ addUnrecorded }}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid #843f48;border-radius:8px;font-size:12px">
+<span>No request was recorded. Return to the draft to edit it before submitting.</span>
+<button type="button" class="btn" onClick="{{ releaseDraft }}">Return to draft</button>
+</div></sc-if>
 <button type="button" onClick="{{ reqAdd }}" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:13px;font-weight:600;cursor:pointer"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 5v14M5 12h14"/></svg>Send to factory</button>
 </section>
 <section aria-label="Waiting for the sweep" style="flex:1;min-height:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:12px 16px;display:flex;flex-direction:column;gap:8px">
@@ -864,10 +891,28 @@ Acceptance:
 <span style="{{ it.labelStyle }}">{{ it.label }}</span>
 <span style="{{ it.stateStyle }}">{{ it.state }}</span>
 </div>
-
+<sc-if value="{{ it.duplicate }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;color:#e5b455;border:1px solid #80662e;border-radius:8px;font-size:12px">
+<span>Possible duplicate of #33 · Team editor: model picker should list every agent model</span>
+<sc-if value="{{ it.confirming }}" hint-placeholder-val="{{ false }}">
+<span>Close issue #47 as a duplicate of #33 on GitHub?</span>
+<button type="button" class="btn" onClick="{{ it.cancel }}">Cancel</button>
+<button type="button" class="btn" onClick="{{ it.close }}">Close issue #47 as duplicate</button>
+</sc-if>
+<sc-if value="{{ it.showReview }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="btn" onClick="{{ it.dismiss }}">Not a duplicate</button>
+<button type="button" class="btn" onClick="{{ it.confirm }}">Close as duplicate</button>
+</sc-if></div></sc-if>
 </sc-for>
 <sc-if value="{{ issuesEmpty }}" hint-placeholder-val="{{ false }}"><span style="padding:18px 12px;border:1px dashed #2a2f37;border-radius:8px;font-size:12px;color:#9aa3ad;text-align:center">{{ issuesEmptyText }}</span></sc-if>
 </div>
+<sc-if value="{{ sendUnresolved }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display:flex;flex-direction:column;gap:6px;font-size:12px">
+<strong>Send results · Unresolved #48</strong>
+<span>Check GitHub before sending these issues again. Setting this batch aside keeps the recorded outcomes and does not retry any issues.</span>
+<button type="button" class="btn" onClick="{{ setAside }}">Set batch aside</button>
+</div></sc-if>
+<sc-if value="{{ showSendResults }}" hint-placeholder-val="{{ false }}"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><strong>Send results</strong><button type="button" class="btn" onClick="{{ acknowledgeResults }}">Acknowledge results</button></div></sc-if>
 <div style="display:flex;align-items:center;gap:10px;padding-top:10px;border-top:1px solid #22272f"><span role="status" style="font-size:12px;color:#9aa3ad;flex:1">{{ selNote }}</span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open on GitHub</button><button type="button" onClick="{{ sendGo }}" style="{{ sendStyle }}"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg>{{ sendLabel }}</button></div>
 </section>
 </div>
@@ -974,21 +1019,33 @@ Acceptance:
 </sc-if>
 <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
 <div aria-label="Settings" style="display:flex;flex-direction:column;gap:12px;height:732px">
-<div style="display:flex;align-items:center;gap:10px"><div style="display:flex;flex-direction:column;gap:1px;flex:1"><h2 style="margin:0;font-size:15px;font-weight:700">Factory settings</h2><span style="font-size:12px;color:#9aa3ad">The factory's controls: what runs on a schedule, where work comes from, and where it stops for you. Saved to <span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">.conductor/factory.json</span> in this repo.</span></div><span style="font-size:11.5px;color:#9aa3ad">Changes apply at once</span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open factory.json</button></div>
+<header style="display:flex;align-items:center;gap:12px"><div style="flex:1"><h2 style="margin:0;font-size:15px;font-weight:700">Factory settings</h2><span style="font-size:12px;color:#9aa3ad">What runs on a schedule, where work comes from, and where it stops for you. Saved in <code>.conductor/factory.json</code> in this project.</span></div><span class="fs-badge">Read-only</span></header>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
 <nav aria-label="Settings sections" style="width:210px;flex:none;display:flex;flex-direction:column;gap:2px;overflow:auto"><span style="padding:2px 10px 4px;color:#9aa3ad">Factory</span><button type="button" aria-current="{{ ss_automationsCur }}" onClick="{{ ss_automationsGo }}" style="{{ ss_automationsStyle }}">Automations</button><button type="button" aria-current="{{ ss_intakeCur }}" onClick="{{ ss_intakeGo }}" style="{{ ss_intakeStyle }}">Intake</button><button type="button" aria-current="{{ ss_archiveCur }}" onClick="{{ ss_archiveGo }}" style="{{ ss_archiveStyle }}">Archive</button><span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span><button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button><button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button></nav>
 <sc-if value="{{ ss_automationsOn }}" hint-placeholder-val="{{ true }}">
 <section aria-label="Automations" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
 <h3 style="margin:0;font-size:15px">Automations</h3>
 <span style="font-size:12px;color:#9aa3ad">Orca automations the factory owns. The sweep's precheck is <span class="mono">orca-conductor factory pending</span>.</span>
-<div style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .5fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Automation</span><span>Trigger</span><span>Runs as</span><span>Last run</span><span>On</span></div>
-<sc-for list="{{ autoRows }}" as="a" hint-placeholder-count="2"><div style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .5fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115"><span><b>{{ a.name }}</b><br><span style="font-size:11px;color:#9aa3ad">{{ a.desc }}</span></span><span>{{ a.trig }}</span><span>{{ a.runs }}</span><span>{{ a.last }}</span><button type="button" role="switch" aria-label="{{ a.name }}" aria-checked="{{ a.on }}" onClick="{{ a.flip }}" style="border:1px solid #2a2f37;border-radius:5px;background:#232831;color:#e6e6e6;cursor:pointer">{{ a.status }}</button></div></sc-for>
+<div style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Automation</span><span>Configured trigger</span><span>Runs as configured</span><span>Last run</span><span>Status</span></div>
+<sc-for list="{{ autoRows }}" as="a" hint-placeholder-count="2">
+<div class="fs-note" style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;align-items:center"><span><b>{{ a.name }}</b><br><span style="font-size:11px;color:#9aa3ad">{{ a.desc }}</span></span><span>{{ a.trig }}</span><span>{{ a.runs }}</span><span>{{ a.last }}</span><span class="fs-badge" style="justify-self:start">{{ a.status }}</span></div>
+</sc-for>
 </section>
 </sc-if>
 <sc-if value="{{ ss_intakeOn }}" hint-placeholder-val="{{ false }}">
 <section aria-label="Intake" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-<header style="display:flex;align-items:center;gap:10px;padding-bottom:4px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #60a5fa 16%, transparent);color:#60a5fa"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg></span><span style="display:flex;flex-direction:column;min-width:0;flex:1"><h3 style="margin:0;font-size:15px;font-weight:700">Intake</h3><span style="font-size:12px;color:#9aa3ad">Where work items come from and where they go first.</span></span></header>
-<div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600"><span style="display:inline-flex;align-items:center;gap:6px"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></svg>GitHub issues</span></span><span style="font-size:11px;color:#9aa3ad">An issue with the label joins the factory. Repository <span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">Interstellar-code/orca-conductor</span>..</span></span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font-size:12px;cursor:pointer;white-space:nowrap">label: factory<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></button><button type="button" role="switch" aria-checked="{{ tgGithubOn }}" aria-label="GitHub intake" onClick="{{ tgGithubFlip }}" style="{{ tgGithubTrack }}"><span style="{{ tgGithubKnob }}"></span></button></div><div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #22272f;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600"><span style="display:inline-flex;align-items:center;gap:6px"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Manual</span></span><span style="font-size:11px;color:#9aa3ad">You add a request from the Inbox or with <span class="mono">orca-conductor intake add</span>.</span></span><button type="button" role="switch" aria-checked="{{ tgManualOn }}" aria-label="Manual intake" onClick="{{ tgManualFlip }}" style="{{ tgManualTrack }}"><span style="{{ tgManualKnob }}"></span></button></div><div style="display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid #22272f"><span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Routing rules</span><span style="flex:1"></span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Add rule</button></div><div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px;padding:0 12px 6px;font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span>When</span><span>Goes to</span><span>First stage</span></div><div style="display:flex;flex-direction:column;gap:6px"><div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:9px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">label: bug</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#f472b6;background:color-mix(in srgb, #f472b6 15%, transparent)">Support</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Triage</span></div></div><div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:9px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">label: feature</span><span style="font-size:11.5px;color:#9aa3ad">or</span><span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">enhancement</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#60a5fa;background:color-mix(in srgb, #60a5fa 15%, transparent)">Development</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Planning</span></div></div><div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:9px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Manual request</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Auto · intake rules decide</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Planning or Triage</span></div></div><div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:9px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span class="mono" style="font-size:11px;padding:1px 6px;border-radius:5px;background:#0f1115;border:1px solid #2a2f37;color:#c3cad3;white-space:nowrap">label: documentation</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#34d399;background:color-mix(in srgb, #34d399 15%, transparent)">Docs</span></div><div style="min-width:0;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="font-size:11.5px;color:#9aa3ad">Write</span></div></div></div>
+<header><h3 style="margin:0;font-size:15px">Intake</h3><span style="font-size:12px;color:#9aa3ad">Where work items come from and where they go first.</span></header>
+<div>
+<div class="fs-row"><span><b>GitHub issues</b><small><code>Interstellar-code/orca-conductor</code> · label: <code>factory</code></small></span><span class="fs-badge">On</span></div>
+<div class="fs-row"><span><b>Manual</b><small>You add a request from the Inbox or with <code>orca-conductor intake add</code>.</small></span><span class="fs-badge">On</span></div>
+</div>
+<h4 style="margin:0;color:#9aa3ad">Routing rules</h4>
+<table class="fs-table"><thead><tr><th scope="col" style="width:45%">When</th><th scope="col">Goes to</th><th scope="col">First stage</th></tr></thead><tbody>
+<tr><td><code>label: bug</code></td><td><span class="fs-badge" style="color:#f472b6">Support</span></td><td>Triage</td></tr>
+<tr><td><code>label: feature</code> or <code>label: enhancement</code></td><td><span class="fs-badge" style="color:#60a5fa">Development</span></td><td>Planning</td></tr>
+<tr><td><code>label: documentation</code><br><small style="color:#f5a524">Inactive: Unknown workstream: docs</small></td><td><span class="fs-badge">Docs</span></td><td>Unavailable</td></tr>
+</tbody></table>
+<div class="fs-note"><b>Manual request:</b> Use the selected target, otherwise the first matching rule. If no rule matches: Needs routing — pick a route in sidebar Approvals. <button type="button" onClick="{{ ss_decisionsGo }}" style="border:0;background:none;color:#9fb2ff;cursor:pointer">Settings › Decisions →</button></div>
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:11.5px;color:#9aa3ad;line-height:1.45"><span style="flex:1;min-width:0">Hand-offs between workstreams, such as Triage sending a bug that is too big to Development › Planning, are drawn on the Workstreams canvas with each stage's team and exit check.</span><button type="button" onClick="{{ goWsSetup }}" style="height:auto;padding:0;border:0;background:none;color:#9fb2ff;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap">Open the Workstreams canvas →</button></div>
 </section>
 </sc-if>
@@ -1005,16 +1062,22 @@ Acceptance:
 <sc-for list="{{ decRows }}" as="r" hint-placeholder-count="7">
 <div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
 <span style="font-weight:650">{{ r.name }}</span><span style="font-size:11px;color:#9aa3ad">{{ r.when }}</span>
-<div style="display:flex;flex-direction:column;gap:4px"><button type="button" aria-expanded="{{ r.open }}" onClick="{{ r.toggle }}" style="border:1px solid #2a2f37;border-radius:5px;background:#232831;color:#e6e6e6;text-align:left;padding:4px 7px;font-size:11px;cursor:pointer">{{ r.fallback }} ▾</button><sc-if value="{{ r.open }}" hint-placeholder-val="{{ false }}"><sc-for list="{{ r.options }}" as="o" hint-placeholder-count="2"><button type="button" onClick="{{ o.pick }}" style="border:1px solid #2a2f37;border-radius:5px;background:#232831;color:#e6e6e6;text-align:left;padding:4px 7px;font-size:11px;cursor:pointer">{{ o.label }}</button></sc-for></sc-if></div>
+<span class="fs-badge" style="justify-self:start">{{ r.fallback }}</span>
 </div>
 </sc-for>
 </section>
 </sc-if>
 <sc-if value="{{ ss_gatesOn }}" hint-placeholder-val="{{ false }}">
 <section aria-label="Gates and guardrails" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-<header style="display:flex;align-items:center;gap:10px;padding-bottom:4px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #f5a524 16%, transparent);color:#f5a524"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><span style="display:flex;flex-direction:column;min-width:0;flex:1"><h3 style="margin:0;font-size:15px;font-weight:700">Gates and guardrails</h3><span style="font-size:12px;color:#9aa3ad">What needs you, and when the factory stops and asks.</span></span></header>
-<div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Plan approval</span><span style="font-size:11px;color:#9aa3ad">Development plans wait for you before build starts.</span></span><button type="button" role="switch" aria-checked="{{ tgPlanGateOn }}" aria-label="Plan approval gate" onClick="{{ tgPlanGateFlip }}" style="{{ tgPlanGateTrack }}"><span style="{{ tgPlanGateKnob }}"></span></button></div><div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #22272f;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Merge and release</span><span style="font-size:11px;color:#9aa3ad">The factory never merges or releases on its own.</span></span><span style="display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #f5a524 14%, transparent);color:#f5a524;white-space:nowrap"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Always on</span></div><div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #22272f;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Rework limit per stage</span><span style="font-size:11px;color:#9aa3ad">Rounds a stage may be sent back before it escalates to you.</span></span><span style="display:inline-flex;align-items:center;height:26px;border:1px solid #2a2f37;border-radius:6px;background:#0f1115;font-size:12px;overflow:hidden"><button type="button" aria-label="{{ gRework.lessLabel }}" onClick="{{ gRework.less }}" style="width:24px;height:100%;border:0;background:none;color:#9aa3ad;cursor:pointer">−</button><span style="min-width:22px;text-align:center;font-weight:650">{{ gRework.n }}</span><button type="button" aria-label="{{ gRework.moreLabel }}" onClick="{{ gRework.more }}" style="width:24px;height:100%;border:0;background:none;color:#9aa3ad;cursor:pointer">+</button></span></div><div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #22272f;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Escalate after</span><span style="font-size:11px;color:#9aa3ad">Time an item may sit in one stage.</span></span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font-size:12px;cursor:pointer;white-space:nowrap">4 h<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="m6 9 6 6 6-6"/></svg></button></div><div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #22272f;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">One item per worktree</span><span style="font-size:11px;color:#9aa3ad">Each work item gets its own Orca worktree and branch.</span></span><span style="display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;background:color-mix(in srgb, #f5a524 14%, transparent);color:#f5a524;white-space:nowrap"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Always on</span></div>
-<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:11.5px;color:#9aa3ad;line-height:1.45"><span>{{ gEscOrder }}</span></div>
+<header><h3 style="margin:0;font-size:15px">Gates and guardrails</h3><span style="font-size:12px;color:#9aa3ad">What needs you, and when the factory stops and asks.</span></header>
+<div>
+<div class="fs-row"><span><b>Plan approval</b><small>Plans wait for you at a plan gate.</small></span><span class="fs-badge">On</span></div>
+<div class="fs-row"><span><b>Merge and release</b><small>The factory never merges or releases on its own.</small></span><span class="fs-badge" style="color:#f5a524">Always on</span></div>
+<div class="fs-row"><span><b>Default rework limit</b><small>Rounds before a stage escalates, unless its stage or incoming link sets a limit.</small></span><b>2 rounds</b></div>
+<div class="fs-row"><span><b>Escalate after</b><small>Time an item may sit in one stage.</small></span><b>4 h</b></div>
+<div class="fs-row"><span><b>One item per worktree</b><small>Each work item gets its own Orca worktree and branch.</small></span><span class="fs-badge">Always on</span></div>
+</div>
+<div class="fs-note">Two limits can send an item to you: the applicable rework limit, or 4 h in one stage. The first one reached wins.</div>
 </section>
 </sc-if>
 </div>
@@ -1043,7 +1106,7 @@ const sel = st.run == null ? 0 : st.run;
 const tabBase = "padding:8px 14px;font-size:13px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;";
 const on = tabBase + "color:#e6e6e6;font-weight:650;border-bottom-color:#6d8cff;";
 const off = tabBase + "color:#9aa3ad;font-weight:500;";
-this.decPublish(st);
+this.decPublish();
 return {
 ...this.runsUi(st),
 ...this.approvals(st),
@@ -1070,9 +1133,9 @@ isSettings: tab === "settings",
 settingsTabStyle: tab === "settings" ? on : off,
 goWsSetup: () => this.go({ to: "workstreams", from: "Settings" }),
 ...this.toggles(st),
-...this.settingsUi(st),
+autoRows: this.automationRows(),
 ...this.sections(st),
-...this.decisions(st),
+...this.decisions(),
 overviewTabStyle: tab === "overview" ? on : off,
 workstreamsTabStyle: tab === "workstreams" ? on : off,
 teamsTabStyle: tab === "teams" ? on : off,
@@ -1097,7 +1160,7 @@ stageRef: (el) => { this.stageEl = el; this.fit(); }
 };
 }
 toggles(st) {
-const defaults = {"tgGithub":true,"tgManual":true,"tgPlanGate":true,"tgFileIssue":true};
+const defaults = {tgFileIssue:true};
 const out = {};
 Object.keys(defaults).forEach((id) => {
 const value = st[id] == null ? defaults[id] : st[id];
@@ -1134,6 +1197,9 @@ togglePause: () => this.setState({ paused: !paused })
 };
 }
 inbox(st) {
+const propose = (text, changes) => {
+  if (!st.inboxReview) this.setState({ inboxReview: { text, changes } });
+};
 const kind = st.kind || "feature";
 const filter = st.filter || "open";
 const picked = st.picked || { 48: true, 45: true };
@@ -1146,7 +1212,7 @@ const all = [
 [53, "Start team runs from an approved plan, without chat confirmation", "enhancement", "factory label Dec 8", "In factory · Plan approval"],
 [51, "Intake through Orca automations", "enhancement", "factory label 45 min ago", "In factory · Planning"],
 [48, "Run report: All flows loses its filter after a refresh", "bug", "opened 2 days ago by you", ""],
-[47, "Team editor: model picker misses OpenCode models", "bug", "opened 3 days ago by you", ""],
+[47, "Team editor: model picker should list every available agent model", "bug", "opened 3 days ago by you", ""],
 [46, "Reviewer effort not passed to the OMP agent", "bug", "factory label Dec 6", "In factory · QA"],
 [45, "Let a team file pin an agent per role", "enhancement", "opened 4 days ago by you", ""],
 [44, "Windows: agent-team shim fails when the path has spaces", "bug", "factory label just now", "In factory · next sweep"],
@@ -1156,8 +1222,8 @@ const all = [
 [39, "README: explain the fork's install path", "documentation", "opened 1 week ago by you", ""],
 [37, "Run report: show token use per member", "enhancement", "opened 2 weeks ago by you", ""],
 [36, "Rebrand Ensemble to Conductor", "enhancement", "factory label Dec 7", "In factory · Build"],
-[33, "Team editor: model picker should list every agent's models", "enhancement", "opened 3 weeks ago by you", ""]
-].map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r);
+[33, "Team editor: model picker should list every agent model", "enhancement", "opened 3 weeks ago by you", ""]
+].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r);
 const inF = (r) => !!r[4];
 const openList = all.filter((r) => !inF(r));
 const inList = all.filter(inF);
@@ -1168,6 +1234,11 @@ const isIn = inF(r);
 const on = !isIn && !!picked[r[0]];
 const tone = tones[r[2]] || "#9aa3ad";
 return {
+duplicate: r[0] === 47 && !st.dismissedDuplicate, confirming: !!st.confirmDuplicate, showReview: !st.confirmDuplicate,
+dismiss: () => propose("Dismiss the suggestion for #47 and #33", { dismissedDuplicate: true, confirmDuplicate: false }),
+confirm: () => this.setState({ confirmDuplicate: true }),
+cancel: () => this.setState({ confirmDuplicate: false }),
+close: () => propose("Close #47 as a duplicate of #33 on GitHub", { closedDuplicate: true, confirmDuplicate: false }),
 num: r[0], title: r[1], meta: r[3], label: r[2], state: r[4], checked: on ? "true" : "false", mark: on ? "✓" : "", selLabel: "Select #" + r[0],
 rowStyle: "display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;border:1px solid " + (on || hl === r[0] ? "#6d8cff" : "#2a2f37") + ";background:" + (on ? "color-mix(in srgb, #6d8cff 8%, #0f1115)" : "#0f1115") + ";" + (isIn ? "opacity:0.75;" : "") + (hl === r[0] ? "box-shadow:0 0 0 3px color-mix(in srgb, #6d8cff 25%, transparent);" : ""),
 boxStyle: "width:18px;height:18px;flex:none;display:grid;place-items:center;padding:0;border-radius:5px;font-size:12px;font-weight:800;line-height:1;cursor:" + (isIn ? "default" : "pointer") + ";color:#fff;border:1px solid " + (on ? "#6d8cff" : "#3a414c") + ";background:" + (on ? "#6d8cff" : "transparent") + ";" + (isIn ? "visibility:hidden;" : ""),
@@ -1185,6 +1256,13 @@ const sweepRows = reqs.map((q) => ({ title: (q.issue ? "#" + q.issue + " " : "")
 const paused = !!st.paused;
 const emptyText = { open: "Every open issue is in the factory or closed. New issues show up here.", in: "No issues are in the factory yet. Select some under Not in factory.", all: "No open issues on this repository." }[filter];
 return {
+reviewingInbox: !!st.inboxReview, inboxReviewText: st.inboxReview?.text || "",
+declineInbox: () => this.setState({ inboxReview: null }),
+confirmInbox: () => {
+  if (!st.inboxReview) return;
+  if (st.inboxReview.changes.reqs && this.reqTitleEl) this.reqTitleEl.value = "";
+  this.setState({ ...st.inboxReview.changes, inboxReview: null });
+},
 kindFeature: () => this.setState({ kind: "feature" }), kindBug: () => this.setState({ kind: "bug" }), kindChore: () => this.setState({ kind: "chore" }),
 kindFeatureStyle: seg("feature"), kindBugStyle: seg("bug"), kindChoreStyle: seg("chore"),
 kindFeaturePressed: kind === "feature" ? "true" : "false", kindBugPressed: kind === "bug" ? "true" : "false", kindChorePressed: kind === "chore" ? "true" : "false",
@@ -1192,21 +1270,26 @@ routeHelp: "Rules decide when one matches; otherwise you pick.",
 issueHelp: fileIssue ? "Opens as issue #" + nextIssue + " with the factory label, so it keeps its history" : "Stays a manual item with no issue number",
 reqTitleRef: (el) => { this.reqTitleEl = el; },
 reqRouteRef: (el) => { this.reqRouteEl = el; },
-reqAdd: () => { const t = (this.reqTitleEl && this.reqTitleEl.value.trim()) || "Copy a run's brief as Markdown"; const route = this.reqRouteEl ? this.reqRouteEl.value : ""; if (this.reqTitleEl) this.reqTitleEl.value = ""; this.setState({ reqs: [{ title: t, kind: kind, issue: fileIssue ? nextIssue : 0, route: route }].concat(reqs) }); },
+reqAdd: () => { const t = (this.reqTitleEl && this.reqTitleEl.value.trim()) || "Copy a run's brief as Markdown"; const route = this.reqRouteEl ? this.reqRouteEl.value : ""; propose((fileIssue ? "Queue and publish on GitHub · " : "Queue request · ") + kind + " · " + t + " · " + route, { reqs: [{ title: t, kind: kind, issue: fileIssue ? nextIssue : 0, route: route }].concat(reqs) }); },
 fOpen: () => this.setState({ filter: "open", hl: 0 }), fIn: () => this.setState({ filter: "in", hl: 0 }), fAll: () => this.setState({ filter: "all", hl: 0 }),
 fOpenStyle: chipStyle(filter === "open"), fInStyle: chipStyle(filter === "in"), fAllStyle: chipStyle(filter === "all"),
 fOpenPressed: filter === "open" ? "true" : "false", fInPressed: filter === "in" ? "true" : "false", fAllPressed: filter === "all" ? "true" : "false",
 fOpenLabel: "Not in factory " + openList.length, fInLabel: "In factory " + inList.length, fAllLabel: "All open " + (openList.length + inList.length),
+addUnrecorded: !!this.props?.inboxRecovery && !st.returnedToDraft,
+releaseDraft: () => propose("Return the unrecorded request to its draft", { returnedToDraft: true }),
+sendUnresolved: !!this.props?.inboxRecovery && !st.setAside,
+setAside: () => propose("Set aside the unresolved batch", { setAside: true }),
+showSendResults: !!st.sentNote, acknowledgeResults: () => propose("Acknowledge the Send results", { sentNote: "" }),
 issues: issues, issuesEmpty: !issues.length, issuesEmptyText: emptyText,
 sweepRows: sweepRows, sweepN: String(sweepRows.length), sweepEmpty: !sweepRows.length,
 sweepLabel: paused ? "Intake sweep paused" : st.swept ? "Swept just now · next in 5 min" : "Intake sweep in 4 min",
 sweepChipStyle: "display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;font-size:11.5px;font-weight:600;" + (paused ? "color:#9aa3ad;background:color-mix(in srgb, #9aa3ad 14%, transparent)" : "color:#22d3ee;background:color-mix(in srgb, #22d3ee 12%, transparent)"),
-sweepNow: () => { if (!paused) this.setState({ swept: true }); },
+sweepNow: () => { if (!paused) propose("Sweep all eligible intake for this project", { swept: true }); },
 sweepBtnStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;white-space:nowrap;" + (paused ? "opacity:0.5;cursor:default;" : "cursor:pointer;"),
 sweepReason: paused ? "The factory is paused, so the sweep waits." : "",
 selNote: count ? count + " selected · the intake sweep picks them up within 5 min" : st.sentNote || "Select issues to send them to the factory",
 sendLabel: count ? "Send " + count + " to factory" : "Send to factory",
-sendGo: () => { if (!count) return; const s = Object.assign({}, sent); pickedOpen.forEach((r) => { s[r[0]] = true; }); this.setState({ sent: s, picked: {}, sentNote: count + " sent. They wait for the next sweep." }); },
+sendGo: () => { if (!count || st.sentNote) return; const s = Object.assign({}, sent); pickedOpen.forEach((r) => { s[r[0]] = true; }); propose("Apply the factory label to " + pickedOpen.map((r) => "#" + r[0]).join(", "), { sent: s, picked: {}, sentNote: count + " sent. They wait for the next sweep." }); },
 sendStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;" + (count ? "cursor:pointer;border:1px solid #6d8cff;background:#6d8cff;color:#fff;" : "cursor:default;border:1px solid #2a2f37;background:#1d222a;color:#8b939e;")
 };
 }
@@ -1265,26 +1348,9 @@ actToday: today, actTodayOn: today.length > 0, actEarlier: earlier, actEarlierOn
 actEmpty: !shown.length
 };
 }
-decisions(st) {
-const selected = st.decElse || {};
-const choices = {
-route: ["You pick in the Inbox", "Hold the item for you"],
-plancheck: ["Sent to you", "Hold the item for you"],
-exit: ["Team lead decides", "Sent to you", "Hold the item for you"],
-cmdcheck: ["Sent to you", "Hold the item for you"],
-uicheck: ["Sent to you", "Hold the item for you"],
-docscheck: ["Sent to you", "Hold the item for you"],
-rolestart: ["Team lead decides", "Hold the item for you"]
-};
+decisions() {
 return {
-decRows: this.decTable().map((p) => ({
-name: p[1], when: p[2], fallback: selected[p[0]] || p[3],
-open: st.decElseOpen === p[0],
-toggle: () => this.setState({ decElseOpen: st.decElseOpen === p[0] ? null : p[0] }),
-options: choices[p[0]].map((label) => ({
-label, pick: () => this.setState({ decElse: Object.assign({}, selected, { [p[0]]: label }), decElseOpen: null })
-}))
-})),
+decRows: this.decTable().map((p) => ({ name: p[1], when: p[2], fallback: p[3] })),
 apComingOn: true
 };
 }
@@ -1324,34 +1390,15 @@ srWorktree: "factory/one-off-" + team.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 ["team", "auto", "delegation", "none"].forEach((m) => { out["srM_" + m] = () => this.setState({ srMode: m }); out["srM_" + m + "Style"] = seg(mode === m); out["srM_" + m + "Pressed"] = mode === m ? "true" : "false"; });
 return out;
 }
-settingsUi(st) {
-const n = st.num && st.num.rework != null ? st.num.rework : 2;
-const set = (value) => this.setState({ num: Object.assign({}, st.num || {}, { rework: value }) });
-return {
-autoRows: this.automationRows(st),
-gRework: {
-n, less: () => set(Math.max(1, n - 1)), more: () => set(Math.min(5, n + 1)),
-lessLabel: "Fewer rework rounds", moreLabel: "More rework rounds"
-},
-gEscOrder: "Two limits can send an item to you, and the first one reached wins: the rework limit after " + n + " rounds, or 4 h in one stage."
-};
-}
-automationRows(st) {
-const rows = [
-{ name: "Intake sweep", desc: "Claims new issues and manual requests, then routes them", trig: "Every 5 min", runs: "Conductor", last: "1 min ago · 3 routed", on: st.tgA1 !== false, flip: () => this.setState({ tgA1: st.tgA1 === false }) },
-{ name: "GitHub label trigger", desc: "Starts the sweep when an issue gets the label", trig: "github.labeled label=factory", runs: "Orca bot · no agent", last: "2 h ago", on: st.tgA2 !== false, flip: () => this.setState({ tgA2: st.tgA2 === false }) }
+automationRows() {
+return [
+{ name: "Intake sweep", desc: "Claims new work and routes it.", trig: "Every 5 min", runs: "Conductor command", last: "1 min ago · 3 routed", status: "Installed" },
+{ name: "GitHub label trigger", desc: "Starts the sweep when an issue gets the label.", trig: "github.labeled label=factory", runs: "Conductor command", last: "History unavailable", status: "Status unverified" }
 ];
-const handoff = st.stageHandoff;
-if (handoff && handoff.supported && handoff.installed) rows.push({
-name: "Stage hand-off", desc: "Moves an item on after a stage event", trig: handoff.trigger,
-runs: handoff.runner, last: handoff.lastRun, on: !!handoff.on,
-flip: () => this.setState({ stageHandoff: Object.assign({}, handoff, { on: !handoff.on }) })
-});
-return rows.map((row) => Object.assign({}, row, { status: row.on ? "On" : "Off" }));
 }
 decTable() {
 return [
-["route", "Inbox routing", "Which workstream and stage a new item goes to", "You pick in the Inbox"],
+["route", "Inbox routing", "Which workstream and stage a new item goes to", "Sent to you"],
 ["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Sent to you"],
 ["exit", "Stage exit", "Whether a stage met its exit condition", "Team lead decides"],
 ["cmdcheck", "Command check", "Whether an unclear command result passed", "Sent to you"],
@@ -1360,9 +1407,9 @@ return [
 ["rolestart", "Role start", "Whether a role's start condition holds", "Team lead decides"]
 ];
 }
-decPublish(st) {
+decPublish() {
 const map = {};
-this.decTable().forEach((p) => { map[p[0]] = { label: p[1], fallback: (st.decElse || {})[p[0]] || p[3] }; });
+this.decTable().forEach((p) => { map[p[0]] = { label: p[1], fallback: p[3] }; });
 const json = JSON.stringify(map);
 if (json === this.decJson) return;
 this.decJson = json;
@@ -1525,15 +1572,15 @@ rrHasStage: !!sel.ws && !!sel.stageId, rrNoStage: !sel.ws || !sel.stageId, rrSta
 rrHasTeam: sel.team !== "one-off team", rrNoTeam: sel.team === "one-off team", rrTeam: sel.team, rrTeamGo: () => this.goTeam(sel.team, "Runs"),
 rrApOn: apN > 0, rrApLabel: "Approvals for this run · " + apN, rrApGo: () => this.setState({ tab: "approvals", apRun: sel.id, back: backRuns, rpOpen: null }),
 rrActOn: actN > 0, rrActLabel: "Activity for this run · " + actN, rrActGo: () => this.setState({ tab: "activity", act: "all", actItem: sel.item, actRun: sel.id, back: backRuns, rpOpen: null }),
-rrLive: !ended, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
+rrLive: false, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
 rrArchOn: !!arSel, rrArchLabel: "Ended run · from Archive",
 }, this.runBody(st, sel, ended, !!arSel), {
 rrWt: () => this.setState({ rrNote: "Opened the worktree " + (sel.item ? "factory/item-" + sel.item : "factory/one-off") + " in a new Orca terminal." }),
 rrStopLabel: stopAsk ? "Stop this run? Click again" : "Stop run",
 rrStopStyle: "display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;color:#e5484d;background:none;border:1px solid " + (stopAsk ? "#e5484d" : "color-mix(in srgb, #e5484d 45%, #2a2f37)"),
 rrStop: () => { if (!stopAsk) { this.setState({ stopAsk: sel.id }); return; } const s = Object.assign({}, st.stopped || {}); s[sel.id] = true; this.setState({ stopped: s, stopAsk: null, rrNote: "Stopped " + sel.id + ". Its worktree stays; it moves to Archive after a day." }); },
-rrNeedsOn: sel.id === "R8D3B5E2" && !st.answered && !ended,
-rrAnswerOpen: !!st.answerOpen && sel.id === "R8D3B5E2",
+rrNeedsOn: false,
+rrAnswerOpen: false,
 rrAnswerToggle: () => this.setState({ answerOpen: !st.answerOpen }),
 answerRef: (el) => { this.answerEl = el; if (el && !this.answerFocused) { this.answerFocused = true; el.focus(); } if (!el) this.answerFocused = false; },
 rrAnswerSend: () => { const v = this.answerEl && this.answerEl.value.trim(); this.setState({ answered: true, answerOpen: false, rrNote: "Sent to ui 2" + (v ? ": " + v.slice(0, 60) + (v.length > 60 ? "…" : "") : "") + ". It goes on with T2." }); },

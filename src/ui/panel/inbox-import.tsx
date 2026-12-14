@@ -3,10 +3,8 @@ import { INTAKE_ISSUES_MAX, type IntakeIssueFilters, type IntakeIssuesResult } f
 import type { IntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
 import { Banner, Badge, Button, Empty, Field, FilterPills, Icon, Spinner, useNow } from "../kit";
-import {
-  InboxActionsContext, INBOX_BACKOFF_MS, INBOX_PASSIVE_MS, inboxError, readInboxIssues, readInboxStatus, sameInboxTarget,
-  type InboxActions, type InboxSendSummary, type InboxTarget,
-} from "./inbox-data";
+import { sameInboxTarget, type InboxActions, type InboxSendSummary, type InboxTarget } from "../../shared/inbox-actions";
+import { InboxActionsContext, INBOX_BACKOFF_MS, INBOX_PASSIVE_MS, inboxError, readInboxIssues, readInboxStatus } from "./inbox-data";
 import { inboxSources } from "./inbox-model";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
 
@@ -66,7 +64,7 @@ function importSession(projectId: string, actions: InboxActions) {
     });
     inflight = request;
     try { return await request; }
-    finally { inflight = null; }
+    finally { if (inflight === request) inflight = null; }
   }
   async function run(work: () => Promise<void>) {
     if (!actions.enabled || view.busy) return;
@@ -91,8 +89,13 @@ function importSession(projectId: string, actions: InboxActions) {
     },
     hydrate() { if (!view.hydrated && !view.busy) void run(check); },
     check: () => run(check),
+    setAside: () => run(async () => {
+      if (!actions.setAsideSend || !view.summary?.batchId) throw new Error(t("inbox.liveDenied"));
+      await actions.setAsideSend(selector, view.summary.batchId);
+      set({ summary: null, selected: null });
+    }),
     acknowledge: () => run(async () => {
-      const result = await actions.acknowledgeSend(selector);
+      const result = await actions.acknowledgeSend(selector, view.summary?.batchId);
       set({ summary: null, unsent: mergeRetry(view.unsent, result.target, result.unsent),
         failed: mergeRetry(view.failed, result.target, result.failed) });
     }),
@@ -110,15 +113,17 @@ function importSession(projectId: string, actions: InboxActions) {
       else set({ summary, [kind]: view[kind].filter((group) => group !== selection) });
     }),
     fetchIssues,
+    releaseFetch() { inflight = null; },
     current(lease: AbortSignal | null) { return last?.lease === lease ? last.snapshot : null; },
     remember(lease: AbortSignal | null, snapshot: QuerySnapshot) { last = { lease, snapshot }; },
   };
 }
 const sessions = new WeakMap<InboxActions, Map<string, ReturnType<typeof importSession>>>();
 
-function useIssueQuery(session: ReturnType<typeof importSession>, projectId: string, view: ImportView, browse: boolean, onStatus: (status: IntakeStatus | null) => void) {
+function useIssueQuery(session: ReturnType<typeof importSession>, projectId: string, view: ImportView, browse: boolean, onStatus: (status: IntakeStatus | null) => void, restartOnRefresh: boolean) {
   const lease = useContext(ScopeLease);
   const epoch = useContext(RefreshEpoch);
+  const restart = restartOnRefresh ? epoch : null;
   const now = useNow();
   const { search, filter, busy } = view;
   const [debounced, setDebounced] = useState(search.trim());
@@ -169,12 +174,26 @@ function useIssueQuery(session: ReturnType<typeof importSession>, projectId: str
       }
     };
     requested.current = (explicit) => { void read(explicit); };
-    requested.current();
-    return () => { controller.abort(); requested.current = null; setLoading(false); };
-  }, [session, lease, browse, busy, debounced, filter, projectId, search]);
+    requested.current(restart !== null);
+    return () => { controller.abort(); session.releaseFetch(); requested.current = null; setLoading(false); };
+  }, [session, lease, browse, busy, debounced, filter, projectId, search, restart]);
   useEffect(() => { requested.current?.(); }, [now, epoch]);
   const staleQuery = state?.query.filter !== filter || state?.query.search !== search.trim();
   return { state, staleQuery, loading: browse && (loading || (staleQuery && !state?.error)), retry: () => requested.current?.(true) };
+}
+
+export function useInboxImport(projectId: string, status: IntakeStatus | null, target: InboxTarget | null, onStatus: (status: IntakeStatus | null) => void, restartOnRefresh = false) {
+  const actions = useContext(InboxActionsContext);
+  let cache = sessions.get(actions);
+  if (!cache) { cache = new Map(); sessions.set(actions, cache); }
+  let session = cache.get(projectId);
+  if (!session) { session = importSession(projectId, actions); cache.set(projectId, session); }
+  const view = useSyncExternalStore(session.subscribe, session.snapshot);
+  useEffect(() => session.hydrate(), [session]);
+  const source = inboxSources(status);
+  const browse = source.browse || (status === null && target !== null);
+  const query = useIssueQuery(session, projectId, view, browse, onStatus, restartOnRefresh);
+  return { actions, session, view, source, browse, ...query };
 }
 
 interface ImportProps {
@@ -188,16 +207,7 @@ interface ImportProps {
 }
 
 export function InboxImport({ projectId, status, target, settingsError, onStatus, refresh, footerExtra }: ImportProps) {
-  const actions = useContext(InboxActionsContext);
-  let cache = sessions.get(actions);
-  if (!cache) { cache = new Map(); sessions.set(actions, cache); }
-  let session = cache.get(projectId);
-  if (!session) { session = importSession(projectId, actions); cache.set(projectId, session); }
-  const view = useSyncExternalStore(session.subscribe, session.snapshot);
-  useEffect(() => session.hydrate(), [session]);
-  const source = inboxSources(status);
-  const browse = source.browse || (status === null && target !== null);
-  const { state, staleQuery, loading, retry } = useIssueQuery(session, projectId, view, browse, onStatus);
+  const { actions, session, view, source, browse, state, staleQuery, loading, retry } = useInboxImport(projectId, status, target, onStatus);
   const issues = state?.result;
   const shown = !staleQuery || state?.error ? issues?.issues ?? [] : [];
   const count = view.selected?.numbers.length ?? 0;

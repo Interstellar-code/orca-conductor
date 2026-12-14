@@ -10,6 +10,7 @@ import { GrantBadge } from "./grant-badge";
 import { GrantRequestContext, GrantRequestList, useGrantRequests } from "./grant-card";
 import { HeaderBanner } from "./header-banner";
 import { useFactoryHeader } from "./header-state";
+import { InboxReviewPanel } from "./inbox-review";
 import { OpenFactory } from "./open-factory";
 import { PresetEditor } from "./preset-editor";
 import { inWorkspace } from "./runs";
@@ -202,6 +203,7 @@ export function StagedSidebar() {
               <Banner tone="error"><strong>{t("app.problems")}</strong>{state.pluginReady.problems.map((problem) => <div key={problem}>{problem}</div>)}</Banner>
             ) : null}
           </header>
+          <InboxReviewPanel scope={scope} />
           {preset && <div hidden={!editingPreset}>
             <PresetEditor preset={preset} onClose={() => { setPreset(null); refresh(); }} />
           </div>}

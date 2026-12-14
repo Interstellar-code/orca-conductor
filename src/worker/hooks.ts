@@ -10,7 +10,7 @@ import { blankTeam, teamTitle, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, Store, TeamSource } from "./store";
 import { verifyStageBinding } from "./stage-runner";
-import { AmbiguousPresetError, PresetStoreError, resolveNamedTeam } from "./teams";
+import { AmbiguousPresetError, PresetStoreError, resolveNamedTeam, TeamDirectoryReadError } from "./teams";
 
 /** A word of a shell command: its value, and the text it was written as when it comes from the command as given. */
 export interface ShellWord {
@@ -84,7 +84,7 @@ export interface HookDeps {
   socket: string;
   nodeBin: string;
   settings(): Promise<{ directive: boolean; defaultTeam: string }>;
-  notifyPresetProblem?(title: string, message: string): Promise<void>;
+  notifyTeamProblem?(title: string, message: string): Promise<void>;
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
 }
@@ -103,8 +103,9 @@ export async function nativeLead(deps: HookDeps, input: { terminalId: string; wo
   try {
     found = await resolveNamedTeam(deps.orca, input.path, input.directive.name, settings.defaultTeam);
   } catch (error) {
-    if (error instanceof AmbiguousPresetError) await deps.notifyPresetProblem?.("Conductor: ambiguous preset", error.message);
-    else if (error instanceof PresetStoreError) await deps.notifyPresetProblem?.("Conductor: unreadable preset store", error.message);
+    if (error instanceof AmbiguousPresetError) await deps.notifyTeamProblem?.("Conductor: ambiguous preset", error.message);
+    else if (error instanceof PresetStoreError) await deps.notifyTeamProblem?.("Conductor: unreadable preset store", error.message);
+    else if (error instanceof TeamDirectoryReadError) await deps.notifyTeamProblem?.("Conductor: team not started", error.message);
     else throw error;
     return null;
   }
