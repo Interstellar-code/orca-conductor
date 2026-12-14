@@ -1,0 +1,14 @@
+- heading "Approvals" [level=2]
+- strong: "0"
+- text: Waiting on you
+- strong: "0"
+- text: Waiting on a team lead
+- strong: "0"
+- text: Escalated
+- strong: "0"
+- text: "Approved today: 0 by you, 0 by team leads"
+- heading "Waiting on you · 0" [level=3]
+- text: New approvals show up here, oldest first.
+- heading "Member plans" [level=3]
+- strong: No active team runs
+- paragraph: Member plans appear here when a team run is active.

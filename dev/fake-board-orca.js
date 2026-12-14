@@ -58,6 +58,12 @@
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.approvals":
+            if (scenario === "approvals-loaded" || scenario === "approvals-empty") return fixture.approvals(input);
+            break;
+          case "api.openConductorPanel":
+            if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
+            return null;
           case "api.boardProjects": return fixture.projects;
           case "api.boardTakenOver": return { scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId, reason: null }, rows: [] };
           case "api.boardRoute": {

@@ -874,13 +874,21 @@ Acceptance:
 </sc-if>
 <sc-if value="{{ isApprovals }}" hint-placeholder-val="{{ false }}">
 <div aria-label="Approvals" style="display:flex;flex-direction:column;gap:12px;height:732px">
-<div style="display:flex;flex-direction:column;gap:1px"><h2 style="margin:0;font-size:15px;font-weight:700">Approvals</h2><span style="font-size:12px;color:#9aa3ad">Everything waiting on a decision, across all runs: the factory's gates for you on the left, the plans team leads approve inside their runs on the right. Waiting on you counts actionable briefs, plan, release and other gates, escalations, decisions and routes.</span></div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><div style="display:flex;flex-direction:column;gap:1px"><h2 style="margin:0;font-size:15px;font-weight:700">Approvals</h2><span style="font-size:12px;color:#9aa3ad">Review what's waiting here. Take owner actions in the Conductor sidebar panel.</span></div><button type="button" class="btn sm" onClick="{{ apTogglePreview }}">{{ apPreviewLabel }}</button></div>
 <div style="display:flex;gap:12px"><div style="flex:1;display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:8px;border:1px solid #2a2f37;border-top:2px solid #f5a524;background:#161a20"><span style="font-size:20px;font-weight:750">{{ waitN }}</span><span style="font-size:11.5px;color:#9aa3ad">Waiting on you</span></div><div style="flex:1;display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:8px;border:1px solid #2a2f37;border-top:2px solid #60a5fa;background:#161a20"><span style="font-size:20px;font-weight:750">1</span><span style="font-size:11.5px;color:#9aa3ad">Waiting on a team lead</span></div><div style="flex:1;display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:8px;border:1px solid #2a2f37;border-top:2px solid #e5484d;background:#161a20"><span style="font-size:20px;font-weight:750">{{ apEscN }}</span><span style="font-size:11.5px;color:#9aa3ad">{{ apEscLabel }}</span></div><div style="flex:1;display:flex;flex-direction:column;gap:2px;padding:10px 14px;border-radius:8px;border:1px solid #2a2f37;border-top:2px solid #30a46c;background:#161a20"><span style="font-size:20px;font-weight:750">{{ apApprovedN }}</span><span style="font-size:11.5px;color:#9aa3ad">{{ apApprovedLabel }}</span></div></div>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
 <section aria-label="Waiting on you" style="width:470px;flex:none;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px">
 <div style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Waiting on you</span><span style="flex:1"></span><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#f5a524;background:color-mix(in srgb, #f5a524 15%, transparent)">{{ waitN }}</span></div>
-<sc-if value="{{ apLastOn }}" hint-placeholder-val="{{ false }}"><div role="status" style="display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:8px;border:1px solid color-mix(in srgb, #30a46c 45%, #2a2f37);background:color-mix(in srgb, #30a46c 8%, #161a20);font-size:12px"><span style="flex:1">{{ apLastMsg }}</span><button type="button" onClick="{{ apUndo }}" style="height:26px;padding:0 9px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer">Undo</button></div></sc-if>
-<sc-if value="{{ waitNone }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 14px;border:1px dashed #2a2f37;border-radius:10px;text-align:center"><span style="font-size:13.5px;font-weight:650">Nothing waiting on you</span><span style="font-size:12px;color:#9aa3ad">New plan gates, UI checks and escalations show up here, oldest first.</span></div></sc-if>
+<sc-if value="{{ apPanelHint }}" hint-placeholder-val="{{ false }}"><div role="status" style="font-size:12px;color:#9aa3ad">In Orca, this opens the Conductor sidebar panel.</div></sc-if>
+<sc-if value="{{ waitNone }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 14px;border:1px dashed #2a2f37;border-radius:10px;text-align:center"><span style="font-size:12px;color:#9aa3ad">New approvals show up here, oldest first.</span></div></sc-if>
+<sc-if value="{{ apBriefOn }}" hint-placeholder-val="{{ true }}">
+<article aria-label="Confirm the migration brief" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid #2a2f37;background:#161a20">
+<span style="font-size:11.5px;color:#9aa3ad">Brief · waiting 5 min</span>
+<strong style="font-size:13.5px">Confirm the migration brief</strong>
+<span style="font-size:12px;color:#c3cad3">Goal: keep sidebar approval working. 2 acceptance checks · Roles: fixer · 3 tasks.</span>
+<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button></div>
+</article>
+</sc-if>
 <sc-if value="{{ apUiOn }}" hint-placeholder-val="{{ true }}">
 <article aria-label="UI check" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 5%, #161a20)">
 <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#6d8cff;background:color-mix(in srgb, #6d8cff 15%, transparent)">UI check</span><span style="font-size:11.5px;color:#9aa3ad">One-off run · tester</span><span style="flex:1"></span><span style="font-size:11px;color:#9aa3ad">waiting 3 min</span></div>
@@ -888,7 +896,7 @@ Acceptance:
 <span style="font-size:12px;color:#c3cad3">T3 put the dark palette in. The tester walked Settings › Appearance in the Orca browser and found the toggle label cut off at 1280 px. Evidence: 12 screenshots and a 12 s recording from the Orca browser.</span>
 <div style="display:flex;gap:8px"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:22px;width:60%;height:6px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;left:8px;top:34px;width:40%;height:6px;border-radius:3px;background:#2a2f37"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">1 · Settings opens</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;inset:14px 0 0 0;background:#0b0d10"></span><span style="position:absolute;left:8px;top:24px;width:50%;height:6px;border-radius:3px;background:#3a414c"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">2 · Dark theme on</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #e5484d;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:26px;width:70%;height:10px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;right:6px;top:22px;width:26px;height:18px;border:2px solid #e5484d;border-radius:4px"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">3 · Label cut off ⚠</span></span><span style="display:flex;flex-direction:column;gap:4px;flex:none;width:108px;height:58px"><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">+ 9 screenshots</span><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">▶ 12 s recording</span></span></div>
 
-<div style="display:flex;gap:8px;justify-content:flex-end;padding-top:2px"><button type="button" onClick="{{ apOpenUiRun }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap">Open run report</button><button type="button" onClick="{{ apUiBack }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap">Send back to the team</button><button type="button" onClick="{{ apUiPass }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap">Pass it</button></div>
+<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenUiRun }}">Open run report</button></div>
 </article>
 </sc-if>
 <sc-if value="{{ apPlanOn }}" hint-placeholder-val="{{ true }}">
@@ -897,7 +905,7 @@ Acceptance:
 <span style="font-size:13.5px;font-weight:650">#53 Start team runs from an approved plan, without chat confirmation</span>
 <span style="font-size:12px;color:#c3cad3">You added this request by hand. EGM review accepted the plan after 3 rounds. Approving it sends it to Build; plan-build starts it after #36.</span>
 
-<div style="display:flex;gap:8px;justify-content:flex-end;padding-top:2px"><button type="button" onClick="{{ apOpenPlanRun }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open plan</button><button type="button" onClick="{{ apPlanBack }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap">Send back</button><button type="button" onClick="{{ apPlanOk }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap">Approve</button></div>
+<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenPlanRun }}">Open plan</button></div>
 </article>
 </sc-if>
 <sc-if value="{{ apEscOn }}" hint-placeholder-val="{{ true }}">
@@ -907,7 +915,7 @@ Acceptance:
 <span style="font-size:12px;color:#c3cad3">From GitHub issue #46. qa-live failed 2 rounds, the retry limit for QA. Last finding: the OMP launch drops the effort flag.</span>
 
 <span style="font-size:11.5px;color:#9aa3ad;line-height:1.45">Retry limit: 2 rounds, both used. Retry adds a third round. Take over stops the run and gives you its worktree.</span>
-<div style="display:flex;gap:8px;justify-content:flex-end;padding-top:2px"><button type="button" onClick="{{ apOpenEscRun }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open run</button><button type="button" onClick="{{ apEscTake }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap">Take over</button><button type="button" onClick="{{ apEscRetry }}" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap">Retry</button></div>
+<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenEscRun }}">Open run</button></div>
 </article>
 </sc-if>
 <sc-if value="{{ apEscTaken }}" hint-placeholder-val="{{ false }}">
@@ -1598,21 +1606,17 @@ return o;
 }
 approvals(st) {
 const ap = st.apDone || {};
-const n = this.waitCount(st);
-const set = (k, v, msg) => () => { const d = Object.assign({}, ap); d[k] = v; this.setState({ apDone: d, apLast: { k: k, msg: msg } }); };
+const empty = !!st.apEmpty;
+const n = empty ? 0 : 1 + this.waitCount(st);
 const byYou = 1 + ["ui52", "plan53"].filter((k) => ap[k] === "passed" || ap[k] === "approved").length;
-const escN = ap.esc46 ? 0 : 1;
+const escN = empty || ap.esc46 ? 0 : 1;
 return {
-waitN: String(n), waitNone: n === 0,
-apUiOn: !ap.ui52, apPlanOn: !ap.plan53, apEscOn: !ap.esc46, apEscTaken: ap.esc46 === "take over",
-apUiPass: set("ui52", "passed", "You passed the UI check on #52. The run goes on with T4."),
-apUiBack: set("ui52", "sent back", "You sent the UI check on #52 back to the team."),
-apPlanOk: set("plan53", "approved", "You approved the plan for #53. Build starts it after #36."),
-apPlanBack: set("plan53", "sent back", "You sent the plan for #53 back to Planning."),
-apEscRetry: set("esc46", "retry", "#46 goes to a third round."),
-apEscTake: set("esc46", "take over", "You took over #46. Its run stopped and the worktree is yours."),
-apLastOn: !!st.apLast, apLastMsg: st.apLast ? st.apLast.msg : "",
-apUndo: () => { const l = st.apLast; if (!l) return; const d = Object.assign({}, ap); delete d[l.k]; this.setState({ apDone: d, apLast: null }); },
+waitN: String(n), waitNone: empty,
+apBriefOn: !empty, apUiOn: !empty && !ap.ui52, apPlanOn: !empty && !ap.plan53, apEscOn: !empty && !ap.esc46,
+apEscTaken: !empty && ap.esc46 === "take over",
+apPreviewLabel: empty ? "Preview loaded" : "Preview empty",
+apTogglePreview: () => this.setState({ apEmpty: !empty, apPanelHint: false }),
+apPanelHint: !!st.apPanelHint, apOpenPanel: () => this.setState({ apPanelHint: true }),
 apEscN: String(escN), apEscLabel: escN ? "Escalated, part of the " + n + " above" : "Escalated",
 apApprovedN: String(byYou + 3), apApprovedLabel: "Approved today: " + byYou + " by you, 3 by team leads",
 apOpenUiRun: () => this.goRun("R8D3B5E2", "Approvals"),

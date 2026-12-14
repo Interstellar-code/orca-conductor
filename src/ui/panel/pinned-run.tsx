@@ -50,7 +50,7 @@ function Brief({ lead, pending, refresh }: { lead: LeadView; pending: PendingBri
       </>}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {pending.plan ? <PlanApproval key={JSON.stringify([pending.plan.path, pending.plan.phase, pending.plan.digest])}
-        lead={lead} plan={pending.plan} canApprove={!pending.confirmed} /> : null}
+        lead={lead} plan={pending.plan} canApprove={!pending.confirmed} ownerControls="owner" /> : null}
     </div>
   );
 }

@@ -58,6 +58,8 @@ const digest = (plan: string) => `sha256:${createHash("sha256").update(plan).dig
 const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
 const changed = vi.fn();
 const notify = vi.fn(async () => true);
+const log = vi.fn<(message: string) => void>();
+const ownerUser = vi.fn(() => "owner");
 const sendBackCard = vi.fn(async () => ({}));
 const returnToFactory = vi.fn(async () => ({ lands: "block" }));
 let root: string;
@@ -87,7 +89,7 @@ beforeEach(async () => {
     writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) },
   });
   registry = createOwnerRegistry({
-    approvals, store, notify, changed, ownerUser: () => "owner",
+    approvals, store, notify, changed, ownerUser, log,
     workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
     actions: { sendBackCard: { execute: sendBackCard }, returnToFactory: { execute: returnToFactory, panelOnly: true } },
@@ -109,6 +111,7 @@ afterEach(async () => {
 });
 
 const board = {};
+const factoryBoard = { panel: { surface: "editor", contributionId: "factory-board" } };
 const panel = async (name: string, input: unknown = {}, context: unknown = owner) => handlers.get(`api.${name}`)!(input, context);
 const askPlan = () => registry.request({ action: "grantApproval", input: { planPath } });
 const pending = async () => await panel("pendingGrants") as GrantRequestView[];
@@ -124,10 +127,66 @@ async function allFiles(path: string): Promise<string[]> {
 }
 
 describe("owner panel boundary", () => {
+  it("logs wrong-frame refusals without payload, once per minute per handler and frame", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(startedAt));
+    const input = { cardId: "private-card" };
+    const confirm = "owner action refused outside the panel: confirmBriefCard surface=editor contributionId=factory-board";
+    const pending = "owner action refused outside the panel: pendingGrants surface=editor contributionId=factory-board";
+
+    await expect(panel("confirmBriefCard", input, factoryBoard)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+    await expect(panel("pendingGrants", input, factoryBoard)).resolves.toEqual([]);
+    clock.mockReturnValue(Date.parse(startedAt) + 59_999);
+    await panel("confirmBriefCard", input, factoryBoard);
+    await panel("pendingGrants", input, factoryBoard);
+    await panel("confirmBriefCard", input, { panel: { surface: "panel", contributionId: "factory-board" } });
+    await panel("confirmBriefCard", input, { panel: { surface: "editor", contributionId: "another" } });
+    expect(log.mock.calls).toEqual([
+      [confirm], [pending],
+      ["owner action refused outside the panel: confirmBriefCard surface=panel contributionId=factory-board"],
+      ["owner action refused outside the panel: confirmBriefCard surface=editor contributionId=another"],
+    ]);
+
+    clock.mockReturnValue(Date.parse(startedAt) + 60_000);
+    await panel("confirmBriefCard", input, factoryBoard);
+    await panel("pendingGrants", input, factoryBoard);
+    expect(log.mock.calls.slice(4)).toEqual([[confirm], [pending]]);
+  });
+
+  it("audits wrong-frame mutations, but not refused grant reads", async () => {
+    const transitions = join(namespace, "approval-transitions");
+    await mkdir(transitions, { mode: 0o700 });
+    const auditFiles = async () => (await readdir(transitions)).filter((name) => name.startsWith("audit-"));
+
+    await expect(panel("pendingGrants", {}, factoryBoard)).resolves.toEqual([]);
+    await expect(panel("boardGrantStatus", { projectId: "repo" }, factoryBoard)).resolves.toBeNull();
+    expect(await auditFiles()).toEqual([]);
+
+    const refusal = {
+      ok: false, code: "GRANT_WRONG_SURFACE",
+      error: "Owner actions work in the Conductor sidebar panel. Open it from the Conductor icon in Orca's sidebar.",
+    };
+    await expect(panel("approveCard", {}, factoryBoard)).resolves.toEqual(refusal);
+    await expect(panel("approveCard", {}, factoryBoard)).resolves.toEqual(refusal);
+    expect(await auditFiles()).toHaveLength(2);
+  });
+
+  it("names owner unavailability separately from invalid action input", async () => {
+    await expect(panel("denyGrantRequest", {})).resolves.toEqual({
+      ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: "Review the action and submit a valid owner request.",
+    });
+    await expect(panel("grantApproval", { planPath: 1 })).resolves.toEqual({
+      ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: "Review the action and submit a valid owner request.",
+    });
+    ownerUser.mockReturnValueOnce("");
+    await expect(panel("grantApproval", { planPath, expectedDigest: digest(text) })).resolves.toEqual({
+      ok: false, code: "GRANT_FORBIDDEN", error: "Only the owner can do this.",
+    });
+  });
+
   it("only lets the verified sidebar submit a parked item for return", async () => {
     const input = { projectId: "repo", itemId: "WI00000001", seq: 3 };
-    await expect(panel("returnToFactory", input, { panel: { surface: "editor", contributionId: "factory-board" } }))
-      .resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("returnToFactory", input, factoryBoard))
+      .resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(registry.request({ action: "returnToFactory", input }))
       .resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
     expect(returnToFactory).not.toHaveBeenCalled();
@@ -139,8 +198,8 @@ describe("owner panel boundary", () => {
 
   it("requires host caller proof independently of request fields and exact reviewed bytes", async () => {
     const input = { planPath, expectedDigest: digest(text) };
-    await expect(panel("grantApproval", { ...input, panel: owner.panel }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-    await expect(panel("grantApproval", input, { panel: { ...owner.panel, surface: "editor" } })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("grantApproval", { ...input, panel: owner.panel }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+    await expect(panel("grantApproval", input, { panel: { ...owner.panel, surface: "editor" } })).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(panel("grantApproval", { ...input, expectedDigest: digest("stale") })).resolves.toMatchObject({ ok: false, code: "GRANT_DIGEST_STALE" });
     const requiresReview = text.replace("Review: optional", "Review: egm-required");
     await writeFile(join(workspace, planPath), requiresReview);
@@ -208,7 +267,7 @@ describe("owner panel boundary", () => {
     expect(opened).toMatchObject({ ok: true, requestId: request!.requestId });
     expect(JSON.stringify(opened)).not.toContain('"code"');
     expect(request!.code).toMatch(/^\d{6}$/);
-    await expect(panel("pendingGrants", {}, foreign)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panel("pendingGrants", {}, foreign)).resolves.toEqual([]);
     const redemption = { requestId: request!.requestId, code: request!.code };
     await expect(registry.redeem({ ...redemption, action: "revokeApproval" })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
     await expect(registry.redeem(redemption)).resolves.toMatchObject({ ok: true, record: { principal: { via: "cli" } } });
@@ -371,7 +430,7 @@ describe("owner panel boundary", () => {
     [request] = await pending();
     expect(await panel("boardGrantStatus", { projectId: "repo" })).toBe(null);
     expect(await panel("boardGrantStatus", { projectId: "repo" }, board)).toEqual({ expiresAt: request!.expiresAt });
-    await expect(panel("denyGrantRequest", { requestId: request!.requestId }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panel("denyGrantRequest", { requestId: request!.requestId }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(panel("denyGrantRequest", { requestId: request!.requestId })).resolves.toEqual({ ok: true });
     expect(await panel("boardGrantStatus", { projectId: "repo" }, board)).toBeNull();
     await askPlan();

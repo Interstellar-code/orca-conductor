@@ -20,7 +20,7 @@ export function ApprovePlanButton({ digest, disabled, onApprove }: { digest: str
   );
 }
 
-export function GrantChip({ record, disabled, onWithdraw }: { record: PlanGrant; disabled: boolean; onWithdraw(action: "undoApproval" | "revokeApproval"): void }) {
+export function GrantChip({ record, disabled, onWithdraw }: { record: PlanGrant; disabled: boolean; onWithdraw?(action: "undoApproval" | "revokeApproval"): void }) {
   const { state } = record;
   if (state !== "granted") {
     const message = record.kickoffStatus === "failed" ? t("app.approval.kickoffFailed")
@@ -34,15 +34,18 @@ export function GrantChip({ record, disabled, onWithdraw }: { record: PlanGrant;
     <>
       <div className="row wrap">
         <span role="status"><Badge tone="var(--ok)">{t("app.approval.granted", { digest: shortDigest(record.planDigest), time })}</Badge></span>
-        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onWithdraw("undoApproval")}>{t("app.approval.undo")}</Button>
-        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onWithdraw("revokeApproval")}>{t("app.approval.revoke")}</Button>
+        {onWithdraw && <>
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onWithdraw("undoApproval")}>{t("app.approval.undo")}</Button>
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onWithdraw("revokeApproval")}>{t("app.approval.revoke")}</Button>
+        </>}
       </div>
       <span className="tiny muted">{t("app.approval.exactRevision")}</span>
     </>
   );
 }
 
-export function PlanApproval({ lead, plan, canApprove }: { lead: LeadView; plan: Plan; canApprove: boolean }) {
+export function PlanApproval({ lead, plan, canApprove, ownerControls }: { lead: LeadView; plan: Plan; canApprove: boolean; ownerControls: "owner" | "view" }) {
+  const owner = ownerControls === "owner";
   const [record, setRecord] = useState<PlanGrant | null>(null);
   const [readStatus, setReadStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState<string>();
@@ -87,14 +90,14 @@ export function PlanApproval({ lead, plan, canApprove }: { lead: LeadView; plan:
       setBusy(false);
     }
   };
-  const notice = error ?? (canApprove && projectId === null ? t("app.approval.noProject")
+  const notice = error ?? (owner && canApprove && projectId === null ? t("app.approval.noProject")
     : readStatus === "error" ? t("app.approval.readFailed") : undefined);
   return (
     <section className="stack" aria-label={t("app.approval.label")}>
-      {record ? <GrantChip record={record} disabled={busy} onWithdraw={(action) => {
+      {record ? <GrantChip record={record} disabled={busy} onWithdraw={owner ? (action) => {
         void mutate(() => callOwner(action, { approvalId: record.id, workspacePath: path, projectId: projectId ?? undefined }));
-      }} /> : null}
-      {canApprove && projectId !== null && record?.state !== "granted"
+      } : undefined} /> : null}
+      {owner && canApprove && projectId !== null && record?.state !== "granted"
         && !(record?.state === "used" && record.planDigest === digest && record.kickoffStatus !== "failed") ? (
         <>
           <span className="tiny muted" style={wrapText}>{phase === null

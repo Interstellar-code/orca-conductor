@@ -19829,7 +19829,8 @@ var approvalErrors = {
   GRANT_CODE_INVALID: "The code was not accepted. Check the code in the Conductor panel.",
   GRANT_REQUEST_EXPIRED: "The approval request ended. Open a new request and check the Conductor panel.",
   GRANT_RATE_LIMITED: "Too many owner requests or wrong codes. Wait a few minutes, then open a new request.",
-  GRANT_FORBIDDEN: "This action requires owner verification. Use the Conductor panel or an interactive owner terminal."
+  GRANT_WRONG_SURFACE: "Owner actions work in the Conductor sidebar panel. Open it from the Conductor icon in Orca's sidebar.",
+  GRANT_FORBIDDEN: "Only the owner can do this."
 };
 var ApprovalError = class extends Error {
   constructor(code, message2 = approvalErrors[code]) {
@@ -27761,7 +27762,7 @@ var ApprovalActionRefused = class extends Error {
 };
 function requireApprovalAction(source, revision, name2) {
   if (!source) throw new ApprovalActionRefused("gone", "This approval card is no longer waiting.");
-  if (source.card.revision !== revision) throw new ApprovalActionRefused("stale", "This approval card changed. Review it again.");
+  if (source.card.revision !== revision) throw new ApprovalActionRefused("stale", "The card changed. Review it again.");
   const action2 = source.card.actions.find((action3) => action3.name === name2);
   if (!action2?.enabled) throw new ApprovalActionRefused("unsupported", action2?.why ?? "This action is not available on the card.");
   return source;
@@ -27769,7 +27770,7 @@ function requireApprovalAction(source, revision, name2) {
 function approvalFailure(error62, undo = false) {
   if (error62 instanceof ApprovalActionRefused) return { ok: false, error: error62.code, message: error62.message };
   if (error62 instanceof ApprovalError) {
-    const code = error62.code === "GRANT_FORBIDDEN" ? "not-owner" : undo && (error62.code === "APPROVAL_USED" || error62.code === "APPROVAL_SCOPE_MISMATCH") ? "final" : error62.code === "APPROVAL_SCOPE_MISMATCH" || error62.code === "APPROVAL_DIGEST_MISMATCH" || error62.code === "GRANT_DIGEST_STALE" ? "stale" : "grant-failed";
+    const code = error62.code === "GRANT_FORBIDDEN" || error62.code === "GRANT_WRONG_SURFACE" ? "not-owner" : undo && (error62.code === "APPROVAL_USED" || error62.code === "APPROVAL_SCOPE_MISMATCH") ? "final" : error62.code === "APPROVAL_SCOPE_MISMATCH" || error62.code === "APPROVAL_DIGEST_MISMATCH" || error62.code === "GRANT_DIGEST_STALE" ? "stale" : "grant-failed";
     return { ok: false, error: code, message: error62.message };
   }
   return { ok: false, error: "failed", message: error62 instanceof Error ? error62.message : String(error62) };
@@ -29033,6 +29034,7 @@ var redeemInput = external_exports.strictObject({ requestId: id6, code: external
 var requestInput = external_exports.strictObject({ action: external_exports.enum(OWNER_ACTION_NAMES), input: external_exports.unknown() });
 var denyInput = external_exports.strictObject({ requestId: id6 });
 var boardInput = external_exports.strictObject({ projectId: id6 });
+var invalidOwnerRequest = "Review the action and submit a valid owner request.";
 function fromPanel(context) {
   if (!context || typeof context !== "object" || !("panel" in context)) return false;
   const { panel } = context;
@@ -29082,6 +29084,7 @@ var OwnerRegistry = class {
     this.lockedUntil = Math.min(state.lockedUntil, now2 + LOCK_MAX_MS);
   }
   pending = /* @__PURE__ */ new Map();
+  wrongSurfaceLoggedAt = /* @__PURE__ */ new Map();
   subscriptions = [];
   disposed = false;
   requestTimes = [];
@@ -29090,6 +29093,23 @@ var OwnerRegistry = class {
   lockedUntil = 0;
   lastLockAt = 0;
   lastFailureAt = 0;
+  allowPanel(handler, context) {
+    if (fromPanel(context)) return true;
+    const { log } = this.deps;
+    if (log) {
+      const panel = context && typeof context === "object" && "panel" in context ? context.panel : void 0;
+      const frame = panel && typeof panel === "object" ? panel : {};
+      const surface = "surface" in frame && typeof frame.surface === "string" ? frame.surface : void 0;
+      const contributionId = "contributionId" in frame && typeof frame.contributionId === "string" ? frame.contributionId : void 0;
+      const key4 = JSON.stringify([handler, surface, contributionId]);
+      const now2 = Date.now();
+      if (now2 - (this.wrongSurfaceLoggedAt.get(key4) ?? -Infinity) >= 6e4) {
+        this.wrongSurfaceLoggedAt.set(key4, now2);
+        log(`owner action refused outside the panel: ${handler} surface=${surface} contributionId=${contributionId}`);
+      }
+    }
+    return false;
+  }
   registerPanels(panels) {
     const handle = (name2, handler) => {
       this.subscriptions.push(panels.handle(`api.${name2}`, async (input2, context) => toJson(await handler(input2 ?? {}, context))));
@@ -29098,24 +29118,20 @@ var OwnerRegistry = class {
       if (this.deps.queue && rawGateAction(action2)) continue;
       handle(action2, async (input2, context) => {
         const card2 = this.deps.queue && isQueueAction(action2);
-        const rejected = async (error62) => {
-          const result = await this.refusal(error62);
-          return card2 ? result.approvalResult ?? approvalFailure(error62) : result;
-        };
-        if (!fromPanel(context)) return rejected(new ApprovalError("GRANT_FORBIDDEN"));
+        let result;
         try {
-          const result = await this.execute(await this.prepare(action2, input2, "panel"), "panel");
-          return card2 ? result.approvalResult ?? (result.ok ? result : approvalFailure(new ApprovalError(result.code, result.error))) : result;
+          if (!this.allowPanel(action2, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
+          result = await this.execute(await this.prepare(action2, input2, "panel"), "panel");
         } catch (error62) {
-          return rejected(error62);
+          result = await this.refusal(error62);
         }
+        if (!card2) return result;
+        if (result.ok) return result.approvalResult ?? result;
+        return { ...result.approvalResult ?? approvalFailure(new ApprovalError(result.code, result.error)), code: result.code };
       });
     }
     handle("pendingGrants", async (_input, context) => {
-      if (!fromPanel(context)) {
-        await this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
-        throw new ApprovalError("GRANT_FORBIDDEN");
-      }
+      if (!this.allowPanel("pendingGrants", context)) return [];
       this.expire();
       return [...this.pending].map(([requestId, { prepared, code, openedAt }]) => ({
         requestId,
@@ -29129,8 +29145,9 @@ ${prepared.detail}`,
       }));
     });
     handle("denyGrantRequest", async (input2, context) => {
+      if (!this.allowPanel("denyGrantRequest", context)) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"));
       const checked2 = denyInput.safeParse(input2);
-      if (!fromPanel(context) || !checked2.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+      if (!checked2.success) return this.refusal(new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest));
       this.expire();
       const denied = this.close(checked2.data.requestId);
       if (!denied) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
@@ -29259,7 +29276,7 @@ ${prepared.detail}`,
     for (const [id9, challenge] of this.pending) if (now2 >= challenge.openedAt + REQUEST_MS) this.close(id9);
   }
   async refusal(error62, operationId, audit = true) {
-    const typed = error62 instanceof ApprovalError ? error62 : error62 instanceof ApprovalActionRefused ? new ApprovalError(error62.code === "not-owner" || error62.code === "unsupported" || error62.code === "note-required" ? "GRANT_FORBIDDEN" : "APPROVAL_SCOPE_MISMATCH", error62.message) : new ApprovalError("APPROVAL_UNREADABLE");
+    const typed = error62 instanceof ApprovalError ? error62 : error62 instanceof ApprovalActionRefused ? error62.code === "not-owner" ? new ApprovalError("GRANT_FORBIDDEN") : new ApprovalError("APPROVAL_SCOPE_MISMATCH", error62.message) : new ApprovalError("APPROVAL_UNREADABLE");
     if (audit) {
       try {
         await this.deps.approvals.recordRefusal(typed.code, operationId);
@@ -29267,7 +29284,12 @@ ${prepared.detail}`,
         return { ok: false, code: "APPROVAL_UNREADABLE", error: new ApprovalError("APPROVAL_UNREADABLE").message };
       }
     }
-    return { ok: false, code: typed.code, error: typed.message, ...error62 instanceof ApprovalActionRefused && { approvalResult: approvalFailure(error62) } };
+    return {
+      ok: false,
+      code: typed.code,
+      error: typed.message,
+      ...error62 instanceof ApprovalActionRefused && { approvalResult: { ...approvalFailure(error62), message: typed.message } }
+    };
   }
   async execute(prepared, via) {
     let osUser;
@@ -29324,7 +29346,7 @@ ${prepared.detail}`,
       }
     }
     const parsed = schemas[action2].safeParse(raw);
-    if (!parsed.success) throw new ApprovalError("GRANT_FORBIDDEN", "Review the action and submit a valid owner request.");
+    if (!parsed.success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest);
     const operationId = randomUUID3();
     if (action2 === "grantApproval") return this.preparePlan(parsed.data, via, operationId);
     const input2 = parsed.data;
@@ -43755,14 +43777,19 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "workstreamEditContext",
     "workstreams"
   ]);
+  const fromBoard = (caller) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
+  orca2.panels.handle("api.openConductorPanel", async (_input, context) => {
+    if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
+    await adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+    return null;
+  });
   for (const [name2, handler] of Object.entries(api)) {
     if (name2 === "installFlowPreset") continue;
     const settingsWrite = name2 === "saveFactorySettings" || name2 === "routingAdd" || name2 === "routingRemove" || name2 === "routingMove";
     orca2.panels.handle(`api.${name2}`, async (input2, context) => {
-      const caller = context?.panel;
-      const fromBoard = caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
-      if (fromBoard && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave") && !fromBoard) {
+      const board = fromBoard(context?.panel);
+      if (board && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
+      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name2 === "intakeAutomations" && input2?.create === true) throw new Error("Automation creation is only available from the CLI.");

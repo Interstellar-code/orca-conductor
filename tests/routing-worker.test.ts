@@ -267,7 +267,7 @@ describe("routing API and verified owner actions", () => {
       const { operationId: _operation, ...intent } = await ownerPick(items, id, "ignored");
       const input = { ...intent, itemId: id };
       expect(await api.routeItem(input)).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
-      expect(await panel("routeCard", input, { panel: { surface: "panel", contributionId: "not-conductor" } })).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      expect(await panel("routeCard", input, { panel: { surface: "panel", contributionId: "not-conductor" } })).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
       await items.setStatus(id, "needs", original);
       expect(await panel("routeCard", input)).toMatchObject({ ok: false, code: "APPROVAL_SCOPE_MISMATCH" });
       expect(await items.get(id)).toMatchObject({ visits: [], status: "needs" });

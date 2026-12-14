@@ -9,7 +9,7 @@ import type { ShimResponse } from "../src/shared/ipc";
 import { dataDir, socketPath } from "../src/shared/paths";
 import { checkTeam } from "../src/shared/team";
 import type { ApprovalsView, GrantRequestView } from "../src/shared/views";
-import type { OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import type { Api } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, OWNER_ACTION_NAMES, OWNER_PANEL_NAMES } from "../src/worker/approval-grants";
 import type { ClientDeps } from "../src/worker/client";
@@ -53,6 +53,11 @@ beforeEach(async () => {
   await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, intake: offlineIntake }));
   const seed = new Store(namespace);
   await seed.load();
+  // Retention is unrelated to owner actions; its startup write may otherwise race removal of the temporary home.
+  const retainedAt = new Date().toISOString();
+  await writeFile(join(namespace, "retention-state.json"), JSON.stringify({
+    lastRunAt: retainedAt, lastOkAt: retainedAt, removed: 0, bytes: 0, error: null,
+  }), { mode: 0o600 });
   await seed.setLead({ terminalId, workspaceId: "ws", projectId, projectName: "Owner fixture", path: root,
     source: { kind: "inline" }, team, mode: null, locked: "team", roles: [], agentSessionId: null, createdAt: at, endedAt: null,
     brief: { brief: { title: "Legacy brief", goal: "Keep legacy confirmation", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
@@ -117,6 +122,25 @@ async function admit(title: string, kind: "chore" | "bug") {
 }
 
 describe("approvals owner boundary on the activated worker", () => {
+  it("only opens the fixed Conductor dashboard for the Factory Board", async () => {
+    const run = vi.spyOn(OrcaAdapter.prototype, "runCli").mockResolvedValue(null);
+    const board = { panel: { surface: "editor", contributionId: "factory-board" } };
+    try {
+      await expect(panel("openConductorPanel")).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, { panel: { surface: "panel", contributionId: "factory-board" } })).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, { panel: { surface: "editor", contributionId: "other-editor" } })).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, null)).rejects.toThrow("only available in the Factory Board");
+      expect(run).not.toHaveBeenCalled();
+
+      await expect(panel("openConductorPanel", { panelId: "not-dashboard" }, board)).resolves.toBeNull();
+      expect(run).toHaveBeenCalledExactlyOnceWith(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+
+      run.mockRejectedValueOnce(new Error("Sidebar unavailable."));
+      await expect(panel("openConductorPanel", {}, board)).rejects.toThrow("Sidebar unavailable.");
+    } finally {
+      run.mockRestore();
+    }
+  });
   it("refuses every registry name over the real socket and denies unverified panel callers", async () => {
     expect(separated).toEqual({});
     for (const name of OWNER_ACTION_NAMES) {
@@ -130,7 +154,7 @@ describe("approvals owner boundary on the activated worker", () => {
       for (const caller of [undefined, foreign, { panel: { ...trusted.panel, surface: "editor" } }]) {
         const result = await handle(trusted, caller) as { ok: boolean; code?: string; error?: string };
         expect(result.ok, `${name} accepted an unverified caller`).toBe(false);
-        expect(result.code ?? result.error, name).toMatch(/^(GRANT_FORBIDDEN|not-owner)$/);
+        expect(result.code, name).toBe("GRANT_WRONG_SURFACE");
       }
     }
     for (const name of OWNER_PANEL_NAMES) {
@@ -138,10 +162,26 @@ describe("approvals owner boundary on the activated worker", () => {
       expect(await wire(`api.${name}`, trusted, true), name).toMatchObject({ isError: true, data: { code: "GRANT_FORBIDDEN" } });
     }
     expect(await wire("owner-action-request", { action: "resume", input: { projectId } }, true)).toMatchObject({ isError: true });
-    await expect(panel("pendingGrants", {}, foreign)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panel("pendingGrants", {}, foreign)).resolves.toEqual([]);
     expect(await pending()).toEqual([]);
     const { events } = await new EventLog(namespace).list({ limit: 200 });
     expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "approval-refused" })]));
+  });
+
+  it("returns the card-specific refusal for an invalid queue request", async () => {
+    await expect(panel("confirmBriefCard", { projectId })).resolves.toMatchObject({
+      ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: "unsupported",
+      message: "Review the card and submit a valid owner request.",
+    });
+  });
+
+  it("reports a stale brief without confirming it", async () => {
+    const view = await panel("approvals", { projectId }) as ApprovalsView;
+    const brief = view.cards.find((card) => card.kind === "brief")!;
+    await expect(panel("confirmBriefCard", { projectId, cardId: brief.id, revision: "stale" })).resolves.toMatchObject({
+      ok: false, error: "stale", message: "The card changed. Review it again.",
+    });
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("denies F7 socket and automatic rerouting of an owner wait, then rejects stale and substituted challenges", async () => {
