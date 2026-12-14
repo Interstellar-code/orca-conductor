@@ -98,14 +98,14 @@ test("Intake opens the project canvas without its stale Workstreams selection an
   await expect(panel.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
 });
 
-test("An unmatched manual request with the hold fallback still needs owner routing", async ({ page }) => {
+test("The hold fallback routes unmatched intake to the owner but holds workflow decisions", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-hold-route" });
   await sections(page).getByRole("button", { name: "Intake", exact: true }).click();
   const panel = page.getByRole("region", { name: "Intake", exact: true });
   await expect(panel.getByText(/Use the selected target, otherwise the first matching rule\. If no rule matches: Needs routing — pick a route in sidebar Approvals/)).toBeVisible();
   await panel.getByRole("button", { name: "Settings › Decisions →" }).click();
   const decisions = page.getByRole("region", { name: "Decisions", exact: true });
-  await expect(decisions.getByRole("row").filter({ hasText: "Inbox routing" })).toContainText("Needs routing — pick a route in sidebar Approvals");
+  await expect(decisions.getByRole("row", { name: /Inbox routing/ })).toContainText("Hold the item for you");
 });
 
 test("Archive shows retention impact, named storage, and a distinct host-wide last clean-up", async ({ page }) => {

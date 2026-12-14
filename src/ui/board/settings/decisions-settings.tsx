@@ -10,8 +10,7 @@ const points: readonly { id: DecisionPointId; asked: string }[] = [
   { id: "rolestart", asked: "Whether a role's start condition holds before the lead starts it" },
 ];
 
-export function fallbackLabel(id: DecisionPointId, fallback: DecisionFallback | null): string {
-  if (id === "route" && (fallback === "send-to-owner" || fallback === "hold")) return "Needs routing — pick a route in sidebar Approvals";
+function fallbackLabel(fallback: DecisionFallback | null): string {
   switch (fallback) {
     case "send-to-owner": return "Sent to you";
     case "team-lead": return "Team lead decides";
@@ -33,7 +32,7 @@ export function DecisionsSettings({ decisions }: DecisionsSettingsProps) {
       <thead><tr><th scope="col">Decision point</th><th scope="col">Asked when</th><th scope="col">Otherwise</th></tr></thead>
       <tbody>{points.map(({ id, asked }) => {
         const point = decisions.find((item) => item.id === id);
-        return point && <tr key={id}><th scope="row">{point.name}</th><td>{asked}</td><td><span className="bs-badge">{fallbackLabel(id, point.fallback)}</span></td></tr>;
+        return point && <tr key={id}><th scope="row">{point.name}</th><td>{asked}</td><td><span className="bs-badge">{fallbackLabel(point.fallback)}</span></td></tr>;
       })}</tbody>
     </table>
   </section>;

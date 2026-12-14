@@ -5,7 +5,7 @@ import { call } from "../../orca";
 import { RefreshEpoch, usePolled } from "../../panel/use-polled";
 import type { BoardGo, BoardTabProps } from "../tabs";
 import { buildAutomationRows } from "./automations-model";
-import { DecisionsSettings, fallbackLabel } from "./decisions-settings";
+import { DecisionsSettings } from "./decisions-settings";
 import { GatesSettings } from "./gates-settings";
 import { buildRoutingRows } from "./rules-model";
 import "./settings.css";
@@ -121,6 +121,7 @@ function Intake({ projectId, settings, go, hasWorkstreams }: { projectId: string
   const details = routing.value?.ok && "rules" in routing.value ? routing.value : undefined;
   const routingError = routing.error ?? (routing.value && !routing.value.ok ? routing.value.error.message : null);
   const { rows, manual } = buildRoutingRows(settings.routing.rules, details, workstreams.value?.workstreams ?? []);
+  const noRule = details?.fallback === "escalate" ? "Escalate to you" : "Needs routing — pick a route in sidebar Approvals";
   const { github, manual: manualIntake } = settings.intake;
   return <section aria-label="Intake">
     <div className="bs-section-head" data-icon="intake"><span aria-hidden="true">↳</span><div><h3>Intake</h3><p>Where work items come from and where they go first.</p></div></div>
@@ -137,7 +138,7 @@ function Intake({ projectId, settings, go, hasWorkstreams }: { projectId: string
         <td>{row.firstStage ?? "Unavailable"}</td>
       </tr>)}
     </tbody></table>}
-    {manual && details && <p className="bs-note-box"><strong>{manual.when}:</strong> {manual.workstream}. If no rule matches: {fallbackLabel("route", details.fallback)}. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "decisions" })}>Settings › Decisions →</button></p>}
+    {manual && details && <p className="bs-note-box"><strong>{manual.when}:</strong> {manual.workstream}. If no rule matches: {noRule}. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "decisions" })}>Settings › Decisions →</button></p>}
     {hasWorkstreams && <p className="bs-note-box">Hand-offs between workstreams are drawn on the canvas with each stage's team and exit check. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "workstreams", projectId }, { from: "settings" })}>Open the Workstreams canvas →</button></p>}
   </section>;
 }
