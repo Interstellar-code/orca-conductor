@@ -1,0 +1,65 @@
+// Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
+(() => {
+  const params = new URLSearchParams(location.search);
+  document.documentElement.className = params.get("theme") === "light" ? "light" : "dark";
+  if (document.documentElement.className === "light") {
+    const theme = { background: "#ffffff", foreground: "#0a0a0a", card: "#ffffff", primary: "#171717",
+      "primary-foreground": "#fafafa", secondary: "#f5f5f5", "secondary-foreground": "#171717",
+      muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
+    for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
+  }
+  const { scenarios, fixtureFor } = BoardFixtures;
+  const requested = params.get("scenario");
+  const scenario = scenarios.includes(requested) ? requested : "running";
+  const fixture = fixtureFor(scenario);
+  const listeners = new Map();
+  const requests = [];
+  let summaryCalls = 0;
+  let releaseRefresh;
+  window.__releaseBoardRefresh = () => releaseRefresh?.();
+  window.__boardRequests = requests;
+  window.__boardFixture = {
+    scenario, projects: fixture.projects,
+    navigate: (route) => listeners.get("board-navigate")?.forEach((handler) => handler(route)),
+  };
+  window.orca = {
+    locale: "en",
+    document: scenario === "missing-file" ? undefined : {
+      get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
+      onDidChange: () => ({ dispose() {} }),
+    },
+    plugin: {
+      on(name, handler) {
+        if (!listeners.has(name)) listeners.set(name, new Set());
+        const handlers = listeners.get(name);
+        handlers.add(handler);
+        return { dispose: () => handlers.delete(handler) };
+      },
+      async request(name, input) {
+        requests.push({ name, input });
+        if (name === "api.panelScope" && input.allProjects === undefined) return fixture.allProjects;
+        if (scenario === "loading" && ["api.factorySummary", "api.factoryStatus", "api.factorySettings"].includes(name)) {
+          return new Promise(() => {});
+        }
+        switch (name) {
+          case "api.factorySummary": {
+            if (scenario === "refresh-held" && ++summaryCalls > 1) {
+              await new Promise((resolve) => { releaseRefresh = resolve; });
+              throw new Error("The summary could not be read.");
+            }
+            if (scenario === "summary-error") throw new Error("The summary could not be read.");
+            const allProjects = input.allProjects === true;
+            return { ...fixture.summary,
+              ...(allProjects ? { intake: 6, inFlight: 9, waitingOnYou: 5, shippedThisWeek: 2, escalations: 2 } : {}),
+              scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
+          }
+          case "api.factoryStatus": return fixture.status(input.projectId);
+          case "api.factorySettings":
+            if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
+            return fixture.settings(input.projectId);
+        }
+        throw new Error(`fake orca: no handler for ${name}`);
+      },
+    },
+  };
+})();

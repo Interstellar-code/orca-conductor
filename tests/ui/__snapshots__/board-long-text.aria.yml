@@ -1,0 +1,33 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: Factory migration and integration infrastructure engineering Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Updated 2 min ago
+  - button "Intake sweep failed"
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams and automation configuration history across all environments"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Factory status":
+    - term: Intake
+    - definition: GitHub label · Manual
+    - term: Automations
+    - definition: 2 automations · last check 1 min ago
+    - term: In flight
+    - definition: 6 items
+    - term: Shipped this week
+    - definition: 1 item
+    - term: Escalations
+    - definition: 1 open
+  - region "Overview":
+    - heading "Overview" [level=2]

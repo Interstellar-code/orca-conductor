@@ -1,0 +1,4 @@
+- dialog "Discard your changes?":
+  - paragraph: Discard your changes?
+  - button "Keep editing"
+  - button "Discard"

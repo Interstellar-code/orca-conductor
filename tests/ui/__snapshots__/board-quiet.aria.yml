@@ -1,0 +1,32 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: web Running 0 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Updated 2 min ago
+  - button "Waiting on you · 0"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Factory status":
+    - term: Intake
+    - definition: Intake off
+    - term: Automations
+    - definition: never run
+    - term: In flight
+    - definition: 0 items
+    - term: Shipped this week
+    - definition: 0 items
+    - term: Escalations
+    - definition: 0 open
+  - region "Overview":
+    - heading "Overview" [level=2]

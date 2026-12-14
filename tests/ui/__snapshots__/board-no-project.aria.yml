@@ -1,0 +1,18 @@
+- main:
+  - heading "Software factory" [level=1]
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Orca no longer knows this project. Switch to All projects to see the other factories.
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Overview":
+    - heading "Overview" [level=2]
