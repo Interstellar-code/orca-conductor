@@ -1684,7 +1684,7 @@ function formatError(error62, mapper = (issue3) => issue3.message) {
   return fieldErrors;
 }
 function treeifyError(error62, mapper = (issue3) => issue3.message) {
-  const result = { errors: [] };
+  const result2 = { errors: [] };
   const processError = (error63, path = []) => {
     var _a3;
     for (const issue3 of error63.issues) {
@@ -1697,10 +1697,10 @@ function treeifyError(error62, mapper = (issue3) => issue3.message) {
       } else {
         const fullpath = [...path, ...issue3.path];
         if (fullpath.length === 0) {
-          result.errors.push(mapper(issue3));
+          result2.errors.push(mapper(issue3));
           continue;
         }
-        let curr = result;
+        let curr = result2;
         let i = 0;
         while (i < fullpath.length) {
           const el = fullpath[i];
@@ -1730,7 +1730,7 @@ function treeifyError(error62, mapper = (issue3) => issue3.message) {
     }
   };
   processError(error62);
-  return result;
+  return result2;
 }
 function toDotPath(_path) {
   const segs = [];
@@ -1768,16 +1768,16 @@ function finalizeParams(callee, params) {
 var _parse = (_Err) => {
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-    const result = schema._zod.run({ value, issues: [] }, ctx);
-    if (result instanceof Promise) {
+    const result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise) {
       throw new $ZodAsyncError();
     }
-    if (result.issues.length) {
-      const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+    if (result2.issues.length) {
+      const e = new (_params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
       captureStackTrace(e, _params?.callee ?? fn);
       throw e;
     }
-    return result.value;
+    return result2.value;
   };
   return fn;
 };
@@ -1785,26 +1785,26 @@ var parse = /* @__PURE__ */ _parse($ZodRealError);
 var _parseAsync = (_Err) => {
   const fn = async (schema, value, _ctx, params) => {
     const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-    let result = schema._zod.run({ value, issues: [] }, ctx);
-    if (result instanceof Promise)
-      result = await result;
-    if (result.issues.length) {
-      const e = new (params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+    let result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise)
+      result2 = await result2;
+    if (result2.issues.length) {
+      const e = new (params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
       captureStackTrace(e, params?.callee ?? fn);
       throw e;
     }
-    return result.value;
+    return result2.value;
   };
   return fn;
 };
 var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
 var _safeParse = (_Err) => (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-  const result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise) {
+  const result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
 };
 var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
 function failure(Err, issues, ctx) {
@@ -1828,10 +1828,10 @@ function failure(Err, issues, ctx) {
 }
 var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
 };
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
 var COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
@@ -1849,24 +1849,24 @@ var validate = ((schema, value, _ctx) => {
 function validateFallback(schema, value, _ctx) {
   const ctx = _ctx ? { ..._ctx, async: false, abortEarly: true } : { async: false, abortEarly: true };
   const fallbackRun = schema._zod.bag.fallbackRun;
-  let result;
+  let result2;
   if (fallbackRun) {
     ctx[COMPILE_FALLBACK] = true;
-    result = fallbackRun({ value, issues: [] }, ctx);
+    result2 = fallbackRun({ value, issues: [] }, ctx);
   } else {
-    result = schema._zod.run({ value, issues: [] }, ctx);
+    result2 = schema._zod.run({ value, issues: [] }, ctx);
   }
-  if (result instanceof Promise) {
+  if (result2 instanceof Promise) {
     throw new $ZodAsyncError();
   }
-  return result.issues.length === 0;
+  return result2.issues.length === 0;
 }
 var validateAsync = async (schema, value, _ctx) => {
   const ctx = _ctx ? { ..._ctx, async: true, abortEarly: true } : { async: true, abortEarly: true };
-  let result = schema._zod.run({ value, issues: [] }, ctx);
-  if (result instanceof Promise)
-    result = await result;
-  return result.issues.length === 0;
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length === 0;
 };
 var _encode = (_Err) => {
   const parse3 = _parse(_Err);
@@ -2500,22 +2500,22 @@ var $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst,
     });
   };
 });
-function handleCheckPropertyResult(result, payload, property) {
-  if (result.issues.length) {
-    payload.issues.push(...prefixIssues(property, result.issues));
+function handleCheckPropertyResult(result2, payload, property) {
+  if (result2.issues.length) {
+    payload.issues.push(...prefixIssues(property, result2.issues));
   }
 }
 var $ZodCheckProperty = /* @__PURE__ */ $constructor("$ZodCheckProperty", (inst, def) => {
   $ZodCheck.init(inst, def);
   inst._zod.check = (payload) => {
-    const result = def.schema._zod.run({
+    const result2 = def.schema._zod.run({
       value: payload.value[def.property],
       issues: []
     }, {});
-    if (result instanceof Promise) {
-      return result.then((result2) => handleCheckPropertyResult(result2, payload, def.property));
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleCheckPropertyResult(result3, payload, def.property));
     }
-    handleCheckPropertyResult(result, payload, def.property);
+    handleCheckPropertyResult(result2, payload, def.property);
     return;
   };
 });
@@ -2534,12 +2534,12 @@ var $ZodCheckProperties = /* @__PURE__ */ $constructor("$ZodCheckProperties", (i
     const input2 = payload.value;
     let proms;
     for (const [key4, schema] of entries) {
-      const result = schema._zod.run({ value: input2[key4], issues: [] }, {});
-      if (result instanceof Promise) {
+      const result2 = schema._zod.run({ value: input2[key4], issues: [] }, {});
+      if (result2 instanceof Promise) {
         proms ?? (proms = []);
-        proms.push(result.then((result2) => handleCheckPropertyResult(result2, payload, key4)));
+        proms.push(result2.then((result3) => handleCheckPropertyResult(result3, payload, key4)));
       } else {
-        handleCheckPropertyResult(result, payload, key4);
+        handleCheckPropertyResult(result2, payload, key4);
       }
     }
     if (proms)
@@ -2709,13 +2709,13 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
         }
         return handleCanaryResult(canary, payload, ctx);
       }
-      const result = inst._zod.parse(payload, ctx);
-      if (result instanceof Promise) {
+      const result2 = inst._zod.parse(payload, ctx);
+      if (result2 instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
-        return result.then((result2) => runChecks(result2, checks, ctx));
+        return result2.then((result3) => runChecks(result3, checks, ctx));
       }
-      return runChecks(result, checks, ctx);
+      return runChecks(result2, checks, ctx);
     };
   }
 }, {
@@ -3395,11 +3395,11 @@ function capSize(inst, size) {
 var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
 var mapSize = (input2) => input2 instanceof Map ? input2.size : -1;
 var setSize = (input2) => input2 instanceof Set ? input2.size : -1;
-function handleArrayResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleArrayResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   $ZodType.init(inst, def);
@@ -3421,15 +3421,15 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     const abortEarly = ctx?.abortEarly;
     for (let i = 0; i < input2.length; i++) {
       const item = input2[i];
-      const result = def.element._zod.run({
+      const result2 = def.element._zod.run({
         value: item,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleArrayResult(result2, payload, i)));
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleArrayResult(result3, payload, i)));
       } else {
-        handleArrayResult(result, payload, i);
-        if (abortEarly && result.issues.length !== 0 && aborted(result))
+        handleArrayResult(result2, payload, i);
+        if (abortEarly && result2.issues.length !== 0 && aborted(result2))
           break;
       }
     }
@@ -3440,20 +3440,20 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   };
   capSize(inst, arraySize);
 });
-function handlePropertyResult(result, final, key4, input2, optin, optout) {
+function handlePropertyResult(result2, final, key4, input2, optin, optout) {
   const isPresent = key4 in input2;
   const isOptionalOut = optout === "optional";
   if (!isPresent && isOptionalOut && optin === "optional") {
     return;
   }
-  if (result.issues.length) {
+  if (result2.issues.length) {
     if (optin !== void 0 && isOptionalOut && !isPresent) {
       return;
     }
-    final.issues.push(...prefixIssues(key4, result.issues));
+    final.issues.push(...prefixIssues(key4, result2.issues));
   }
   if (!isPresent && optin === void 0) {
-    if (!result.issues.length) {
+    if (!result2.issues.length) {
       final.issues.push({
         code: "invalid_type",
         expected: "nonoptional",
@@ -3463,12 +3463,12 @@ function handlePropertyResult(result, final, key4, input2, optin, optout) {
     }
     return;
   }
-  if (result.value === void 0) {
+  if (result2.value === void 0) {
     if (isPresent || optin === "defaulted" && !isOptionalOut) {
       final.value[key4] = void 0;
     }
   } else {
-    final.value[key4] = result.value;
+    final.value[key4] = result2.value;
   }
 }
 var NO_SYMBOL_KEYS = [];
@@ -3747,9 +3747,9 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   };
 });
 function handleUnionResults(results, final, inst, ctx) {
-  for (const result of results) {
-    if (result.issues.length === 0) {
-      final.value = result.value;
+  for (const result2 of results) {
+    if (result2.issues.length === 0) {
+      final.value = result2.value;
       return final;
     }
   }
@@ -3762,7 +3762,7 @@ function handleUnionResults(results, final, inst, ctx) {
     code: "invalid_union",
     input: final.value,
     inst,
-    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+    errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
   });
   return final;
 }
@@ -3791,17 +3791,17 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        if (result.issues.length === 0)
-          return result;
-        results.push(result);
+        if (result2.issues.length === 0)
+          return result2;
+        results.push(result2);
       }
     }
     if (!async)
@@ -3826,7 +3826,7 @@ function handleExclusiveUnionResults(results, final, inst, ctx) {
       code: "invalid_union",
       input: final.value,
       inst,
-      errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+      errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
     });
   } else {
     final.issues.push({
@@ -3851,15 +3851,15 @@ var $ZodXor = /* @__PURE__ */ $constructor("$ZodXor", (inst, def) => {
     let async = false;
     const results = [];
     for (const option of def.options) {
-      const result = option._zod.run({
+      const result2 = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
-      if (result instanceof Promise) {
-        results.push(result);
+      if (result2 instanceof Promise) {
+        results.push(result2);
         async = true;
       } else {
-        results.push(result);
+        results.push(result2);
       }
     }
     if (!async)
@@ -4027,7 +4027,7 @@ function mergeValues(a, b) {
   }
   return { valid: false, mergeErrorPath: [] };
 }
-function handleIntersectionResults(result, left, right) {
+function handleIntersectionResults(result2, left, right) {
   const unrecKeys = /* @__PURE__ */ new Map();
   let unrecIssue;
   const keyIssues = /* @__PURE__ */ new Map();
@@ -4053,30 +4053,30 @@ function handleIntersectionResults(result, left, right) {
   };
   for (const iss of left.issues) {
     if (!collect(iss, "l"))
-      result.issues.push(iss);
+      result2.issues.push(iss);
   }
   for (const iss of right.issues) {
     if (!collect(iss, "r"))
-      result.issues.push(iss);
+      result2.issues.push(iss);
   }
   const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
   if (bothKeys.length) {
     const aggregated = unrecIssue ? bothKeys.filter((k) => unrecIssue.keys.includes(k)) : [];
     if (aggregated.length)
-      result.issues.push({ ...unrecIssue, keys: aggregated });
+      result2.issues.push({ ...unrecIssue, keys: aggregated });
     for (const k of bothKeys) {
       if (!aggregated.includes(k) && keyIssues.has(k))
-        result.issues.push(keyIssues.get(k));
+        result2.issues.push(keyIssues.get(k));
     }
   }
   const merged = mergeValues(left.value, right.value);
   if (!merged.valid) {
-    if (aborted(result))
-      return result;
+    if (aborted(result2))
+      return result2;
     throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
   }
-  result.value = merged.data;
-  return result;
+  result2.value = merged.data;
+  return result2;
 }
 var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
   $ZodType.init(inst, def);
@@ -4147,11 +4147,11 @@ var $ZodTuple = /* @__PURE__ */ $constructor("$ZodTuple", (inst, def) => {
           seen = payload.issues.length;
         }
         i++;
-        const result = def.rest._zod.run({ value: el, issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+        const result2 = def.rest._zod.run({ value: el, issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((r) => handleTupleResult(r, payload, i)));
         } else {
-          handleTupleResult(result, payload, i);
+          handleTupleResult(result2, payload, i);
         }
       }
     }
@@ -4169,11 +4169,11 @@ function getTupleOptStart(items, key4) {
   }
   return 0;
 }
-function handleTupleResult(result, final, index) {
-  if (result.issues.length) {
-    final.issues.push(...prefixIssues(index, result.issues));
+function handleTupleResult(result2, final, index) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index, result2.issues));
   }
-  final.value[index] = result.value;
+  final.value[index] = result2.value;
 }
 function handleTupleResults(itemResults, final, items, input2, optoutStart) {
   for (let i = 0; i < items.length; i++) {
@@ -4244,19 +4244,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           const outKey = keyResult.value;
           if (outKey === "__proto__")
             continue;
-          const result = def.valueType._zod.run({ value: input2[key4], issues: [] }, ctx);
-          if (result instanceof Promise) {
-            proms.push(result.then((result2) => {
-              if (result2.issues.length) {
-                payload.issues.push(...prefixIssues(key4, result2.issues));
+          const result2 = def.valueType._zod.run({ value: input2[key4], issues: [] }, ctx);
+          if (result2 instanceof Promise) {
+            proms.push(result2.then((result3) => {
+              if (result3.issues.length) {
+                payload.issues.push(...prefixIssues(key4, result3.issues));
               }
-              payload.value[outKey] = result2.value;
+              payload.value[outKey] = result3.value;
             }));
           } else {
-            if (result.issues.length) {
-              payload.issues.push(...prefixIssues(key4, result.issues));
+            if (result2.issues.length) {
+              payload.issues.push(...prefixIssues(key4, result2.issues));
             }
-            payload.value[outKey] = result.value;
+            payload.value[outKey] = result2.value;
           }
         }
       }
@@ -4325,19 +4325,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         const outKey = keyResult.value;
         if (outKey === "__proto__")
           continue;
-        const result = def.valueType._zod.run({ value: input2[key4], issues: [] }, ctx);
-        if (result instanceof Promise) {
-          proms.push(result.then((result2) => {
-            if (result2.issues.length) {
-              payload.issues.push(...prefixIssues(key4, result2.issues));
+        const result2 = def.valueType._zod.run({ value: input2[key4], issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((result3) => {
+            if (result3.issues.length) {
+              payload.issues.push(...prefixIssues(key4, result3.issues));
             }
-            payload.value[outKey] = result2.value;
+            payload.value[outKey] = result3.value;
           }));
         } else {
-          if (result.issues.length) {
-            payload.issues.push(...prefixIssues(key4, result.issues));
+          if (result2.issues.length) {
+            payload.issues.push(...prefixIssues(key4, result2.issues));
           }
-          payload.value[outKey] = result.value;
+          payload.value[outKey] = result2.value;
         }
       }
       if (unrecognized && unrecognized.length > 0) {
@@ -4452,11 +4452,11 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
           break;
         seen = payload.issues.length;
       }
-      const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);
-      if (result instanceof Promise) {
-        proms.push(result.then((result2) => handleSetResult(result2, payload)));
+      const result2 = def.valueType._zod.run({ value: item, issues: [] }, ctx);
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleSetResult(result3, payload)));
       } else
-        handleSetResult(result, payload);
+        handleSetResult(result2, payload);
     }
     if (proms.length)
       return Promise.all(proms).then(() => payload);
@@ -4464,11 +4464,11 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
   };
   capSize(inst, setSize);
 });
-function handleSetResult(result, final) {
-  if (result.issues.length) {
-    final.issues.push(...result.issues);
+function handleSetResult(result2, final) {
+  if (result2.issues.length) {
+    final.issues.push(...result2.issues);
   }
-  final.value.add(result.value);
+  final.value.add(result2.value);
 }
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
@@ -4553,8 +4553,8 @@ var $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) =>
     return payload;
   };
 });
-function handleOptionalResult(payload, result) {
-  payload.value = result.issues.length ? void 0 : result.value;
+function handleOptionalResult(payload, result2) {
+  payload.value = result2.issues.length ? void 0 : result2.value;
   return payload;
 }
 var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
@@ -4573,10 +4573,10 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
     if (payload.value === void 0) {
       if (def.innerType._zod.optin !== "defaulted")
         return payload;
-      const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-      if (result instanceof Promise)
-        return result.then((result2) => handleOptionalResult(payload, result2));
-      return handleOptionalResult(payload, result);
+      const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result2 instanceof Promise)
+        return result2.then((result3) => handleOptionalResult(payload, result3));
+      return handleOptionalResult(payload, result2);
     }
     return def.innerType._zod.run(payload, ctx);
   };
@@ -4618,11 +4618,11 @@ var $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
       payload.value = def.defaultValue;
       return payload;
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleDefaultResult(result2, def));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleDefaultResult(result3, def));
     }
-    return handleDefaultResult(result, def);
+    return handleDefaultResult(result2, def);
   };
 });
 function handleDefaultResult(payload, def) {
@@ -4652,11 +4652,11 @@ var $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def
     return v ? new Set([...v].filter((x) => x !== void 0)) : void 0;
   });
   inst._zod.parse = (payload, ctx) => {
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleNonOptionalResult(result2, inst));
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleNonOptionalResult(result3, inst));
     }
-    return handleNonOptionalResult(result, inst);
+    return handleNonOptionalResult(result2, inst);
   };
 });
 function handleNonOptionalResult(payload, inst) {
@@ -4676,29 +4676,29 @@ var $ZodSuccess = /* @__PURE__ */ $constructor("$ZodSuccess", (inst, def) => {
     if (ctx.direction === "backward") {
       throw new $ZodEncodeError("ZodSuccess");
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => {
-        payload.value = result2.issues.length === 0;
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => {
+        payload.value = result3.issues.length === 0;
         return payload;
       });
     }
-    payload.value = result.issues.length === 0;
+    payload.value = result2.issues.length === 0;
     return payload;
   };
 });
-function handleCatchResult(payload, result, def, ctx) {
-  if (!result.issues.length) {
-    payload.value = result.value;
-    if (result.memo)
+function handleCatchResult(payload, result2, def, ctx) {
+  if (!result2.issues.length) {
+    payload.value = result2.value;
+    if (result2.memo)
       payload.memo = true;
     return payload;
   }
   payload.value = def.catchValue({
-    ...result,
+    ...result2,
     value: payload.value,
     error: {
-      issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+      issues: result2.issues.map((iss) => finalizeIssue(iss, ctx, config()))
     },
     input: payload.value
   });
@@ -4713,11 +4713,11 @@ var $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-    if (result instanceof Promise) {
-      return result.then((result2) => handleCatchResult(payload, result2, def, ctx));
+    const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then((result3) => handleCatchResult(payload, result3, def, ctx));
     }
-    return handleCatchResult(payload, result, def, ctx);
+    return handleCatchResult(payload, result2, def, ctx);
   };
 });
 var $ZodNaN = /* @__PURE__ */ $constructor("$ZodNaN", (inst, def) => {
@@ -4786,24 +4786,24 @@ var $ZodCodec = /* @__PURE__ */ $constructor("$ZodCodec", (inst, def) => {
     }
   };
 });
-function handleCodecAResult(result, def, ctx) {
-  if (result.issues.length) {
-    result.aborted = true;
-    return result;
+function handleCodecAResult(result2, def, ctx) {
+  if (result2.issues.length) {
+    result2.aborted = true;
+    return result2;
   }
   const direction = ctx.direction || "forward";
   if (direction === "forward") {
-    const transformed = def.transform(result.value, result);
+    const transformed = def.transform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.out, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.out, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.out, ctx);
+    return handleCodecTxResult(result2, transformed, def.out, ctx);
   } else {
-    const transformed = def.reverseTransform(result.value, result);
+    const transformed = def.reverseTransform(result2.value, result2);
     if (transformed instanceof Promise) {
-      return transformed.then((value) => handleCodecTxResult(result, value, def.in, ctx));
+      return transformed.then((value) => handleCodecTxResult(result2, value, def.in, ctx));
     }
-    return handleCodecTxResult(result, transformed, def.in, ctx);
+    return handleCodecTxResult(result2, transformed, def.in, ctx);
   }
 }
 function handleCodecTxResult(left, value, nextSchema, ctx) {
@@ -4826,11 +4826,11 @@ var $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
     if (ctx.direction === "backward") {
       return def.innerType._zod.run(payload, ctx);
     }
-    const result = def.innerType._zod.run(payload, ctx);
-    if (result instanceof Promise) {
-      return result.then(handleReadonlyResult);
+    const result2 = def.innerType._zod.run(payload, ctx);
+    if (result2 instanceof Promise) {
+      return result2.then(handleReadonlyResult);
     }
-    return handleReadonlyResult(result);
+    return handleReadonlyResult(result2);
   };
 });
 function handleReadonlyResult(payload) {
@@ -4935,11 +4935,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return Object.defineProperty(function(...args) {
       const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
-      const result = Reflect.apply(func, this, parsedArgs);
+      const result2 = Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return parse(inst._def.output, result);
+        return parse(inst._def.output, result2);
       }
-      return result;
+      return result2;
     }, "_zod", { value: inst._zod, enumerable: false });
   };
   inst.implementAsync = (func) => {
@@ -4948,11 +4948,11 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
     }
     return Object.defineProperty(async function(...args) {
       const parsedArgs = inst._def.input ? await parseAsync(inst._def.input, args) : args;
-      const result = await Reflect.apply(func, this, parsedArgs);
+      const result2 = await Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return await parseAsync(inst._def.output, result);
+        return await parseAsync(inst._def.output, result2);
       }
-      return result;
+      return result2;
     }, "_zod", { value: inst._zod, enumerable: false });
   };
   inst._zod.parse = (payload, _ctx) => {
@@ -5041,8 +5041,8 @@ var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
     return;
   };
 });
-function handleRefineResult(result, payload, input2, inst) {
-  if (!result) {
+function handleRefineResult(result2, payload, input2, inst) {
+  if (!result2) {
     const _iss = {
       code: "custom",
       input: input2,
@@ -5085,12 +5085,12 @@ function isRecursive(inst, stack, resolve4) {
   if (stack.has(inst))
     return PROVEN;
   stack.add(inst);
-  let result = NONE;
+  let result2 = NONE;
   const check2 = (child) => {
-    if (result !== PROVEN && child?._zod) {
+    if (result2 !== PROVEN && child?._zod) {
       const answer = isRecursive(child, stack, resolve4);
-      if (answer > result)
-        result = answer;
+      if (answer > result2)
+        result2 = answer;
     }
   };
   const shape = (sh, spread) => {
@@ -5106,8 +5106,8 @@ function isRecursive(inst, stack, resolve4) {
     return answer;
   };
   const merge2 = (answer) => {
-    if (answer > result)
-      result = answer;
+    if (answer > result2)
+      result2 = answer;
   };
   const def = inst._zod.def;
   const kind2 = def.type;
@@ -5208,7 +5208,7 @@ function isRecursive(inst, stack, resolve4) {
     }
   }
   stack.delete(inst);
-  return settle(inst, result);
+  return settle(inst, result2);
 }
 function settle(inst, answer) {
   if (answer !== ASSUMED)
@@ -5308,19 +5308,19 @@ var memo = {
         }
         handoff = bucket;
         const depth = open.length;
-        const result = base(payload, ctx);
+        const result2 = base(payload, ctx);
         handoff = void 0;
         const entry = open.length > depth ? open.pop() : void 0;
-        if (result instanceof Promise) {
-          return result.then((r) => {
+        if (result2 instanceof Promise) {
+          return result2.then((r) => {
             if (entry)
               entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
             return r;
           });
         }
         if (entry)
-          entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
-        return result;
+          entry.issues = result2.issues.length ? cloneIssues(result2.issues) : NO_ISSUES;
+        return result2;
       };
       inst._zod.parse = wrapped;
       if (inst._zod.run === base)
@@ -9446,12 +9446,12 @@ var error33 = () => {
     }
   };
   function getSizing(origin, unitType, inclusive, targetShouldBe) {
-    const result = Sizable[origin] ?? null;
-    if (result === null)
-      return result;
+    const result2 = Sizable[origin] ?? null;
+    if (result2 === null)
+      return result2;
     return {
-      unit: result.unit[unitType],
-      verb: result.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
+      unit: result2.unit[unitType],
+      verb: result2.verb[targetShouldBe][inclusive ? "inclusive" : "notInclusive"]
     };
   }
   const FormatDictionary = {
@@ -13100,10 +13100,10 @@ function newVar(ctx) {
   return `v${ctx.varCounter++}`;
 }
 function runtimeRun(schema, value) {
-  const result = schema._zod.run({ value, issues: [] }, {});
-  if (result && typeof result.then === "function")
+  const result2 = schema._zod.run({ value, issues: [] }, {});
+  if (result2 && typeof result2.then === "function")
     return INVALID;
-  const r = result;
+  const r = result2;
   return r.issues.length === 0 ? r.value : INVALID;
 }
 function compileChild(doc, ctx, schema, accessor, needsValue = true) {
@@ -13375,8 +13375,8 @@ function generateCustomRefineCheck(doc, ctx, check2, accessor) {
     const checkFn = check2._zod.check;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = checkFn(fakePayload);
-      if (result instanceof Promise)
+      const result2 = checkFn(fakePayload);
+      if (result2 instanceof Promise)
         throwAsync();
       return fakePayload.issues.length === 0 ? fakePayload.value : INVALID;
     };
@@ -14474,10 +14474,10 @@ function generatePipeCheck(doc, ctx, schema, accessor) {
     const transformFn = def.transform;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = transformFn(value, fakePayload);
-      if (result instanceof Promise)
+      const result2 = transformFn(value, fakePayload);
+      if (result2 instanceof Promise)
         return INVALID;
-      return fakePayload.issues.length === 0 ? result : INVALID;
+      return fakePayload.issues.length === 0 ? result2 : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
     const transformedVar = newVar(ctx);
@@ -14509,10 +14509,10 @@ function generateCustomCheck(doc, ctx, schema, accessor) {
   return accessor;
 }
 function runtimeCatch(innerSchema, catchValue, value) {
-  const result = innerSchema._zod.run({ value, issues: [] }, {});
-  if (result && typeof result.then === "function")
+  const result2 = innerSchema._zod.run({ value, issues: [] }, {});
+  if (result2 && typeof result2.then === "function")
     return INVALID;
-  const r = result;
+  const r = result2;
   if (r.issues.length === 0)
     return r.value;
   return catchValue();
@@ -14549,10 +14549,10 @@ function generateTransformCheck(doc, ctx, schema, accessor) {
     const transformFn = def.transform;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
-      const result = transformFn(value, fakePayload);
-      if (result instanceof Promise)
+      const result2 = transformFn(value, fakePayload);
+      if (result2 instanceof Promise)
         return INVALID;
-      return fakePayload.issues.length === 0 ? result : INVALID;
+      return fakePayload.issues.length === 0 ? result2 : INVALID;
     };
     const helperConst = addUserConstant(ctx, helperFn);
     const outputVar = newVar(ctx);
@@ -15659,12 +15659,12 @@ function initializeContext(params) {
   };
 }
 function handleUnrepresentable(schema, ctx, json2, params, message2) {
-  const result = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message: message2 }) : ctx.unrepresentable;
-  if (result === "any")
+  const result2 = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message: message2 }) : ctx.unrepresentable;
+  if (result2 === "any")
     return false;
-  if (result === void 0 || result === "throw")
+  if (result2 === void 0 || result2 === "throw")
     throw new Error(message2);
-  Object.assign(json2, result);
+  Object.assign(json2, result2);
   return true;
 }
 function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
@@ -15679,13 +15679,13 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     return seen.schema;
   }
-  const result = { schema: {}, count: 1, cycle: void 0, path: _params.path };
-  ctx.seen.set(schema, result);
+  const result2 = { schema: {}, count: 1, cycle: void 0, path: _params.path };
+  ctx.seen.set(schema, result2);
   ctx.sharedDefsExtractedFor = void 0;
   ctx.sharedEmitDoneFor = void 0;
   const overrideSchema = schema._zod.toJSONSchema?.();
   if (overrideSchema) {
-    result.schema = overrideSchema;
+    result2.schema = overrideSchema;
   } else {
     const params = {
       ..._params,
@@ -15693,9 +15693,9 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
       path: _params.path
     };
     if (schema._zod.processJSONSchema) {
-      schema._zod.processJSONSchema(ctx, result.schema, params);
+      schema._zod.processJSONSchema(ctx, result2.schema, params);
     } else {
-      const _json = result.schema;
+      const _json = result2.schema;
       const processor = ctx.processors[def.type];
       if (!processor) {
         throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
@@ -15704,22 +15704,22 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
     }
     const parent = schema._zod.parent;
     if (parent) {
-      if (!result.ref)
-        result.ref = parent;
+      if (!result2.ref)
+        result2.ref = parent;
       processSchema(parent, ctx, params);
       ctx.seen.get(parent).isParent = true;
     }
   }
   const meta3 = ctx.metadataRegistry.get(schema);
   if (meta3)
-    assignProps(result.schema, meta3);
+    assignProps(result2.schema, meta3);
   if (ctx.io === "input" && isTransforming(schema)) {
-    delete result.schema.examples;
-    delete result.schema.default;
+    delete result2.schema.examples;
+    delete result2.schema.default;
   }
-  if (ctx.io === "input" && "_prefault" in result.schema)
-    (_a3 = result.schema).default ?? (_a3.default = result.schema._prefault);
-  delete result.schema._prefault;
+  if (ctx.io === "input" && "_prefault" in result2.schema)
+    (_a3 = result2.schema).default ?? (_a3.default = result2.schema._prefault);
+  delete result2.schema._prefault;
   const _result = ctx.seen.get(schema);
   return _result.schema;
 }
@@ -16024,13 +16024,13 @@ function finalize(ctx, schema) {
       }
     }
   }
-  const result = {};
+  const result2 = {};
   if (ctx.target === "draft-2020-12") {
-    result.$schema = "https://json-schema.org/draft/2020-12/schema";
+    result2.$schema = "https://json-schema.org/draft/2020-12/schema";
   } else if (ctx.target === "draft-07") {
-    result.$schema = "http://json-schema.org/draft-07/schema#";
+    result2.$schema = "http://json-schema.org/draft-07/schema#";
   } else if (ctx.target === "draft-04") {
-    result.$schema = "http://json-schema.org/draft-04/schema#";
+    result2.$schema = "http://json-schema.org/draft-04/schema#";
   } else if (ctx.target === "openapi-3.0") {
   } else {
   }
@@ -16038,12 +16038,12 @@ function finalize(ctx, schema) {
     const id9 = ctx.external.registry.get(schema)?.id;
     if (!id9)
       throw new Error("Schema is missing an `id` property");
-    result.$id = ctx.external.uri(id9);
+    result2.$id = ctx.external.uri(id9);
   }
-  assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
+  assignProps(result2, root.defId ? root.schema : root.def ?? root.schema);
   const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
-  if (rootMetaId !== void 0 && result.id === rootMetaId)
-    delete result.id;
+  if (rootMetaId !== void 0 && result2.id === rootMetaId)
+    delete result2.id;
   const defs = ctx.external?.defs ?? {};
   if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
     for (const entry of ctx.seen.entries()) {
@@ -16061,14 +16061,14 @@ function finalize(ctx, schema) {
   } else {
     if (Object.keys(defs).length > 0) {
       if (ctx.target === "draft-2020-12") {
-        result.$defs = defs;
+        result2.$defs = defs;
       } else {
-        result.definitions = defs;
+        result2.definitions = defs;
       }
     }
   }
   try {
-    const finalized = JSON.parse(JSON.stringify(result));
+    const finalized = JSON.parse(JSON.stringify(result2));
     Object.defineProperty(finalized, "~standard", {
       value: {
         ...schema["~standard"],
@@ -16972,8 +16972,8 @@ var JSONSchemaGenerator = class {
     this.ctx.sharedDefsExtractedFor = void 0;
     this.ctx.sharedEmitDoneFor = void 0;
     extractDefs(this.ctx, schema);
-    const result = finalize(this.ctx, schema);
-    const { "~standard": _, ...plainResult } = result;
+    const result2 = finalize(this.ctx, schema);
+    const { "~standard": _, ...plainResult } = result2;
     return plainResult;
   }
 };
@@ -18919,13 +18919,13 @@ function checkObjectGuards(objectSchema, guards) {
     }
     if (guards.keySchema) {
       for (const key4 of keys) {
-        const result = guards.keySchema.safeParse(key4);
-        if (result.success)
+        const result2 = guards.keySchema.safeParse(key4);
+        if (result2.success)
           continue;
         payload.issues.push({
           code: "invalid_key",
           origin: "record",
-          issues: result.error.issues,
+          issues: result2.error.issues,
           input: key4,
           path: [key4],
           continue: true
@@ -19291,11 +19291,11 @@ function convertBaseSchema(schema, ctx) {
         } else if (schemasToIntersect.length === 1) {
           zodSchema = schemasToIntersect[0];
         } else {
-          let result = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
+          let result2 = z.intersection(schemasToIntersect[0], schemasToIntersect[1]);
           for (let i = 2; i < schemasToIntersect.length; i++) {
-            result = z.intersection(result, schemasToIntersect[i]);
+            result2 = z.intersection(result2, schemasToIntersect[i]);
           }
-          zodSchema = result;
+          zodSchema = result2;
         }
         if (schema.additionalProperties === false) {
           const propertyKeys = Object.keys(shape);
@@ -19422,12 +19422,12 @@ function convertSchema(schema, ctx) {
     if (schema.allOf.length === 0) {
       baseSchema = hasExplicitType ? baseSchema : z.any();
     } else {
-      let result = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
+      let result2 = hasExplicitType ? baseSchema : convertSchema(schema.allOf[0], ctx);
       const startIdx = hasExplicitType ? 0 : 1;
       for (let i = startIdx; i < schema.allOf.length; i++) {
-        result = z.intersection(result, convertSchema(schema.allOf[i], ctx));
+        result2 = z.intersection(result2, convertSchema(schema.allOf[i], ctx));
       }
-      baseSchema = result;
+      baseSchema = result2;
     }
   }
   if (schema.nullable === true && ctx.version === "openapi-3.0") {
@@ -20263,9 +20263,9 @@ var TeamSchema = object({
   if (!team.roles.length && !team.candidates.length) ctx.addIssue({ code: "custom", path: ["roles"], message: "a team needs at least one role or one candidate member" });
 });
 function checkTeam(value) {
-  const result = TeamSchema.safeParse(value);
-  if (result.success) return { ok: true, team: result.data };
-  return { ok: false, errors: result.error.issues.map((issue3) => `${issue3.path.join(".") || "team"}: ${issue3.message}`) };
+  const result2 = TeamSchema.safeParse(value);
+  if (result2.success) return { ok: true, team: result2.data };
+  return { ok: false, errors: result2.error.issues.map((issue3) => `${issue3.path.join(".") || "team"}: ${issue3.message}`) };
 }
 function parseTeam(text2) {
   let value;
@@ -20455,10 +20455,10 @@ function gateBeforeDeadlock(run, role2, options) {
   const on = [];
   const reasons = [];
   for (const other of start.roles) {
-    const result = roleResult(run, other);
-    if (result === "passed" || start.result === "done" && result === "done") continue;
+    const result2 = roleResult(run, other);
+    if (result2 === "passed" || start.result === "done" && result2 === "done") continue;
     on.push(other);
-    reasons.push(result === "empty" ? `${other} has no task` : result === "failed" ? `${other} failed` : result === "done" ? `${other} is Done without a Passed verdict` : `${other} is not ${start.result === "done" ? "Done" : "Passed"}`);
+    reasons.push(result2 === "empty" ? `${other} has no task` : result2 === "failed" ? `${other} failed` : result2 === "done" ? `${other} is Done without a Passed verdict` : `${other} is not ${start.result === "done" ? "Done" : "Passed"}`);
   }
   return on.length ? { state: "waiting", on, reason: reasons.join("; ") } : { state: "open" };
 }
@@ -20824,11 +20824,11 @@ function markCollected(run, now2, readSeq) {
 function finishMember(run, agentId, outcome, lastMessage2, now2) {
   const member = memberOf(run, agentId);
   if (!member) return run;
-  const result = excerpt(lastMessage2, 4e3) || null;
+  const result2 = excerpt(lastMessage2, 4e3) || null;
   if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
-    return updateMember(run, agentId, { state: "done", result, collected: false }, now2);
+    return updateMember(run, agentId, { state: "done", result: result2, collected: false }, now2);
   }
-  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result, collected: false, roundOwed: 0 }, now2);
+  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result: result2, collected: false, roundOwed: 0 }, now2);
   if (run.mode === "team" && member.doneRound !== run.round) {
     const text2 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
     const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && servesRole(run, member.role, task.role));
@@ -20926,20 +20926,20 @@ function claimTask(run, agentId, id9, now2) {
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
   if (task.files.length) {
-    const result = claimPaths(next, agentId, task.files, now2);
-    if (result.conflicts.length) return { run, error: `${task.id}'s files are held: ${result.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
-    next = result.run;
+    const result2 = claimPaths(next, agentId, task.files, now2);
+    if (result2.conflicts.length) return { run, error: `${task.id}'s files are held: ${result2.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
+    next = result2.run;
   }
   const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
-function completeTask(run, agentId, id9, result, now2, verdict) {
+function completeTask(run, agentId, id9, result2, now2, verdict) {
   const task = taskOf(run, id9);
   if (!task) return { run, error: `There is no task ${id9}.` };
   if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
-  if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
-  const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result.trim(), verdict, acceptedAt: void 0, updatedAt: now2 };
+  if (!result2.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
+  const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result2.trim(), verdict, acceptedAt: void 0, updatedAt: now2 };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
 }
@@ -21066,8 +21066,8 @@ function submitPlan(run, agentId, id9, text2, now2) {
   const task = taskOf(run, id9);
   if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id9} is not a task you are working on. Claim it first.` };
   if (!text2.trim()) return { run, error: "The plan is empty." };
-  const planned = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
-  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned : entry) }, task: planned };
+  const planned2 = { ...task, plan: { text: text2.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned2 : entry) }, task: planned2 };
 }
 function markPlansNotified(run, taskIds, notified, now2) {
   const ids = new Set(taskIds);
@@ -21187,13 +21187,13 @@ function taskLine(run, task) {
   const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
   const start = task.role && taskReady(run, task) && roleGate(run, task.role).state !== "open" ? run.roleStart?.[task.role.trim().toLowerCase()] : void 0;
   const startWait = start ? ` (waits for role start: ${startSummary(start)})` : "";
-  const result = task.result && (task.state === "done" || task.state === "todo") ? `
+  const result2 = task.result && (task.state === "done" || task.state === "todo") ? `
     ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
   const plan = task.plan ? `
     ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
   const feedback = task.feedback && task.state !== "done" ? `
     ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
-  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${startWait}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
+  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${startWait}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result2}${plan}${feedback}`;
 }
 function taskBoardText(run, readOne) {
   const w = WORDS.en;
@@ -22288,11 +22288,11 @@ var OrcaAdapter = class _OrcaAdapter {
     const scoped = workspaceId && (this.orca.api.major > 1 || this.orca.api.minor >= 10);
     try {
       const listed = await this.orca.host.call("agents.list", scoped ? { workspaceId } : {});
-      const result = { agents: listed.agents.map((row3) => row3.terminalId || !row3.sessionId || !this.chatsBySession.has(row3.sessionId) ? row3 : { ...row3, terminalId: this.chatsBySession.get(row3.sessionId) }) };
-      if (scoped || !workspaceId) return result.agents;
+      const result2 = { agents: listed.agents.map((row3) => row3.terminalId || !row3.sessionId || !this.chatsBySession.has(row3.sessionId) ? row3 : { ...row3, terminalId: this.chatsBySession.get(row3.sessionId) }) };
+      if (scoped || !workspaceId) return result2.agents;
       const focused = await this.focusedWorkspace().catch(() => null);
       const same = (a, b) => !!a && !!b && (a === b || a.endsWith(`::${b.split("::").pop()}`) || b.endsWith(`::${a.split("::").pop()}`));
-      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result.agents : [];
+      return focused?.workspaceId && same(focused.workspaceId, workspaceId) ? result2.agents : [];
     } catch {
       return [];
     }
@@ -22310,9 +22310,9 @@ var OrcaAdapter = class _OrcaAdapter {
     if (cached2 && Date.now() - cached2.at < 1e4) return cached2.state;
     let state = null;
     try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
-      state = result.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
+      const result2 = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const quiet = Date.now() - (result2.terminal.lastOutputAt ?? 0);
+      state = result2.terminal.connected === false ? null : quiet > 15e3 ? "done" : "working";
     } catch {
       state = null;
     }
@@ -22320,8 +22320,8 @@ var OrcaAdapter = class _OrcaAdapter {
     return state;
   }
   async listWorkspaces() {
-    const result = await this.orca.host.call("workspace.list", {});
-    return result.workspaces;
+    const result2 = await this.orca.host.call("workspace.list", {});
+    return result2.workspaces;
   }
   async focusedWorkspace() {
     return this.orca.host.call("workspace.readContext", {});
@@ -22329,8 +22329,8 @@ var OrcaAdapter = class _OrcaAdapter {
   async readTerminal(terminalId, maxLines = 400, strict = false) {
     if (isChatHandle(terminalId)) return [];
     try {
-      const result = await this.orca.host.call("terminal.read", { terminalId, maxLines });
-      return result.lines;
+      const result2 = await this.orca.host.call("terminal.read", { terminalId, maxLines });
+      return result2.lines;
     } catch (error62) {
       if (strict) throw error62;
       return [];
@@ -22354,8 +22354,8 @@ var OrcaAdapter = class _OrcaAdapter {
   async terminalAlive(terminalId) {
     if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
     try {
-      const result = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
-      const { status, connected, writable } = result.terminal;
+      const result2 = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      const { status, connected, writable } = result2.terminal;
       if (status === "exited") return false;
       return !(connected === false && writable === false);
     } catch (error62) {
@@ -22371,14 +22371,14 @@ var OrcaAdapter = class _OrcaAdapter {
   async send(terminalId, text2) {
     if (isChatHandle(terminalId)) return this.mail(terminalId, text2);
     try {
-      const result = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
-      if (result.send.accepted) this.noteWorking(terminalId);
-      return result.send.accepted;
+      const result2 = await this.runCli(["terminal", "send", "--terminal", terminalId, "--text", text2, "--enter"], 3e4);
+      if (result2.send.accepted) this.noteWorking(terminalId);
+      return result2.send.accepted;
     } catch {
       try {
-        const result = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
-        if (result.accepted) this.noteWorking(terminalId);
-        return result.accepted;
+        const result2 = await this.orca.host.call("terminal.sendText", { terminalId, text: text2, enter: true });
+        if (result2.accepted) this.noteWorking(terminalId);
+        return result2.accepted;
       } catch {
         return false;
       }
@@ -22413,10 +22413,10 @@ var OrcaAdapter = class _OrcaAdapter {
     if (input2.model) args.push("--model", input2.model);
     if (input2.model && input2.effort) args.push("--effort", input2.effort);
     if (input2.focus) args.push("--focus");
-    const result = await this.launchCli(args, 12e4, input2.as);
-    const terminalId = result.outcome?.handle ?? result.agentTerminalHandle;
+    const result2 = await this.launchCli(args, 12e4, input2.as);
+    const terminalId = result2.outcome?.handle ?? result2.agentTerminalHandle;
     if (!terminalId) throw new Error(`Orca did not start ${input2.agent}.`);
-    const ran = result.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    const ran = result2.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
     this.noteLaunched(terminalId, input2.agent, ran);
     return { terminalId, surface: ran };
   }
@@ -22465,22 +22465,22 @@ var OrcaAdapter = class _OrcaAdapter {
     if (input2.model) args.push("--model", input2.model);
     if (input2.model && input2.effort) args.push("--effort", input2.effort);
     if (input2.baseBranch) args.push("--base-branch", input2.baseBranch);
-    const result = await this.launchCli(args, 18e4, input2.as);
-    const terminalId = result.launch?.outcome?.handle ?? result.agentTerminalHandle;
+    const result2 = await this.launchCli(args, 18e4, input2.as);
+    const terminalId = result2.launch?.outcome?.handle ?? result2.agentTerminalHandle;
     if (!terminalId) throw new Error("Orca created the workspace but did not start the lead.");
-    const ran = result.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
+    const ran = result2.launch?.outcome?.kind === "structured" || isChatHandle(terminalId) ? "chat" : "terminal";
     this.noteLaunched(terminalId, input2.agent, ran);
-    return { terminalId, workspaceId: result.worktree.id, path: result.worktree.path, surface: ran };
+    return { terminalId, workspaceId: result2.worktree.id, path: result2.worktree.path, surface: ran };
   }
   /** Leave the finished command's screen open until the polling worker has read its exit marker. */
   async runInTerminal(path, line, title2) {
-    const result = await this.runCli(
+    const result2 = await this.runCli(
       ["terminal", "create", "--worktree", `path:${path}`, "--title", title2, "--command", `${line}
 exec tail -f /dev/null`],
       6e4
     );
-    if (!result.terminal?.handle) throw new Error("Orca did not return a handle for the command terminal.");
-    return result.terminal.handle;
+    if (!result2.terminal?.handle) throw new Error("Orca did not return a handle for the command terminal.");
+    return result2.terminal.handle;
   }
   /** Names an agent's tab: a terminal's title, or a chat's name. */
   async rename(handle, title2) {
@@ -22583,8 +22583,8 @@ exec tail -f /dev/null`],
     if (this.installed && Date.now() - this.installed.at < 6e4) return this.installed.agents;
     let agents = null;
     try {
-      const result = await this.runCli(["agent", "installed"], 2e4);
-      agents = (result.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
+      const result2 = await this.runCli(["agent", "installed"], 2e4);
+      agents = (result2.agents ?? []).map((entry) => typeof entry === "string" ? entry : entry.id ?? "").filter(Boolean);
     } catch {
       agents = null;
     }
@@ -22622,15 +22622,15 @@ var KEEP_AT_LEAST_MAX = 2e3;
 var KEEP_DAYS_MIN = 7;
 var KEEP_DAYS_MAX = 3650;
 function planRetention({ rows, closed, openRunIds, chainKept, settings, now: now2 }) {
-  const result = { remove: [], keptByMinimum: 0, keptByOpenItem: 0, keptByChain: 0 };
-  if (settings.keepDays === null || !rows.length) return result;
+  const result2 = { remove: [], keptByMinimum: 0, keptByOpenItem: 0, keptByChain: 0 };
+  if (settings.keepDays === null || !rows.length) return result2;
   const cutoff = now2 - settings.keepDays * 864e5;
-  if (!Number.isFinite(now2) || !Number.isFinite(cutoff)) return result;
+  if (!Number.isFinite(now2) || !Number.isFinite(cutoff)) return result2;
   const endTimes = /* @__PURE__ */ new Map();
   for (const list of [closed, rows]) {
     for (const row3 of list) {
       const end = Date.parse(row3.endedAt ?? row3.updatedAt);
-      if (!Number.isFinite(end)) return result;
+      if (!Number.isFinite(end)) return result2;
       endTimes.set(row3.id, Math.max(endTimes.get(row3.id) ?? end, end));
     }
   }
@@ -22639,13 +22639,13 @@ function planRetention({ rows, closed, openRunIds, chainKept, settings, now: now
   for (const row3 of rows) {
     const { id: id9 } = row3;
     if (!(endTimes.get(id9) < cutoff)) continue;
-    if (minimum.has(id9)) result.keptByMinimum++;
-    else if (openRunIds.has(id9)) result.keptByOpenItem++;
-    else if (chainKept.has(id9)) result.keptByChain++;
-    else result.remove.push(row3);
+    if (minimum.has(id9)) result2.keptByMinimum++;
+    else if (openRunIds.has(id9)) result2.keptByOpenItem++;
+    else if (chainKept.has(id9)) result2.keptByChain++;
+    else result2.remove.push(row3);
   }
-  result.remove.sort((a, b) => endTimes.get(a.id) - endTimes.get(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return result;
+  result2.remove.sort((a, b) => endTimes.get(a.id) - endTimes.get(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return result2;
 }
 
 // src/shared/factory-settings.ts
@@ -23561,11 +23561,11 @@ function parseFlow(text2) {
   return { ok: true, flow };
 }
 function suffix(index) {
-  let result = "";
+  let result2 = "";
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
-    result = String.fromCharCode(97 + (n - 1) % 26) + result;
+    result2 = String.fromCharCode(97 + (n - 1) % 26) + result2;
   }
-  return result;
+  return result2;
 }
 function stageNumbers({ blocks, links }) {
   const local = new Set(blocks.map(({ id: id9 }) => id9));
@@ -23729,8 +23729,8 @@ function comingUp(items, flowsFor, runs, limit = 5) {
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 
 // src/shared/command-block.ts
-function commandOutcome(mode, onFail, result) {
-  const verdict = result.timedOut || result.exitCode === null ? "unclear" : result.exitCode === 0 ? "pass" : "fail";
+function commandOutcome(mode, onFail, result2) {
+  const verdict = result2.timedOut || result2.exitCode === null ? "unclear" : result2.exitCode === 0 ? "pass" : "fail";
   if (mode === "run") return { result: verdict, next: verdict === "pass" ? "next" : onFail };
   return { result: verdict, next: verdict === "pass" ? "yes" : verdict === "fail" ? "no" : "fallback" };
 }
@@ -23953,7 +23953,7 @@ function itemStatus(state) {
 }
 function step(context, state, input2) {
   const at3 = input2.at ?? context.at;
-  const result = { state, effects: [], events: [], status: itemStatus(state), visit: null };
+  const result2 = { state, effects: [], events: [], status: itemStatus(state), visit: null };
   const settings = context.settings;
   let draft;
   const nextSeq = (state?.seq ?? context.previousSeq ?? 0) + 1;
@@ -23979,19 +23979,19 @@ function step(context, state, input2) {
     };
   }
   function event(entry) {
-    result.events.push({
+    result2.events.push({
       itemId: context.itemId,
       projectId: context.projectId,
       runId: (draft ?? state)?.awaiting?.runId ?? null,
       ...entry,
-      operationId: `engine:${context.itemId}:${nextSeq}:${result.events.length}`,
+      operationId: `engine:${context.itemId}:${nextSeq}:${result2.events.length}`,
       at: at3
     });
   }
   function issue3(body) {
     const current = edit();
-    const effect = { ...body, id: `${context.itemId}:${nextSeq}:${result.effects.length}`, visit: current.visit };
-    result.effects.push(effect);
+    const effect = { ...body, id: `${context.itemId}:${nextSeq}:${result2.effects.length}`, visit: current.visit };
+    result2.effects.push(effect);
     if (effect.type === "park" || effect.type === "decide") {
       current.pendingEffect = { id: effect.id, visit: effect.visit, type: effect.type };
     } else current.pendingEffect = effect;
@@ -24075,7 +24075,7 @@ function step(context, state, input2) {
     current.pendingEffect = null;
     current.clockFrom = at3;
     current.visit = `${context.itemId}:visit:${nextSeq}:${qualifiedBlockKey(target4)}`;
-    if (recordVisit) result.visit = { openVisit: { workstream: target4.workstream, stage: target4.block, via, note } };
+    if (recordVisit) result2.visit = { openVisit: { workstream: target4.workstream, stage: target4.block, via, note } };
     const key4 = qualifiedBlockKey(target4);
     const round = (current.tries[key4] ?? 0) + (spendTry ? 1 : 0);
     if (spendTry && block2.kind !== "start" && block2.kind !== "end") current.tries = { ...current.tries, [key4]: round };
@@ -24310,9 +24310,9 @@ function step(context, state, input2) {
     if (!loaded || !("flow" in loaded) || findBlock(source)) return false;
     const note = `Block "${source.block}" was removed from "${source.workstream}".`;
     event({ kind: "conductor", action: "returned-to-inbox", text: note, actor: "conductor", data: { blockId: source.block } });
-    result.state = null;
-    result.status = "open";
-    result.visit = { closeNote: note };
+    result2.state = null;
+    result2.status = "open";
+    result2.visit = { closeNote: note };
     return true;
   }
   function transition(current, source, block2) {
@@ -24516,7 +24516,7 @@ function step(context, state, input2) {
   if (input2.type === "enter") enter();
   else if (state?.workstream != null && state.block != null && !state.terminal) {
     const source = { workstream: state.workstream, block: state.block };
-    if (removeBlock(state, source)) return result;
+    if (removeBlock(state, source)) return result2;
     const block2 = findBlock(source);
     if (input2.type === "returned") {
       if (state.takenOver && block2 && !visitProblem(source) && context.items && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input2.at)) {
@@ -24529,10 +24529,10 @@ function step(context, state, input2) {
     } else if (block2 && !state.takenOver) transition(state, source, block2);
   }
   if (draft) {
-    result.state = draft;
-    result.status = itemStatus(draft);
+    result2.state = draft;
+    result2.status = itemStatus(draft);
   }
-  return result;
+  return result2;
 }
 function holdsCapacity(item, workstream) {
   return item.flow?.workstream === workstream && !item.flow.takenOver && !item.flow.terminal && item.status !== "shipped" && item.status !== "ended";
@@ -24923,9 +24923,9 @@ async function saveWithAudit(path, edit, options, audit) {
         return { result: failure2("read_failed", path) };
       }
       const prepared = {};
-      let result;
+      let result2;
       if (!pending) {
-        result = await saveAt(path, edit, options, async (stagedFile) => {
+        result2 = await saveAt(path, edit, options, async (stagedFile) => {
           const file2 = await fileIdentity(stagedFile);
           if (!file2) throw new Error("Missing staged settings file.");
           const intent2 = {
@@ -24940,7 +24940,7 @@ async function saveWithAudit(path, edit, options, audit) {
 `);
           prepared.intent = intent2;
         });
-        if (!result.ok || !prepared.intent) return { result };
+        if (!result2.ok || !prepared.intent) return { result: result2 };
         pending = prepared.intent;
       }
       if (!pending.committed) {
@@ -24952,7 +24952,7 @@ async function saveWithAudit(path, edit, options, audit) {
           return { result: failure2("event_failed", path) };
         }
       }
-      return { result, intent: pending };
+      return { result: result2, intent: pending };
     });
     if (!step2.intent) return step2.result;
     const intent = step2.intent;
@@ -25016,9 +25016,9 @@ var StartHoldError = class extends Error {
   code = "state_unreadable";
 };
 async function startHold(state, projectId, _now) {
-  const result = await state.isPaused(projectId);
-  if (!result.ok) throw new StartHoldError(result.error.path, result.error.message);
-  return result.paused || result.resume ? "paused" : null;
+  const result2 = await state.isPaused(projectId);
+  if (!result2.ok) throw new StartHoldError(result2.error.path, result2.error.message);
+  return result2.paused || result2.resume ? "paused" : null;
 }
 async function startAllowed(state, projectId, now2) {
   return await startHold(state, projectId, now2) === null;
@@ -25983,8 +25983,8 @@ async function reviewIssues(root, path, digest4) {
       continue;
     }
     if (record2.type === "verdict") {
-      const { reviewer, result, digest: evidenceDigest } = record2;
-      if (Object.keys(record2).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result !== "pass" && result !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+      const { reviewer, result: result2, digest: evidenceDigest } = record2;
+      if (Object.keys(record2).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result2 !== "pass" && result2 !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
         errors.push(issue3("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
         continue;
       }
@@ -25992,7 +25992,7 @@ async function reviewIssues(root, path, digest4) {
       if (verdicts.has(reviewer)) errors.push(issue3("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
       else {
         verdicts.add(reviewer);
-        if (result === "fail") errors.push(issue3("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
+        if (result2 === "fail") errors.push(issue3("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
       }
     } else if (typeof record2.severity === "string" && /^(blocker|major)$/i.test(record2.severity)) {
       const closed = record2.outcome === "fixed" || (record2.outcome === "rejected" || record2.outcome === "deferred") && typeof record2.reason === "string" && record2.reason.trim();
@@ -26164,7 +26164,7 @@ function skipOpenPlanGate(context, item) {
   const gate2 = loaded && "flow" in loaded ? loaded.flow.blocks.find(({ id: id9 }) => id9 === flow.block) : void 0;
   if (gate2?.kind !== "gate" || gateRequiresApproval(gate2, context.settings.gates)) return null;
   const operationId = `gate-skip:${flow.visit}`;
-  const result = step(context, flow, {
+  const result2 = step(context, flow, {
     type: "gate-resolved",
     authority: "worker",
     visit: flow.visit,
@@ -26172,8 +26172,8 @@ function skipOpenPlanGate(context, item) {
     decision: "skipped",
     note: "Plan approval is off"
   });
-  if (result.state?.gateOutcome?.operationId !== operationId) return null;
-  result.events.unshift({
+  if (result2.state?.gateOutcome?.operationId !== operationId) return null;
+  result2.events.unshift({
     kind: "conductor",
     action: "gate-skipped",
     actor: "conductor",
@@ -26184,10 +26184,10 @@ function skipOpenPlanGate(context, item) {
     text: `Plan approval is off, ${itemLabel(item)} went on`,
     meta: "factory.json gates.planApproval"
   });
-  return result;
+  return result2;
 }
-function outcomeFor(item, result, action2, audit, visitAt = action2.at) {
-  const flow = result.state;
+function outcomeFor(item, result2, action2, audit, visitAt = action2.at) {
+  const flow = result2.state;
   if (!flow) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
   const events = [audit];
   if (flow.held) events.push({
@@ -26197,12 +26197,12 @@ function outcomeFor(item, result, action2, audit, visitAt = action2.at) {
     text: `${itemLabel(item)} is held: the factory is paused`,
     data: { workstream: flow.held.next.workstream, blockId: flow.held.next.block }
   });
-  for (const { operationId: _key, at: _at, ...event } of result.events) events.push(event);
+  for (const { operationId: _key, at: _at, ...event } of result2.events) events.push(event);
   return {
     flow,
-    status: flow.held ? "open" : result.status,
+    status: flow.held ? "open" : result2.status,
     at: visitAt,
-    ...result.visit,
+    ...result2.visit,
     events: events.map((event, ordinal3) => ({
       operationId: `gate:${action2.operationId}:${ordinal3}`,
       at: action2.at,
@@ -26234,12 +26234,12 @@ function freshlyParked(item, flow, workstream, gate2, at3) {
     visit: { openVisit: { workstream, stage: gate2.id, note: "", via: null } }
   };
 }
-function refundSpentTry(result, flow, prior) {
+function refundSpentTry(result2, flow, prior) {
   const { next } = prior;
-  if (!next || flow.held || flow.pendingHandoff || !result.state) return;
+  if (!next || flow.held || flow.pendingHandoff || !result2.state) return;
   const key4 = qualifiedBlockKey(next);
-  const spent = result.state.tries[key4] ?? 0;
-  if (spent > 0) result.state = { ...result.state, tries: { ...result.state.tries, [key4]: spent - 1 } };
+  const spent = result2.state.tries[key4] ?? 0;
+  if (spent > 0) result2.state = { ...result2.state, tries: { ...result2.state.tries, [key4]: spent - 1 } };
 }
 function grantInput(item, action2, principal, workspaceRoot) {
   const scope = { repo: action2.projectId, itemId: item.id, blockId: action2.block, visitAt: action2.visitAt };
@@ -26400,26 +26400,26 @@ function createGateService({ items, state, writer, approvals, project: project3,
       const { edge, target: target4, targetBlock, ship } = destination2;
       const parked = timedOut ? { ...flow, awaiting: { kind: "gate", code: "gate-waiting", reason: gate2.title, at: visitAt } } : flow;
       const effective = ship && paused ? { ...current.settings, gates: { ...current.settings.gates, runReleaseStage: true } } : current.settings;
-      const result = step(
+      const result2 = step(
         { ...current, settings: effective, itemId, projectId, at: at3, paused },
         parked,
         { type: "gate-resolved", authority: "worker", visit: visit5, operationId, decision: kind2, note, endHere: ship && !paused }
       );
-      if (result.state?.gateOutcome?.operationId !== operationId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (result2.state?.gateOutcome?.operationId !== operationId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       action2.next = {
         ...target4,
         linkId: edge.id,
-        visit: result.state.visit,
-        effectId: result.state.pendingEffect?.id,
+        visit: result2.state.visit,
+        effectId: result2.state.pendingEffect?.id,
         ...ship && { endHere: true }
       };
-      const outcome = outcomeFor(item, result, action2, {
+      const outcome = outcomeFor(item, result2, action2, {
         kind: "you",
         action: kind2 === "approved" ? "gate-approved" : "gate-sent-back",
         actor: "user",
         text: kind2 === "approved" ? `You approved ${itemLabel(item)} at ${gate2.title}` : `You sent ${itemLabel(item)} back to ${targetBlock.title}`,
         meta: note,
-        data: { blockId: block2, round: result.state.tries[`${target4.workstream}/${target4.block}`] ?? null }
+        data: { blockId: block2, round: result2.state.tries[`${target4.workstream}/${target4.block}`] ?? null }
       });
       if (kind2 === "changes") return saveOutcome(save, itemId, revision, outcome, action2);
       const grant = approvalKindFor(gate2.purpose);
@@ -26453,9 +26453,9 @@ function createGateService({ items, state, writer, approvals, project: project3,
       const { flow, prior } = candidate;
       const { gate: gate2 } = gateIn(current, request2);
       const newAt = compareTimestamps(at3, visitAt) > 0 ? at3 : new Date(Date.parse(visitAt) + 1).toISOString();
-      const result = freshlyParked(item, flow, workstream, gate2, newAt);
-      refundSpentTry(result, flow, prior);
-      result.events.push({
+      const result2 = freshlyParked(item, flow, workstream, gate2, newAt);
+      refundSpentTry(result2, flow, prior);
+      result2.events.push({
         kind: "conductor",
         action: "gate-waiting",
         text: `${itemLabel(item)} waits at ${gate2.title}`,
@@ -26465,7 +26465,7 @@ function createGateService({ items, state, writer, approvals, project: project3,
         operationId,
         at: at3
       });
-      const outcome = outcomeFor(item, result, action2, {
+      const outcome = outcomeFor(item, result2, action2, {
         kind: "you",
         action: guard ? "undone" : "reopened",
         actor: "user",
@@ -26490,11 +26490,11 @@ function createGateService({ items, state, writer, approvals, project: project3,
       if (item.status !== "escalated" || awaiting?.kind !== "escalation" || awaiting.at !== escalatedAt || !awaiting.continuation || awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped") {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This escalation cannot be retried.");
       }
-      const result = step({ ...current, itemId, projectId, at: at3, paused }, flow, { type: "retry", authorizationId: operationId });
-      if (!result.state?.appliedRetryAuthorizationIds.includes(operationId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const result2 = step({ ...current, itemId, projectId, at: at3, paused }, flow, { type: "retry", authorizationId: operationId });
+      if (!result2.state?.appliedRetryAuthorizationIds.includes(operationId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       const { round, limit } = awaiting;
       const label = round !== void 0 && limit !== void 0 ? `runs ${roundLabel(round + 1, limit).toLowerCase()}${round >= limit ? ` of ${limit}` : ""}` : `continues ${awaiting.continuation.target.block}`;
-      return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId, at: at3 }, {
+      return saveOutcome(save, itemId, revision, outcomeFor(item, result2, { operationId, at: at3 }, {
         kind: "you",
         action: "retried",
         actor: "user",
@@ -26530,7 +26530,7 @@ function createGateService({ items, state, writer, approvals, project: project3,
       const proof = reviewed.proof;
       const valid = proof?.repo === projectId && proof.canonicalPath === flow.planImport?.canonicalPath && await readPlanDigest(root, proof.canonicalPath).catch(() => null) === proof.digest;
       const checkFlow = planCheckState(item, flow, workstream, check2.id, at3, detail);
-      const result = step({ ...current, itemId, projectId, at: at3, paused }, checkFlow, {
+      const result2 = step({ ...current, itemId, projectId, at: at3, paused }, checkFlow, {
         type: "decision",
         by: "plan-check",
         answer: valid ? "yes" : "no",
@@ -26538,9 +26538,9 @@ function createGateService({ items, state, writer, approvals, project: project3,
         ...valid && { importedPlan: proof },
         detail: !valid && proof ? "The reviewed plan changed again before Build could recover." : reviewed.detail
       });
-      if (!result.visit) result.visit = { openVisit: { workstream, stage: check2.id, note: detail, via: null } };
+      if (!result2.visit) result2.visit = { openVisit: { workstream, stage: check2.id, note: detail, via: null } };
       const audit = valid && !paused ? { kind: "conductor", action: "gate-waiting", actor: "conductor", text: `${itemLabel(item)} waits at ${gate2.title}`, meta: reviewed.detail } : { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check2.id } };
-      return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId: `rejected-build:${effectId}`, at: at3 }, audit));
+      return saveOutcome(save, itemId, revision, outcomeFor(item, result2, { operationId: `rejected-build:${effectId}`, at: at3 }, audit));
     });
     await recover();
     return updated;
@@ -26591,7 +26591,7 @@ function itemNowOf(item, liveRuns) {
   return { kind: "moved", runId: null, ...location };
 }
 function decisionsOf(events) {
-  const result = [];
+  const result2 = [];
   for (const event of events) {
     if (event.actor === "jev" || event.kind === "decision") continue;
     let verdict = null;
@@ -26605,9 +26605,9 @@ function decisionsOf(events) {
       else if (event.action === "timed-out") verdict = "cancelled";
       else if (event.action === "finished" && typeof event.data?.exitCode === "number") verdict = event.data.exitCode === 0 ? "pass" : "fail";
     }
-    if (verdict) result.push({ at: event.at, text: event.text, result: verdict, by: event.kind === "command" ? "exit code" : "you" });
+    if (verdict) result2.push({ at: event.at, text: event.text, result: verdict, by: event.kind === "command" ? "exit code" : "you" });
   }
-  return result;
+  return result2;
 }
 function changesOf(tasks) {
   return [...new Set(tasks.flatMap((task) => task.files))].sort();
@@ -27956,10 +27956,10 @@ var flowEventSchema = external_exports.strictObject({
   operationId: id4,
   at: external_exports.string().refine(isTimestamp),
   event: external_exports.custom((value) => {
-    const result = normalizeEventInput(value);
-    if (!result.ok) return false;
-    const actions = FACTORY_EVENT_ACTIONS[result.value.kind];
-    return actions.includes(result.value.action);
+    const result2 = normalizeEventInput(value);
+    if (!result2.ok) return false;
+    const actions = FACTORY_EVENT_ACTIONS[result2.value.kind];
+    return actions.includes(result2.value.action);
   })
 });
 var gateAt = external_exports.string().refine(isTimestamp);
@@ -28454,9 +28454,9 @@ var WorkItems = class {
     try {
       return await task(async (id9, flow, status, now2, commit) => {
         if (!active) throw new Error("The flow lock is no longer held.");
-        const result = await this.saveFlowLocked(id9, flow, status, now2, commit);
-        changed ||= result.changed;
-        return result.item;
+        const result2 = await this.saveFlowLocked(id9, flow, status, now2, commit);
+        changed ||= result2.changed;
+        return result2.item;
       }, lease);
     } finally {
       active = false;
@@ -28574,17 +28574,17 @@ var WorkItems = class {
   }
   async update(id9, now2, patch) {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
-    let result;
+    let result2;
     try {
-      result = await this.updateLocked(id9, now2, (item, record2) => {
+      result2 = await this.updateLocked(id9, now2, (item, record2) => {
         if (record2.gateIntent) throw new PendingGateActionError();
         return patch(item, record2);
       });
     } finally {
       await lock.release();
     }
-    if (result.changed) this.onChange?.();
-    return result.item;
+    if (result2.changed) this.onChange?.();
+    return result2.item;
   }
   async updateLocked(id9, now2, patch) {
     if (!isWorkItemId(id9)) throw new Error(`Work item ${id9} was not found.`);
@@ -28806,7 +28806,7 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
       if (owner.principal.type !== "owner" || owner.projectId !== input2.projectId) throw new ApprovalActionRefused("not-owner", "Owner verification is required for this project.");
       const { operationId } = owner;
       const at3 = clock();
-      const result = await journal.transact(async (tx) => {
+      const result2 = await journal.transact(async (tx) => {
         await tx.prepare(operationId, input2);
         const replay = tx.committed(operationId);
         if (replay) return { entry: replay, routeFailure: input2.name === "route" ? (await committed(input2, operationId, at3))?.routeFailure : void 0 };
@@ -28839,10 +28839,10 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure5 };
       });
-      await journal.mirror(result.entry);
-      if (result.failure) return approvalFailure(result.failure);
-      if (result.routeFailure) return { ok: false, error: "unsupported", message: result.routeFailure };
-      const last2 = result.entry.record.last;
+      await journal.mirror(result2.entry);
+      if (result2.failure) return approvalFailure(result2.failure);
+      if (result2.routeFailure) return { ok: false, error: "unsupported", message: result2.routeFailure };
+      const last2 = result2.entry.record.last;
       if (input2.name !== "take-over") return { ok: true, message: last2.message, last: last2 };
       const cleanupFailures = await cleanupTakeOver(input2.itemId);
       await engine.recover().catch((error62) => {
@@ -29118,16 +29118,16 @@ var OwnerRegistry = class {
       if (this.deps.queue && rawGateAction(action2)) continue;
       handle(action2, async (input2, context) => {
         const card2 = this.deps.queue && isQueueAction(action2);
-        let result;
+        let result2;
         try {
           if (!this.allowPanel(action2, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
-          result = await this.execute(await this.prepare(action2, input2, "panel"), "panel");
+          result2 = await this.execute(await this.prepare(action2, input2, "panel"), "panel");
         } catch (error62) {
-          result = await this.refusal(error62);
+          result2 = await this.refusal(error62);
         }
-        if (!card2) return result;
-        if (result.ok) return result.approvalResult ?? result;
-        return { ...result.approvalResult ?? approvalFailure(new ApprovalError(result.code, result.error)), code: result.code };
+        if (!card2) return result2;
+        if (result2.ok) return result2.approvalResult ?? result2;
+        return { ...result2.approvalResult ?? approvalFailure(new ApprovalError(result2.code, result2.error)), code: result2.code };
       });
     }
     handle("pendingGrants", async (_input, context) => {
@@ -29300,13 +29300,13 @@ ${prepared.detail}`,
       return this.refusal(new ApprovalError("GRANT_FORBIDDEN"), prepared.operationId);
     }
     try {
-      const result = await prepared.perform({ type: "owner", via, osUser });
+      const result2 = await prepared.perform({ type: "owner", via, osUser });
       if (prepared.queueAction) {
-        const approvalResult = result;
+        const approvalResult = result2;
         if (!approvalResult.ok) return this.refusal(new ApprovalActionRefused(approvalResult.error, approvalResult.message), prepared.operationId);
-        return { ...result, ok: true, approvalResult };
+        return { ...result2, ok: true, approvalResult };
       }
-      return { ...result, ok: true };
+      return { ...result2, ok: true };
     } catch (error62) {
       const refusal = error62 instanceof RouteMutationError ? new ApprovalError("APPROVAL_SCOPE_MISMATCH", error62.message) : error62;
       return this.refusal(refusal, prepared.operationId, !prepared.auditedByService);
@@ -29920,8 +29920,8 @@ var Orchestra = class {
   async show(dispatchId) {
     if (!this.enabled()) return null;
     try {
-      const result = await this.adapter.runCli(["orchestration", "worker-show", "--dispatch", dispatchId], 3e4);
-      return result?.dispatchId ? result : null;
+      const result2 = await this.adapter.runCli(["orchestration", "worker-show", "--dispatch", dispatchId], 3e4);
+      return result2?.dispatchId ? result2 : null;
     } catch {
       return null;
     }
@@ -29935,16 +29935,16 @@ var Orchestra = class {
     const from = this.lead(leadId);
     if (!from) return null;
     try {
-      const result = await this.as(
+      const result2 = await this.as(
         from,
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         6e4
       );
       return {
-        delivery: result?.delivery === "follow_up" || !!result?.dispatchId && result.dispatchId !== dispatchId ? "follow_up" : "mail",
-        dispatchId: result?.dispatchId ?? dispatchId,
-        followUpOf: result?.followUpOf ?? dispatchId,
-        state: result?.state ?? "ready"
+        delivery: result2?.delivery === "follow_up" || !!result2?.dispatchId && result2.dispatchId !== dispatchId ? "follow_up" : "mail",
+        dispatchId: result2?.dispatchId ?? dispatchId,
+        followUpOf: result2?.followUpOf ?? dispatchId,
+        state: result2?.state ?? "ready"
       };
     } catch {
       return null;
@@ -29958,8 +29958,8 @@ var Orchestra = class {
   async stop(dispatchId) {
     if (!this.enabled()) return { ok: false, state: "unknown", error: "orchestration not available" };
     try {
-      const result = await this.adapter.runCli(["orchestration", "worker-stop", "--dispatch", dispatchId], 6e4);
-      return { ok: true, state: result?.state ?? "stopped", error: null };
+      const result2 = await this.adapter.runCli(["orchestration", "worker-stop", "--dispatch", dispatchId], 6e4);
+      return { ok: true, state: result2?.state ?? "stopped", error: null };
     } catch (error62) {
       return { ok: false, state: "unknown", error: error62 instanceof Error ? error62.message : String(error62) };
     }
@@ -30386,7 +30386,7 @@ var CommandRunner = class {
   /** A null result means the command is still running. No timer is created here. */
   async poll(handle, close = true) {
     const { terminalId, token, startedAt, timeoutMinutes } = handle;
-    let result;
+    let result2;
     try {
       const lines = await this.adapter.readTerminal(terminalId, void 0, true).catch(async (error62) => {
         if (await this.adapter.terminalAlive(terminalId)) throw error62;
@@ -30398,14 +30398,14 @@ var CommandRunner = class {
       const durationMs = Math.max(0, this.now() - startedAt);
       const timedOut = exitCode === null && alive && commandTimedOut(durationMs, timeoutMinutes);
       if (exitCode === null && alive && !timedOut) return null;
-      result = { exitCode, timedOut, durationMs };
+      result2 = { exitCode, timedOut, durationMs };
     } catch (error62) {
       const durationMs = Math.max(0, this.now() - startedAt);
       if (!commandTimedOut(durationMs, timeoutMinutes)) throw error62;
-      result = { exitCode: null, timedOut: true, durationMs };
+      result2 = { exitCode: null, timedOut: true, durationMs };
     }
     if (close) await this.close(handle);
-    return result;
+    return result2;
   }
   async close(handle) {
     try {
@@ -30546,11 +30546,11 @@ function createRoleStartCheck({ store: store2, commands, settings, advance: adva
           await finish(run.id, role2, check2, "unclear", "Command launch outcome unknown after restart; a terminal may still be running", location.projectRoot);
           continue;
         }
-        const result = await commands.poll(handle, false);
-        if (!result) continue;
-        const unclear = result.timedOut || result.exitCode === null || result.exitCode !== 0 && check2.tries >= 5;
-        const detail = result.timedOut ? "Command timed out" : result.exitCode === null ? "Command ended without an exit code" : result.exitCode === 0 ? "Command passed" : check2.tries >= 5 ? `Command failed five times (exit ${result.exitCode})` : `Command failed (exit ${result.exitCode})`;
-        await finish(run.id, role2, check2, unclear ? "unclear" : result.exitCode === 0 ? "pass" : "fail", detail, location.projectRoot, handle);
+        const result2 = await commands.poll(handle, false);
+        if (!result2) continue;
+        const unclear = result2.timedOut || result2.exitCode === null || result2.exitCode !== 0 && check2.tries >= 5;
+        const detail = result2.timedOut ? "Command timed out" : result2.exitCode === null ? "Command ended without an exit code" : result2.exitCode === 0 ? "Command passed" : check2.tries >= 5 ? `Command failed five times (exit ${result2.exitCode})` : `Command failed (exit ${result2.exitCode})`;
+        await finish(run.id, role2, check2, unclear ? "unclear" : result2.exitCode === 0 ? "pass" : "fail", detail, location.projectRoot, handle);
       } catch (error62) {
         log(`[conductor] Could not poll role start check for ${role2}: ${error62 instanceof Error ? error62.message : String(error62)}`);
       } finally {
@@ -30705,13 +30705,13 @@ function typedAfter(lines, before) {
   return messages4;
 }
 async function orcaConversation(cli, orcaSessionId) {
-  let result;
+  let result2;
   try {
-    result = await cli(["agent", "read", `orca_session_id:${orcaSessionId}`, "--limit", "100"], 15e3);
+    result2 = await cli(["agent", "read", `orca_session_id:${orcaSessionId}`, "--limit", "100"], 15e3);
   } catch {
     return null;
   }
-  const entries = result?.entries;
+  const entries = result2?.entries;
   if (!Array.isArray(entries)) return null;
   return entries.flatMap((entry) => {
     const { kind: kind2, role: role2, text: text2 } = entry && typeof entry === "object" ? entry : {};
@@ -31091,15 +31091,15 @@ async function turnEnded(terminalId, since) {
   }
   return { ended: null, text: null };
 }
-function amendReport(run, agentId, result) {
-  const text2 = excerpt(result, 4e3);
+function amendReport(run, agentId, result2) {
+  const text2 = excerpt(result2, 4e3);
   const index = run.events.map((event) => event.component === "reports" && event.action === "report" && event.from === agentId).lastIndexOf(true);
   return {
     ...run,
     updatedAt: now(),
     members: run.members.map((member) => member.agentId === agentId ? { ...member, result: text2, collected: false } : member),
     tasks: run.tasks.map((task) => task.owner === agentId && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId && entry.state === "done") ? { ...task, result: text2 } : task),
-    events: index < 0 ? run.events : run.events.map((event, at3) => at3 === index ? { ...event, note: excerpt(result.replace(/\s+/g, " "), 160) } : event)
+    events: index < 0 ? run.events : run.events.map((event, at3) => at3 === index ? { ...event, note: excerpt(result2.replace(/\s+/g, " "), 160) } : event)
   };
 }
 function recordDelegationVerdict(run, taskId, verdict) {
@@ -31204,7 +31204,7 @@ function releaseRoleStarts(run, roles, actor) {
 }
 function noteRoleVerdict(run, task) {
   if (!task?.role || task.verdict === "pass") return run;
-  const waiting = waitingOnRole(run, task.role).filter(({ result }) => result === "passed");
+  const waiting = waitingOnRole(run, task.role).filter(({ result: result2 }) => result2 === "passed");
   if (!waiting.length) return run;
   const text2 = task.verdict === "fail" ? `${task.role} finished ${task.id} with a failing result; ${waiting.map(({ role: role2 }) => role2).join(", ")} waits for Passed.` : `${task.role} finished ${task.id} without saying pass or fail.`;
   return run.posts.some((post) => post.author === "plugin" && post.text === text2) ? run : addPost(run, { author: "plugin", agentId: "plugin", kind: "note", text: text2, to: ["lead"], files: [] }, now()).run;
@@ -31223,9 +31223,9 @@ function recoverInitialStaffing(run, lead) {
 }
 var KickoffNotStarted = class extends ApprovalError {
 };
-function kickoffDisposition(result) {
-  if (result instanceof KickoffNotStarted) return result.code;
-  if (result instanceof ApprovalError) return "pending";
+function kickoffDisposition(result2) {
+  if (result2 instanceof KickoffNotStarted) return result2.code;
+  if (result2 instanceof ApprovalError) return "pending";
 }
 async function materializeApprovalKickoff(runs, intent, deps) {
   const { run, approvalId, factoryGrant, workspaceRoot, repo } = intent;
@@ -31418,8 +31418,8 @@ async function closeMemberTab(runId, agentId, automatic) {
     if (automatic && session?.surface === "chat") return unchanged();
     if (!await isIdleAgent(agentId, workspaceId) || !canClose()) return unchanged();
     if (orchestra?.holds(session)) {
-      const result = await orchestra.stop(session.dispatchId);
-      if (!result.ok) throw new Error(result.error ?? result.state);
+      const result2 = await orchestra.stop(session.dispatchId);
+      if (!result2.ok) throw new Error(result2.error ?? result2.state);
       stopped = true;
     }
     run = canClose();
@@ -31830,28 +31830,28 @@ function startSweep(onTick) {
     sweeping = null;
   };
 }
-async function withLeadMail(leadId, result) {
+async function withLeadMail(leadId, result2) {
   const run = store.leadRun(leadId, false);
-  if (!run || run.mode !== "team") return result;
+  if (!run || run.mode !== "team") return result2;
   const mail = leadInbox(run);
   const plans = pendingPlans(run);
-  if (!mail.length && !plans.length) return result;
+  if (!mail.length && !plans.length) return result2;
   if (mail.length) await store.mutate(run.id, (current) => markInbox(current, "lead", mail.at(-1).seq, now()));
   const extra = [
     inboxText(mail),
     plans.length ? `📝 Plans waiting for your approval (${LEAD_TOOLS.tasks}, review):
 ${plans.map((task) => `- ${task.id} "${task.title}" by ${task.ownerTitle}: ${excerpt(task.plan.text, 400)}`).join("\n")}` : ""
   ].filter(Boolean).join("\n\n");
-  return { ...result, text: `${result.text ?? ""}
+  return { ...result2, text: `${result2.text ?? ""}
 
 ${extra}` };
 }
-async function withMail(runId, agentId, result) {
+async function withMail(runId, agentId, result2) {
   const run = store.get(runId);
-  if (!run) return result;
+  if (!run) return result2;
   const mail = inboxOf(run, agentId);
   const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId);
-  if (!mail.length && !verdicts.length) return result;
+  if (!mail.length && !verdicts.length) return result2;
   await store.mutate(runId, (current) => {
     const read = mail.length ? markInbox(current, agentId, mail.at(-1).seq, now()) : current;
     const delivered = verdicts.length ? markVerdictsDelivered(read, verdicts.map((task) => task.id), true, now()) : read;
@@ -31860,7 +31860,7 @@ async function withMail(runId, agentId, result) {
   const heading = "🧾 The lead decided on your plans:";
   const extra = [inboxText(mail), verdicts.length ? `${heading}
 ${verdicts.map((task) => `- ${verdictLine(task)}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
-  return { ...result, text: `${result.text ?? ""}
+  return { ...result2, text: `${result2.text ?? ""}
 
 ${extra}` };
 }
@@ -31868,9 +31868,9 @@ async function lockIfAuto(ctx, leadId, mode) {
   if (ctx.effective === "auto" && !ctx.locked) await store.lockSession(leadId, mode);
 }
 function mirrorTask(run, role2, agentId, title2, task) {
-  const result = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
-  const id9 = result.added[0]?.id;
-  const mirrored = { ...result.run, tasks: result.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title2 } : entry) };
+  const result2 = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
+  const id9 = result2.added[0]?.id;
+  const mirrored = { ...result2.run, tasks: result2.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title2 } : entry) };
   return id9 ? attachPacket(mirrored, id9) : mirrored;
 }
 function contextEvent(agentId, spec, continued, note = "") {
@@ -31902,7 +31902,7 @@ function overlappingRoles(specs) {
 }
 function buildTools() {
   const L = LEAD_TOOLS;
-  const leadMail = (leadId, result) => withLeadMail(leadId, result);
+  const leadMail = (leadId, result2) => withLeadMail(leadId, result2);
   const MODE_HINT = {
     auto: `Pick per request: team mode (intake with the user, ${L.brief}, confirmation, ${L.kickoff}) or delegation mode (${L.delegate}). The first run you start fixes the session to that mode.`,
     team: `Team mode: agree a brief and a task plan with the user first (${L.brief}), then ${L.kickoff}. ${L.delegate} is refused.`,
@@ -31958,13 +31958,13 @@ function buildTools() {
     const specs = [];
     const formed = [];
     for (const ask of asks) {
-      const result = jobRole(working, ask.role, ask.candidate);
-      if (typeof result === "string") return result;
-      if (result.form) {
-        working = { ...working, sessionRoles: [...working.sessionRoles, result.form] };
-        formed.push(result.form);
+      const result2 = jobRole(working, ask.role, ask.candidate);
+      if (typeof result2 === "string") return result2;
+      if (result2.form) {
+        working = { ...working, sessionRoles: [...working.sessionRoles, result2.form] };
+        formed.push(result2.form);
       }
-      specs.push(result.spec);
+      specs.push(result2.spec);
     }
     return { ctx: working, specs, formed };
   };
@@ -32271,7 +32271,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       const ctx = await leadContext(agent);
       if (ctx.lead.factory) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
-      const result = await importPlan({
+      const result2 = await importPlan({
         root: ctx.lead.path,
         path,
         phase,
@@ -32279,18 +32279,18 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         source: "lead-draft",
         resolveTeam: (name2) => resolvePlanTeam(ctx.lead.path, name2, () => readPresets(orca().orca))
       });
-      if (!result.ok) return fail(formatPlanErrors(result.errors));
-      const selected = result.team.source;
+      if (!result2.ok) return fail(formatPlanErrors(result2.errors));
+      const selected = result2.team.source;
       const active = ctx.lead.source;
-      const matches = active.kind === "file" ? selected.kind === "file" && selected.file === active.file : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId : isDeepStrictEqual4(result.team.team, ctx.team);
+      const matches = active.kind === "file" ? selected.kind === "file" && selected.file === active.file : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId : isDeepStrictEqual4(result2.team.team, ctx.team);
       if (!matches) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
       const transcript = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
-      const pending = { ...result.pending, seq: 0, at: now(), transcript, ...chat ? { chat } : {} };
+      const pending = { ...result2.pending, seq: 0, at: now(), transcript, ...chat ? { chat } : {} };
       await store.setPendingBrief(agent.id, pending);
       return ok([
         "Plan imported. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Don't start members yet.",
-        ...result.warnings,
+        ...result2.warnings,
         "",
         briefText({ ...pending.brief, userConfirmation: "" }),
         "",
@@ -32570,21 +32570,21 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         }
         let state = current;
         if (add?.length) {
-          const result = addTasks(state, add.map(({ candidate: _candidate, ...task }) => ({ ...task, role: task.role && !anyone(task.role) ? roleName(task.role) : null })), "lead", now());
-          errors.push(...result.errors);
-          state = result.run;
+          const result2 = addTasks(state, add.map(({ candidate: _candidate, ...task }) => ({ ...task, role: task.role && !anyone(task.role) ? roleName(task.role) : null })), "lead", now());
+          errors.push(...result2.errors);
+          state = result2.run;
         }
         for (const { candidate: _candidate, ...change } of update ?? []) {
           const before = taskOf(state, change.id);
           if (before?.state === "done" && change.state === "todo") {
-            const result2 = rejectTask(state, change.id, change.feedback ?? "", now());
-            if (result2.error) errors.push(result2.error);
-            else state = updateTasks(result2.run, [{ ...change, state: void 0, feedback: void 0 }], now()).run;
+            const result3 = rejectTask(state, change.id, change.feedback ?? "", now());
+            if (result3.error) errors.push(result3.error);
+            else state = updateTasks(result3.run, [{ ...change, state: void 0, feedback: void 0 }], now()).run;
             continue;
           }
-          const result = updateTasks(state, [{ ...change, role: change.role === void 0 ? void 0 : change.role && !anyone(change.role) ? roleName(change.role) : null }], now());
-          errors.push(...result.errors);
-          state = result.run;
+          const result2 = updateTasks(state, [{ ...change, role: change.role === void 0 ? void 0 : change.role && !anyone(change.role) ? roleName(change.role) : null }], now());
+          errors.push(...result2.errors);
+          state = result2.run;
           const after = taskOf(state, change.id);
           if (before?.state === "doing" && before.owner && before.ownerTitle && after?.owner !== before.owner) {
             const reason2 = change.feedback ? ` (${change.feedback.trim()})` : "";
@@ -32593,18 +32593,18 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           }
         }
         if (accept?.length) {
-          const result = acceptTasks(state, accept, now());
-          state = result.run;
-          errors.push(...result.errors);
+          const result2 = acceptTasks(state, accept, now());
+          state = result2.run;
+          errors.push(...result2.errors);
         }
         state = releaseRoleStarts(state, releases, agent.id);
         for (const verdict of review ?? []) {
-          const result = reviewPlan(state, verdict.id, verdict.approve, verdict.feedback ?? "", now());
-          if (result.error) errors.push(result.error);
+          const result2 = reviewPlan(state, verdict.id, verdict.approve, verdict.feedback ?? "", now());
+          if (result2.error) errors.push(result2.error);
           else {
-            state = result.run;
-            if (verdict.approve && result.task) {
-              const { id: id9, title: title2, updatedAt } = result.task;
+            state = result2.run;
+            if (verdict.approve && result2.task) {
+              const { id: id9, title: title2, updatedAt } = result2.task;
               state = { ...state, planVoteOutbox: [...state.planVoteOutbox ?? [], {
                 operationId: `plan-vote:${run.id}:${id9}:${randomUUID5()}`,
                 taskId: id9,
@@ -32656,9 +32656,9 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       if (!targets.length) return fail(`No member of run ${run.id} matches ${roles?.join(", ")}.`);
       let posted = 0;
       let next = await store.mutate(run.id, (current) => {
-        const result = addPost({ ...current, status: "active" }, { author: "lead", agentId: agent.id, kind: "note", text: message2, to: roles?.length ? roles : [TO_ALL], files: [] }, now());
-        posted = result.post.seq;
-        return result.run;
+        const result2 = addPost({ ...current, status: "active" }, { author: "lead", agentId: agent.id, kind: "note", text: message2, to: roles?.length ? roles : [TO_ALL], files: [] }, now());
+        posted = result2.post.seq;
+        return result2.run;
       });
       const idle = [];
       for (const member of targets) {
@@ -32698,9 +32698,9 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       if (run.mode === "team") {
         let posted = 0;
         const withPost = await store.mutate(run.id, (current) => {
-          const result = addPost({ ...current, status: "active" }, { author: "lead", agentId: agent.id, kind: "note", text: message2, to: [member.title], files: [] }, now());
-          posted = result.post.seq;
-          return result.run;
+          const result2 = addPost({ ...current, status: "active" }, { author: "lead", agentId: agent.id, kind: "note", text: message2, to: [member.title], files: [] }, now());
+          posted = result2.post.seq;
+          return result2.run;
         });
         const unread = inboxOf(withPost, member.agentId);
         const sent = await sendIfIdle(member.agentId, mentionPrompt(withPost, unread)).catch(() => false);
@@ -32805,9 +32805,9 @@ ${page.text}`));
       let stopped = 0;
       if (archiveMembers) {
         for (const member of run.members) {
-          const result = await closeMemberTab(run.id, member.agentId, false);
-          if (result.closed) archived += 1;
-          if (result.stopped) stopped += 1;
+          const result2 = await closeMemberTab(run.id, member.agentId, false);
+          if (result2.closed) archived += 1;
+          if (result2.stopped) stopped += 1;
         }
       }
       const open9 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
@@ -32865,9 +32865,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       const recipients = [...new Set((to ?? []).map((name2) => name2.trim()).filter(Boolean))];
       let posted = 0;
       const run = await store.mutate(found.run.id, (current) => {
-        const result = addPost(current, { author: member.role, agentId: agent.id, kind: kind2, text: text2, to: recipients, files: files ?? [] }, now());
-        posted = result.post.seq;
-        return result.run;
+        const result2 = addPost(current, { author: member.role, agentId: agent.id, kind: kind2, text: text2, to: recipients, files: files ?? [] }, now());
+        posted = result2.post.seq;
+        return result2.run;
       });
       const notes = [];
       const everyone = recipients.some((name2) => key3(name2) === TO_ALL);
@@ -32913,9 +32913,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       }
       let conflicts = [];
       await store.mutate(found.run.id, (current) => {
-        const result = claimPaths(current, agent.id, paths, now());
-        conflicts = result.conflicts;
-        return result.run;
+        const result2 = claimPaths(current, agent.id, paths, now());
+        conflicts = result2.conflicts;
+        return result2.run;
       });
       if (conflicts.length) {
         await store.log(found.run.id, [{ component: "claims", action: "conflict", direction: "in", from: agent.id, to: [...new Set(conflicts.map((conflict) => conflict.heldBy))], subject: conflicts.map((conflict) => conflict.path).join(", "), note: conflicts.map((conflict) => `${conflict.held} (${conflict.heldBy})`).join(", ") }]);
@@ -32958,10 +32958,10 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         if (member.retired) return withMail(runId, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
         let task;
         await store.mutate(runId, (current) => {
-          const result = claimTask(current, agent.id, input2.id, now());
-          error62 = result.error;
-          task = result.task;
-          return result.run;
+          const result2 = claimTask(current, agent.id, input2.id, now());
+          error62 = result2.error;
+          task = result2.task;
+          return result2.run;
         });
         if (task) {
           reply = [
@@ -32975,9 +32975,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       } else if (input2.action === "done") {
         error62 = need(input2.id, "the task id") ?? need(input2.result, "a result: what you changed and how you checked it") ?? void 0;
         if (!error62) await store.mutate(runId, (current) => {
-          const result = completeTask(current, agent.id, input2.id, input2.result, now(), input2.verdict);
-          error62 = result.error;
-          return noteRoleVerdict(result.run, result.task);
+          const result2 = completeTask(current, agent.id, input2.id, input2.result, now(), input2.verdict);
+          error62 = result2.error;
+          return noteRoleVerdict(result2.run, result2.task);
         });
         if (!error62) {
           const run = store.get(runId);
@@ -32988,9 +32988,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       } else if (input2.action === "release") {
         error62 = need(input2.id, "the task id") ?? void 0;
         if (!error62) await store.mutate(runId, (current) => {
-          const result = releaseTask(current, agent.id, input2.id, now());
-          error62 = result.error;
-          return result.run;
+          const result2 = releaseTask(current, agent.id, input2.id, now());
+          error62 = result2.error;
+          return result2.run;
         });
         if (!error62) reply = `${input2.id.toUpperCase()} is back on the board. Say why on the board (${MEMBER_TOOLS.post}).`;
       } else if (input2.action === "add") {
@@ -33006,19 +33006,19 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         if (!error62) {
           let added = [];
           await store.mutate(runId, (current) => {
-            const result = addTasks(current, [{ title: input2.title, detail: input2.detail, role: role2, after: input2.after, files: input2.files }], member.role, now());
-            error62 = result.errors[0];
-            added = result.added;
-            return result.run;
+            const result2 = addTasks(current, [{ title: input2.title, detail: input2.detail, role: role2, after: input2.after, files: input2.files }], member.role, now());
+            error62 = result2.errors[0];
+            added = result2.added;
+            return result2.run;
           });
           if (!error62) reply = `Added ${added.map((task) => task.id).join(", ")}. It goes to ${role2 ?? "anyone"} once it is ready.`;
         }
       } else if (input2.action === "plan") {
         error62 = need(input2.id, "the task id") ?? need(input2.text, "the plan") ?? void 0;
         if (!error62) await store.mutate(runId, (current) => {
-          const result = submitPlan(current, agent.id, input2.id, input2.text, now());
-          error62 = result.error;
-          return result.run;
+          const result2 = submitPlan(current, agent.id, input2.id, input2.text, now());
+          error62 = result2.error;
+          return result2.run;
         });
         if (!error62) reply = `Plan for ${input2.id.toUpperCase()} submitted. End your turn now; you are woken when the lead approves it or sends it back.`;
       } else {
@@ -33028,12 +33028,12 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         if (!error62) {
           let rejected;
           await store.mutate(runId, (current) => {
-            const result = rejectTask(current, input2.id, input2.reason, now());
-            error62 = result.error;
-            rejected = result.task;
-            if (!result.task) return result.run;
-            const text2 = `Sent ${result.task.id} "${result.task.title}" back: ${input2.reason.trim()}`;
-            return addPost(result.run, { author: member.role, agentId: agent.id, kind: "finding", text: text2, to: result.task.role ? [result.task.role] : [TO_ALL], files: result.task.files }, now()).run;
+            const result2 = rejectTask(current, input2.id, input2.reason, now());
+            error62 = result2.error;
+            rejected = result2.task;
+            if (!result2.task) return result2.run;
+            const text2 = `Sent ${result2.task.id} "${result2.task.title}" back: ${input2.reason.trim()}`;
+            return addPost(result2.run, { author: member.role, agentId: agent.id, kind: "finding", text: text2, to: result2.task.role ? [result2.task.role] : [TO_ALL], files: result2.task.files }, now()).run;
           });
           if (rejected) reply = `${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`;
         }
@@ -33051,32 +33051,32 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       result: string2().min(1).describe("Your report, at most 300 words"),
       verdict: _enum2(["pass", "fail"]).optional().describe("Delegation: the check result")
     }),
-    async execute({ result, verdict }, { agent }) {
+    async execute({ result: result2, verdict }, { agent }) {
       await store.load();
       const run = store.memberRun(agent.id);
       const member = run ? memberOf(run, agent.id) : void 0;
       if (!run || !member) return fail(notInTeam);
       if (run.mode === "team") {
-        await store.mutate(run.id, (current) => addPost(touchMember(current, agent.id, now()), { author: member.role, agentId: agent.id, kind: "done", text: result, to: [], files: [] }, now()).run);
+        await store.mutate(run.id, (current) => addPost(touchMember(current, agent.id, now()), { author: member.role, agentId: agent.id, kind: "done", text: result2, to: [], files: [] }, now()).run);
         await advance(run.id);
         return withMail(run.id, agent.id, ok("Posted as done. End your turn unless a task is ready for you."));
       }
       if (member.state === "working" || member.state === "attention") {
         await store.mutate(run.id, (current) => {
           const packet = current.tasks.findLast((task) => task.owner === agent.id && task.state === "doing");
-          return recordDelegationVerdict(finishMember(current, agent.id, "completed", result, now()), packet?.id, verdict);
+          return recordDelegationVerdict(finishMember(current, agent.id, "completed", result2, now()), packet?.id, verdict);
         });
         await advance(run.id);
       } else {
         await store.mutate(run.id, (current) => {
           const packet = current.tasks.findLast((task) => task.owner === agent.id && task.state === "done");
-          return recordDelegationVerdict(amendReport(current, agent.id, result), packet?.id, verdict);
+          return recordDelegationVerdict(amendReport(current, agent.id, result2), packet?.id, verdict);
         }, { trace: false });
         await advance(run.id);
       }
       const session = store.member(agent.id);
       if (orchestra?.holds(session) && session.orcaTaskId) {
-        const done = await orchestra.workerDone(agent.id, session.dispatchId, session.orcaTaskId, "succeeded", member.title, excerpt(result, 4e3));
+        const done = await orchestra.workerDone(agent.id, session.dispatchId, session.orcaTaskId, "succeeded", member.title, excerpt(result2, 4e3));
         if (done) await store.setMember({ ...session, dispatchId: void 0, orcaTaskId: void 0 });
       }
       return ok("The lead has your report. End your turn now.");
@@ -33155,8 +33155,8 @@ ${fieldsOf(tool.input).join("\n")}` };
   const controller = new AbortController();
   const actor = lead ? "lead" : terminalId;
   try {
-    const result = await asCaller(caller, () => asActor(actor, () => tool.execute(parsed.data, { agent: { id: terminalId, workspaceId: request2.workspaceId }, signal: controller.signal })));
-    let text2 = result.text ?? "";
+    const result2 = await asCaller(caller, () => asActor(actor, () => tool.execute(parsed.data, { agent: { id: terminalId, workspaceId: request2.workspaceId }, signal: controller.signal })));
+    let text2 = result2.text ?? "";
     if (lead && tool.name === LEAD_TOOLS.status && (!shown.has(terminalId) || request2.input?.instructions === true)) {
       shown.add(terminalId);
       const ctx = await leadContext({ id: terminalId });
@@ -33166,7 +33166,7 @@ ${fieldsOf(tool.input).join("\n")}` };
 
 ${text2}`;
     }
-    return { isError: result.isError === true, text: text2 };
+    return { isError: result2.isError === true, text: text2 };
   } catch (error62) {
     if (error62 instanceof ApprovalError) return { isError: true, text: `${error62.code}: ${error62.message}`, data: { code: error62.code } };
     return { isError: true, text: error62 instanceof Error ? error62.message : String(error62) };
@@ -33815,9 +33815,9 @@ var FactoryState = class {
     }
   }
   async isPaused(projectId) {
-    const result = await this.readFactoryState();
-    if (!result.ok) return { ...result, paused: true, since: null, resume: null };
-    const project3 = Object.hasOwn(result.state.projects, projectId) ? result.state.projects[projectId] : void 0;
+    const result2 = await this.readFactoryState();
+    if (!result2.ok) return { ...result2, paused: true, since: null, resume: null };
+    const project3 = Object.hasOwn(result2.state.projects, projectId) ? result2.state.projects[projectId] : void 0;
     return { ok: true, paused: project3?.paused ?? false, since: project3?.since ?? null, resume: project3?.resume ?? null };
   }
   setPaused(projectId, paused, now2, source = "socket") {
@@ -34009,18 +34009,18 @@ function sourceKeyOf(projectId, source) {
   return source.kind === "manual" ? JSON.stringify([projectId, source.kind, source.requestId]) : JSON.stringify([projectId, source.kind, source.repository.toLowerCase(), source.number]);
 }
 function kindFromLabels(labels) {
-  let result = "feature";
+  let result2 = "feature";
   for (const label of labels) {
     switch (label.toLowerCase()) {
       case "bug":
         return "bug";
       case "chore":
       case "documentation":
-        result = "chore";
+        result2 = "chore";
         break;
     }
   }
-  return result;
+  return result2;
 }
 
 // src/worker/github.ts
@@ -34244,9 +34244,9 @@ function createGithubClient(options) {
       }`;
       const fields2 = [...repositoryFields, "-F", `number=${number4}`];
       const rows = pages(async (cursor) => {
-        const result = repoResult(await graph(document, fields2, cursor));
-        if (result.issue === null) throw new GithubError("not-found", `GitHub issue #${number4} was not found.`);
-        return result.issue?.comments;
+        const result2 = repoResult(await graph(document, fields2, cursor));
+        if (result2.issue === null) throw new GithubError("not-found", `GitHub issue #${number4} was not found.`);
+        return result2.issue?.comments;
       });
       const comments = [];
       for await (const row3 of rows) {
@@ -34513,7 +34513,7 @@ var IntakeStore = class {
     for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
       const revision = await this.transaction(() => this.inventoryVersion());
       const names = (await this.files()).filter(isActiveName);
-      const result = await this.transaction(async () => {
+      const result2 = await this.transaction(async () => {
         if (revision !== await this.inventoryVersion()) return null;
         const requests = [];
         const claims = [];
@@ -34532,7 +34532,7 @@ var IntakeStore = class {
         }
         return { requests, claims, sends, sweep: await this.sweepState(projectId) };
       });
-      if (result) return result;
+      if (result2) return result2;
     }
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");
   }
@@ -34773,9 +34773,9 @@ var IntakeStore = class {
       const row3 = entry.rows[index];
       const outcome = row3.outcome;
       const intent = row3.intent;
-      const result = await patch(entry, row3);
+      const result2 = await patch(entry, row3);
       if (outcome !== row3.outcome || intent !== row3.intent) await tx.put(name2, sendChunkSchema.parse(entry));
-      return result;
+      return result2;
     });
   }
   async sendSourceState(chunk, number4) {
@@ -34811,12 +34811,12 @@ var IntakeStore = class {
       return row3.intent;
     });
   }
-  recordSendResult(chunk, result, operationId) {
-    return this.updateSend(chunk, result.number, (_, row3) => {
+  recordSendResult(chunk, result2, operationId) {
+    return this.updateSend(chunk, result2.number, (_, row3) => {
       if (isSendFinal(row3.outcome)) return;
       if (row3.intent && row3.intent.operationId !== operationId) return;
-      if (result.result === "labelled" && !row3.intent) throw new IntakeStoreError("unverified-send", "No durable Send intent to confirm.");
-      row3.outcome = result;
+      if (result2.result === "labelled" && !row3.intent) throw new IntakeStoreError("unverified-send", "No durable Send intent to confirm.");
+      row3.outcome = result2;
     });
   }
   acknowledgeSend(chunk, number4, operationId) {
@@ -35167,12 +35167,12 @@ ${marker}`, settings.intake.github.label);
     const outcome = await this.store.sendOutcome(projectId, sendId);
     if (outcome.state === "not-seen") throw new IntakeStoreError("send-not-found", "The durable Send disappeared.");
     const results = outcome.results.map((row3) => {
-      const { number: number4, result } = row3;
-      if (result === "error") return row3;
-      if (result !== "uncertain" && result !== "unattempted") return { number: number4, result };
-      return { number: number4, result: "error", error: transient.get(number4) ?? (result === "uncertain" ? "Label attribution is uncertain; this Send was not retried." : "This issue was not attempted; another Send may be unresolved.") };
+      const { number: number4, result: result2 } = row3;
+      if (result2 === "error") return row3;
+      if (result2 !== "uncertain" && result2 !== "unattempted") return { number: number4, result: result2 };
+      return { number: number4, result: "error", error: transient.get(number4) ?? (result2 === "uncertain" ? "Label attribution is uncertain; this Send was not retried." : "This issue was not attempted; another Send may be unresolved.") };
     });
-    return { results, labelled: results.filter(({ result }) => result === "labelled").length };
+    return { results, labelled: results.filter(({ result: result2 }) => result2 === "labelled").length };
   }
   async hasSendEvidence(chunk, number4, operationId) {
     if (!this.deps.sendEvidence) return false;
@@ -35217,16 +35217,16 @@ ${marker}`, settings.intake.github.label);
         if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
       }
     }
-    const result = { repository, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
+    const result2 = { repository, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
     for (const issue3 of issues) {
       const item = itemByKey.get(sourceKeyOf(project3.projectId, { kind: "github", repository: issueRepository(issue3, repository), number: issue3.number }));
       const state = item ? "in-factory" : labelMatches(issue3.labels, label) ? "next-sweep" : "not-in-factory";
       const inFactory = state !== "not-in-factory";
-      result.counts[inFactory ? "in" : "notIn"]++;
-      if (result.issues.length >= query.limit || query.filter === "in" && !inFactory || query.filter === "not-in" && inFactory || search && !issue3.title.toLowerCase().includes(search)) continue;
+      result2.counts[inFactory ? "in" : "notIn"]++;
+      if (result2.issues.length >= query.limit || query.filter === "in" && !inFactory || query.filter === "not-in" && inFactory || search && !issue3.title.toLowerCase().includes(search)) continue;
       const visit5 = item && currentVisit(item);
-      result.issues.push({
+      result2.issues.push({
         number: issue3.number,
         title: issue3.title,
         labels: issue3.labels,
@@ -35238,7 +35238,7 @@ ${marker}`, settings.intake.github.label);
         item: item ? { id: item.id, status: item.status, stage: visit5 ? await this.deps.stageName?.(project3, visit5.workstream, visit5.stage) ?? null : null } : null
       });
     }
-    return result;
+    return result2;
   }
   async issues({ filter, search, limit, ...scope }) {
     const query = intakeIssueFiltersSchema.parse({ filter, search, limit });
@@ -35487,8 +35487,8 @@ ${marker}`, settings.intake.github.label);
 
 // src/worker/factory-summary.ts
 function row(name2, enabled, event, nextAt = null) {
-  const result = event?.data?.result;
-  const state = !event ? "never" : result === "skipped" || result === "error" ? result : "ran";
+  const result2 = event?.data?.result;
+  const state = !event ? "never" : result2 === "skipped" || result2 === "error" ? result2 : "ran";
   return {
     name: name2,
     enabled,
@@ -35502,7 +35502,7 @@ function row(name2, enabled, event, nextAt = null) {
 async function buildFactorySummary(context, items, queue, deps) {
   const { scope } = context;
   const { at: at3, counts } = queue;
-  const result = {
+  const result2 = {
     scope,
     at: at3,
     intake: 0,
@@ -35512,14 +35512,14 @@ async function buildFactorySummary(context, items, queue, deps) {
     escalations: counts.escalated,
     waitingOnYou: counts.waitingOnYou
   };
-  if (!scope.allProjects && !scope.projectId) return result;
+  if (!scope.allProjects && !scope.projectId) return result2;
   const ids = new Set(scope.allProjects ? context.projects.map(({ id: id9 }) => id9) : [scope.projectId]);
   for (const item of items) {
     const projectId = approvalItemProject(item, context);
     if (!scope.allProjects && projectId !== scope.projectId) continue;
     if (item.status === "shipped" || item.status === "ended" || item.flow?.takenOver || item.flow?.terminal) continue;
-    if (item.flow?.workstream) result.inFlight++;
-    else if (!currentVisit(item) && (item.status === "open" || item.status === "needs")) result.intake++;
+    if (item.flow?.workstream) result2.inFlight++;
+    else if (!currentVisit(item) && (item.status === "open" || item.status === "needs")) result2.intake++;
   }
   const config2 = /* @__PURE__ */ new Map();
   const problems = [];
@@ -35534,7 +35534,7 @@ async function buildFactorySummary(context, items, queue, deps) {
   for (const { projectId, cause, message: message2 } of deps.engineProblems?.(ids) ?? []) {
     if (!problems.some((line) => line.startsWith(`Project ${projectId}:`))) problems.push(`Project ${projectId}: the engine skips it (${cause}): ${message2}`);
   }
-  if (problems.length) result.problems = problems.sort();
+  if (problems.length) result2.problems = problems.sort();
   const installed = await deps.installedHandoffs?.();
   const handoffVisible = installed && [...ids].some((id9) => installed.has(id9));
   const now2 = new Date(at3);
@@ -35567,20 +35567,20 @@ async function buildFactorySummary(context, items, queue, deps) {
     }
     before = page.nextBefore ?? void 0;
   } while (before);
-  result.shippedThisWeek = shipped.size;
+  result2.shippedThisWeek = shipped.size;
   const enabled = [...config2.values()];
   const sweepConfig = sweep?.projectId ? config2.get(sweep.projectId) : void 0;
   if (config2.size) {
-    result.automations.push(row(
+    result2.automations.push(row(
       "Intake sweep",
       enabled.some(({ intake }) => intake.manual.enabled || intake.github.enabled),
       sweep,
       sweep && sweepConfig ? nextSweepAt(sweep.at, sweepConfig) : null
     ));
-    result.automations.push(row("GitHub label trigger", enabled.some(({ intake }) => intake.github.enabled && Boolean(intake.github.repository)), github));
+    result2.automations.push(row("GitHub label trigger", enabled.some(({ intake }) => intake.github.enabled && Boolean(intake.github.repository)), github));
   }
-  if (handoffVisible) result.automations.push(row("Stage hand-off", true, handoff2));
-  return result;
+  if (handoffVisible) result2.automations.push(row("Stage hand-off", true, handoff2));
+  return result2;
 }
 
 // src/worker/routing.ts
@@ -35899,9 +35899,9 @@ async function readFlow(path, id9) {
     } catch {
       return unreadable(id9, path, "invalid_json", "Flow is not valid UTF-8 JSON.");
     }
-    const result = parseFlow(text2);
-    if (!result.ok) return { id: id9, path, code: result.code, message: result.message, ...result.path && { issuePath: result.path } };
-    return { id: id9, path, flow: result.flow, digest: createHash6("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
+    const result2 = parseFlow(text2);
+    if (!result2.ok) return { id: id9, path, code: result2.code, message: result2.message, ...result2.path && { issuePath: result2.path } };
+    return { id: id9, path, flow: result2.flow, digest: createHash6("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
   } catch {
     return unreadable(id9, path);
   }
@@ -36135,15 +36135,15 @@ async function readWorkstreams(project3, deps) {
     }
     return entry;
   }
-  const result = await listWorkstreamFlows(project3, async (name2) => !!await resolveTeam(name2));
-  if (!result.ok) throw new Error(result.error.message);
+  const result2 = await listWorkstreamFlows(project3, async (name2) => !!await resolveTeam(name2));
+  if (!result2.ok) throw new Error(result2.error.message);
   for (const { file: file2 } of await teamFiles(root)) teams.set(file2, { projectId, teamKey: file2, stages: [] });
   for (const { id: id9 } of deps.presets) {
     const teamKey = `preset:${id9}`;
     teams.set(teamKey, { projectId, teamKey, stages: [] });
   }
   const commands = /* @__PURE__ */ new Map();
-  for (const row3 of result.flows) if (!row3.problems.length) for (const block2 of row3.flow.blocks) {
+  for (const row3 of result2.flows) if (!row3.problems.length) for (const block2 of row3.flow.blocks) {
     if (block2.kind === "command") commands.set(qualifiedBlockKey({ workstream: row3.id, block: block2.id }), block2);
   }
   const items = /* @__PURE__ */ new Map();
@@ -36160,7 +36160,7 @@ async function readWorkstreams(project3, deps) {
   const runs = new Map(deps.runs.filter((run) => run.projectId === projectId).map((run) => [run.id, run]));
   const last2 = await commandResults(projectId, deps, items, commands);
   const workstreams = [];
-  for (const row3 of result.flows) {
+  for (const row3 of result2.flows) {
     const { id: id9, flow, counts, problems } = row3;
     const blocks = [];
     const running = [];
@@ -36238,7 +36238,7 @@ async function readWorkstreams(project3, deps) {
       running
     });
   }
-  for (const bad of result.bad) workstreams.push({
+  for (const bad of result2.bad) workstreams.push({
     projectId,
     projectName,
     id: bad.id,
@@ -36486,12 +36486,176 @@ async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
 
 // src/worker/workstream-edit.ts
 import { isAbsolute as isAbsolute7, join as join20 } from "node:path";
+
+// src/shared/workstream-impact.ts
+function inScope2(item, project3) {
+  return item.status !== "shipped" && item.status !== "ended" && (item.projectId != null ? item.projectId === project3.projectId : item.projectPath === project3.projectPath);
+}
+function planned(item, blockId2, blocks, effect) {
+  const visit5 = currentVisit(item);
+  return {
+    row: {
+      itemId: item.id,
+      label: itemLabel(item),
+      title: item.title,
+      status: item.status,
+      blockId: blockId2,
+      blockTitle: blockId2 ? blocks.get(blockId2)?.title ?? null : null,
+      effect,
+      liveRunId: visit5 && visit5.workstream === item.flow?.workstream && visit5.stage === blockId2 ? visit5.runId : null
+    },
+    identity: [item.visits.length, visit5?.at, item.flow?.seq, item.updatedAt]
+  };
+}
+function result(entries, rules = [], crossLinks = []) {
+  entries.sort((a, b) => a.row.itemId < b.row.itemId ? -1 : a.row.itemId > b.row.itemId ? 1 : 0);
+  return { items: entries.map((entry) => entry.row), rules, crossLinks, token: digestBrief({ entries, rules, crossLinks }) };
+}
+function changedBlock(old, next, block2) {
+  const updated = next.blocks.find((candidate) => candidate.id === block2.id);
+  if (!updated) return false;
+  const behavior = ({ title: _title, x: _x, y: _y, ...value }) => {
+    if (value.kind === "start" || value.kind === "end") return { kind: value.kind };
+    if (value.kind !== "team") return value;
+    const { stage: _stage, ...team } = value;
+    return team;
+  };
+  const links = (flow) => flow.links.filter((link2) => link2.from === block2.id).sort((a, b) => a.on < b.on ? -1 : a.on > b.on ? 1 : 0);
+  return canonicalJson(behavior(block2)) !== canonicalJson(behavior(updated)) || canonicalJson(links(old)) !== canonicalJson(links(next));
+}
+function planSave(project3, id9, old, next, items, queued) {
+  if (!old) return result([]);
+  const blocks = new Map(old.blocks.map((block2) => [block2.id, block2]));
+  const nextIds = new Set(next.blocks.map((block2) => block2.id));
+  const changed = new Set(old.blocks.filter((block2) => changedBlock(old, next, block2)).map((block2) => block2.id));
+  const impact = [];
+  for (const item of items) {
+    if (!inScope2(item, project3)) continue;
+    const activeBlock = item.flow?.workstream === id9 ? item.flow.block : null;
+    const route = queued.get(item.id);
+    const block2 = activeBlock ?? (!item.flow && route?.workstream === id9 ? route.block : null);
+    if (!block2 || !blocks.has(block2)) continue;
+    if (!nextIds.has(block2)) impact.push(planned(item, block2, blocks, item.flow?.takenOver ? "taken-over" : "returns-to-inbox"));
+    else if (activeBlock && changed.has(block2)) impact.push(planned(item, block2, blocks, item.flow?.takenOver ? "taken-over" : "edited-block"));
+  }
+  return result(impact);
+}
+function planDelete(project3, id9, old, items, queued, rules, siblings) {
+  const blocks = new Map(old.blocks.map((block2) => [block2.id, block2]));
+  const impact = [];
+  for (const item of items) {
+    if (!inScope2(item, project3)) continue;
+    if (item.flow?.workstream === id9) {
+      impact.push(planned(item, item.flow.block, blocks, item.flow.takenOver ? "taken-over" : "returns-to-inbox"));
+    } else if (!item.flow?.workstream) {
+      const route = queued.get(item.id);
+      if (route?.workstream === id9) impact.push(planned(item, route.block, blocks, "returns-to-inbox"));
+      else if (!route && item.goesTo?.workstream === id9) impact.push(planned(item, item.goesTo.block, blocks, "goes-to-resets"));
+    }
+  }
+  const pointing = rules.filter((rule) => rule.goesTo.workstream === id9).map((rule) => ({ ruleId: rule.id, effect: "left-pointing-here" }));
+  const crossLinks = [];
+  for (const sibling of siblings) {
+    if (sibling.id === id9) continue;
+    for (const link2 of sibling.flow.links) {
+      if (!link2.to.startsWith(`${id9}/`)) continue;
+      const block2 = sibling.flow.blocks.find((candidate) => candidate.id === link2.from);
+      if (block2) crossLinks.push({ workstream: sibling.id, workstreamName: sibling.flow.name, blockId: block2.id, blockTitle: block2.title, linkId: link2.id, effect: "left-dangling" });
+    }
+  }
+  return result(impact, pointing, crossLinks);
+}
+
+// src/worker/workstream-edit.ts
 var selectorSchema3 = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
   workspacePath: external_exports.string().refine(isAbsolute7).optional()
 });
-function createWorkstreamEditApi({ adapter }) {
+var impactSchema = selectorSchema3.extend({
+  baseDigest: external_exports.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
+  op: external_exports.discriminatedUnion("kind", [
+    external_exports.strictObject({ kind: external_exports.literal("save"), id: workstreamIdSchema, flow: external_exports.unknown() }),
+    external_exports.strictObject({ kind: external_exports.literal("delete"), id: workstreamIdSchema })
+  ])
+});
+function dependentProblems(id9, old, next, siblings, rules) {
+  const blocks = new Map(next.blocks.map((block2) => [block2.id, block2.kind]));
+  const removed = new Set(old.blocks.filter((block2) => !blocks.has(block2.id)).map((block2) => block2.id));
+  const invalidLinks = new Set(old.blocks.filter((block2) => block2.kind !== "start" && (removed.has(block2.id) || blocks.get(block2.id) === "start")).map((block2) => block2.id));
+  const problems = [];
+  for (const sibling of siblings) {
+    if (sibling.id === id9) continue;
+    for (const link2 of sibling.flow.links) {
+      const target4 = qualifyFlowTarget(sibling.id, link2.to);
+      if (target4.workstream === id9 && invalidLinks.has(target4.block)) {
+        problems.push({ blockId: null, code: "DEPENDENT_LINK", text: `Workstream "${sibling.id}" links to "${target4.block}".` });
+      }
+    }
+  }
+  for (const { id: ruleId, goesTo: goesTo2 } of rules) {
+    if (goesTo2.workstream === id9 && goesTo2.block && removed.has(goesTo2.block)) {
+      problems.push({ blockId: null, code: "DEPENDENT_RULE", text: `Routing rule "${ruleId}" points to "${goesTo2.block}".` });
+    }
+  }
+  return problems;
+}
+function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }) {
   return {
+    async workstreamImpact(input2) {
+      const { op, baseDigest, ...selector2 } = impactSchema.parse(input2);
+      const project3 = await factoryRoot(adapter, selector2);
+      if (!project3.ok) return project3;
+      const { projectId, root } = project3;
+      const scope = { projectId, projectPath: root };
+      const { id: id9 } = op;
+      const path = join20(root, PROJECT_DIR, "workstreams", `${id9}.flow.json`);
+      try {
+        const { files, bad } = await readWorkstreamCatalog(root);
+        const damaged = bad.find((entry) => entry.id === id9);
+        if (damaged) return { ok: false, code: "damaged", message: damaged.message };
+        const current = files.find((entry) => entry.id === id9);
+        const digest4 = current?.digest ?? null;
+        if (baseDigest === null && current) return { ok: false, code: "exists", message: `A workstream called ${id9} already exists.` };
+        if (baseDigest !== void 0 && baseDigest !== digest4) return { ok: false, code: "stale", digest: digest4 };
+        const settings = await readFactorySettings(root);
+        if (!settings.ok) return settings;
+        const rules = settings.settings.routing.rules;
+        let draft;
+        if (op.kind === "save") {
+          const parsed = parseFlow(JSON.stringify(op.flow) ?? "");
+          if (!parsed.ok) return { ok: false, code: "invalid_flow", message: parsed.message };
+          draft = parsed.flow;
+          if (Buffer.byteLength(`${JSON.stringify(draft, null, 2)}
+`) > MAX_FLOW_BYTES) {
+            return { ok: false, code: "invalid_flow", message: "Flow exceeds 256 KB." };
+          }
+          const flows = Object.fromEntries(files.map(({ id: id10, flow }) => [id10, flow]));
+          flows[id9] = draft;
+          const context = await flowContext(flows, settings.settings, flowTeamResolver(root));
+          const problems = validateFlow(draft, { ...context, workstreamId: id9 });
+          const name2 = draft.name.trim().toLowerCase();
+          if (files.some((entry) => entry.id !== id9 && entry.flow.name.trim().toLowerCase() === name2)) {
+            problems.push({ blockId: null, code: "DUPLICATE_NAME", text: "A workstream already has this name." });
+          }
+          if (current) problems.push(...dependentProblems(id9, current.flow, draft, files, rules));
+          if (problems.length) return { ok: false, code: "problems", problems };
+        } else if (!current) {
+          return { ok: false, code: "missing", message: "This workstream no longer exists." };
+        }
+        const items = await workItems.all();
+        const entries = await workItems.engineRouteEntries(projectId);
+        const queued = new Map(entries.map(({ item, target: target4 }) => [item.id, target4]));
+        const impact = draft ? planSave(scope, id9, current?.flow, draft, items, queued) : planDelete(scope, id9, current.flow, items, queued, rules, files);
+        return {
+          ok: true,
+          ...impact,
+          baseDigest: digest4,
+          token: digestBrief({ scope, id: id9, kind: op.kind, digest: digest4, draft, impact: impact.token })
+        };
+      } catch {
+        return { ok: false, error: { code: "read_failed", path, message: "Could not read the workstream or its dependencies." } };
+      }
+    },
     async workstreamEditContext(selector2 = {}) {
       const project3 = await factoryRoot(adapter, selectorSchema3.parse(selector2));
       if (!project3.ok) return project3;
@@ -36777,8 +36941,8 @@ function createBoardArchiveApi(deps) {
       const run = await deps.rawRun(view.row.id);
       if (!run || run.status !== "closed") return cannotReopen("run-gone");
       if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
-      const result = await deps.followUp(run, view.row.projectId);
-      return result.ok ? result : cannotReopen(result.reason);
+      const result2 = await deps.followUp(run, view.row.projectId);
+      return result2.ok ? result2 : cannotReopen(result2.reason);
     },
     async archiveReopen(input2) {
       const parsed = external_exports.strictObject({ runId: external_exports.string().min(1), projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).parse(input2);
@@ -36787,8 +36951,8 @@ function createBoardArchiveApi(deps) {
       if (!view.reopen.ok) return cannotReopen(view.reopen.reason);
       const { itemId, projectId } = view.row;
       if (!itemId || !projectId || !deps.reopen) return cannotReopen("item-unavailable");
-      const result = await deps.reopen({ runId: view.row.id, itemId, projectId });
-      return result.ok ? { ok: true } : cannotReopen(result.reason);
+      const result2 = await deps.reopen({ runId: view.row.id, itemId, projectId });
+      return result2.ok ? { ok: true } : cannotReopen(result2.reason);
     },
     async archiveExport(input2) {
       const parsed = external_exports.strictObject({ runId: external_exports.string().min(1), format: external_exports.enum(["markdown", "json"]), projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).parse(input2);
@@ -36814,9 +36978,9 @@ async function reopenArchivedItem(deps, input2) {
     if (error62 instanceof WorkLockBusyError) return { ok: false, reason: "busy" };
     throw error62;
   }
-  let result;
+  let result2;
   try {
-    result = await deps.items.reopen(input2.itemId, {
+    result2 = await deps.items.reopen(input2.itemId, {
       ...input2,
       archiveNote: async () => {
         const run = deps.store.get(input2.runId) ?? await deps.store.readArchived(input2.runId);
@@ -36827,8 +36991,8 @@ async function reopenArchivedItem(deps, input2) {
   } finally {
     await lock.release();
   }
-  if (result.ok) await deps.items.replayFlowEvents((id9, event, at3) => deps.writer.recordOnce(id9, event, at3)).catch((error62) => (deps.log ?? console.warn)(`Reopen audit pending: ${String(error62)}`));
-  return result;
+  if (result2.ok) await deps.items.replayFlowEvents((id9, event, at3) => deps.writer.recordOnce(id9, event, at3)).catch((error62) => (deps.log ?? console.warn)(`Reopen audit pending: ${String(error62)}`));
+  return result2;
 }
 
 // src/worker/board-inbox-approvals-api.ts
@@ -36989,10 +37153,10 @@ async function dayEvents(deps, projectId, since) {
   const events = [];
   let before;
   for (let page = 0; page < 20; page++) {
-    const result = await deps.events({ scope: { projectId }, since, limit: 200, ...before ? { before } : {} });
-    events.push(...result.events);
-    if (!result.nextBefore) return { events, truncated: false };
-    before = result.nextBefore;
+    const result2 = await deps.events({ scope: { projectId }, since, limit: 200, ...before ? { before } : {} });
+    events.push(...result2.events);
+    if (!result2.nextBefore) return { events, truncated: false };
+    before = result2.nextBefore;
   }
   return { events, truncated: true };
 }
@@ -37166,10 +37330,10 @@ function overviewSweep(events, projectId, settings, paused) {
     if (event.projectId !== projectId || event.kind !== "automation" || event.action !== "sweep-ran" || event.data?.automation && event.data.automation !== "Intake sweep") continue;
     if (!sweep || compareTimestamps(event.at, sweep.at) > 0) sweep = event;
   }
-  const result = sweep?.data?.result;
+  const result2 = sweep?.data?.result;
   return {
     name: "Intake sweep",
-    state: !sweep ? "never" : result === "skipped" || result === "error" ? result : "ran",
+    state: !sweep ? "never" : result2 === "skipped" || result2 === "error" ? result2 : "ran",
     reason: typeof sweep?.data?.reason === "string" ? sweep.data.reason : null,
     lastRunAt: sweep?.at ?? null,
     nextAt: sweep && !paused ? nextSweepAt(sweep.at, settings) : null,
@@ -37240,7 +37404,7 @@ function createBoardRunsApi(deps) {
         entries({ scope: "live", status: "active", projectId }, rows),
         entries({ scope: "all", status: "closed", projectId, endedAfter }, rows)
       ]);
-      const result = Array.from(rows.values(), (row3) => {
+      const result2 = Array.from(rows.values(), (row3) => {
         const factory = row3.factory ?? null;
         return {
           id: row3.id,
@@ -37263,7 +37427,7 @@ function createBoardRunsApi(deps) {
         if (lead.endedAt || projectId !== void 0 && lead.projectId !== projectId) continue;
         const waiting = !!lead.brief && !lead.brief.confirmedBy;
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0);
-        result.push({
+        result2.push({
           id: `lead:${lead.terminalId}`,
           kind: "starting",
           team,
@@ -37280,7 +37444,7 @@ function createBoardRunsApi(deps) {
           projectId: lead.projectId
         });
       }
-      return filterRows(splitOrder(result), input2.filter);
+      return filterRows(splitOrder(result2), input2.filter);
     },
     async openRunWorktree(query) {
       const input2 = infoSchema.parse(query);
@@ -37557,7 +37721,7 @@ function projectItemFlow(item, project3) {
   };
 }
 async function localProjects(adapter) {
-  const rows = await adapter.orca.host.call("project.list", {}).then((result) => result.projects ?? []).catch(() => []);
+  const rows = await adapter.orca.host.call("project.list", {}).then((result2) => result2.projects ?? []).catch(() => []);
   return rows.filter((entry) => !entry.hidden && entry.hostId === "local");
 }
 async function focusedProjectInfo(adapter, workspaces, projects) {
@@ -37723,9 +37887,9 @@ function createApi(deps) {
       };
       const recovered = await replay();
       if (!recovered.ok) return recovered;
-      const result = await factoryState.setPaused(projectId, true, (/* @__PURE__ */ new Date()).toISOString(), source);
-      if (!result.ok) return result;
-      change = { changed: result.changed };
+      const result2 = await factoryState.setPaused(projectId, true, (/* @__PURE__ */ new Date()).toISOString(), source);
+      if (!result2.ok) return result2;
+      change = { changed: result2.changed };
       const audited = await replay();
       if (!audited.ok) return audited;
     }
@@ -37746,16 +37910,16 @@ function createApi(deps) {
       }
     };
   }
-  async function settingsView(project3, result) {
-    if (!result.ok) return result;
+  async function settingsView(project3, result2) {
+    if (!result2.ok) return result2;
     const state2 = await factoryState.isPaused(project3.projectId);
     return {
-      ...result,
+      ...result2,
       ...project3,
       paused: state2.paused,
       pausedSince: state2.since,
       ...!state2.ok && { stateError: state2.error },
-      decisions: resolveDecisionPoints(result.settings)
+      decisions: resolveDecisionPoints(result2.settings)
     };
   }
   async function writeSettings(selector2, action2, payload, ownerContext, save) {
@@ -37809,14 +37973,14 @@ function createApi(deps) {
   function flowTeamResolver(root) {
     return async (name2) => !!await resolveNamedTeam(orca2, root, name2, "");
   }
-  function changedFlow(result) {
-    if (result.ok) {
+  function changedFlow(result2) {
+    if (result2.ok) {
       try {
         orca2.panels.post("changed", { runs: [] });
       } catch {
       }
     }
-    return result;
+    return result2;
   }
   async function projects() {
     const [list, workspaces] = await Promise.all([localProjects(adapter), adapter.listWorkspaces().catch(() => [])]);
@@ -38141,9 +38305,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
         settings: async (id9) => {
           const project3 = context.projects.find((project4) => project4.id === id9);
           if (!project3) return null;
-          const result = await readFactorySettings(project3.path);
-          if (!result.ok) throw new Error(result.error.message);
-          return result.settings;
+          const result2 = await readFactorySettings(project3.path);
+          if (!result2.ok) throw new Error(result2.error.message);
+          return result2.settings;
         }
       });
     },
@@ -38462,14 +38626,14 @@ ${prompt}`, focus: false });
   };
   const resolveProject = async (selector2) => (await requireProject(selector2)).projectId;
   async function history(projectId, runId) {
-    const result = [];
+    const result2 = [];
     let before;
     do {
       const page = await eventLog.list({ limit: 200, before, runId, scope: projectId ? { projectId } : void 0 });
-      result.push(...page.events);
+      result2.push(...page.events);
       before = page.nextBefore ?? void 0;
     } while (before);
-    return result;
+    return result2;
   }
   async function rawRun(id9) {
     await store2.load();
@@ -38526,7 +38690,7 @@ ${prompt}`, focus: false });
   return {
     ...api,
     ...board,
-    ...createWorkstreamEditApi({ adapter }),
+    ...createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }),
     ...createBoardInboxApprovalsReads({
       approvals: approvalReads,
       settings: api.factorySettings,
@@ -38683,9 +38847,9 @@ ${prompt}`, focus: false });
         return { ...scope, projectName: project3?.name ?? null, root: project3?.path ?? null };
       },
       async settings({ projectId }) {
-        const result = await api.factorySettings({ projectId });
-        if (!result.ok) throw new Error(result.error.message);
-        return result.settings;
+        const result2 = await api.factorySettings({ projectId });
+        if (!result2.ok) throw new Error(result2.error.message);
+        return result2.settings;
       },
       workstreams: ({ projectId }) => api.workstreams({ projectId }),
       approvals: async ({ projectId }) => (await approvalReads.read({ projectId, limit: 1, comingUpLimit: 0 })).counts,
@@ -38738,14 +38902,14 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project3 = await requireProject({ projectId });
-      const result = await saveBoardTeamFile({ project: project3, lockDir: join21(stateRoot, `team-files-${await projectKey(project3.root)}`), lockOptions: { stateRoot } }, save);
-      if (result.ok) {
+      const result2 = await saveBoardTeamFile({ project: project3, lockDir: join21(stateRoot, `team-files-${await projectKey(project3.root)}`), lockOptions: { stateRoot } }, save);
+      if (result2.ok) {
         try {
           orca2.panels.post("changed", { runs: [] });
         } catch {
         }
       }
-      return result;
+      return result2;
     },
     async openBoardTeam({ projectId, file: file2 }) {
       const { root } = await requireProject({ projectId });
@@ -38758,7 +38922,7 @@ ${prompt}`, focus: false });
 // src/worker/return-to-factory.ts
 function createReturnToFactory({ items, writer, clock, project: project3, log }) {
   return async ({ itemId, seq: seq2, projectId }) => {
-    const result = await items.withFlowLock(async (save) => {
+    const result2 = await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(itemId);
       if (!snapshot || snapshot.item.projectId !== projectId) return { ok: false, reason: "gone" };
       const { item, revision } = snapshot;
@@ -38797,8 +38961,8 @@ function createReturnToFactory({ items, writer, clock, project: project3, log })
       });
       return { ok: true, lands: "block" };
     });
-    if (result.ok) await items.replayFlowEvents((operationId, event, at3) => writer.recordOnce(operationId, event, at3)).catch((error62) => log?.(`Return to factory audit pending: ${String(error62)}`));
-    return result;
+    if (result2.ok) await items.replayFlowEvents((operationId, event, at3) => writer.recordOnce(operationId, event, at3)).catch((error62) => log?.(`Return to factory audit pending: ${String(error62)}`));
+    return result2;
   };
 }
 
@@ -39485,7 +39649,7 @@ var ApprovalService = class {
     if (await this.deps.openVisit(repo, visit5.itemId, visit5.blockId) !== visit5.visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", reopened);
   }
   async change(effect) {
-    const result = await this.store.withLock(async (locked) => {
+    const result2 = await this.store.withLock(async (locked) => {
       const tx = { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() };
       try {
         return { changed: tx.changed, value: await effect(tx) };
@@ -39498,9 +39662,9 @@ var ApprovalService = class {
       }
     });
     try {
-      await this.flush(result.changed);
+      await this.flush(result2.changed);
     } catch (failure5) {
-      if (!result.error) {
+      if (!result2.error) {
         await this.store.withLock((locked) => this.recordAudit(
           { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() },
           "approval-refused",
@@ -39509,8 +39673,8 @@ var ApprovalService = class {
         throw failure5;
       }
     }
-    if (result.error) throw result.error;
-    return result.value;
+    if (result2.error) throw result2.error;
+    return result2.value;
   }
   async recordAudit(tx, action2, scope, operationId = randomUUID11()) {
     const name2 = `audit-${randomUUID11()}.json`;
@@ -40280,15 +40444,15 @@ async function showFactorySummary(api, cwd, flags) {
     ...(summary.problems ?? []).map((problem) => `Problem: ${problem}`)
   ], summary);
 }
-function ownerResponse(result, message2) {
-  const approval = result.approvalResult;
+function ownerResponse(result2, message2) {
+  const approval = result2.approvalResult;
   if (approval) return approval.ok ? ok2([
     approval.message,
     approval.worktreePath,
     ...approval.cleanupFailures ?? [],
     approval.briefConfirmation && `Saved: ${approval.briefConfirmation.saved} · Notified: ${approval.briefConfirmation.notified} · Started: ${approval.briefConfirmation.started}`
   ], approval) : approvalCommandFailure(approval.error, approval.message);
-  return result.ok ? ok2([message2], result) : { isError: true, text: `${result.code}: ${result.error}`, data: result };
+  return result2.ok ? ok2([message2], result2) : { isError: true, text: `${result2.code}: ${result2.error}`, data: result2 };
 }
 function handleOwnerAction(request2, owner, queueApi) {
   if (typeof request2.command !== "string") return void 0;
@@ -40299,21 +40463,21 @@ function handleOwnerAction(request2, owner, queueApi) {
   const challenge = command === "owner-action-request" || command === "owner-action-redeem";
   if (!challenge && !ownerNames.has(normalized2) && !directOwnerVerb.test(normalized2)) return void 0;
   if (!challenge || request2.client !== true || request2.terminalId != null || request2.workspaceId != null) {
-    return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    return owner.refuseDirect().then((result2) => ownerResponse(result2, ""));
   }
-  if (command === "owner-action-redeem") return owner.redeem(request2.input).then((result) => {
-    const record2 = result.ok ? result.record : void 0;
+  if (command === "owner-action-redeem") return owner.redeem(request2.input).then((result2) => {
+    const record2 = result2.ok ? result2.record : void 0;
     const message2 = record2?.status === "revoked" ? `Approval ${record2.id} withdrawn.` : record2 ? `Approved ${record2.id}${record2.expiresAt ? `; expires ${record2.expiresAt}` : ""}.` : "Owner action completed.";
-    return ownerResponse(result, message2);
+    return ownerResponse(result2, message2);
   });
   let action2 = request2.input;
   if (action2 && typeof action2 === "object" && "verb" in action2) {
     const raw = action2;
     if (Object.keys(raw).some((key4) => key4 !== "verb" && key4 !== "args") || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")) {
-      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+      return owner.refuseDirect().then((result2) => ownerResponse(result2, ""));
     }
     if (raw.verb === "approvals") {
-      return queueApi ? requestApprovalCommand(request2, raw, owner, queueApi).catch((error62) => approvalCommandFailure("failed", error62 instanceof Error ? error62.message : String(error62))) : owner.refuseDirect().then((result) => ownerResponse(result, ""));
+      return queueApi ? requestApprovalCommand(request2, raw, owner, queueApi).catch((error62) => approvalCommandFailure("failed", error62 instanceof Error ? error62.message : String(error62))) : owner.refuseDirect().then((result2) => ownerResponse(result2, ""));
     }
     const { words, flags } = parseArgs(raw, ownerFlags);
     const isPlan = raw.verb === "approve";
@@ -40325,7 +40489,7 @@ function handleOwnerAction(request2, owner, queueApi) {
       }
       const scoped = { ...factorySelector(request2.cwd, project3), itemId: words[1] };
       action2 = { action: "routeCard", input: auto ? { ...scoped, mode: "force-rules" } : { ...scoped, mode: "pick-target", targetText: words[2] } };
-      return owner.request(action2).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+      return owner.request(action2).then((result2) => ownerResponse(result2, "Enter the one-time code shown in the Conductor panel."));
     }
     if (raw.verb === "factory-resume" || raw.verb === "factory-pause") {
       const pause = raw.verb === "factory-pause";
@@ -40335,7 +40499,7 @@ function handleOwnerAction(request2, owner, queueApi) {
         return Promise.resolve(fail2(`Use ${CLIENT_BIN} factory ${operation2}${pause ? " --owner" : ""} [--project <id|path>].`));
       }
       action2 = { action: pause ? "pauseAsOwner" : "resume", input: factorySelector(request2.cwd, project3) };
-      return owner.request(action2).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+      return owner.request(action2).then((result2) => ownerResponse(result2, "Enter the one-time code shown in the Conductor panel."));
     }
     const allowed = isPlan ? ownerFlags : /* @__PURE__ */ new Set(["project"]);
     const requestedProject = text(flags.project);
@@ -40345,15 +40509,15 @@ function handleOwnerAction(request2, owner, queueApi) {
     const ttl = text(flags.ttl)?.match(/^([1-9]\d*)([mhd])$/i);
     const ttlMs = ttl ? Number(ttl[1]) * { m: 6e4, h: 36e5, d: 864e5 }[ttl[2].toLowerCase()] : void 0;
     if (!isPlan && raw.verb !== "undo" && raw.verb !== "revoke" || words.length !== 1 || Object.keys(flags).some((flag2) => !allowed.has(flag2)) || flags.project !== void 0 && !requestedProject || flags.entry !== void 0 && !entry || flags.phase !== void 0 && (!phaseText || !/^[1-9]\d*$/.test(phaseText) || !Number.isSafeInteger(phase)) || flags.ttl !== void 0 && (!ttl || !Number.isSafeInteger(ttlMs))) {
-      return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+      return owner.refuseDirect().then((result2) => ownerResponse(result2, ""));
     }
     const selector2 = factorySelector(request2.cwd, requestedProject);
     action2 = isPlan ? { action: "grantApproval", input: { ...selector2, planPath: words[0], phase, entry, ttlMs } } : { action: raw.verb === "undo" ? "undoApproval" : "revokeApproval", input: { ...selector2, approvalId: words[0] } };
   }
-  return owner.request(action2).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
+  return owner.request(action2).then((result2) => ownerResponse(result2, "Enter the one-time code shown in the Conductor panel."));
 }
-function factoryFailure(result) {
-  return { isError: true, text: result.error.message, data: result };
+function factoryFailure(result2) {
+  return { isError: true, text: result2.error.message, data: result2 };
 }
 function age(at3, now2) {
   const s = Math.max(0, Math.round((now2 - Date.parse(at3)) / 1e3));
@@ -40443,17 +40607,17 @@ async function intakeTarget(api, scope, value) {
   return { workstream: chosen.id, block: titles[0].id };
 }
 var intakeRequestLine = (request2) => `${request2.id}  ${request2.title}${request2.issue ? ` · #${request2.issue.number} ${request2.issue.url}` : ""}`;
-function intakeAddReply(result, selector2) {
-  if (!result.ok) {
+function intakeAddReply(result2, selector2) {
+  if (!result2.ok) {
     const project3 = selector2.projectId ?? selector2.workspacePath;
-    const resume = `${CLIENT_BIN} intake resume ${result.requestId}${project3 ? ` --project ${shellQuote(project3)}` : ""}`;
+    const resume = `${CLIENT_BIN} intake resume ${result2.requestId}${project3 ? ` --project ${shellQuote(project3)}` : ""}`;
     return intakeReply(
-      [result.message, result.code === "request-abandoned" ? null : `Request ${result.requestId}. Resume: ${resume}`],
-      { code: result.code, error: result.message, requestId: result.requestId },
+      [result2.message, result2.code === "request-abandoned" ? null : `Request ${result2.requestId}. Resume: ${resume}`],
+      { code: result2.code, error: result2.message, requestId: result2.requestId },
       INTAKE_EXIT.error
     );
   }
-  const { request: request2 } = result;
+  const { request: request2 } = result2;
   return intakeReply([intakeRequestLine(request2)], { request: request2 });
 }
 async function handleIntake(request2, api, { words, flags }, factory) {
@@ -40528,51 +40692,51 @@ async function handleIntake(request2, api, { words, flags }, factory) {
         if (args.length) throw new Error("intake issues does not take positional arguments.");
         const limit = text(flags.limit);
         const query = intakeIssueFiltersSchema.parse({ filter: text(flags.filter), search: text(flags.search), limit: limit === void 0 ? void 0 : /^\d+$/.test(limit) ? Number(limit) : NaN });
-        const result = await api.intakeIssues({ ...project3, ...query });
-        if (Array.isArray(result)) throw new Error("Expected one project's GitHub issues.");
+        const result2 = await api.intakeIssues({ ...project3, ...query });
+        if (Array.isArray(result2)) throw new Error("Expected one project's GitHub issues.");
         return intakeReply([
-          ...result.issues.map(({ number: number4, title: title2, state, item }) => `#${number4}  ${title2} · ${state}${item?.stage ? ` · ${item.stage}` : ""}`),
-          `${result.repository} · ${result.counts.notIn} not in factory · ${result.counts.in} in factory · ${result.counts.all} open`
-        ], result);
+          ...result2.issues.map(({ number: number4, title: title2, state, item }) => `#${number4}  ${title2} · ${state}${item?.stage ? ` · ${item.stage}` : ""}`),
+          `${result2.repository} · ${result2.counts.notIn} not in factory · ${result2.counts.in} in factory · ${result2.counts.all} open`
+        ], result2);
       }
       case "send": {
         const numbers = intakeSendNumbersSchema.parse(args.map((word) => /^\d+$/.test(word) ? Number(word) : NaN));
-        const result = await api.intakeSend({ ...project3, sendId: operationId(), numbers });
+        const result2 = await api.intakeSend({ ...project3, sendId: operationId(), numbers });
         return intakeReply([
-          ...result.results.map((row3) => `#${row3.number}  ${row3.result}${row3.result === "error" ? ` · ${row3.error}` : ""}`),
-          `${result.labelled} labelled.`
-        ], result, result.results.some(({ result: result2 }) => result2 === "error") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+          ...result2.results.map((row3) => `#${row3.number}  ${row3.result}${row3.result === "error" ? ` · ${row3.error}` : ""}`),
+          `${result2.labelled} labelled.`
+        ], result2, result2.results.some(({ result: result3 }) => result3 === "error") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
       }
       case "pending": {
         if (args.length) throw new Error("pending does not take positional arguments.");
         const rows = factory ? null : await api.intakePending(project3);
-        const result = rows ?? await api.factoryPending(project3);
-        const error62 = !result.work && !result.paused ? result.githubError : null;
+        const result2 = rows ?? await api.factoryPending(project3);
+        const error62 = !result2.work && !result2.paused ? result2.githubError : null;
         return intakeReply([
           ...rows?.manual.map(({ requestId, title: title2, kind: kind2 }) => `${requestId}  ${title2} · Manual · ${kind2}`) ?? [],
           ...rows?.github.map(({ number: number4, title: title2 }) => `#${number4}  ${title2} · GitHub`) ?? [],
-          ...result.blocked.map(({ title: title2, reason: reason2, resumeRequestId }) => `Blocked: ${title2} · ${reason2}${resumeRequestId ? ` · resume ${resumeRequestId}` : ""}`),
-          result.githubError,
-          error62 ? null : result.pausedReason ? pendingReason[result.pausedReason] : result.work ? `${result.count} waiting.` : "Nothing waiting."
-        ], result, error62 ? INTAKE_EXIT.error : result.work ? INTAKE_EXIT.ok : INTAKE_EXIT.noWork);
+          ...result2.blocked.map(({ title: title2, reason: reason2, resumeRequestId }) => `Blocked: ${title2} · ${reason2}${resumeRequestId ? ` · resume ${resumeRequestId}` : ""}`),
+          result2.githubError,
+          error62 ? null : result2.pausedReason ? pendingReason[result2.pausedReason] : result2.work ? `${result2.count} waiting.` : "Nothing waiting."
+        ], result2, error62 ? INTAKE_EXIT.error : result2.work ? INTAKE_EXIT.ok : INTAKE_EXIT.noWork);
       }
       case "sweep": {
         if (args.length) throw new Error("intake sweep does not take positional arguments.");
-        const result = await api.intakeSweep(project3);
+        const result2 = await api.intakeSweep(project3);
         return intakeReply([
-          ...result.claimed.map(({ itemId, title: title2, issue: issue3 }) => `${itemId}  ${title2}${issue3 ? ` · #${issue3.number}` : ""}`),
-          ...result.errors.map(({ source, message: message2 }) => `${source}: ${message2}`),
-          result.skipped ? pendingReason[result.skipped] : `${result.claimed.length} claimed · ${result.routed} routed`
-        ], result, result.errors.length ? INTAKE_EXIT.error : result.skipped ? INTAKE_EXIT.noWork : INTAKE_EXIT.ok);
+          ...result2.claimed.map(({ itemId, title: title2, issue: issue3 }) => `${itemId}  ${title2}${issue3 ? ` · #${issue3.number}` : ""}`),
+          ...result2.errors.map(({ source, message: message2 }) => `${source}: ${message2}`),
+          result2.skipped ? pendingReason[result2.skipped] : `${result2.claimed.length} claimed · ${result2.routed} routed`
+        ], result2, result2.errors.length ? INTAKE_EXIT.error : result2.skipped ? INTAKE_EXIT.noWork : INTAKE_EXIT.ok);
       }
       case "automations": {
         if (args.length) throw new Error("intake automations does not take positional arguments.");
         const create = flags.create === true;
-        const result = await api.intakeAutomations({ ...project3, create });
+        const result2 = await api.intakeAutomations({ ...project3, create });
         return intakeReply([
-          ...result.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
-          result.reason
-        ], result, create && result.automations.some(({ status }) => status !== "exists" && status !== "created" && status !== "unconfigured") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
+          ...result2.automations.map((rule) => `${rule.name} · ${rule.trigger} · ${rule.status}`),
+          result2.reason
+        ], result2, create && result2.automations.some(({ status }) => status !== "exists" && status !== "created" && status !== "unconfigured") ? INTAKE_EXIT.error : INTAKE_EXIT.ok);
       }
       default:
         throw new Error(`Unknown intake action: ${action2}.`);
@@ -40598,22 +40762,22 @@ async function handleRouting(api, cwd, { words, flags }) {
   const scope = factorySelector(cwd, project3);
   if (action2 === "list") {
     if (flags["all-projects"] !== void 0 && (flags["all-projects"] !== true || project3)) return fail2("Use --project or --all-projects, not both.");
-    const result2 = await api.routing(flags["all-projects"] === true ? { allProjects: true } : scope);
-    if (!result2.ok) return { isError: true, text: result2.error.message, data: result2 };
-    if ("projects" in result2) return ok2(result2.projects.flatMap(routingLines), result2);
-    return ok2(routingLines(result2), result2);
+    const result3 = await api.routing(flags["all-projects"] === true ? { allProjects: true } : scope);
+    if (!result3.ok) return { isError: true, text: result3.error.message, data: result3 };
+    if ("projects" in result3) return ok2(result3.projects.flatMap(routingLines), result3);
+    return ok2(routingLines(result3), result3);
   }
   if ([flags.label, flags.kind, flags.files].some(isBlankFlag)) return fail2("Provide a value for --label, --kind and --files when used.");
-  const result = await api.routingTest({
+  const result2 = await api.routingTest({
     ...scope,
     kind: text(flags.kind),
     labels: text(flags.label)?.split(",").map((label) => label.trim()),
     files: text(flags.files)?.split(",").map((file2) => file2.trim())
   });
-  if (!result.ok) return { isError: true, text: result.error.message, data: result };
-  const { outcome } = result;
+  if (!result2.ok) return { isError: true, text: result2.error.message, data: result2 };
+  const { outcome } = result2;
   const summary = outcome.outcome === "routed" ? `Routed to ${outcome.target.workstream}${outcome.target.block === null ? "" : `/${outcome.target.block}`}` : outcome.outcome === "needs" ? "Needs routing" : "Escalated";
-  return ok2([`${summary}: ${outcome.reason}`], result);
+  return ok2([`${summary}: ${outcome.reason}`], result2);
 }
 async function handleClient(request2, deps) {
   const { api } = deps;
@@ -40903,16 +41067,16 @@ async function handleClient(request2, deps) {
       const found = await lead(words[0]);
       if (typeof found === "string") return fail2(found);
       if (!found.pendingBrief || found.pendingBrief.confirmed) return fail2("No brief waits for confirmation in that session.");
-      const result = await api.confirmBrief({ terminalId: found.terminalId });
-      return result.ok ? ok2([`Confirmed "${found.pendingBrief.brief.title}". The lead starts the team now.`], result) : fail2("The brief could not be confirmed.");
+      const result2 = await api.confirmBrief({ terminalId: found.terminalId });
+      return result2.ok ? ok2([`Confirmed "${found.pendingBrief.brief.title}". The lead starts the team now.`], result2) : fail2("The brief could not be confirmed.");
     }
     case "mode": {
       const [given, mode] = words;
       const found = await lead(given);
       if (typeof found === "string") return fail2(found);
       if (!mode || !isTeamMode(mode)) return fail2(`Usage: ${CLIENT_BIN} mode <lead> <${TEAM_MODES.join("|")}>`);
-      const result = await api.setMode({ terminalId: found.terminalId, mode });
-      return result.ok ? ok2([`The session runs in ${mode} mode now.`], result) : fail2(result.error ?? "The mode could not be changed.");
+      const result2 = await api.setMode({ terminalId: found.terminalId, mode });
+      return result2.ok ? ok2([`The session runs in ${mode} mode now.`], result2) : fail2(result2.error ?? "The mode could not be changed.");
     }
     case "report": {
       const given = words[0];
@@ -40945,19 +41109,19 @@ async function handleClient(request2, deps) {
           `${status.heldCount} held · intake sweep ${status.sweep.state}`
         ], status);
       }
-      const result = await api.factorySettings(selector2);
-      if (!result.ok) return factoryFailure(result);
-      const { intake, routing, gates, commands } = result.settings;
+      const result2 = await api.factorySettings(selector2);
+      if (!result2.ok) return factoryFailure(result2);
+      const { intake, routing, gates, commands } = result2.settings;
       return ok2([
-        `Factory settings · ${result.source} · ${result.paused ? "Paused" : "Running"}`,
-        result.path,
-        result.stateError?.message,
+        `Factory settings · ${result2.source} · ${result2.paused ? "Paused" : "Running"}`,
+        result2.path,
+        result2.stateError?.message,
         `Intake: GitHub ${intake.github.enabled ? `label ${intake.github.label}, every ${intake.sweepMinutes} min` : "off"} · Manual ${intake.manual.enabled ? "on" : "off"}`,
         `Routing: ${routing.rules.length} rules`,
         `Gates: Plan approval ${gates.planApproval ? "on" : "off"} · rework limit ${gates.reworkLimit} · escalate after ${gates.escalateAfterHours} h · Release stage ${gates.runReleaseStage ? "on" : "off"}`,
-        `Decisions: ${result.decisions.map(({ name: name2, fallback }) => `${name2}: ${fallback ?? "advisory"}`).join(" · ")}`,
+        `Decisions: ${result2.decisions.map(({ name: name2, fallback }) => `${name2}: ${fallback ?? "advisory"}`).join(" · ")}`,
         `Commands: ${commands.length ? commands.map(({ name: name2 }) => name2).join(", ") : "none"}`
-      ], result);
+      ], result2);
     }
     case "workstreams": {
       const [action2, target4] = words;
@@ -40972,32 +41136,32 @@ async function handleClient(request2, deps) {
       if (action2 === "show") {
         const allProjects = flags["all-projects"];
         if (allProjects !== void 0 && (allProjects !== true || flags.project !== void 0)) return fail2("Use --project or --all-projects, not both.");
-        const result2 = await api.workstreams(allProjects ? { allProjects: true } : selector2);
-        const workstreams = target4 === void 0 ? result2.workstreams : result2.workstreams.filter(({ id: id9 }) => id9 === target4);
+        const result3 = await api.workstreams(allProjects ? { allProjects: true } : selector2);
+        const workstreams = target4 === void 0 ? result3.workstreams : result3.workstreams.filter(({ id: id9 }) => id9 === target4);
         if (target4 !== void 0 && !workstreams.length) return fail2(`No workstream "${target4}".`);
-        return ok2(flags.json === true ? [] : workstreamTables(workstreams), { ...result2, workstreams });
+        return ok2(flags.json === true ? [] : workstreamTables(workstreams), { ...result3, workstreams });
       }
       if (action2 === "install") {
         const id9 = text(flags.as);
-        const result2 = await api.installFlowPreset({ ...selector2, preset: target4, ...id9 !== void 0 && { id: id9 } });
-        return result2.ok ? ok2([`Installed ${result2.id} · ${result2.path}`], result2) : factoryFailure(result2);
+        const result3 = await api.installFlowPreset({ ...selector2, preset: target4, ...id9 !== void 0 && { id: id9 } });
+        return result3.ok ? ok2([`Installed ${result3.id} · ${result3.path}`], result3) : factoryFailure(result3);
       }
-      const result = await api.flows(selector2);
-      if (!result.ok) return factoryFailure(result);
+      const result2 = await api.flows(selector2);
+      if (!result2.ok) return factoryFailure(result2);
       if (action2 === "presets") {
-        return ok2(result.presets.map((preset2) => `${preset2.id} · ${preset2.name} · ${preset2.installed ? "installed" : "not installed"} · teams: ${preset2.needs.teams.join(", ") || "none"} · commands: ${preset2.needs.commands.join(", ") || "none"}`), result);
+        return ok2(result2.presets.map((preset2) => `${preset2.id} · ${preset2.name} · ${preset2.installed ? "installed" : "not installed"} · teams: ${preset2.needs.teams.join(", ") || "none"} · commands: ${preset2.needs.commands.join(", ") || "none"}`), result2);
       }
-      const flows = target4 === void 0 ? result.flows : result.flows.filter(({ id: id9 }) => id9 === target4);
-      const bad = target4 === void 0 ? result.bad : result.bad.filter(({ id: id9 }) => id9 === target4);
+      const flows = target4 === void 0 ? result2.flows : result2.flows.filter(({ id: id9 }) => id9 === target4);
+      const bad = target4 === void 0 ? result2.bad : result2.bad.filter(({ id: id9 }) => id9 === target4);
       if (target4 !== void 0 && !flows.length && !bad.length) return fail2(`No workstream "${target4}".`);
       const badLines = bad.map(({ id: id9, code, message: message2 }) => `${id9}: ${message2} (${code})`);
       if (action2 === "check") {
         const lines2 = [...flows.flatMap(({ id: id9, problems }) => problems.length ? problems.map(({ text: text2 }) => `${id9} · ${text2}`) : [`${id9} · no problems`]), ...badLines];
-        const answer = ok2(lines2.length ? lines2 : ["No workstreams found."], { ...result, flows, bad });
+        const answer = ok2(lines2.length ? lines2 : ["No workstreams found."], { ...result2, flows, bad });
         return { ...answer, isError: bad.length > 0 || flows.some(({ problems }) => problems.length > 0) };
       }
       const lines = [...flows.map(({ flow, counts, problems }) => `${flow.name} · ${formatFlowCounts(counts)} · ${problems.length} problem${problems.length === 1 ? "" : "s"}`), ...badLines];
-      return ok2(lines.length ? lines : ["No workstreams found."], result);
+      return ok2(lines.length ? lines : ["No workstreams found."], result2);
     }
     case "items": {
       for (const flag2 of ["status", "kind", "project", "limit"]) if (isBlankFlag(flags[flag2])) return fail2(`--${flag2} needs a value.`);
@@ -41618,12 +41782,12 @@ function createStageObserver({ runs, terminalAlive, commands, decide, pollChecks
       }
     }
     if (effect.started && receipt3?.kind === "command" && commands) {
-      const result = await commands.poll(receipt3.handle);
-      if (!result) return null;
-      if (effect.type === "run-command") return { ...key4, ...result, type: "command-result" };
+      const result2 = await commands.poll(receipt3.handle);
+      if (!result2) return null;
+      if (effect.type === "run-command") return { ...key4, ...result2, type: "command-result" };
       const command = stageExitCommand(flow, project3);
       if (effect.type === "evaluate-exit" && command) {
-        return { ...key4, ...result, type: "exit-command-result", command };
+        return { ...key4, ...result2, type: "exit-command-result", command };
       }
     }
     return null;
@@ -41683,14 +41847,14 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
     if (errors.length === 1) throw errors[0];
     if (errors.length) throw new AggregateError(errors, "Workstream tick handlers failed.");
   }
-  async function commitStep(save, item, revision, at3, result, extra) {
+  async function commitStep(save, item, revision, at3, result2, extra) {
     const source = item.flow;
-    const events = result.events.map(({ operationId, at: at4, ...event }) => ({
+    const events = result2.events.map(({ operationId, at: at4, ...event }) => ({
       operationId,
       at: at4,
       event: event.kind === "command" && source?.workstream && source.block ? { ...event, data: { ...event.data, workstream: source.workstream, blockId: source.block } } : event
     }));
-    return save(item.id, result.state, result.status, at3, { expectedRevision: revision, ...result.visit, events, ...extra });
+    return save(item.id, result2.state, result2.status, at3, { expectedRevision: revision, ...result2.visit, events, ...extra });
   }
   async function transition(id9, selected, input2) {
     return items.withFlowLock(async (save) => {
@@ -41833,14 +41997,14 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         result: input2.timedOut || input2.exitCode === null ? "unclear" : input2.exitCode === 0 ? "pass" : "fail",
         detail: input2.exitCode === null ? `${input2.command} did not return an exit code` : `${input2.command} exited ${input2.exitCode}`
       } : input2;
-      const result = step(context, observed, signal);
+      const result2 = step(context, observed, signal);
       if (owner) {
-        const decided = result.events.find((event) => event.kind === "decision" && event.action === "decided");
+        const decided = result2.events.find((event) => event.kind === "decision" && event.action === "decided");
         if (!decided) return;
         decided.operationId = `owner-decision:${owner.operationId}`;
         decided.data = { ...decided.data, operationId: owner.operationId };
       }
-      if (command && result.state !== observed) result.events.unshift({
+      if (command && result2.state !== observed) result2.events.unshift({
         operationId: `${command.effectId}:exit-command:finished`,
         at: at3,
         kind: "command",
@@ -41850,39 +42014,39 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         runId: flow?.awaiting?.runId,
         data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs }
       });
-      if (input2.type === "resume" && result.state?.pendingHandoff && flow?.held) {
-        result.state = { ...result.state, pendingHandoff: { ...result.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
+      if (input2.type === "resume" && result2.state?.pendingHandoff && flow?.held) {
+        result2.state = { ...result2.state, pendingHandoff: { ...result2.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
       }
       const floor = pause.resume?.startedAt;
-      if (floor && result.state && result.state !== item.flow && !result.state.takenOver && (!result.state.clockFrom || compareTimestamps(result.state.clockFrom, floor) < 0)) {
-        result.state = { ...result.state, clockFrom: floor };
+      if (floor && result2.state && result2.state !== item.flow && !result2.state.takenOver && (!result2.state.clockFrom || compareTimestamps(result2.state.clockFrom, floor) < 0)) {
+        result2.state = { ...result2.state, clockFrom: floor };
       }
-      if (result.state === item.flow && !result.events.length && !result.visit) return item;
-      if (input2.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result.state !== flow) {
-        const finished = result.events.find((event) => event.kind === "team" && event.action === "finished");
+      if (result2.state === item.flow && !result2.events.length && !result2.visit) return item;
+      if (input2.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result2.state !== flow) {
+        const finished = result2.events.find((event) => event.kind === "team" && event.action === "finished");
         if (finished) finished.meta = "Arrived after the Escalate-after limit; the escalation was cleared.";
-        if (result.state) result.state = { ...result.state, clockFrom: at3 };
+        if (result2.state) result2.state = { ...result2.state, clockFrom: at3 };
       }
-      if (result.state?.held && !flow?.held) {
-        const { next: next2 } = result.state.held;
-        result.events.push({
+      if (result2.state?.held && !flow?.held) {
+        const { next: next2 } = result2.state.held;
+        result2.events.push({
           kind: "conductor",
           action: "held",
           actor: "conductor",
-          operationId: `held:${id9}:${result.state.seq}`,
+          operationId: `held:${id9}:${result2.state.seq}`,
           at: at3,
           text: `${itemLabel(item)} is held: the factory is paused`,
           data: { workstream: next2.workstream, blockId: next2.block }
         });
       }
-      const opened = result.state?.visit !== flow?.visit && result.status === "needs" && result.state?.awaiting?.code === "gate-waiting";
-      const nextFlow = result.state;
+      const opened = result2.state?.visit !== flow?.visit && result2.status === "needs" && result2.state?.awaiting?.code === "gate-waiting";
+      const nextFlow = result2.state;
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : void 0;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
       if (nextFlow?.workstream && candidate?.kind === "gate" && !skip) {
         const loaded = context.flows[nextFlow.workstream];
         const name2 = loaded && "flow" in loaded ? loaded.flow.name : nextFlow.workstream;
-        result.events.push({
+        result2.events.push({
           kind: "conductor",
           action: "gate-waiting",
           actor: "conductor",
@@ -41892,7 +42056,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
           meta: `${name2} › ${candidate.title}`
         });
       }
-      const updated = await commitStep(save, item, revision, at3, result, input2.type === "stage-closed" ? { attachRunId: input2.runId } : void 0);
+      const updated = await commitStep(save, item, revision, at3, result2, input2.type === "stage-closed" ? { attachRunId: input2.runId } : void 0);
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at3, skipped) : updated;
     });
@@ -41977,7 +42141,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         const at3 = clock();
         if (receipt3 && receipt3.kind === "stage" === (effect.type === "start-stage")) {
           const input2 = receipt3.kind === "stage" ? { type: "stage-started", runId: receipt3.runId } : { type: "command-started" };
-          const result = effect.type === "evaluate-exit" && receipt3.kind === "command" ? {
+          const result2 = effect.type === "evaluate-exit" && receipt3.kind === "command" ? {
             state: { ...current, pendingEffect: { ...effect, started: true } },
             status: item.status,
             effects: [],
@@ -41993,12 +42157,12 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
               data: { command: stageExitCommand(current, reservation.project) ?? null, line: receipt3.handle.line }
             }]
           } : step({ ...reservation.project, itemId: id9, projectId: item.projectId, at: at3 }, current, { ...input2, effectId: effect.id, visit: effect.visit });
-          if (!result.state || result.state === current) return;
-          if (receipt3.kind === "stage") result.state.workspacePath = receipt3.workspacePath;
-          else for (const event of result.events) if (event.kind === "command" && event.action === "started") {
+          if (!result2.state || result2.state === current) return;
+          if (receipt3.kind === "stage") result2.state.workspacePath = receipt3.workspacePath;
+          else for (const event of result2.events) if (event.kind === "command" && event.action === "started") {
             event.data = { ...event.data, line: receipt3.handle.line };
           }
-          await commitStep(save, item, revision, at3, result, {
+          await commitStep(save, item, revision, at3, result2, {
             launch: { ...launch, receipt: receipt3 },
             ...receipt3.kind === "stage" && receipt3.runId ? { attachRunId: receipt3.runId } : {}
           });
@@ -42166,8 +42330,8 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
     }
     for (const [projectId, { resume: pending }] of Object.entries(controls.state.projects)) {
       if (pending) await attempt(async () => {
-        const result = await resume(projectId, pending.operationId, false);
-        if (!result.ok) throw new Error(result.error.message);
+        const result2 = await resume(projectId, pending.operationId, false);
+        if (!result2.ok) throw new Error(result2.error.message);
       });
     }
     for (const [projectId, selected] of projects) {
@@ -42258,8 +42422,8 @@ async function applyLockedTransition(items, save, itemId, projectId, project3, i
 }
 async function reconcileFlows(projectId, save, deps) {
   const loaded = await deps.load(projectId);
-  const result = { returned: [], resumed: [], parked: [], problems: [], flows: {} };
-  if (!loaded) return result;
+  const result2 = { returned: [], resumed: [], parked: [], problems: [], flows: {} };
+  if (!loaded) return result2;
   const projectCache = deps.cache ? deps.cache.get(projectId) ?? (() => {
     const map2 = /* @__PURE__ */ new Map();
     deps.cache.set(projectId, map2);
@@ -42270,7 +42434,7 @@ async function reconcileFlows(projectId, save, deps) {
   for (const [flowId, entry] of Object.entries(loaded.flows)) {
     if ("flow" in entry) {
       if (entry.problems?.length) {
-        for (const problem of entry.problems) result.problems.push({ flowId, error: problem.text });
+        for (const problem of entry.problems) result2.problems.push({ flowId, error: problem.text });
         const previous = projectCache?.get(flowId);
         effectiveFlows[flowId] = previous ?? entry;
       } else {
@@ -42279,7 +42443,7 @@ async function reconcileFlows(projectId, save, deps) {
       }
     } else {
       invalid.add(flowId);
-      result.problems.push({ flowId, error: entry.error });
+      result2.problems.push({ flowId, error: entry.error });
       const previous = projectCache?.get(flowId);
       effectiveFlows[flowId] = previous ?? entry;
     }
@@ -42289,7 +42453,7 @@ async function reconcileFlows(projectId, save, deps) {
       if (!(cachedId in loaded.flows)) projectCache.delete(cachedId);
     }
   }
-  result.flows = effectiveFlows;
+  result2.flows = effectiveFlows;
   const pause = deps.state ? await deps.state.isPaused(projectId) : { paused: false };
   const allItems = await deps.items.all();
   const queued = deps.queued ? await deps.queued(projectId) : (await deps.items.engineRouteEntries(projectId)).map((entry) => ({
@@ -42324,19 +42488,19 @@ async function reconcileFlows(projectId, save, deps) {
       );
       if (updated2) {
         replaceItem(updated2);
-        result.returned.push(latest.id);
+        result2.returned.push(latest.id);
       }
       continue;
     }
     if (flow.takenOver) continue;
     if (latest.status !== "escalated" || flow.awaiting?.kind !== "escalation" || flow.awaiting.code !== "flow-problems") continue;
     if (flow.workstream && invalid.has(flow.workstream)) {
-      result.parked.push(latest.id);
+      result2.parked.push(latest.id);
       continue;
     }
     const recovery = flow.awaiting.recovery ?? null;
     if (!recovery) {
-      result.parked.push(latest.id);
+      result2.parked.push(latest.id);
       continue;
     }
     const updated = await applyLockedTransition(
@@ -42353,10 +42517,10 @@ async function reconcileFlows(projectId, save, deps) {
     );
     if (updated) {
       replaceItem(updated);
-      result.resumed.push(latest.id);
-    } else result.parked.push(latest.id);
+      result2.resumed.push(latest.id);
+    } else result2.parked.push(latest.id);
   }
-  return result;
+  return result2;
 }
 
 // src/worker/gate-pass.ts
@@ -42562,41 +42726,41 @@ var IntakeSweep = class {
   async runProject(project3, scheduled = false) {
     const { intake } = this.deps;
     const { projectId } = project3;
-    const result = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
+    const result2 = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
     if (this.active.has(projectId)) {
-      result.skipped = "busy";
-      if (!scheduled) await this.recordResult(projectId, result, false);
-      return result;
+      result2.skipped = "busy";
+      if (!scheduled) await this.recordResult(projectId, result2, false);
+      return result2;
     }
     this.active.add(projectId);
     let record2 = true;
     try {
       const context = await intake.contextFor(project3);
       const previous = await intake.store.sweepState(projectId);
-      if (scheduled && (context.paused || previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at))) {
+      if (scheduled && (context.paused || previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result2.at))) {
         record2 = false;
-        return result;
+        return result2;
       }
       if (!context.paused) await intake.recoverProject(project3);
-      result.nextAt = nextSweepAt(result.at, context.settings);
-      if (context.paused) result.skipped = "paused";
-      else await this.process(context, result);
+      result2.nextAt = nextSweepAt(result2.at, context.settings);
+      if (context.paused) result2.skipped = "paused";
+      else await this.process(context, result2);
     } catch (error62) {
-      result.errors.push({ source: "sweep", ...intakeError(error62) });
-      if (scheduled && result.nextAt === null) {
+      result2.errors.push({ source: "sweep", ...intakeError(error62) });
+      if (scheduled && result2.nextAt === null) {
         record2 = false;
         await intake.recordPrecheckError(projectId, intakeError(error62));
       }
     } finally {
       try {
-        if (record2) await this.recordResult(projectId, result, true);
+        if (record2) await this.recordResult(projectId, result2, true);
       } finally {
         this.active.delete(projectId);
       }
     }
-    return result;
+    return result2;
   }
-  async process(context, result) {
+  async process(context, result2) {
     const { intake, items, receipt: receipt3 } = this.deps;
     const { projectId } = context.project;
     const local = await intake.inspect(context, { discover: false });
@@ -42607,7 +42771,7 @@ var IntakeSweep = class {
         if (intakeEligibility(await intake.contextFor(context.project), "manual", "committed-audit")) await intake.auditRequest(request2);
       } catch (error62) {
         failedRequests.add(request2.id);
-        result.errors.push({ source: "manual", ...intakeError(error62) });
+        result2.errors.push({ source: "manual", ...intakeError(error62) });
       }
     }
     for (const audit of local.sendAudits) {
@@ -42615,7 +42779,7 @@ var IntakeSweep = class {
         if (intakeEligibility(await intake.contextFor(context.project), "github", "committed-audit")) await intake.auditSend(audit);
       } catch (error62) {
         failedKeys.add(sourceKeyOf(projectId, { kind: "github", repository: audit.chunk.repository, number: audit.number }));
-        result.errors.push({ source: "github", ...intakeError(error62) });
+        result2.errors.push({ source: "github", ...intakeError(error62) });
       }
     }
     let persistedItems;
@@ -42629,35 +42793,35 @@ var IntakeSweep = class {
         await this.auditClaim(context, claim2, item);
       } catch (error62) {
         failedKeys.add(claim2.key);
-        result.errors.push({ source: claim2.source, ...intakeError(error62) });
+        result2.errors.push({ source: claim2.source, ...intakeError(error62) });
       }
     }
     const sourcesOff = !intakeEligibility(context, "manual", "admission") && !intakeEligibility(context, "github", "admission");
     if (!receipt3 || sourcesOff) {
-      if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
-      else result.ran = true;
+      if (result2.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result2.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
+      else result2.ran = true;
       return;
     }
     const fresh = await intake.contextFor(context.project);
     if (fresh.paused) {
-      result.skipped = "paused";
+      result2.skipped = "paused";
       return;
     }
     const inspection = await intake.inspect(fresh);
-    result.ran = true;
-    if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
+    result2.ran = true;
+    if (inspection.discoveryError) result2.errors.push({ source: "github", ...inspection.discoveryError });
     for (const candidate of inspection.candidates) {
       if (failedKeys.has(candidate.key) || candidate.requestId && failedRequests.has(candidate.requestId)) continue;
       try {
         const current = await intake.contextFor(context.project);
         if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt3);
+        await this.advance(current, candidate, result2, receipt3);
       } catch (error62) {
-        result.errors.push({ source: candidate.source, ...intakeError(error62) });
+        result2.errors.push({ source: candidate.source, ...intakeError(error62) });
       }
     }
   }
-  async advance(context, { confirmCreate, ...candidate }, result, receipt3) {
+  async advance(context, { confirmCreate, ...candidate }, result2, receipt3) {
     const { intake, items, writer, beforeRoute } = this.deps;
     if (candidate.requestId) {
       const request2 = confirmCreate && candidate.issue ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels) : await intake.store.getRequest(context.project.projectId, candidate.requestId);
@@ -42665,7 +42829,7 @@ var IntakeSweep = class {
       if (request2.issueLabels) candidate.labels = request2.issueLabels;
       await intake.auditRequest(request2);
     }
-    const claim2 = await intake.store.bindClaim({ ...candidate, at: result.at });
+    const claim2 = await intake.store.bindClaim({ ...candidate, at: result2.at });
     let item;
     if (claim2.itemId) {
       const existing = await items.get(claim2.itemId);
@@ -42685,7 +42849,7 @@ var IntakeSweep = class {
         sourceRef
       }, (value) => itemMatchesClaim(value, claim2), claim2.at);
       item = saved.item;
-      if (saved.created) result.claimed.push({ itemId: item.id, source: claim2.source, issue: claim2.issue, title: claim2.title });
+      if (saved.created) result2.claimed.push({ itemId: item.id, source: claim2.source, issue: claim2.issue, title: claim2.title });
       await intake.store.recordClaimItem(claim2.key, item.id);
     }
     const latest = await intake.contextFor(context.project);
@@ -42698,7 +42862,7 @@ var IntakeSweep = class {
       if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
         throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
       }
-      if (outcome === "routed") result.routed++;
+      if (outcome === "routed") result2.routed++;
       await intake.store.acknowledgeClaim(claim2.key, "routeAcknowledged");
     }
     await intake.store.completeClaim(claim2.key);
@@ -42726,20 +42890,20 @@ var IntakeSweep = class {
     }
     await this.deps.intake.store.acknowledgeClaim(claim2.key, "auditAcknowledged");
   }
-  async recordResult(projectId, result, save) {
-    if (save && result.nextAt !== null) {
-      const outcome2 = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
+  async recordResult(projectId, result2, save) {
+    if (save && result2.nextAt !== null) {
+      const outcome2 = result2.errors.length ? "error" : result2.skipped ? "skipped" : "ran";
       try {
-        await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome2, reason: result.errors[0]?.code ?? result.skipped });
+        await this.deps.intake.store.recordSweep(projectId, { at: result2.at, result: outcome2, reason: result2.errors[0]?.code ?? result2.skipped });
       } catch (error62) {
         const failure5 = intakeError(error62);
-        if (!result.errors.some(({ code, message: message2 }) => code === failure5.code && message2 === failure5.message)) {
-          result.errors.push({ source: "sweep", ...failure5 });
+        if (!result2.errors.some(({ code, message: message2 }) => code === failure5.code && message2 === failure5.message)) {
+          result2.errors.push({ source: "sweep", ...failure5 });
         }
       }
     }
-    const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
-    const reason2 = result.errors[0]?.code ?? result.skipped;
+    const outcome = result2.errors.length ? "error" : result2.skipped ? "skipped" : "ran";
+    const reason2 = result2.errors[0]?.code ?? result2.skipped;
     try {
       await this.deps.writer.recordOnce(`intake-sweep:${randomUUID13()}`, {
         kind: "automation",
@@ -42747,11 +42911,11 @@ var IntakeSweep = class {
         text: "Intake sweep ran",
         projectId,
         actor: "automation",
-        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : "Nothing new to route"),
-        data: { result: outcome, reason: reason2, claimed: result.claimed.length, automation: "Intake sweep" }
-      }, result.at);
+        meta: result2.errors[0]?.message ?? (result2.claimed.length || result2.routed ? `${result2.claimed.length} new · ${result2.routed} routed` : "Nothing new to route"),
+        data: { result: outcome, reason: reason2, claimed: result2.claimed.length, automation: "Intake sweep" }
+      }, result2.at);
     } catch (error62) {
-      result.errors.push({ source: "sweep", ...intakeError(error62) });
+      result2.errors.push({ source: "sweep", ...intakeError(error62) });
     }
   }
 };
@@ -42978,13 +43142,13 @@ async function pollPrChecks(port, item, now2 = Date.now()) {
   if (!workspacePath) {
     return { type: "exit-result", effectId: effect.id, visit: effect.visit, result: "unclear", detail: "The item has no worktree to check PR status." };
   }
-  const result = await port.check(workspacePath);
-  if (result.status === "pending") return null;
-  if (result.status === "absent" && now2 < Date.parse(flow.awaiting.at) + DISCOVERY_GRACE_MS) return null;
-  if (result.status === "unclear" || result.status === "absent") {
-    return { type: "exit-result", effectId: effect.id, visit: effect.visit, result: "unclear", detail: result.detail };
+  const result2 = await port.check(workspacePath);
+  if (result2.status === "pending") return null;
+  if (result2.status === "absent" && now2 < Date.parse(flow.awaiting.at) + DISCOVERY_GRACE_MS) return null;
+  if (result2.status === "unclear" || result2.status === "absent") {
+    return { type: "exit-result", effectId: effect.id, visit: effect.visit, result: "unclear", detail: result2.detail };
   }
-  return { type: "checks-result", effectId: effect.id, visit: effect.visit, result: result.status, detail: result.detail };
+  return { type: "checks-result", effectId: effect.id, visit: effect.visit, result: result2.status, detail: result2.detail };
 }
 
 // src/worker/retention.ts
@@ -43008,8 +43172,8 @@ function createRetention(deps) {
     }
   }
   async function protectedRuns() {
-    const result = /* @__PURE__ */ new Set();
-    if (!validateFactoryPaths(deps.stateRoot, deps.stateDir, "items")) return result;
+    const result2 = /* @__PURE__ */ new Set();
+    if (!validateFactoryPaths(deps.stateRoot, deps.stateDir, "items")) return result2;
     for (const name2 of await readdir9(join28(deps.stateDir, "items"))) {
       if (!name2.endsWith(".json")) continue;
       const id9 = name2.slice(0, -5);
@@ -43022,15 +43186,15 @@ function createRetention(deps) {
       const item = await deps.workItems.get(id9);
       if (!item) throw new Error(`Unreadable work item ${name2}.`);
       if (item.status !== "shipped" && item.status !== "ended") {
-        for (const visit5 of item.visits) if (visit5.runId) result.add(visit5.runId);
+        for (const visit5 of item.visits) if (visit5.runId) result2.add(visit5.runId);
       }
     }
-    return result;
+    return result2;
   }
   async function resolve4(selector2) {
-    const result = await deps.projects.factoryRoot(selector2);
-    if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code });
-    return result;
+    const result2 = await deps.projects.factoryRoot(selector2);
+    if (!result2.ok) throw Object.assign(new Error(result2.error.message), { code: result2.error.code });
+    return result2;
   }
   async function plan(project3, now2) {
     const settings = await deps.projects.readFactorySettings(project3.root);
@@ -43068,38 +43232,38 @@ function createRetention(deps) {
       if (await matches(lead.path, true)) closed.push(run);
     }
     const chainKept = /* @__PURE__ */ new Set();
-    let result = planRetention({ rows, closed, openRunIds, chainKept, settings: settings.settings.archive, now: now2 });
+    let result2 = planRetention({ rows, closed, openRunIds, chainKept, settings: settings.settings.archive, now: now2 });
     for (; ; ) {
-      const removable = new Set(result.remove.map((row3) => row3.id));
+      const removable = new Set(result2.remove.map((row3) => row3.id));
       let changed = false;
       for (const run of allRuns) if (!removable.has(run.id) && run.supersededBy && !chainKept.has(run.supersededBy)) {
         chainKept.add(run.supersededBy);
         changed = true;
       }
       if (!changed) break;
-      result = planRetention({ rows, closed, openRunIds, chainKept, settings: settings.settings.archive, now: now2 });
+      result2 = planRetention({ rows, closed, openRunIds, chainKept, settings: settings.settings.archive, now: now2 });
     }
     let bytes = 0;
-    for (const row3 of result.remove) {
+    for (const row3 of result2.remove) {
       const path = join28(deps.stateDir, "archive", `${row3.id}.json`);
       if (!validateStateFile(path)) throw new Error(`Archived run ${row3.id} is missing.`);
       bytes += (await stat3(path)).size;
     }
-    return { ...result, bytes, ended: rows.length + closed.length, settings: settings.settings.archive };
+    return { ...result2, bytes, ended: rows.length + closed.length, settings: settings.settings.archive };
   }
   async function preview(selector2) {
     const project3 = await resolve4(selector2);
-    const result = await plan(project3, Date.parse(deps.clock()));
+    const result2 = await plan(project3, Date.parse(deps.clock()));
     const last2 = await state();
     return {
-      keepDays: result.settings.keepDays,
-      keepAtLeast: result.settings.keepAtLeast,
-      ended: result.ended,
-      wouldRemove: result.remove.length,
-      wouldRemoveBytes: result.bytes,
-      keptByMinimum: result.keptByMinimum,
-      keptByOpenItem: result.keptByOpenItem,
-      keptByChain: result.keptByChain,
+      keepDays: result2.settings.keepDays,
+      keepAtLeast: result2.settings.keepAtLeast,
+      ended: result2.ended,
+      wouldRemove: result2.remove.length,
+      wouldRemoveBytes: result2.bytes,
+      keptByMinimum: result2.keptByMinimum,
+      keptByOpenItem: result2.keptByOpenItem,
+      keptByChain: result2.keptByChain,
       last: last2 ? { at: last2.lastRunAt, removed: last2.removed, bytes: last2.bytes, error: last2.error } : null,
       storePath: deps.store.dir
     };
@@ -43380,8 +43544,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       for (const [projectId, { resume }] of Object.entries(controls.state.projects)) {
         if (!resume) continue;
         await engine.resume(projectId, resume.operationId, false).then(
-          (result) => {
-            if (!result.ok) throw new Error(result.error.message);
+          (result2) => {
+            if (!result2.ok) throw new Error(result2.error.message);
           }
         ).catch(recovering(`Resume of ${projectId}`));
       }
@@ -43445,8 +43609,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     const returnToFactory = createReturnToFactory({ items: workItems, writer: factoryWriter, clock, project: projects.project, log });
     const factoryActions = {
       returnToFactory: { panelOnly: true, execute: async ({ itemId, seq: seq2 }, { projectId }) => {
-        const result = await returnToFactory({ itemId, seq: seq2, projectId });
-        if (!result.ok) {
+        const result2 = await returnToFactory({ itemId, seq: seq2, projectId });
+        if (!result2.ok) {
           const message2 = {
             gone: "This item is no longer taken over.",
             "not-taken-over": "This item is no longer taken over.",
@@ -43454,21 +43618,21 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
             "workstream-busy": "Another item is ahead in this workstream. Return this one when the workstream is free.",
             "cleanup-pending": "Take over has not finished closing the old run. Try again after cleanup finishes.",
             "flow-unavailable": "Could not read the item's workstream. Try again after checking its factory settings."
-          }[result.reason];
+          }[result2.reason];
           throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", message2);
         }
         void engine.tick().catch((error62) => log(`Factory return dispatch: ${String(error62)}`));
-        return { lands: result.lands };
+        return { lands: result2.lands };
       } },
       resume: { execute: async (_, { projectId, operationId, principal }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
         if (!current.ok) throw new ApprovalError("APPROVAL_UNREADABLE", current.error.message);
         if (!current.paused) return { projectId, changed: false };
-        const result = await engine.resume(projectId, operationId, true, principal.via);
-        if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
-        if (result.changed) void resumeFactoryStaffing(projectId);
-        return { projectId, changed: result.changed };
+        const result2 = await engine.resume(projectId, operationId, true, principal.via);
+        if (!result2.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result2.error.message);
+        if (result2.changed) void resumeFactoryStaffing(projectId);
+        return { projectId, changed: result2.changed };
       } }
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
@@ -43502,10 +43666,10 @@ function startFactorySweeps(tick, intake, listProjects, log) {
   let ticking = false;
   let stopped = false;
   const schedule = (run) => {
-    const result = tail.then(() => stopped ? void 0 : run());
-    tail = result.catch(() => {
+    const result2 = tail.then(() => stopped ? void 0 : run());
+    tail = result2.catch(() => {
     });
-    return result;
+    return result2;
   };
   const stopSweep = startSweep(async () => {
     if (ticking) return;
@@ -43711,11 +43875,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
         port: {
           ...unverifiedAutomationPort,
           list: async (specs) => {
-            const result = await adapter.runCli(["automations", "list"], 15e3);
-            if (!Array.isArray(result?.automations) || !result.automations.every((row3) => row3 && typeof row3.name === "string" && typeof row3.projectId === "string")) {
+            const result2 = await adapter.runCli(["automations", "list"], 15e3);
+            if (!Array.isArray(result2?.automations) || !result2.automations.every((row3) => row3 && typeof row3.name === "string" && typeof row3.projectId === "string")) {
               return { kind: "error", message: "The Orca automation list did not report project-scoped rows." };
             }
-            return { kind: "supported", value: specs.flatMap(({ name: name2 }) => result.automations.some((row3) => row3.name === name2 && row3.projectId === project3.projectId) ? [name2] : []) };
+            return { kind: "supported", value: specs.flatMap(({ name: name2 }) => result2.automations.some((row3) => row3.name === name2 && row3.projectId === project3.projectId) ? [name2] : []) };
           }
         }
       });
@@ -43804,6 +43968,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "runs",
     "teamFiles",
     "workstreamEditContext",
+    "workstreamImpact",
     "workstreams"
   ]);
   const fromBoard = (caller) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
@@ -43818,7 +43983,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.panels.handle(`api.${name2}`, async (input2, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave") && !board) {
+      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave" || name2 === "workstreamImpact") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name2 === "intakeAutomations" && input2?.create === true) throw new Error("Automation creation is only available from the CLI.");
@@ -43843,9 +44008,9 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     actions: {
       ...factoryActions,
       pauseAsOwner: { execute: async (_, { projectId, principal }) => {
-        const result = await api.pause({ projectId }, principal.via);
-        if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
-        return { ...result };
+        const result2 = await api.pause({ projectId }, principal.via);
+        if (!result2.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result2.error.message);
+        return { ...result2 };
       } }
     },
     prepareResumeId: async (projectId, operationId) => {
@@ -43928,14 +44093,14 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     return next(changedPrompt ?? event);
   });
   orca2.commands.register("conductor.openFactory", async () => {
-    const result = await api.openBoard();
-    return result.ok ? void 0 : result.error.message;
+    const result2 = await api.openBoard();
+    return result2.ok ? void 0 : result2.error.message;
   });
   orca2.commands.register("conductor.openLatestReport", async () => {
     const run = store2.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (!run) return "No team run yet.";
-    const result = await api.openReport({ runId: run.id });
-    return result.ok ? void 0 : result.error;
+    const result2 = await api.openReport({ runId: run.id });
+    return result2.ok ? void 0 : result2.error;
   });
   orca2.commands.register("conductor.installCommand", async () => {
     try {
