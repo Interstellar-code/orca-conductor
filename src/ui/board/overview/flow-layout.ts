@@ -1,0 +1,63 @@
+interface Rect { x: number; y: number; width: number; height: number }
+interface FlowGroup { id: string; teams: { name: string }[] }
+interface FlowEdge { id: string; from: string; to: string; kind: string }
+interface FlowInput { groups: FlowGroup[]; edges: FlowEdge[] }
+interface FlowPath { d: string; label: { x: number; y: number } }
+
+function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
+  const mx = (x1 + x2) / 2;
+  return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: (y1 + y2) / 2 - 6 } };
+}
+
+export function layoutFlow(view: FlowInput) {
+  const groups: { id: string; y: number }[] = [];
+  const teams: (Rect & { name: string; groupId: string })[] = [];
+  let nextY = 0;
+  for (const group of view.groups) {
+    if (!group.teams.length) continue;
+    groups.push({ id: group.id, y: nextY });
+    for (const [index, team] of group.teams.entries()) {
+      teams.push({ name: team.name, groupId: group.id, x: 906, y: nextY + 22 + 62 * index, width: 394, height: 54 });
+    }
+    nextY += 22 + 62 * (group.teams.length - 1) + 54 + 10;
+  }
+  const height = Math.max(436, nextY ? nextY - 8 : 0);
+  const top = height / 2 - 100;
+  const nodes = {
+    github: { x: 0, y: top - 48, width: 230, height: 54 },
+    manual: { x: 0, y: top + 28, width: 230, height: 54 },
+    you: { x: 0, y: top + 182, width: 230, height: 54 },
+    conductor: { x: 485, y: top, width: 230, height: 200 },
+    automation: { x: 485, y: top + 234, width: 230, height: 70 },
+  };
+  const paths: Record<string, FlowPath> = {};
+  const teamById = new Map(teams.map((team) => [`team:${team.name}`, team]));
+  const right = view.edges.flatMap((edge) => {
+    const outgoing = edge.from === "conductor";
+    const team = teamById.get(outgoing ? edge.to : edge.from);
+    if (!team || (!outgoing && edge.to !== "conductor")) return [];
+    return [{ edge, outgoing, y: team.y + 27 }];
+  }).sort((a, b) => a.y - b.y || Number(b.outgoing) - Number(a.outgoing) || a.edge.id.localeCompare(b.edge.id));
+  for (let first = 0; first < right.length;) {
+    let end = first + 1;
+    while (end < right.length && right[end].y === right[first].y) end++;
+    const step = Math.min(16, 40 / Math.max(1, end - first - 1));
+    for (let i = first; i < end; i++) right[i].y += (i - first - (end - first - 1) / 2) * step;
+    first = end;
+  }
+  const samplePorts = [32, 46, 64, 88, 110, 144, 172];
+  right.forEach(({ edge, outgoing, y }, index) => {
+    const port = top + (right.length === 7 ? samplePorts[index] : right.length === 1 ? 100 : 30 + 140 * index / (right.length - 1));
+    paths[edge.id] = outgoing ? curve(715, port, 900, y) : curve(906, y, 721, port);
+  });
+  for (const edge of view.edges) {
+    switch (edge.kind) {
+      case "issues": paths[edge.id] = curve(230, top - 21, 479, top + 42); break;
+      case "requests": paths[edge.id] = curve(230, top + 55, 479, top + 78); break;
+      case "waiting": paths[edge.id] = curve(485, top + 132, 236, top + 201); break;
+      case "approved": paths[edge.id] = curve(230, top + 219, 479, top + 168); break;
+      case "tick": paths[edge.id] = { d: `M600,${top + 232} L600,${top + 206}`, label: { x: 608, y: top + 222 } }; break;
+    }
+  }
+  return { width: 1300, height, nodes, groups, teams, paths };
+}

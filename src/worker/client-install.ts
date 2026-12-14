@@ -2,7 +2,7 @@
 import { closeSync, fchmodSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { conductorStateRoot, currentFile } from "../shared/paths";
-import { CLIENT_BIN } from "./client";
+import { CLIENT_BIN } from "../shared/client-help";
 
 export { currentFile };
 

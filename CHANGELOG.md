@@ -4,6 +4,21 @@ All notable changes to Orca Conductor are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
+
+### Added
+- Full Factory board navigation and view contracts landed as foundations only; the sidebar remains the live surface ([#189](https://github.com/Interstellar-code/orca-conductor/pull/189)).
+
+### Fixed
+- Added verified owner attribution for CLI factory pause and hardened factory stage, routing, and approval handling ([#190](https://github.com/Interstellar-code/orca-conductor/pull/190)).
+- Pending Batch A: both launchers show general help offline, `orca-conductor` reports its bundle version offline, and help documents exit 4 under the relevant intake commands ([#83](https://github.com/Interstellar-code/orca-conductor/issues/83), [#79](https://github.com/Interstellar-code/orca-conductor/issues/79), [#159](https://github.com/Interstellar-code/orca-conductor/issues/159)).
+
+### Changed
+- Pending Batch A: centralized sidebar chip and age copy without changing what users see, and refreshed the two existing development typings ([#176](https://github.com/Interstellar-code/orca-conductor/issues/176), [#80](https://github.com/Interstellar-code/orca-conductor/issues/80)).
+- Pending Batch A: documented the live factory and its limits, corrected README formatting and contributor guidance, and recorded what F11.1 staged versus what F11.2 activated ([#85](https://github.com/Interstellar-code/orca-conductor/issues/85), [#114](https://github.com/Interstellar-code/orca-conductor/issues/114), [#87](https://github.com/Interstellar-code/orca-conductor/issues/87), [#177](https://github.com/Interstellar-code/orca-conductor/issues/177), [#86](https://github.com/Interstellar-code/orca-conductor/issues/86)).
+
 ## [0.11.2] - 2026-12-13
 ### Fixed
 - Panel owner actions (Approve, factory settings, routing rules) are recognised as coming from the panel again, instead of being refused with GRANT_FORBIDDEN ([#187](https://github.com/Interstellar-code/orca-conductor/pull/187)).

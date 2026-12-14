@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { buildSync } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { version as packageVersion } from "../package.json";
 import { requestOwnerAction } from "../src/cli/orca-conductor";
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
@@ -125,6 +126,78 @@ describe("orca-conductor's arguments", () => {
     expect(parseArgs({ args: ["--wait", "120", "x"] })).toEqual({ words: ["x"], flags: { wait: "120" } });
     expect(parseArgs({ args: ["--mode=team", "--", "--not-a-flag"] })).toEqual({ words: ["--not-a-flag"], flags: { mode: "team" } });
   });
+});
+
+describe("offline CLI bundles", () => {
+  function withBundle(name: "orca-conductor" | "agent-team", test: (invoke: (...args: string[]) => SpawnSyncReturns<string>) => void) {
+    const root = mkdtempSync(join(tmpdir(), "conductor-offline-"));
+    try {
+      const outfile = join(root, "dist", `${name}.cjs`);
+      const home = join(root, "home");
+      mkdirSync(home);
+      buildSync({ entryPoints: [`src/cli/${name}.ts`], outfile, platform: "node", format: "cjs", bundle: true });
+      const env = { HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot };
+      test((...args) => spawnSync(process.execPath, [outfile, ...args], { encoding: "utf8", input: "", env, timeout: 10_000 }));
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  }
+
+  it.each(["orca-conductor", "agent-team"] as const)("%s prints general help without a worker", (name) => {
+    withBundle(name, (invoke) => {
+      for (const args of [["help"], ["--help"], ["-h"], []]) {
+        const result = invoke(...args);
+        expect(result).toMatchObject({ status: 0, stderr: "" });
+        if (name === "orca-conductor") {
+          expect(result.stdout).toContain("orca-conductor start <path>");
+        } else {
+          expect(result.stdout).toMatch(/Lead commands:[\s\S]*agent-team brief[\s\S]*Member commands:[\s\S]*agent-team task/);
+          expect(result.stdout).toContain("agent-team check-team");
+          expect(result.stdout).toContain("agent-team help <command>");
+        }
+      }
+    });
+  }, 15_000);
+
+  it("reports the external bundle's version in text and JSON", () => {
+    withBundle("orca-conductor", (invoke) => {
+      for (const spelling of ["version", "--version"]) {
+        expect(invoke(spelling)).toMatchObject({ status: 0, stderr: "", stdout: `${packageVersion}\n` });
+      }
+      const result = invoke("version", "--json");
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+      expect(JSON.parse(result.stdout)).toEqual({ ok: true, version: packageVersion });
+    });
+  });
+
+  it("advertises version in the external launcher's JSON help", () => {
+    withBundle("orca-conductor", (invoke) => {
+      const result = invoke("help", "--json");
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+      expect(JSON.parse(result.stdout)).toEqual({ ok: true, help: expect.stringContaining("orca-conductor version | --version") });
+    });
+  });
+
+  it.each([["orca-conductor", "projects"], ["agent-team", "check-team"]] as const)("%s %s still fails without a worker", (name, command) => {
+    withBundle(name, (invoke) => {
+      expect(invoke(command)).toMatchObject({ status: 2, stdout: "", stderr: expect.stringContaining("not running") });
+    });
+  });
+});
+
+it("attributes intake exit codes to the pending and sweep commands, not automations", async () => {
+  const { run } = harness();
+  const reply = await run("help");
+  expect(reply).toMatchObject({ isError: false, data: { help: reply.text } });
+  expect(reply.text).not.toContain("orca-conductor version");
+  const section = (command: string) => reply.text.split(`  orca-conductor ${command} `)[1]?.split("\n  orca-conductor ")[0];
+  const pending = /exit(?:s)? 4\b.*no actionable work.*no overriding error/i;
+  expect(section("factory pending")).toMatch(pending);
+  const intake = section("intake pending|sweep");
+  expect(intake).toMatch(pending);
+  expect(intake).toMatch(/sweep.*exits 1.*errors.*even.*skipped/i);
+  expect(intake).toMatch(/otherwise.*exits 4.*skipped.*0.*completed.*zero items/i);
+  expect(section("intake automations")).not.toMatch(/exit/i);
 });
 
 describe("starting a team session", () => {

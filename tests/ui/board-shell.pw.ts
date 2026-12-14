@@ -1,0 +1,188 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { BoardScenario } from "../../dev/board-fixtures";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
+import { expectLook, expectNoSideScroll } from "./harness";
+
+const scenes = {
+  running: ["Running", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
+  quiet: ["Waiting on you · 0", "Intake off", "never run", "0 open"],
+  paused: ["Paused", "6 in flight"],
+  "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5"],
+  "all-paused": ["Paused", "9 in flight"],
+  "summary-error": ["Running", "Could not read the factory: The summary could not be read."],
+  "automation-error": ["Intake sweep failed"],
+  "status-unreadable": ["The factory state could not be read.", "6 in flight"],
+  "settings-error": ["The settings could not be read.", "6 in flight", "Waiting on you · 3"],
+  "settings-rejected": ["Settings transport failed.", "6 in flight", "Waiting on you · 3"],
+  "refresh-held": ["6 in flight"],
+  "no-project": ["Orca no longer knows this project. Switch to All projects to see the other factories."],
+  "bad-file": ["This file doesn't point to a software factory."],
+  "missing-file": ["This file doesn't point to a software factory."],
+  loading: ["Updating…"],
+  "long-text": ["Factory migration and integration infrastructure engineering", "Workstreams and automation configuration history across all environments"],
+  "tabs-all": ["Overview"],
+  "approvals-only": ["Approvals"],
+  "no-tabs": ["No factory views are available yet."],
+  "leave-guard": ["Unsaved changes"],
+} satisfies Record<BoardScenario, readonly string[]>;
+
+const order = ["Overview", "Inbox", "Approvals", "Workstreams", "Teams", "Runs", "Archive", "Activity", "Settings"];
+const root = (page: Page) => page.locator("#root > .fb-shell");
+const nav = (page: Page) => page.getByRole("navigation", { name: "Factory views" });
+const strip = (page: Page) => page.getByRole("region", { name: "Factory status" });
+const tab = (page: Page, name: string) => nav(page).getByRole("button", { name, exact: true });
+const active = (page: Page, name: string) => expect(tab(page, name)).toHaveAttribute("aria-current", "page");
+const action = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const requests = (page: Page) => page.evaluate(() => (window as unknown as {
+  __boardRequests: { name: string; input: Record<string, unknown> }[];
+}).__boardRequests);
+
+async function checkSurface(page: Page, errors: string[]) {
+  await expectNoSideScroll(page);
+  await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory|Pause factory|Resume factory)\b/i);
+  expect(errors, "console and uncaught page errors").toEqual([]);
+}
+
+for (const width of BOARD_WIDTHS) {
+  for (const scenario of Object.keys(scenes) as BoardScenario[]) {
+    test(`${scenario} at ${width}px`, async ({ page }) => {
+      const errors = await openBoardPage(page, { scenario, width, tab: scenario === "approvals-only" ? undefined : "overview" });
+      for (const text of scenes[scenario]) await expect(root(page)).toContainText(text);
+      if (scenario === "bad-file" || scenario === "missing-file") {
+        await expect(page.getByRole("heading", { name: "Software factory" })).toHaveCount(0);
+      } else if (scenario === "no-tabs") {
+        await expect(nav(page)).toHaveCount(0);
+      } else if (scenario === "approvals-only") {
+        await expect(nav(page).getByRole("button")).toHaveText(["Approvals"]);
+        await active(page, "Approvals");
+      } else {
+        await active(page, "Overview");
+      }
+      if (scenario === "all-projects" || scenario === "all-paused") {
+        await expect(strip(page).getByText("Intake", { exact: true })).toHaveCount(0);
+        const reads = await requests(page);
+        expect(reads.filter(({ name }) => name === "api.factoryStatus").map(({ input }) => input)).toEqual([
+          { projectId: "web" }, { projectId: "api" }, { projectId: "docs" },
+        ]);
+        expect(reads.some(({ name }) => name === "api.factorySettings")).toBe(false);
+      }
+      if (scenario === "status-unreadable") await expect(root(page)).not.toContainText("Running");
+      if (scenario === "summary-error" || scenario === "loading") {
+        await expect(root(page)).not.toContainText(/\d+ in flight|Waiting on you · \d+/);
+        await expect(strip(page).getByText("In flight", { exact: true })).toHaveCount(0);
+      }
+      await expect(root(page)).toMatchAriaSnapshot({ name: `board-${scenario}.aria.yml` });
+      await expectLook(page, root(page), `board-${scenario}-${width}.png`);
+      await checkSurface(page, errors);
+      if (scenario === "running" || scenario === "summary-error") {
+        const before = (await requests(page)).filter(({ name }) => name === "api.factorySummary").length;
+        await action(page, scenario === "running" ? "Refresh" : "Retry").click();
+        await expect.poll(async () => (await requests(page)).filter(({ name, input }) => name === "api.factorySummary" && input.projectId === "web").length).toBe(before + 1);
+        await expect(action(page, "Refresh")).toBeEnabled();
+      }
+      if (scenario === "running" || scenario === "automation-error") {
+        await action(page, scenario === "running" ? "Waiting on you · 3" : "Intake sweep failed").click();
+        await active(page, scenario === "running" ? "Approvals" : "Activity");
+        await expect(strip(page)).toHaveCount(0);
+      }
+      if (scenario === "no-project") {
+        await page.getByRole("tab", { name: "All projects", exact: true }).click();
+        await expect(root(page)).toContainText("9 in flight");
+        expect((await requests(page)).filter(({ name }) => name === "api.panelScope")).toEqual([{ name: "api.panelScope", input: {} }]);
+      }
+      await checkSurface(page, errors);
+    });
+  }
+
+  test(`tab order and Back restoration at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { scenario: "tabs-all", tab: "activity", width });
+    await expect(nav(page).getByRole("button")).toHaveText(order);
+    await active(page, "Activity");
+    const filter = page.getByRole("textbox", { name: "Activity filter" });
+    await filter.fill("hand-offs");
+    await action(page, "Open example run").click();
+    await active(page, "Runs");
+    await expect(page.getByText("Run: example", { exact: true })).toBeVisible();
+    const back = action(page, "Back to Activity");
+    await expect(back).toBeVisible();
+    await expect(root(page)).toMatchAriaSnapshot({ name: "board-back.aria.yml" });
+    await expectLook(page, root(page), `board-back-${width}.png`);
+    await checkSurface(page, errors);
+    await back.click();
+    await active(page, "Activity");
+    await expect(filter).toHaveValue("hand-offs");
+    await action(page, "Open example run").click();
+    await tab(page, "Inbox").click();
+    await expect(back).toHaveCount(0);
+    for (const name of order) {
+      await tab(page, name).click();
+      await active(page, name);
+      await expect(strip(page)).toHaveCount(name === "Overview" ? 1 : 0);
+      await checkSurface(page, errors);
+    }
+  });
+
+  test(`dirty guard covers every navigation source at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { scenario: "leave-guard", width });
+    for (const [from, source, target] of [
+      ["Overview", "Inbox", "Inbox"], ["Inbox", "Open example run", "Runs"],
+      ["Runs", "Back to Inbox", "Inbox"], ["Inbox", "Simulate navigation to Settings", "Settings"],
+    ]) {
+      const dirty = page.getByRole("checkbox", { name: "Unsaved changes" });
+      const dialog = page.getByRole("dialog", { name: "Discard your changes?" });
+      await dirty.check();
+      await action(page, source).click();
+      await expect(dialog).toBeVisible();
+      await checkSurface(page, errors);
+      if (from === "Overview") {
+        await expect(dialog).toMatchAriaSnapshot({ name: "board-guard.aria.yml" });
+        await expectLook(page, page.locator("body"), `board-guard-${width}.png`);
+      }
+      await dialog.getByRole("button", { name: "Keep editing" }).click();
+      await active(page, from);
+      await expect(dirty).toBeChecked();
+      await action(page, source).click();
+      await expect(dialog).toBeVisible();
+      await checkSurface(page, errors);
+      await dialog.getByRole("button", { name: "Discard" }).click();
+      await active(page, target);
+      await expect(dirty).not.toBeChecked();
+      await checkSurface(page, errors);
+    }
+  });
+
+  test(`refresh retains same-scope data and shows failure at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { scenario: "refresh-held", width });
+    await action(page, "Refresh").click();
+    await expect(root(page)).toContainText("Updating…");
+    await expect(root(page)).toContainText("6 in flight");
+    await page.evaluate(() => {
+      if ("__releaseBoardRefresh" in window && typeof window.__releaseBoardRefresh === "function") window.__releaseBoardRefresh();
+    });
+    await expect(root(page)).toContainText("The summary could not be read.");
+    await expect(root(page)).not.toContainText("6 in flight");
+    await checkSurface(page, errors);
+  });
+
+  test(`same-tab discard clears the draft at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { scenario: "leave-guard", tab: "runs", width });
+    await page.getByLabel("Unsaved changes").check();
+    await action(page, "Open example run").click();
+    await action(page, "Discard").click();
+    await expect(page.getByText("Run: example")).toBeVisible();
+    await expect(page.getByLabel("Unsaved changes")).not.toBeChecked();
+    await checkSurface(page, errors);
+    await tab(page, "Activity").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await active(page, "Activity");
+    await checkSurface(page, errors);
+  });
+
+  test(`running shell in light theme at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { width, theme: "light" });
+    await expect(page.locator("html")).toHaveClass("light");
+    await expect(root(page)).toMatchAriaSnapshot({ name: "board-running.aria.yml" });
+    await expectLook(page, root(page), `board-light-${width}.png`);
+    await checkSurface(page, errors);
+  });
+}
