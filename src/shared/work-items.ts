@@ -56,6 +56,37 @@ type WorkItemRouting = z.output<typeof workItemRoutingSchema> & { flow: ItemFlow
 export const EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 
 export const REOPEN_RUN_ID = /^R[0-9A-F]{8}$/;
+/** Longest reopen note kept, in code points. */
+export const REOPEN_NOTE_MAX = 400;
+/** Reopen notes kept per item: the newest ones. */
+export const REOPEN_NOTES_MAX = 10;
+
+export interface WorkItemReopenNote {
+  runId: string;
+  at: string;
+  note: string;
+  /** The reopen request that wrote this entry; a retry with the same id and run is answered without reopening again. */
+  operationId?: string;
+}
+
+/** The note cut to REOPEN_NOTE_MAX code points, so a surrogate pair is never split. */
+export function trimReopenNote(note: string): string {
+  const points = Array.from(note);
+  return points.length > REOPEN_NOTE_MAX ? points.slice(0, REOPEN_NOTE_MAX).join("") : note;
+}
+
+/** The well-formed reopen notes, newest REOPEN_NOTES_MAX kept; a malformed entry is dropped, not the item. */
+export function normalizeReopenNotes(value: unknown): WorkItemReopenNote[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const notes: WorkItemReopenNote[] = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId) || !isTimestamp(entry.at)
+      || typeof entry.note !== "string" || Array.from(entry.note).length > REOPEN_NOTE_MAX) continue;
+    if (entry.operationId !== undefined && (typeof entry.operationId !== "string" || !entry.operationId.trim())) continue;
+    notes.push({ runId: entry.runId, at: entry.at as string, note: entry.note, ...(entry.operationId !== undefined && { operationId: entry.operationId }) });
+  }
+  return notes.length ? notes.slice(-REOPEN_NOTES_MAX) : undefined;
+}
 
 export interface WorkItemSourceRef {
   kind: WorkItemSource;
@@ -99,7 +130,7 @@ export interface WorkItem extends WorkItemRouting {
   projectName: string | null;
   visits: WorkItemVisit[];
   /** Context carried into the Inbox when an archived run is reopened. */
-  reopenNotes?: { runId: string; at: string; note: string }[];
+  reopenNotes?: WorkItemReopenNote[];
   createdAt: string;
   /** Item worktree retained even when the item returns to the Inbox. */
   workspacePath?: string | null;
@@ -372,9 +403,6 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (!isSource(value.source)) return null;
   if (!isStatus(value.status)) return null;
   if (value.details !== undefined && typeof value.details !== "string") return null;
-  if (value.reopenNotes !== undefined && (!Array.isArray(value.reopenNotes) || value.reopenNotes.some((entry) =>
-    !isPlainObject(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId)
-    || !isTimestamp(entry.at) || typeof entry.note !== "string" || entry.note.length > 400))) return null;
   if (value.projectPath !== undefined && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== undefined && value.projectName !== null && typeof value.projectName !== "string") return null;
   if (value.workspacePath !== undefined && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;
@@ -385,7 +413,7 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (visits === null) return null;
   const routing = normalizeWorkItemRouting(value, value.flow);
   if (!routing.ok) return null;
-  return {
+  const item = {
     ...value,
     version: 1,
     id: value.id,
@@ -402,6 +430,10 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
     createdAt: value.createdAt as string,
     updatedAt: value.updatedAt as string,
   } as unknown as WorkItem;
+  const reopenNotes = normalizeReopenNotes(value.reopenNotes);
+  if (reopenNotes) item.reopenNotes = reopenNotes;
+  else delete item.reopenNotes;
+  return item;
 }
 
 /** One JSON Lines record of the event log, or null when it is not a complete valid event. */

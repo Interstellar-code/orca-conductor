@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, realpath, unlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, realpath, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { baseName } from "../shared/paths";
 import { parseTeam, PROJECT_DIR, teamFileName, TEAM_SUFFIX, TEAMS_DIR } from "../shared/team";
@@ -14,6 +14,8 @@ import { projectStartProblems } from "./teams";
 export type BoardTeamFileContext = { project: FactoryProject; lockDir: string; lockOptions?: WorkLockOptions };
 type Failure = { ok: false; error: "outside-teams-dir" | "missing" | "exists" | "changed-outside" | "invalid" | "team-in-use" | "usage-unavailable"; digest?: string; errors?: string[]; usedBy?: unknown[] };
 type ReadResult = { ok: true; text: string; digest: string } | Failure;
+/** A new team file's mode, matching what saveTeamFile's writeFile gives under the usual umask. */
+const NEW_TEAM_FILE_MODE = 0o644;
 
 function validFile(file: string): boolean {
   return typeof file === "string" && !file.includes("\\") && file === `${TEAMS_DIR}/${baseName(file)}`
@@ -91,6 +93,8 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
       const handle = await open(temp, "wx", 0o600);
       try {
         try {
+          // Team files are shared project files: readable like the ones saveTeamFile writes, whatever the umask.
+          await handle.chmod(NEW_TEAM_FILE_MODE);
           await handle.writeFile(input.text, "utf8");
         } finally {
           await handle.close();
@@ -111,13 +115,15 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
       if (!input.baseDigest || current.digest !== input.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
       const state: { conflict?: ReadResult } = {};
       await dir.check();
-      await writeAtomic(path, input.text, async () => {
+      await writeAtomic(path, input.text, async (staged) => {
         await dir.check();
         const latest = await readFileAt(path);
         if (!latest.ok || latest.digest !== input.baseDigest) {
           state.conflict = latest;
           throw new Error("Team file changed while saving.");
         }
+        // writeAtomic stages at 0o600; keep the replaced file's mode instead.
+        await chmod(staged, (await lstat(path)).mode & 0o777);
       }).catch((error: unknown) => { if (!state.conflict) throw error; });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
@@ -127,7 +133,9 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
   }
 }
 
-export async function deleteBoardTeamFile<T>(context: BoardTeamFileContext, file: string, usageOf: (project: FactoryProject, file: string) => Promise<T[] | null>): Promise<{ ok: true } | Failure> {
+/** Deletes only the revision the caller read: baseDigest must match the file's current digest, as for a save. */
+export async function deleteBoardTeamFile<T>(context: BoardTeamFileContext, input: { file: string; baseDigest?: string }, usageOf: (project: FactoryProject, file: string) => Promise<T[] | null>): Promise<{ ok: true } | Failure> {
+  const { file } = input;
   if (!validFile(file)) return { ok: false, error: "outside-teams-dir" };
   const lock = await acquireWorkLock(context.lockDir, context.lockOptions);
   try {
@@ -136,6 +144,7 @@ export async function deleteBoardTeamFile<T>(context: BoardTeamFileContext, file
     const path = join(dir.dir, baseName(file));
     const current = await readFileAt(path);
     if (!current.ok) return current;
+    if (!input.baseDigest || current.digest !== input.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
     const identity = await lstat(path);
     const usedBy = await usageOf(context.project, file);
     if (usedBy === null) return { ok: false, error: "usage-unavailable" };

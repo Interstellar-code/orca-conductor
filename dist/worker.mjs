@@ -21533,6 +21533,22 @@ var workItemRoutingSchema = external_exports.object({
 });
 var EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 var REOPEN_RUN_ID = /^R[0-9A-F]{8}$/;
+var REOPEN_NOTE_MAX = 400;
+var REOPEN_NOTES_MAX = 10;
+function trimReopenNote(note) {
+  const points = Array.from(note);
+  return points.length > REOPEN_NOTE_MAX ? points.slice(0, REOPEN_NOTE_MAX).join("") : note;
+}
+function normalizeReopenNotes(value) {
+  if (!Array.isArray(value)) return void 0;
+  const notes = [];
+  for (const entry of value) {
+    if (!isPlainObject2(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId) || !isTimestamp(entry.at) || typeof entry.note !== "string" || Array.from(entry.note).length > REOPEN_NOTE_MAX) continue;
+    if (entry.operationId !== void 0 && (typeof entry.operationId !== "string" || !entry.operationId.trim())) continue;
+    notes.push({ runId: entry.runId, at: entry.at, note: entry.note, ...entry.operationId !== void 0 && { operationId: entry.operationId } });
+  }
+  return notes.length ? notes.slice(-REOPEN_NOTES_MAX) : void 0;
+}
 var TIMESTAMP_WITH_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 function daysInMonth(year, month) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -21668,7 +21684,6 @@ function normalizeWorkItem(value) {
   if (!isSource(value.source)) return null;
   if (!isStatus(value.status)) return null;
   if (value.details !== void 0 && typeof value.details !== "string") return null;
-  if (value.reopenNotes !== void 0 && (!Array.isArray(value.reopenNotes) || value.reopenNotes.some((entry) => !isPlainObject2(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId) || !isTimestamp(entry.at) || typeof entry.note !== "string" || entry.note.length > 400))) return null;
   if (value.projectPath !== void 0 && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== void 0 && value.projectName !== null && typeof value.projectName !== "string") return null;
   if (value.workspacePath !== void 0 && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;
@@ -21679,7 +21694,7 @@ function normalizeWorkItem(value) {
   if (visits === null) return null;
   const routing = normalizeWorkItemRouting(value, value.flow);
   if (!routing.ok) return null;
-  return {
+  const item = {
     ...value,
     version: 1,
     id: value.id,
@@ -21696,6 +21711,10 @@ function normalizeWorkItem(value) {
     createdAt: value.createdAt,
     updatedAt: value.updatedAt
   };
+  const reopenNotes = normalizeReopenNotes(value.reopenNotes);
+  if (reopenNotes) item.reopenNotes = reopenNotes;
+  else delete item.reopenNotes;
+  return item;
 }
 function parseEventLine(line) {
   let parsed;
@@ -28278,26 +28297,40 @@ var WorkItems = class {
       return true;
     });
   }
-  /** The caller holds project protection; the archive check runs while the item lock is held. */
+  /**
+   * Returns an ended item to the Inbox with its run's closing note. Lock order: the caller already holds the project
+   * protection lock (acquireProjectProtectionLock), and this then takes the factory work.lock; never take them in the
+   * reverse order. The archive check runs while the item lock is held. A retry of the latest reopen (same operationId
+   * and runId) is answered with the current item instead of reopening again.
+   */
   async reopen(id9, input2) {
-    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    if (!isWorkItemId(id9) || typeof input2.runId !== "string" || !REOPEN_RUN_ID.test(input2.runId) || !isTimestamp(input2.now) || typeof input2.operationId !== "string" || !input2.operationId.trim()) throw new Error("Invalid reopen input.");
+    let lock;
+    try {
+      lock = await acquireWorkLock(this.dir, this.lockOptions);
+    } catch (error62) {
+      if (error62 instanceof WorkLockBusyError) return { ok: false, reason: "busy" };
+      throw error62;
+    }
     let changed = false;
     try {
-      if (!isWorkItemId(id9) || typeof input2.runId !== "string" || !REOPEN_RUN_ID.test(input2.runId) || !isTimestamp(input2.now) || !input2.operationId.trim()) throw new Error("Invalid reopen input.");
       const record2 = await this.read(id9);
       if (!record2) return { ok: false, reason: record2 === null ? "item-damaged" : "item-gone" };
       const item = record2.item;
+      const latest = item.reopenNotes?.at(-1);
+      if (item.projectId === input2.projectId && latest?.operationId === input2.operationId && latest.runId === input2.runId) return { ok: true, item };
       if (item.projectId !== input2.projectId || record2.revision !== input2.expectedRevision) return { ok: false, reason: "item-moved" };
       if (item.status !== "ended") return { ok: false, reason: item.status === "shipped" ? "item-shipped" : "item-moved" };
       if (item.visits.at(-1)?.runId !== input2.runId) return { ok: false, reason: "item-moved" };
-      if (record2.gateIntent) throw new PendingGateActionError();
+      if (record2.gateIntent) return { ok: false, reason: "gate-pending" };
       const note = await input2.archiveNote();
       if (note === null) return { ok: false, reason: "run-gone" };
       closeVisit(item, input2.now);
       retainWorktree(item);
       item.flow = null;
       item.status = "open";
-      (item.reopenNotes ??= []).push({ runId: input2.runId, at: input2.now, note: note.slice(0, 400) });
+      delete record2.flowLaunch;
+      item.reopenNotes = [...item.reopenNotes ?? [], { runId: input2.runId, at: input2.now, note: trimReopenNote(note), operationId: input2.operationId }].slice(-REOPEN_NOTES_MAX);
       item.updatedAt = input2.now;
       record2.revision++;
       const event = flowEventSchema.parse({ operationId: JSON.stringify(["reopen", id9, record2.revision]), at: input2.now, event: {
@@ -28430,7 +28463,8 @@ var WorkItems = class {
         const expected = normalizeEventInput(entry.event);
         const actual = normalizeEventInput(acknowledged);
         if (!expected.ok || !actual.ok || !isDeepStrictEqual3(expected.value, actual.value) || !acknowledged || typeof acknowledged !== "object" || !("at" in acknowledged) || acknowledged.at !== entry.at) {
-          throw new Error("Reopen audit acknowledgement does not match the pending event.");
+          (this.lockOptions.log ?? console.warn)(`Reopen audit for ${itemId} stays pending: the event log acknowledged a different event for ${entry.operationId}.`);
+          continue;
         }
       }
       const lock = await acquireWorkLock(this.dir, this.lockOptions);

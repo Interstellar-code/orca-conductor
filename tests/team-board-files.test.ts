@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +12,12 @@ const file = ".conductor/teams/example.team.json";
 const text = JSON.stringify({ ...blankTeam(), extra: { preserved: true } }, null, 2);
 const project = () => ({ ok: true as const, projectId: "project", root });
 const options = () => ({ project: project(), lockDir: state });
+async function created(): Promise<string> {
+  const result = await saveBoardTeamFile(options(), { file, text, create: true });
+  if (!result.ok) throw new Error("create failed");
+  return result.digest;
+}
+const modeOf = async (path: string) => (await stat(path)).mode & 0o777;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "teams-project-"));
@@ -66,9 +72,9 @@ describe("board team files", () => {
   });
 
   it("does not delete a file replaced during the usage scan", async () => {
-    await saveBoardTeamFile(options(), { file, text, create: true });
+    const baseDigest = await created();
     const replacement = text + " ";
-    const result = await deleteBoardTeamFile(options(), file, async () => {
+    const result = await deleteBoardTeamFile(options(), { file, baseDigest }, async () => {
       await rename(join(root, file), join(root, "old.team.json"));
       await writeFile(join(root, file), replacement);
       return [];
@@ -78,8 +84,8 @@ describe("board team files", () => {
   });
 
   it("does not delete through a directory swapped during the usage scan", async () => {
-    await saveBoardTeamFile(options(), { file, text, create: true });
-    const result = deleteBoardTeamFile(options(), file, async () => {
+    const baseDigest = await created();
+    const result = deleteBoardTeamFile(options(), { file, baseDigest }, async () => {
       await rename(join(root, ".conductor", "teams"), join(root, ".conductor", "old-teams"));
       await mkdir(join(root, ".conductor", "teams"));
       await writeFile(join(root, file), text);
@@ -90,11 +96,39 @@ describe("board team files", () => {
   });
 
   it("refuses deletion when usage is present or unavailable", async () => {
-    await saveBoardTeamFile(options(), { file, text, create: true });
-    expect(await deleteBoardTeamFile(options(), file, async () => ["stage"])).toMatchObject({ ok: false, error: "team-in-use" });
-    expect(await deleteBoardTeamFile(options(), file, async () => null)).toMatchObject({ ok: false, error: "usage-unavailable" });
-    await expect(deleteBoardTeamFile(options(), file, async () => { throw new Error("usage read failed"); })).rejects.toThrow("usage read failed");
+    const baseDigest = await created();
+    expect(await deleteBoardTeamFile(options(), { file, baseDigest }, async () => ["stage"])).toMatchObject({ ok: false, error: "team-in-use" });
+    expect(await deleteBoardTeamFile(options(), { file, baseDigest }, async () => null)).toMatchObject({ ok: false, error: "usage-unavailable" });
+    await expect(deleteBoardTeamFile(options(), { file, baseDigest }, async () => { throw new Error("usage read failed"); })).rejects.toThrow("usage read failed");
     expect(await readFile(join(root, file), "utf8")).toBe(text);
-    expect(await deleteBoardTeamFile(options(), file, async () => [])).toEqual({ ok: true });
+    expect(await deleteBoardTeamFile(options(), { file, baseDigest }, async () => [])).toEqual({ ok: true });
+  });
+
+  it("refuses to delete a revision other than the one the caller read", async () => {
+    const baseDigest = await created();
+    let scanned = false;
+    const usage = async () => { scanned = true; return []; };
+    expect(await deleteBoardTeamFile(options(), { file }, usage)).toEqual({ ok: false, error: "changed-outside", digest: baseDigest });
+    await writeFile(join(root, file), text + " ");
+    const current = await readBoardTeamFile(project(), file);
+    if (!current.ok) throw new Error("read failed");
+    expect(await deleteBoardTeamFile(options(), { file, baseDigest }, usage)).toEqual({ ok: false, error: "changed-outside", digest: current.digest });
+    expect(scanned).toBe(false);
+    expect(await readFile(join(root, file), "utf8")).toBe(text + " ");
+    expect(await deleteBoardTeamFile(options(), { file, baseDigest: current.digest }, usage)).toEqual({ ok: true });
+  });
+
+  it.skipIf(process.platform === "win32")("creates team files at 0644 and keeps an existing file's mode on save", async () => {
+    const baseDigest = await created();
+    expect(await modeOf(join(root, file))).toBe(0o644);
+    const updated = text.replace('"preserved": true', '"preserved": false');
+    const saved = await saveBoardTeamFile(options(), { file, text: updated, baseDigest });
+    expect(saved).toMatchObject({ ok: true });
+    expect(await modeOf(join(root, file))).toBe(0o644);
+    await chmod(join(root, file), 0o664);
+    if (!saved.ok) throw new Error("save failed");
+    expect(await saveBoardTeamFile(options(), { file, text, baseDigest: saved.digest })).toMatchObject({ ok: true });
+    expect(await modeOf(join(root, file))).toBe(0o664);
+    expect(await readFile(join(root, file), "utf8")).toBe(text);
   });
 });

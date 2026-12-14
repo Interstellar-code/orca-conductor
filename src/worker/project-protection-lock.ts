@@ -10,7 +10,10 @@ export async function projectKey(root: string): Promise<string> {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-/** Acquire before an item work lock or the archive deletion serializer. */
+/**
+ * The per-project protection lock. Lock order: take this first, then the factory work.lock (an item lock) or the
+ * archive deletion serializer; never take it while holding one of those, or two workers can deadlock.
+ */
 export async function acquireProjectProtectionLock(
   stateRoot: string,
   root: string,
