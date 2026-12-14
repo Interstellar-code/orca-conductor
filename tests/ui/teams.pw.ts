@@ -40,6 +40,23 @@ test("Teams shows and opens files from the focused checkout, not the project roo
   await expect(panel.getByText("Workspace preset")).toBeVisible();
 });
 
+test("Teams shows a planner focus failure and clears it on a successful retry", async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error));
+  await openSidebar(page, { tab: "Teams", params: { teams: "planner-focus" } });
+  const panel = teams(page);
+  const focus = panel.getByRole("button", { name: "Show terminal" });
+  await focus.click();
+  const notice = panel.getByRole("alert");
+  await expect(notice).toHaveText("Could not show the planner terminal: Terminal unavailable.");
+  await expectLook(page, notice, "teams-planner-focus-error.png");
+  await expect(notice).toMatchAriaSnapshot({ name: "teams-planner-focus-error.aria.yml" });
+  await focus.click();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => "__focused" in window ? window.__focused : null)).toEqual(["team-planner"]);
+  expect(pageErrors).toEqual([]);
+});
+
 test("Teams shows saved preset edits when returning from the editor", async ({ page }) => {
   await openSidebar(page, { tab: "Teams", params: { teams: "board" } });
   await teams(page).getByRole("button", { name: "Edit", exact: true }).click();

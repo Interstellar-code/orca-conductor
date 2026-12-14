@@ -1,0 +1,3 @@
+- region "Approvals":
+  - heading "Approvals for this run" [level=2]
+  - status: This run is outside the current project scope.

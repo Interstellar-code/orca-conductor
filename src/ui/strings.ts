@@ -1124,6 +1124,7 @@ export const STRINGS = {
     "planning": "Planning {{file}}…",
     "planned": "{{file}} is ready",
     "planFailed": "{{file}} has problems",
+    "planFocusFailed": "Could not show the planner terminal: {{error}}",
     "create": "Create"
    },
    "problems": "Setup problems",
@@ -1473,6 +1474,7 @@ export const STRINGS = {
     "noPlans": "No member plans",
     "noPlansHint": "Submitted plans will appear here.",
     "runEnded": "{{title}} ended.",
+    "runOutsideScope": "This run is outside the current project scope.",
     "openPanel": "Open in the Conductor panel",
     "openPanelFailed": "Could not open the Conductor panel: {{error}}",
     "unavailable": "Undo is available in sidebar Approvals."

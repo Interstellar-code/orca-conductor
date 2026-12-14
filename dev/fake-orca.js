@@ -557,6 +557,9 @@
     ];
     const state = {
       ...base, leads, projects,
+      planners: teamsScene === "planner-focus" ? [{
+        terminalId: "team-planner", file: ".conductor/teams/review.team.json", goal: "", status: "planning", errors: [], startedAt: "2026-12-08T14:00:00Z",
+      }] : [],
       presets: teamsScene === "none" ? [] : [sidebarPreset],
       pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
       focused: focused && {
@@ -576,6 +579,7 @@
   };
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const teamsScene = params.get("teams");
+  let plannerFocusFails = teamsScene === "planner-focus";
   let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
   const mainTeamFiles = [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
   const projectTeams = new Map([
@@ -1148,7 +1152,14 @@
           location.assign(report.href);
           return { ok: true };
         }
-        if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
+        if (name === "api.focus") {
+          if (input.terminalId === "team-planner" && plannerFocusFails) {
+            plannerFocusFails = false;
+            throw new Error("Terminal unavailable.");
+          }
+          window.__focused.push(input.terminalId);
+          return { ok: true };
+        }
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {

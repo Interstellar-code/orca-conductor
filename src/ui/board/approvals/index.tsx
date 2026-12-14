@@ -22,6 +22,12 @@ export function BoardApprovalsTab(props: BoardTabProps) {
     projectId: "projectId" in props.scope ? props.scope.projectId : null, workspacePath: null }), [props.scope]);
   const state = props.viewState && typeof props.viewState === "object" ? props.viewState as { pickedRun?: string } : {};
   const route = props.route.tab === "approvals" ? props.route : null;
+  if (route?.run && route.projectId && scope.projectId && route.projectId !== scope.projectId) {
+    return <section className="stack board-approvals">
+      <h2>{t("board.runs.approvalsHeading")}</h2>
+      <p role="status">{t("board.approvals.runOutsideScope")}</p>
+    </section>;
+  }
   return <RefreshEpoch.Provider value={props.refreshKey}><Approvals key={JSON.stringify([props.scope, route?.run])} scope={scope} selector={props.scope}
     cardId={route?.card} targetProject={route?.projectId} runId={route?.run}
     pickedId={route?.run ?? state.pickedRun ?? null} onPick={(pickedRun) => { if (!route?.run) props.setViewState({ ...state, pickedRun }); }} /></RefreshEpoch.Provider>;
@@ -30,7 +36,7 @@ export function BoardApprovalsTab(props: BoardTabProps) {
 function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, onPick }: { scope: PanelScope; selector: BoardTabProps["scope"]; cardId?: string; targetProject?: string; runId?: string; pickedId: string | null; onPick(id: string): void }) {
   const outsideScope = !!targetProject && "projectId" in selector && selector.projectId !== targetProject;
   const targetSelector = targetProject ? { projectId: targetProject } : selector;
-  const runScope = runId && targetProject ? { ...scope, allProjects: false, projectId: targetProject, ready: !outsideScope } : scope;
+  const runScope = runId && targetProject ? { ...scope, allProjects: false, projectId: targetProject } : scope;
   const { value: view, error, retry } = useApprovals(runScope, "all", runId);
   const target = usePolled(cardId && !outsideScope ? JSON.stringify([targetSelector, cardId]) : null,
     () => readApprovals(targetSelector, { filter: "all", cardId }), 15_000);
