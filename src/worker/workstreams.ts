@@ -6,8 +6,8 @@ import type { FlowBlock } from "../shared/workstream-flow";
 import { compareTimestamps, currentVisit, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import type { EventLog } from "./event-log";
 import type { FactoryProject } from "./factory-root";
-import { resolvePlanTeam, type ResolvedPlanTeam } from "./plan-import";
-import { teamFiles } from "./teams";
+import { InvalidPlanTeamFileError, resolvePlanTeam, type ResolvedPlanTeam } from "./plan-import";
+import { AmbiguousPresetError, teamFiles } from "./teams";
 import { listWorkstreamFlows } from "./workstream-flows";
 
 interface Project extends FactoryProject { projectName: string }
@@ -85,7 +85,10 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
         const preset = deps.presets.find(({ id }) => id === presetId);
         entry = Promise.resolve(preset ? { team: preset.team, source: { kind: "preset", presetId: preset.id } } : null);
       } else {
-        entry = resolvePlanTeam(root, name, deps.presets).catch(() => null);
+        entry = resolvePlanTeam(root, name, deps.presets).catch((error: unknown) => {
+          if (error instanceof InvalidPlanTeamFileError) return null;
+          throw error;
+        });
       }
       entries.set(name, entry);
     }
@@ -122,7 +125,10 @@ export async function readWorkstreams(project: Project, deps: WorkstreamsDeps): 
     const running: WorkstreamRunningItem[] = [];
     for (const block of flow.blocks) {
       const key = qualifiedBlockKey({ workstream: id, block: block.id });
-      const resolved = block.kind === "team" ? await resolveTeam(block.team) : null;
+      const resolved = block.kind === "team" ? await resolveTeam(block.team).catch((error: unknown) => {
+        if (error instanceof AmbiguousPresetError) return null; // Already reported on this block by flow validation.
+        throw error;
+      }) : null;
       const team = resolved ? resolved.source.kind === "file" ? resolved.source.file : `preset:${resolved.source.presetId}` : null;
       if (team) teams.get(team)?.stages.push({ projectId, workstreamId: id, workstream: flow.name, blockId: block.id, stageTitle: block.title });
       const group = !problems.length ? live.get(key) : undefined;

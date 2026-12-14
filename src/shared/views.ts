@@ -764,6 +764,8 @@ export interface AppState {
   planners: { terminalId: string; file: string; goal: string; status: "planning" | "done" | "failed"; errors: string[]; startedAt: string }[];
   projects: ProjectView[];
   presets: Preset[];
+  /** A preset read failed; an empty preset list is not authoritative. */
+  presetProblem?: string;
   settings: { directive: boolean; defaultTeam: string };
   pluginReady: { cli: boolean; problems: string[] };
   /** Set when older sessions were left out so the answer stays under the host's 1 MiB limit. */

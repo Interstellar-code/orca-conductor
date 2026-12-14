@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DECISION_POINT_IDS, defaultFactorySettings, type FactoryCommand } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../src/shared/preset-teams";
-import { checkTeam, parseTeam, serializeTeam, type Preset, type Team } from "../src/shared/team";
+import { checkTeam, parseTeam, PresetSchema, serializeTeam, type Preset, type Team } from "../src/shared/team";
 import { validateFlow } from "../src/shared/workstream-validate";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
+import { handleClient } from "../src/worker/client";
 import { EventLog } from "../src/worker/event-log";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
+import { resolvePlanTeam } from "../src/worker/plan-import";
 import { Store } from "../src/worker/store";
 import { mutatePresets, readPresets, resolveNamedTeam, seedPresets } from "../src/worker/teams";
 import { WorkItems } from "../src/worker/work-items";
@@ -99,6 +101,31 @@ describe("seeding the built-in preset teams", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it("isolates nested built-in data before preparing entries for storage", async () => {
+    const { orca } = fakeStorage();
+    const builtin = PRESET_TEAMS.find(({ id }) => id === "bug-fix")!;
+    const originalFolders = [...builtin.team.roles[0]!.folders];
+    const parse = PresetSchema.parse;
+    // Capture the entry before Zod and the storage JSON round trip make their own copies.
+    let queuedTeam: Team | undefined;
+    vi.spyOn(PresetSchema, "parse").mockImplementation((input, options) => {
+      const preset = input as Preset;
+      if (preset.id === "bug-fix") queuedTeam = preset.team;
+      return parse(input, options);
+    });
+    try {
+      await seedPresets(orca);
+      expect(queuedTeam).toBeDefined();
+      queuedTeam!.roles[0]!.folders.push("worktree-specific");
+      const fresh = fakeStorage();
+      await seedPresets(fresh.orca);
+      const seeded = (await readPresets(fresh.orca)).find(({ id }) => id === "bug-fix");
+      expect(seeded?.team.roles[0]?.folders).toEqual(originalFolders);
+    } finally {
+      builtin.team.roles[0]!.folders.splice(0, Infinity, ...originalFolders);
+    }
+  });
+
   it("adds nothing on a second or third start", async () => {
     const { orca, stored, writes } = fakeStorage();
     await seedPresets(orca);
@@ -112,8 +139,16 @@ describe("seeding the built-in preset teams", () => {
   it("exposes the eight through the panel API after a fake activate", async () => {
     const { orca, stored } = fakeStorage();
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
+    const hooks = new Map<string, Parameters<OrcaWorker["hooks"]["on"]>[1]>();
+    const focused = vi.spyOn(OrcaAdapter.prototype, "focusedWorkspace");
+    const notify = vi.spyOn(OrcaAdapter.prototype, "notify").mockResolvedValue(undefined);
     const worker = {
       ...orca,
+      host: { ...orca.host, call: async () => ({ settings: {} }) },
+      hooks: { on: (name: string, handler: Parameters<OrcaWorker["hooks"]["on"]>[1]) => {
+        hooks.set(name, handler);
+        return { dispose() {} };
+      } },
       panels: {
         handle: (name: string, handler: (input: unknown) => Promise<unknown>) => {
           handlers.set(name, handler);
@@ -141,10 +176,37 @@ describe("seeding the built-in preset teams", () => {
       await activateWorker(worker);
       expect(stored.get(PRESETS_KEY)).toEqual(before);
       expect((await handlers.get("api.presets")?.({})) as Preset[]).toHaveLength(8);
+      const workspaceId = `project::${dir}`;
+      focused.mockResolvedValue({ workspaceId, branch: "main", displayName: "Project", terminals: [] });
+      const prompt = hooks.get("agent.prompt.before")!;
+      const launch = hooks.get("agent.launch.before")!;
+      const next = (event: unknown) => event;
+      const event = { agent: "claude", terminalId: "native", prompt: "Hello", inputKind: "text" };
+      stored.set(PRESETS_KEY, { version: 2, presets: [], seeded: [] });
+      expect(await prompt(event, next)).toEqual(event);
+      expect(notify).not.toHaveBeenCalled();
+      const named = { ...event, prompt: "@team docs-write\nWrite docs" };
+      expect(await prompt(named, next)).toEqual(named);
+      expect.soft(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/preset store.*version 2/));
+      await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+      await writeFile(join(dir, ".conductor/teams/local.team.json"), serializeTeam(draft("Local Choice")));
+      expect.soft(await prompt({ ...event, prompt: "@team local\nWrite docs" }, next)).toMatchObject({
+        prompt: expect.stringContaining("Local Choice"),
+      });
+      stored.set(PRESETS_KEY, [
+        { id: "p-one", team: draft("Review") }, { id: "p-two", team: draft("review") },
+      ]);
+      const launching = { agent: "claude", terminalId: "launching", workspaceId, command: "claude '@team REVIEW\nCheck this'", env: { PATH: "/usr/bin" } };
+      expect(await launch(launching, next)).toMatchObject({
+        command: launching.command, env: { PATH: expect.stringMatching(/bin.*\/usr\/bin/), AGENT_TEAM_SOCKET: expect.any(String) },
+      });
+      expect(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/p-one.*p-two/));
     } finally {
       deactivateWorker();
       runCli.mockRestore();
       rawCli.mockRestore();
+      focused.mockRestore();
+      notify.mockRestore();
       if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
       if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;
     }
@@ -187,19 +249,50 @@ describe("a stored preset value", () => {
     expect(ids).toContain("docs-write");
   });
 
-  it("writes nothing when the stored value is rejected, and leaves the presets unreadable", async () => {
-    const { orca, stored, writes } = fakeStorage({ version: 2, presets: [], seeded: [] });
-    await expect(seedPresets(orca)).rejects.toThrow();
+  it.each([
+    { value: { version: 2, presets: [], seeded: [] }, error: /preset store.*version 2.*update Conductor/i },
+    { value: { version: 1, presets: {}, seeded: [] }, error: /preset store.*malformed.*presets.*backup/i },
+    { value: "not a preset value", error: /preset store.*malformed.*backup/i },
+  ])("rejects unreadable preset storage without overwriting it ($value)", async ({ value, error }) => {
+    const { orca, stored, writes } = fakeStorage(value);
+    const { api } = apiFor(orca, "invalid-envelope");
+    await expect(api.presets()).rejects.toThrow(error);
+    await expect(api.savePreset({ preset: { team: draft("Valid team") } })).rejects.toThrow(error);
+    await expect(seedPresets(orca)).rejects.toThrow(error);
     expect(writes).toHaveLength(0);
-    expect(stored.get(PRESETS_KEY)).toEqual({ version: 2, presets: [], seeded: [] });
-    expect(await readPresets(orca)).toEqual([]);
+    expect(stored.get(PRESETS_KEY)).toEqual(value);
   });
 
-  it("writes nothing when the stored value is invalid", async () => {
-    const { orca, stored, writes } = fakeStorage("not a preset value");
-    await expect(seedPresets(orca)).rejects.toThrow();
-    expect(writes).toHaveLength(0);
-    expect(stored.get(PRESETS_KEY)).toBe("not a preset value");
+  it("keeps aggregate state and project-file CLI starts usable when preset storage is unreadable", async () => {
+    const { orca } = fakeStorage({ version: 2, presets: [], seeded: [] });
+    const project = { id: "p", name: "App", path: dir, kind: "folder", hostId: "local" };
+    vi.spyOn(orca.host, "call").mockImplementation(async <T,>() => ({ projects: [project] }) as T);
+    const { api, store } = apiFor(orca, "aggregate-state");
+    await store.load();
+    await store.setLead({
+      terminalId: "existing", workspaceId: null, projectId: "p", projectName: "App", path: dir,
+      source: { kind: "preset", presetId: "p-1" }, team: draft("Original preset team"), mode: null, locked: null,
+      roles: [], brief: null, agentSessionId: null, createdAt: "2026-03-01T10:00:00Z", endedAt: "2026-03-01T11:00:00Z",
+    });
+    await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+    const file = ".conductor/teams/local.team.json";
+    await writeFile(join(dir, file), serializeTeam(draft("Local")));
+    const start = vi.spyOn(api, "start").mockImplementation(async (input) => ({ terminalId: "started", workspaceId: "local", path: input.workspacePath! }));
+    const run = (command: string, ...args: string[]) => handleClient(
+      { command, input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: dir, client: true },
+      { api, workspaces: async () => [], lastReply: async () => null, send: async () => false, state: () => null },
+    );
+    const message = /preset store.*version 2.*update Conductor/i;
+
+    expect(await api.state()).toMatchObject({ projects: [{ id: "p" }], pluginReady: { problems: [expect.stringMatching(message)] } });
+    await expect(api.presets()).rejects.toThrow(message);
+    expect(await run("sessions", "--all")).toMatchObject({ isError: false, text: expect.stringContaining("Original preset team") });
+    expect(await run("projects")).toMatchObject({ isError: false, text: expect.stringMatching(message) });
+    expect(await run("start", project.name, "--team", file, "Do it")).toMatchObject({ isError: false });
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ team: { kind: "file", file, root: dir } }));
+    expect(await run("start", project.name, "--preset", "p-1", "Do it")).toMatchObject({ isError: true, text: expect.stringMatching(message) });
+    expect(await run("presets")).toMatchObject({ isError: true, text: expect.stringMatching(message) });
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it("writes nothing when the read itself fails", async () => {
@@ -212,6 +305,35 @@ describe("a stored preset value", () => {
 });
 
 describe("what the user changed", () => {
+  it("edits and saves valid presets without rewriting unrelated raw entries", async () => {
+    const invalid = { id: "broken", team: { version: 99 }, extra: { raw: true } };
+    const kept = { id: "p-kept", team: draft("Kept"), updatedAt: "then", extra: "keep me" };
+    const { orca, stored } = fakeStorage([invalid, kept, null, { id: "p-target", team: draft("Target"), updatedAt: "then" }]);
+    const { api } = apiFor(orca, "mixed-presets");
+
+    expect(await api.updatePreset({ id: "p-target", team: draft("Edited") })).toMatchObject({ ok: true });
+    expect(await api.renamePreset({ id: "p-target", name: "Renamed" })).toEqual({ ok: true });
+    expect(await api.savePreset({ preset: { team: draft("Added") } })).toMatchObject({ ok: true });
+    expect(await api.deletePreset({ id: "p-target" })).toEqual({ ok: true });
+
+    expect((await api.presets()).map(({ team }) => team.name)).toEqual(["Kept", "Added"]);
+    expect(canonical(stored)!.presets).toEqual([
+      invalid, JSON.parse(JSON.stringify(kept)), null, expect.objectContaining({ team: expect.objectContaining({ name: "Added" }) }),
+    ]);
+  });
+
+  it("deletes a damaged legacy built-in by ID and remembers the deletion", async () => {
+    const other = { id: "untouched", team: false };
+    const { orca, stored } = fakeStorage([{ id: " docs-write ", team: false }, other]);
+    const { api } = apiFor(orca, "delete-damaged");
+    expect(await api.deletePreset({ id: "docs-write" })).toEqual({ ok: true });
+    expect(canonical(stored)).toEqual({ version: 1, presets: [other], seeded: ["docs-write"] });
+
+    await seedPresets(orca);
+    expect((await api.presets()).map(({ id }) => id)).toEqual(SLUGS.filter((id) => id !== "docs-write"));
+    expect(canonical(stored)!.presets).toContainEqual(other);
+  });
+
   it("keeps an edited built-in across a restart", async () => {
     const { orca, stored } = fakeStorage();
     await seedPresets(orca);
@@ -400,12 +522,14 @@ function apiFor(orca: OrcaWorker, name: string) {
   const adapter = new OrcaAdapter(orca);
   const openFile = vi.spyOn(adapter, "openFile").mockResolvedValue(undefined);
   vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([]);
+  const store = new Store(join(dir, name));
   return {
     adapter,
     openFile,
+    store,
     api: createApi({
       adapter,
-      store: new Store(join(dir, name)),
+      store,
       workItems: new WorkItems(join(dir, name)),
       eventLog: new EventLog(join(dir, name)),
       intake: {} as never,
@@ -416,6 +540,17 @@ function apiFor(orca: OrcaWorker, name: string) {
 }
 
 describe("copying a built-in preset to a project", () => {
+  it.each(["removed-preset", ""])("rejects explicit missing preset ID %j without creating a team file", async (presetId) => {
+    const { orca } = fakeStorage();
+    const { api } = apiFor(orca, "missing-copy");
+    const root = join(dir, "project");
+    await mkdir(root);
+    const result = await api.createTeam({ root, name: "New team", presetId }).catch((error: unknown) => error);
+    expect(await readdir(root)).toEqual([]);
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toMatch(/preset.*not found/i);
+  });
+
   it("writes the slug file, which parses and resolves by slug", async () => {
     const { orca } = fakeStorage();
     await seedPresets(orca);
@@ -475,6 +610,64 @@ describe("copying a built-in preset to a project", () => {
     expect((await api.saveTeam({ root, team: draft("Mine again"), file }))).toEqual({ file });
     const parsed = parseTeam(await readFile(join(root, file), "utf8"));
     expect(parsed.ok && parsed.team.name).toBe("Mine again");
+  });
+});
+
+describe("ambiguous preset titles", () => {
+  const colliding = () => [
+    { id: "p-alpha", team: draft("Fast review"), updatedAt: "" },
+    { id: "p-beta", team: draft("fast REVIEW"), updatedAt: "" },
+    { id: "p-build", team: draft("Fast build"), updatedAt: "" },
+  ];
+  const candidates = /"Fast review" \(p-alpha\).*"fast REVIEW" \(p-beta\).*use.*ID/i;
+
+  it("reports both exact title matches for native starts but does not enable title prefixes", async () => {
+    const { orca } = fakeStorage(colliding());
+    await expect(resolveNamedTeam(orca, dir, "FAST REVIEW", "")).rejects.toThrow(candidates);
+    expect(await resolveNamedTeam(orca, dir, "fast b", "")).toBeNull();
+    expect(await resolveNamedTeam(orca, dir, "p-beta", "")).toMatchObject({ source: { presetId: "p-beta" } });
+  });
+
+  it.each([
+    { given: "FAST REVIEW", error: candidates },
+    { given: "fast", error: /"Fast review" \(p-alpha\).*"fast REVIEW" \(p-beta\).*"Fast build" \(p-build\).*use.*ID/i },
+  ])("reports all matches for ambiguous plan name $given", async ({ given, error }) => {
+    await expect(resolvePlanTeam(dir, given, colliding())).rejects.toThrow(error);
+  });
+
+  it("resolves a plan by ID before titles, an exact title before prefixes, and a project file before presets", async () => {
+    const presets = [
+      { id: "p-shadow", team: draft("p-alpha"), updatedAt: "" },
+      { id: "p-long", team: draft("Fast build extended"), updatedAt: "" },
+      ...colliding(),
+    ];
+    expect(await resolvePlanTeam(dir, "p-alpha", presets)).toMatchObject({ source: { presetId: "p-alpha" } });
+    expect(await resolvePlanTeam(dir, "FaST BUIlD", presets)).toMatchObject({ source: { presetId: "p-build" } });
+    expect(await resolvePlanTeam(dir, "fast build e", presets)).toMatchObject({ source: { presetId: "p-long" } });
+    await mkdir(join(dir, ".conductor/teams"), { recursive: true });
+    const file = ".conductor/teams/p-alpha.team.json";
+    await writeFile(join(dir, file), serializeTeam(draft("Project team")));
+    expect(await resolvePlanTeam(dir, "p-alpha", presets)).toMatchObject({ source: { kind: "file", file } });
+  });
+
+  it("does not overwrite either preset when saving by an ambiguous title", async () => {
+    const { orca, writes } = fakeStorage(colliding());
+    const { api } = apiFor(orca, "ambiguous-save");
+    expect(await api.savePreset({ preset: { team: draft("Fast Review") } })).toEqual({
+      ok: false, errors: [expect.stringMatching(candidates)],
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("edits either preset by ID without making the owner choose a new title", async () => {
+    const { orca } = fakeStorage(colliding());
+    const { api } = apiFor(orca, "ambiguous-edit");
+    expect(await api.updatePreset({ id: "p-alpha", team: { ...draft("Fast review"), goal: "Review docs" } })).toMatchObject({ ok: true });
+    expect(await api.updatePreset({ id: "p-beta", team: { ...draft("fast REVIEW"), goal: "Review code" } })).toMatchObject({ ok: true });
+    expect(await api.renamePreset({ id: "p-beta", name: "Fast Review" })).toEqual({ ok: true });
+    expect((await api.presets()).map(({ id, team }) => [id, team.name, team.goal])).toEqual([
+      ["p-alpha", "Fast review", "Review docs"], ["p-beta", "Fast Review", "Review code"], ["p-build", "Fast build", ""],
+    ]);
   });
 });
 

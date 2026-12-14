@@ -11,6 +11,7 @@ import { validateFlow, type FlowContext } from "../shared/workstream-validate";
 import { writeAtomic } from "./atomic-write";
 import type { FactoryProject } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
+import { AmbiguousPresetError } from "./teams";
 
 const SUFFIX = ".flow.json";
 const WORKSTREAMS_DIR = "workstreams";
@@ -120,9 +121,18 @@ async function flowContext(flows: Record<string, Flow>, settings: FactorySetting
     for (const block of flow.blocks) if (block.kind === "team" && block.team.trim()) names.add(block.team);
   }
   const known = new Set<string>();
-  await Promise.all([...names].map(async (name) => { if (await resolveTeam(name)) known.add(name); }));
+  const ambiguous = new Map<string, string>();
+  await Promise.all([...names].map(async (name) => {
+    try {
+      if (await resolveTeam(name)) known.add(name);
+    } catch (error) {
+      if (!(error instanceof AmbiguousPresetError)) throw error;
+      ambiguous.set(name, error.message);
+    }
+  }));
   return {
     flows, decisionPoints, gates: settings.gates, hasTeam: (name) => known.has(name),
+    teamProblem: (name) => ambiguous.get(name),
     resolveCommand: (id, workstream) => resolveCommand(settings.commands, id, workstream),
   };
 }
