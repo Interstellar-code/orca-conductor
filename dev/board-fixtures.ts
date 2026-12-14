@@ -1,5 +1,5 @@
 import { defaultFactorySettings } from "../src/shared/factory-settings";
-import type { BoardProjectView } from "../src/shared/board-views";
+import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
 import type { FactorySettingsView, FactoryStatusResult, FactorySummary } from "../src/shared/views";
 
 export const scenarios = [
@@ -57,3 +57,102 @@ export function fixtureFor(scenario: BoardScenario) {
   }
   return { allProjects, projects, link, summary, status, settings };
 }
+
+const secondsAgo = (seconds: number) => new Date(now - seconds * 1_000).toISOString();
+const team = (name: string, roles: number, state: OverviewTeam["state"], label: string, title: string): OverviewTeam => ({
+  name, roles, state,
+  item: state === "idle" ? null : {
+    label, title, stage: "Build", since: ago(20), round: 1, tasks: { done: 4, total: 11 },
+    go: { to: "run", id: `run-${name}` },
+  },
+  extra: 0,
+  last: state === "idle" ? { label, title, at: ago(80), runId: `run-${name}` } : null,
+});
+const group = (id: string, name: string, color: string | null, teams: OverviewTeam[], shared = false): OverviewGroup =>
+  ({ id, name, color, shared, teams });
+const edge = (id: string, from: OverviewEdge["from"], to: OverviewEdge["to"], kind: OverviewEdge["kind"], count: number, lastAt: string | null): OverviewEdge =>
+  ({ id, from, to, kind, count, lastAt });
+
+const planReview = team("plan-review", 3, "working", "#51", "Intake through Orca automations");
+const planBuild = team("plan-build", 4, "working", "#36", "Rebrand Ensemble to Conductor");
+const release = team("release", 2, "idle", "#34", "Ship the release");
+const bugTriage = team("bug-triage", 2, "waiting", "#52", "Triage a report");
+const bugFix = team("bug-fix", 3, "working", "#53", "Fix a report");
+const qaLive = team("qa-live", 3, "idle", "#33", "Verify the release");
+const uiPolish = team("ui-polish", 2, "idle", "#32", "Polish the interface");
+const docsWrite = team("docs-write", 2, "idle", "#31", "Update the documentation");
+
+const board: BoardOverviewView = {
+  at: new Date(now).toISOString(), since: "2026-12-08T00:00:00.000Z", truncated: false,
+  scope: { projectId, projectName: "web", allProjects: false, reason: null },
+  intake: { github: { enabled: true, label: "factory", today: 3 }, manual: { enabled: true, today: 1 } },
+  conductor: { routedToday: 2, handoffsToday: 14, reworkLimit: 2 },
+  you: { waiting: 3, approvedToday: 1 },
+  automation: { name: "Intake sweep", everyMinutes: 5, state: "ran", reason: null, lastRunAt: ago(1), nextAt: new Date(now + 4 * 60_000).toISOString(), paused: false },
+  groups: [
+    group("development", "Development", "#60a5fa", [planReview, planBuild, release]),
+    group("support", "Support", "#f472b6", [bugTriage, bugFix, uiPolish]),
+    group("docs", "Docs", "#34d399", [docsWrite]),
+    group("shared", "Shared", null, [qaLive], true),
+  ],
+  edges: [
+    edge("intake-github", "github", "conductor", "issues", 3, ago(2)),
+    edge("intake-manual", "manual", "conductor", "requests", 1, ago(2)),
+    edge("to-you", "conductor", "you", "waiting", 3, ago(2)),
+    edge("from-you", "you", "conductor", "approved", 1, ago(2)),
+    ...[planReview, planBuild, release, bugTriage, bugFix, uiPolish, docsWrite].map((t) =>
+      edge(`start:${t.name}`, "conductor", `team:${t.name}`, "start", 1, ago(2))),
+    edge("back:release:shipped", "team:release", "conductor", "shipped", 1, ago(80)),
+    edge("tick", "automation", "conductor", "tick", 1, ago(1)),
+  ],
+  errors: { events: null, teams: null },
+};
+
+const sampleGroups = [
+  group("development", "Development", "#60a5fa", [planReview, planBuild]),
+  group("support", "Support", "#f472b6", [bugTriage, bugFix]),
+  group("shared", "Shared", null, [qaLive, release], true),
+];
+const quietTeams = (groups: OverviewGroup[]) => groups.map((g) => ({
+  ...g, teams: g.teams.map((t) => ({ ...t, state: "idle" as const, item: null, extra: 0, last: null })),
+}));
+
+export const OVERVIEW_FIXTURES = {
+  board,
+  "board-sample": { ...board, groups: sampleGroups },
+  live: { ...board, edges: board.edges.map((e) => ({
+    ...e, lastAt: e.id === "intake-github" ? secondsAgo(31)
+      : e.id === "from-you" ? secondsAgo(29)
+      : ["intake-manual", "to-you", "start:plan-build", "start:bug-triage"].includes(e.id) ? secondsAgo(10) : e.lastAt,
+  })) },
+  quiet: { ...board, intake: { github: { ...board.intake.github, today: 0 }, manual: { enabled: true, today: 0 } },
+    conductor: { ...board.conductor, routedToday: 0, handoffsToday: 0 }, you: { waiting: 0, approvedToday: 0 },
+    groups: quietTeams(board.groups), edges: board.edges.filter((e) => !["done", "escalated", "shipped"].includes(e.kind)).map((e) => ({ ...e, count: 0, lastAt: null })) },
+  paused: { ...board, automation: { ...board.automation, paused: true, nextAt: null },
+    edges: board.edges.map((e) => ({ ...e, lastAt: null })) },
+  "intake-off": { ...board, intake: { github: { ...board.intake.github, enabled: false, today: 0 }, manual: { enabled: false, today: 0 } },
+    edges: board.edges.map((e) => e.id.startsWith("intake-") ? { ...e, count: 0, lastAt: null } : e) },
+  escalated: { ...board, groups: board.groups.map((g) => ({ ...g, teams: g.teams.map((t) =>
+    t.name === "qa-live" ? { ...team("qa-live", 3, "escalated", "#54", "A check needs attention"), extra: 1 } : t) })),
+    edges: [...board.edges, edge("back:qa-live:escalated", "team:qa-live", "conductor", "escalated", 1, ago(2))] },
+  "needs-you": { ...board, you: { ...board.you, waiting: 5 },
+    groups: board.groups.map((g) => ({ ...g, teams: g.teams.map((t) => t.name === "plan-review" && t.item
+      ? { ...t, state: "needs" as const, item: { ...t.item, go: { to: "approvals" as const, id: "approval-51" } } } : t) })),
+    edges: board.edges.map((e) => e.id === "to-you" ? { ...e, count: 5 } : e) },
+  "many-teams": { ...board, groups: board.groups.map((g, index) => ({ ...g,
+    teams: Array.from({ length: 3 }, (_, i) => g.teams[i] ?? team(`extra-${index}-${i}`, 2, "idle", "#30", "Previous item")) })) },
+  "long-text": { ...board, groups: board.groups.map((g, index) => index ? g : { ...g, teams: g.teams.map((t, i) =>
+    i || !t.item ? t : { ...t, name: "very-long-team-name-for-layout-testing-01", item: { ...t.item,
+      label: `#${"1".repeat(59)}`, title: "Long item title ".repeat(6) } }) }) },
+  "no-teams": { ...board, groups: [], edges: board.edges.filter((e) => !e.from.startsWith("team:") && !e.to.startsWith("team:")) },
+  "no-project": { ...board, scope: { projectId: null, projectName: null, allProjects: false, reason: "no-focused-project" } },
+  "events-error": { ...board, errors: { ...board.errors, events: "Events could not be read." } },
+  "teams-error": { ...board, groups: [], errors: { ...board.errors, teams: "Teams could not be read." } },
+  "call-error": board,
+  loading: board,
+  "tip-dismissed": board,
+  "workstreams-off": board,
+  truncated: { ...board, truncated: true, intake: { ...board.intake, github: { ...board.intake.github, today: 4000 } },
+    conductor: { ...board.conductor, handoffsToday: 4000 } },
+} satisfies Record<string, BoardOverviewView>;
+export type OverviewScenario = keyof typeof OVERVIEW_FIXTURES;

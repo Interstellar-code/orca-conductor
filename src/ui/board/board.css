@@ -36,3 +36,4 @@
 .fb-strip-value, .fb-strip-alert, .fb-strip-quiet { margin: 0; font-weight: 600; }
 .fb-strip-alert { color: var(--bad); }
 .fb-strip-quiet { color: var(--muted-fg); }
+.fb-overview-stale { opacity: .6; }

@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { boardActivity } from "../src/worker/board-activity-api";
+import type { FactoryEvent, WorkItem } from "../src/shared/work-items";
+import type { EventsQuery } from "../src/shared/views";
+
+const itemId = "W12345678";
+const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
+  id: `2026-01-${String(n).padStart(6, "0")}`, at: "2026-01-01T00:00:00Z", kind: "command", action: "finished",
+  text: `event ${n}`, meta: "detail", itemId: null, runId: null, projectId: "p1", data: null, actor: "user", ...patch,
+});
+function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, runs: Record<string, "active" | "ended"> = {}) {
+  const ordered = [...events].reverse();
+  return boardActivity({
+    eventLog: { async list(query: EventsQuery = {}) {
+      let rows = ordered;
+      if (query.before) rows = rows.slice(rows.findIndex((e) => e.id === query.before) + 1);
+      rows = rows.filter((e) => (!query.itemId || e.itemId === query.itemId) && (!query.kind || query.kind.includes(e.kind))
+        && (!query.scope?.projectId || e.projectId === query.scope.projectId));
+      const page = rows.slice(0, query.limit);
+      return { events: page, nextBefore: rows.length > page.length ? page.at(-1)!.id : null };
+    } },
+    store: { get: (id) => runs[id] ? { status: runs[id] } : undefined, archivedRuns: () => [] },
+    workItems: { get: async (id) => items[id] },
+    resolveProject: async ({ projectId }) => projectId ?? "p1",
+    approvalCard: async (item) => `card:${item.id}`,
+  });
+}
+const item = (status: WorkItem["status"], extra: Partial<WorkItem> = {}): WorkItem => ({
+  version: 1, id: itemId, title: "Issue", details: "", kind: "bug", source: "github", sourceRef: { kind: "github", id: "52", url: null, label: null },
+  status, projectId: "p1", workspaceId: null, labels: [], goesTo: null, flow: null, projectPath: null, projectName: null,
+  visits: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...extra,
+});
+
+describe("board activity", () => {
+  it("pages visible events without duplicates or losing the last page", async () => {
+    const events = Array.from({ length: 500 }, (_, i) => event(i + 1, i % 5 < 2 ? { action: "held" } : {}));
+    const read = fixture(events); const ids: string[] = []; let before: string | undefined;
+    do { const page = await read({ limit: 50, before }); ids.push(...page.rows.map((row) => row.id)); before = page.nextBefore ?? undefined; } while (before);
+    expect(ids).toEqual(events.filter((_, i) => i % 5 >= 2).reverse().map((e) => e.id));
+  });
+  it("continues after the scan budget when hidden events fill it", async () => {
+    const events = Array.from({ length: 2100 }, (_, i) => event(i + 1, { action: "held" }));
+    const page = await fixture(events)({ limit: 50 });
+    expect(page.rows).toEqual([]); expect(page.nextBefore).toBe(event(101).id);
+  });
+  it("filters kinds, including engine decisions but excluding Jev", async () => {
+    const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }), event(3, { kind: "decision", actor: "jev" })]);
+    expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
+    expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
+  });
+  it("counts all visible item events regardless of page and filter", async () => {
+    const read = fixture([event(1, { itemId }), event(2, { itemId, action: "held" }), event(3, { itemId, kind: "team" })], { [itemId]: item("open") });
+    const page = await read({ itemId, filter: "command", limit: 0 });
+    expect(page).toEqual({ rows: [], nextBefore: null, count: 2, item: { id: itemId, label: "#52", title: "Issue" } });
+    expect((await read({})).count).toBeNull();
+  });
+  it("resolves current targets and respects visible tabs", async () => {
+    const visit = { workstream: "flow", stage: "build", at: "2026-01-01T00:00:00Z", leftAt: null, runId: "live", note: "" };
+    const read = fixture([event(1, { itemId, runId: "gone" })], { [itemId]: item("working", { visits: [visit] }) }, { live: "active" });
+    expect((await read({ tabs: ["runs"] })).rows[0].target).toEqual({ tab: "runs", run: "live" });
+    expect((await read({ tabs: ["archive"] })).rows[0].target).toBeNull();
+    expect((await fixture([event(1, { itemId })], { [itemId]: item("needs") })({ tabs: ["approvals"] })).rows[0].target).toEqual({ tab: "approvals", card: `card:${itemId}` });
+    expect((await fixture([event(1, { runId: "done" })], {}, { done: "ended" })({ tabs: ["archive"] })).rows[0].target).toEqual({ tab: "archive", run: "done" });
+  });
+  it("limits events to the selected project unless all projects is explicit", async () => {
+    const read = fixture([event(1), event(2, { projectId: "p2" })]);
+    expect((await read({ projectId: "p1" })).rows.map((r) => r.id)).toEqual([event(1).id]);
+    expect((await read({ allProjects: true })).rows.map((r) => r.id)).toEqual([event(2).id, event(1).id]);
+    await expect(read({ allProjects: true, projectId: "p1" })).rejects.toThrow();
+  });
+  it("isolates failed item and run lookups to affected rows", async () => {
+    const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
+    const read = boardActivity({
+      eventLog: { list: async () => ({ events, nextBefore: null }) },
+      store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
+      workItems: { get: async () => { throw new Error("broken item"); } },
+      resolveProject: async () => "p1",
+    });
+    const page = await read({});
+    expect(page.rows.map((row) => row.target)).toEqual([null, null, { tab: "runs", run: "live" }]);
+    expect(page.rows.map((row) => row.id)).toEqual(events.map((e) => e.id));
+  });
+  it("opens item locations including the last archived run or workstream", async () => {
+    const visit = { workstream: "flow", stage: "build", at: "2026-01-01T00:00:00Z", leftAt: "2026-01-02T00:00:00Z", runId: "done", note: "" };
+    const source = [event(1, { itemId })];
+    expect((await fixture(source, { [itemId]: item("open") })({})).rows[0].target).toEqual({ tab: "inbox" });
+    expect((await fixture(source, { [itemId]: item("shipped", { visits: [visit] }) }, { done: "ended" })({})).rows[0].target).toEqual({ tab: "archive", run: "done" });
+    expect((await fixture(source, { [itemId]: item("shipped", { visits: [visit] }) })({})).rows[0].target).toEqual({ tab: "workstreams", workstream: "flow", block: "build" });
+  });
+  it("rejects invalid input and propagates log errors", async () => {
+    const read = fixture([]);
+    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
+    const broken = boardActivity({ eventLog: { list: async () => { throw new Error("locked"); } }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
+    await expect(broken({})).rejects.toThrow("locked");
+  });
+});

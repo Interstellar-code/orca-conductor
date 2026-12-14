@@ -3,15 +3,15 @@ import { mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { BoardScenario } from "../../dev/board-fixtures";
+import type { BoardScenario, OverviewScenario } from "../../dev/board-fixtures";
 import type { BoardTab } from "../../src/shared/board-views";
 
 let harnessFile: string | undefined;
 const clock = new Date("2026-12-08T17:00:00Z");
 export const BOARD_WIDTHS = [1400, 1100, 800] as const;
 
-export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark" }: {
-  tab?: BoardTab; scenario?: BoardScenario; width?: number; theme?: "dark" | "light";
+export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature }: {
+  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario; width?: number; theme?: "dark" | "light"; feature?: "overview";
 } = {}): Promise<string[]> {
   if (!harnessFile) {
     const { project, workerIndex } = test.info();
@@ -26,7 +26,10 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
   await page.clock.setFixedTime(clock);
   await page.setViewportSize({ width, height: 900 });
   const url = pathToFileURL(harnessFile);
-  url.search = new URLSearchParams(tab ? { tab, scenario, theme } : { scenario, theme }).toString();
+  const params = new URLSearchParams({ scenario, theme });
+  if (tab) params.set("tab", tab);
+  if (feature) params.set("feature", feature);
+  url.search = params.toString();
   await page.goto(url.href);
   if (scenario === "bad-file" || scenario === "missing-file") {
     await expect(page.getByText("This file doesn't point to a software factory.")).toBeVisible();

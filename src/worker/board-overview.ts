@@ -1,0 +1,144 @@
+import type { BoardOverviewView, OverviewGroup, OverviewTeam, OverviewTeamState } from "../shared/board-views";
+import type { FactorySettings } from "../shared/factory-settings";
+import { defaultFactorySettings } from "../shared/factory-settings";
+import { classifyEdges } from "../shared/overview-edges";
+import type { ApprovalCounts, EventsQuery, FactoryEventPage, RunListEntry, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
+import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
+
+interface Scope { projectId: string | null; projectName: string | null; root: string | null; allProjects: boolean; reason: "no-focused-project" | null }
+type Project = { projectId: string; projectName: string; root: string };
+type Run = Pick<RunListEntry, "id" | "projectId" | "tasks">;
+type Automation = Omit<BoardOverviewView["automation"], "everyMinutes">;
+
+/** Read-only ports: the caller resolves a root checkout and supplies the existing project readers. */
+export interface OverviewDeps {
+  now(): Date;
+  resolveScope(selector: WorkstreamsSelector): Promise<Scope>;
+  settings(project: Project): Promise<FactorySettings>;
+  workstreams(project: Project): Promise<WorkstreamsView>;
+  approvals(project: Project): Promise<Pick<ApprovalCounts, "waitingOnYou" | "approvedToday">>;
+  runs(project: Project): Promise<readonly Run[]>;
+  events(query: EventsQuery): Promise<FactoryEventPage>;
+  history(project: Project): Promise<readonly FactoryEvent[]>;
+  items(project: Project): Promise<readonly WorkItem[]>;
+  automation(project: Project): Promise<Automation>;
+  ownerNeededCodes: ReadonlySet<string>;
+  logUnattributed?(event: FactoryEvent): void;
+}
+
+const urgency: Record<OverviewTeamState, number> = { idle: 0, working: 1, waiting: 2, needs: 3, escalated: 4 };
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+async function dayEvents(deps: OverviewDeps, projectId: string, since: string) {
+  const events: FactoryEvent[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const result = await deps.events({ scope: { projectId }, since, limit: 200, ...(before ? { before } : {}) });
+    events.push(...result.events);
+    if (!result.nextBefore) return { events, truncated: false };
+    before = result.nextBefore;
+  }
+  return { events, truncated: true };
+}
+
+function groupsOf(view: WorkstreamsView, projectId: string, runs: readonly Run[], history: readonly FactoryEvent[], items: readonly WorkItem[]): OverviewGroup[] {
+  const workstreams = view.workstreams.filter((w) => w.projectId === projectId);
+  const groups: OverviewGroup[] = workstreams.map((w) => ({ id: w.id, name: w.name, color: w.color || null, shared: false, teams: [] }));
+  const shared: OverviewGroup = { id: "shared", name: "Shared", color: null, shared: true, teams: [] };
+  const runMap = new Map(runs.filter((r) => r.projectId === projectId).map((r) => [r.id, r]));
+  const itemMap = new Map(items.filter((item) => item.projectId === projectId).map((item) => [item.id, item]));
+  const finishes = new Map<string, FactoryEvent>();
+  const lastByTeam = new Map<string, NonNullable<OverviewTeam["last"]>>();
+  const completions = history.filter((event) => event.projectId === projectId && event.itemId
+    && ((event.kind === "team" && event.action === "finished") || (event.kind === "conductor" && event.action === "shipped")));
+  completions.sort((a, b) => compareTimestamps(a.at, b.at) || Number(a.kind !== "team") - Number(b.kind !== "team"));
+  for (const event of completions) {
+    const itemId = event.itemId!;
+    if (event.kind === "team") {
+      finishes.set(itemId, event);
+      continue;
+    }
+    const finish = finishes.get(itemId);
+    const team = event.data?.team ?? finish?.data?.team;
+    const shippedItem = itemMap.get(itemId);
+    if (typeof team === "string" && shippedItem) {
+      lastByTeam.set(team, { label: itemLabel(shippedItem), title: shippedItem.title, at: event.at, runId: finish?.runId ?? null });
+    }
+  }
+  for (const usage of view.teams) {
+    if (usage.projectId !== projectId) continue;
+    const ids = new Set(usage.stages.filter((s) => s.projectId === projectId && workstreams.some((w) => w.id === s.workstreamId)).map((s) => s.workstreamId));
+    if (!ids.size) continue;
+    const group = ids.size > 1 ? shared : groups.find((g) => ids.has(g.id));
+    if (!group) continue;
+    const blocks = workstreams.flatMap((w) => w.blocks.filter((b) => b.team === usage.teamKey));
+    const rows = workstreams.flatMap((w) => w.running.filter((row) => row.team === usage.teamKey && row.projectId === projectId)).sort((a, b) => compareTimestamps(a.since, b.since));
+    let state: OverviewTeamState = "idle";
+    for (const value of [...blocks.map((b) => b.live?.state), ...rows.map((r) => r.state)]) if (value && urgency[value] > urgency[state]) state = value;
+    const row = rows[0];
+    const run = row?.go?.to === "run" ? runMap.get(row.go.id) : undefined;
+    const item: OverviewTeam["item"] = row ? { label: row.label, title: row.title, stage: row.stageTitle, since: row.since, round: row.round, tasks: run?.tasks ?? null, go: row.go ? { to: row.go.to, id: row.go.id } : null } : null;
+    group.teams.push({ name: usage.teamKey, state, roles: blocks.find((b) => b.roles !== null)?.roles ?? 0, item, extra: Math.max(0, rows.length - 1), last: lastByTeam.get(usage.teamKey) ?? null });
+  }
+  return [...groups.filter((g) => g.teams.length), ...(shared.teams.length ? [shared] : [])];
+}
+
+export function createOverviewApi(deps: OverviewDeps) {
+  return { boardOverview: async (selector: WorkstreamsSelector = {}): Promise<BoardOverviewView> => {
+    const now = deps.now();
+    const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+    const at = now.toISOString(), since = midnight.toISOString();
+    const scope = await deps.resolveScope(selector);
+    const base: BoardOverviewView = { at, since, truncated: false, scope: { projectId: scope.projectId, projectName: scope.projectName, allProjects: scope.allProjects, reason: scope.reason },
+      intake: { github: { enabled: false, label: null, today: 0 }, manual: { enabled: false, today: 0 } }, conductor: { routedToday: 0, handoffsToday: 0, reworkLimit: defaultFactorySettings().gates.reworkLimit },
+      you: { waiting: 0, approvedToday: 0 }, automation: { name: "Intake sweep", everyMinutes: 5, state: "never", reason: null, lastRunAt: null, nextAt: null, paused: false }, groups: [], edges: [], errors: { events: null, teams: null } };
+    if (!scope.projectId || !scope.root || !scope.projectName) return base;
+    const project = { projectId: scope.projectId, projectName: scope.projectName, root: scope.root };
+    const [settings, approvals, runs, automation, events, teams] = await Promise.all([
+      deps.settings(project), deps.approvals(project), deps.runs(project), deps.automation(project),
+      dayEvents(deps, project.projectId, since).then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error: message(error) })),
+      Promise.all([deps.workstreams(project), deps.history(project), deps.items(project)]).then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error: message(error) })),
+    ]);
+    base.intake.github = { enabled: settings.intake.github.enabled, label: settings.intake.github.label, today: 0 };
+    base.intake.manual.enabled = settings.intake.manual.enabled;
+    base.conductor.reworkLimit = settings.gates.reworkLimit;
+    base.you = { waiting: approvals.waitingOnYou, approvedToday: approvals.approvedToday.byYou };
+    base.automation = { ...automation, everyMinutes: settings.intake.sweepMinutes, nextAt: automation.paused ? null : automation.nextAt };
+    base.errors = { events: events.error, teams: teams.error };
+    if (teams.value) {
+      base.groups = groupsOf(teams.value[0], project.projectId, runs, teams.value[1], teams.value[2]);
+      if (!base.groups.length) {
+        const problems = teams.value[0].workstreams.filter((w) => w.projectId === project.projectId).flatMap((w) => w.problems.map((p) => p.text));
+        if (problems.length) base.errors.teams = problems.join("; ");
+      }
+    }
+    if (events.value) {
+      const rows = events.value.events.filter((e) => e.projectId === project.projectId && compareTimestamps(e.at, since) >= 0);
+      const historicalFinishes: FactoryEvent[] = [];
+      const teamByRun = new Map<string, string>();
+      const recordTeam = (event: FactoryEvent) => {
+        if (event.runId && typeof event.data?.team === "string" && event.data.team) teamByRun.set(event.runId, event.data.team);
+      };
+      for (const event of teams.value?.[1] ?? []) {
+        if (event.projectId !== project.projectId || !event.runId) continue;
+        if (event.kind === "team" && event.action === "finished") {
+          recordTeam(event);
+          if (compareTimestamps(event.at, since) < 0) historicalFinishes.push(event);
+        } else if (event.kind === "conductor" && event.action === "stage-started") recordTeam(event);
+      }
+      for (const event of rows) {
+        if ((event.kind === "team" && event.action === "finished") || (event.kind === "conductor" && event.action === "stage-started")) recordTeam(event);
+      }
+      const classified = classifyEdges([...historicalFinishes, ...rows], { since, owners: { waiting: base.you.waiting, approvedToday: base.you.approvedToday, teamByRun, ownerNeededCodes: deps.ownerNeededCodes } });
+      classified.unattributed.forEach((event) => deps.logUnattributed?.(event as FactoryEvent));
+      base.edges = classified.edges;
+      base.truncated = events.value.truncated;
+      base.intake.github.today = classified.edges.find((e) => e.id === "intake-github")!.count;
+      base.intake.manual.today = classified.edges.find((e) => e.id === "intake-manual")!.count;
+      base.conductor.handoffsToday = classified.handoffsToday;
+      base.conductor.routedToday = new Set(rows.filter((e) => e.kind === "conductor" && e.action === "routed" && e.itemId).map((e) => e.itemId)).size;
+      for (const group of base.groups) for (const team of group.teams) if (!group.shared && !base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
+    }
+    return base;
+  } };
+}
