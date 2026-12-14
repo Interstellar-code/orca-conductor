@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.1] - 2026-12-14
+### Added
+- Factory Board Archive reopen backend (`WorkItems.reopen`, `reopenArchivedItem`), per-project protection locking (`acquireProjectProtectionLock`), and board team-file editing (`readBoardTeamFile`, `saveBoardTeamFile`, `deleteBoardTeamFile`) ([#216](https://github.com/Interstellar-code/orca-conductor/pull/216)).
+- Wired Factory Board Archive reopen and follow-up workflows, Teams editing wizard with unsaved draft guards on project scope changes, and background retention service (`src/worker/retention.ts`) ([#217](https://github.com/Interstellar-code/orca-conductor/pull/217)).
+- Diagnostic logging (rate-limited once per minute per handler, surface, and contribution ID, without payloads) for owner calls sent from outside the sidebar panel ([#218](https://github.com/Interstellar-code/orca-conductor/pull/218)).
+
+### Changed
+- Factory Board Approvals tab is now explicitly view-only with an "Open in the Conductor panel" action (`openConductorPanel`), keeping owner authority in the sidebar panel and owner-terminal code flow; updated `Factory.dc.html` design canvas ([#218](https://github.com/Interstellar-code/orca-conductor/pull/218), `docs/plans/2026-12-14-batch-e-owner-frame.md`).
+- Polished Factory Board Archive, Settings, Overview, and other controls with desktop screenshot references, and required fresh owner confirmation after revising a follow-up brief while preserving formed roles ([#217](https://github.com/Interstellar-code/orca-conductor/pull/217)).
+
+### Fixed
+- Refused owner calls outside the sidebar panel now return distinct errors (`GRANT_WRONG_SURFACE` for wrong frame, `GRANT_FORBIDDEN` for non-owner, and specific messages for invalid input or stale cards), and refused `pendingGrants` reads no longer write audit files ([#185](https://github.com/Interstellar-code/orca-conductor/issues/185), [#218](https://github.com/Interstellar-code/orca-conductor/pull/218)).
+
+See the [0.12.1 release notes](docs/releases/0.12.1.md).
+
 ## [0.12.0] - 2026-12-14
 ### Added
 - The Factory Board: a custom editor with nine tabs, opened with the "Conductor: Open Factory Board" command, with scoped reads and deep links; owner-only writes stay on verified surfaces; live acceptance in Orca is still pending ([#189](https://github.com/Interstellar-code/orca-conductor/pull/189), [#195](https://github.com/Interstellar-code/orca-conductor/pull/195), [#199](https://github.com/Interstellar-code/orca-conductor/pull/199), [#202](https://github.com/Interstellar-code/orca-conductor/pull/202), [#204](https://github.com/Interstellar-code/orca-conductor/pull/204), [#206](https://github.com/Interstellar-code/orca-conductor/pull/206)).
