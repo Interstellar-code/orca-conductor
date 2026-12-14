@@ -10,6 +10,7 @@ import { useWorkstreams } from "./use-workstreams";
 type Props = BoardTabProps & { projects: readonly BoardProjectView[]; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode };
 type ViewState = { projectId?: string; workstream?: string; block?: string; showRuns?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
+const glowStates = ["working", "waiting", "needs", "escalated"] as const;
 
 export function WorkstreamsTab(props: Props) {
   const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as ViewState;
@@ -20,6 +21,7 @@ export function WorkstreamsTab(props: Props) {
     : props.projects.find((project) => project.projectId === (state.projectId ?? targetProject))?.projectId ?? (targetProject ? null : props.projects[0]?.projectId ?? null);
   const { value, error, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
+  const [fitKey, setFitKey] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
   const modal = useRef<HTMLDivElement>(null);
   const teamTrigger = useRef<HTMLButtonElement>(null);
@@ -46,21 +48,49 @@ export function WorkstreamsTab(props: Props) {
     {value && <>
       <header className="wf-header">
         {"allProjects" in props.scope && props.projects.length > 1 && <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>}
-        <nav aria-label="Workstreams">
+        <nav className="wf-ws" aria-label="Workstreams">
           {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
           {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
         </nav>
-        {entry && <span className="muted">{text("savedPath", { path: entry.path })}</span>}{props.headerActions}
+        {(entry || props.headerActions) && <div className="wf-header-actions">
+          {entry && <>
+            <span className="wf-saved muted">{text("savedPath", { path: entry.path })}</span>
+            <label className="wf-toggle"><input type="checkbox" checked={state.showRuns !== false} onChange={(event) => update({ showRuns: event.target.checked })} /> {text("showRuns")}</label>
+            <button className="btn sm" type="button" onClick={() => setFitKey((key) => key + 1)}>Fit</button>
+          </>}
+          {props.headerActions}
+        </div>}
       </header>
       {!entry && !bad && (chosen ? <p role="status">Workstream not found in this project.</p> : <p>{text("noFiles")} <code>orca-conductor workstreams install development</code></p>)}
       {bad && <div role="alert">{bad.code}: {bad.message}<p>{bad.path}</p>{bad.issuePath && <p>{bad.issuePath}</p>}</div>}
       {entry && model && <>
         {model.problems.length > 0 && <div role="alert" className="wf-problems"><p>{text("problems", { name: entry.flow.name, count: model.problems.length })}</p>{model.problems.map((problem, i) => <div key={i}>{problem.blockId ? <button type="button" onClick={() => update({ block: problem.blockId! })}>{problem.text}</button> : problem.text}</div>)}</div>}
         {selected && !block && <p className="muted">{text("missingBlock", { name: entry.flow.name })}</p>}
-        <div className="wf-main"><aside className="wf-rail"><label><input type="checkbox" checked={state.showRuns !== false} onChange={(event) => update({ showRuns: event.target.checked })} /> {text("showRuns")}</label><h3>{text("runningNow")}</h3>
-          {state.showRuns === false ? <p>{text("runsHidden")}</p> : model.running.length ? model.running.map((row) => <button className="wf-running" type="button" key={row.id} onClick={() => update({ block: row.id })}>{row.stage && <small>{text("stage", { stage: row.stage })}</small>}<strong>{row.title}</strong><span>{row.text}</span></button>) : <p>{text("nothingRunning", { name: entry.flow.name })}</p>}
-          <p>{model.summaryLine}</p></aside>
-          <div className="wf-content"><FlowCanvas model={model} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
+        <div className="wf-main">
+          <aside className="wf-rail" aria-label={text("runningNow")}>
+            <h3 className="wf-cap">{text("runningNow")}</h3>
+            {state.showRuns === false || !model.running.length
+              ? <small className="wf-note">{state.showRuns === false ? text("runsHidden") : text("nothingRunning", { name: entry.flow.name })}</small>
+              : model.running.map((row) => <button className="wf-running" type="button" aria-pressed={block?.id === row.id} key={row.id} onClick={() => update({ block: row.id })}>
+                <span className={`wf-live-dot wf-live-${row.live.state}`} aria-hidden="true" />
+                <span className="wf-run-copy">
+                  <strong>{row.stage && <span className="wf-stchip">{text("stage", { stage: row.stage })}</span>} {row.title}</strong>
+                  <small>{row.text}</small>
+                </span>
+              </button>)}
+            <div className="wf-glow">
+              <h4 className="wf-cap">{text("glow")}</h4>
+              {glowStates.map((status) => <span className="wf-key" key={status}>
+                <span className={`wf-live-dot wf-live-${status}`} aria-hidden="true" />
+                {text(status === "needs" ? "needsYou" : status)}
+              </span>)}
+            </div>
+            <div className="wf-legend">
+              <span className="wf-cap">{text("now", { name: entry.flow.name })}</span>
+              <span>{model.summaryLine}</span>
+            </div>
+          </aside>
+          <div className="wf-content"><FlowCanvas model={model} fitKey={fitKey} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
           {block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
             {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
