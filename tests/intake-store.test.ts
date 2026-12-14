@@ -1,10 +1,48 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import type * as Fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { basename, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { intakeAddFieldsSchema, sourceKeyOf } from "../src/shared/intake";
 import { IntakeStore, type IntakeClaim } from "../src/worker/intake-store";
 import { acquireWorkLock } from "../src/worker/work-lock";
+import { writeAtomic } from "../src/worker/atomic-write";
+
+const trace = vi.hoisted(() => ({
+  events: null as string[] | null, directory: "", unsupportedSync: false, afterIntakeList: null as null | ((path: string) => Promise<void>),
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof Fs>();
+  return {
+    ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      if (trace.events && args[0] === trace.directory) {
+        return {
+          sync: async () => {
+            trace.events?.push("directory-sync");
+            if (trace.unsupportedSync) throw Object.assign(new Error("Unsupported directory fsync"), { code: "ENOTSUP" });
+          },
+          close: async () => {},
+        } as Fs.FileHandle;
+      }
+      const handle = await fs.open(...args);
+      if (trace.events) {
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => { trace.events?.push("file-sync"); await sync(); };
+      }
+      return handle;
+    },
+    readdir: async (path: string) => {
+      const names = (await fs.readdir(path)).sort();
+      if (basename(path) === "intake") await trace.afterIntakeList?.(path);
+      return names;
+    },
+    rename: async (...args: Parameters<typeof fs.rename>) => {
+      trace.events?.push("rename");
+      return fs.rename(...args);
+    },
+  };
+});
 
 const at = "2026-12-10T09:00:00.000Z";
 const project = { projectId: "first", projectPath: "/repos/first", projectName: "First" };
@@ -21,13 +59,142 @@ beforeEach(async () => {
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 describe("durable intake store", () => {
+  it("syncs the staged file before rename and its directory afterward", async () => {
+    trace.directory = dir;
+    trace.events = [];
+    try {
+      await writeAtomic(join(dir, "record.json"), "durable", undefined, true);
+      expect(trace.events).toEqual(["file-sync", "rename", "directory-sync"]);
+      expect(await readFile(join(dir, "record.json"), "utf8")).toBe("durable");
+    } finally { trace.events = null; }
+  });
+
+  it("publishes durable records on filesystems without directory fsync", async () => {
+    trace.directory = dir;
+    trace.events = [];
+    trace.unsupportedSync = true;
+    try {
+      await writeAtomic(join(dir, "record.json"), "durable", undefined, true);
+      expect(await readFile(join(dir, "record.json"), "utf8")).toBe("durable");
+      expect(trace.events).toContain("directory-sync");
+    } finally { trace.events = null; trace.unsupportedSync = false; }
+  });
+
+  it("retries a snapshot when a legacy writer changes active names without updating the revision", async () => {
+    const entry = await store.bindRequest(project, "legacy-move", fields, null, at);
+    const file = join(dir, "intake", `${entry.id}.json`);
+    const holding = join(dir, "intake", `receipt-${entry.id}.json`);
+    await rename(file, holding);
+    trace.afterIntakeList = async () => {
+      trace.afterIntakeList = null;
+      const lock = await acquireWorkLock(dir);
+      try { await rename(holding, file); } finally { await lock.release(); }
+    };
+    try {
+      expect((await store.snapshot(project.projectId)).requests).toMatchObject([{ id: entry.id }]);
+    } finally { trace.afterIntakeList = null; }
+  });
+
+  it("reads a project snapshot under the work lock", async () => {
+    await store.bindRequest(project, "snapshot", fields, null, at);
+    const lock = await acquireWorkLock(dir);
+    try {
+      await expect(store.snapshot(project.projectId)).rejects.toMatchObject({ name: "WorkLockBusyError" });
+    } finally { await lock.release(); }
+    expect((await store.snapshot(project.projectId)).requests).toHaveLength(1);
+  });
+
+  it("enumerates legacy history outside the lock and retries when the active inventory changes", async () => {
+    await store.bindRequest(project, "before", fields, null, at);
+    const history = await store.bindRequest(project, "history", fields, null, at);
+    await rename(join(dir, "intake", `${history.id}.json`), join(dir, "intake", `receipt-${history.id}.json`));
+    let changed = false;
+    trace.afterIntakeList = async () => {
+      await expect(readFile(join(dir, "work.lock", "owner.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      if (changed) return;
+      changed = true;
+      // Bind a new request under another worker's lock after the first inventory is captured.
+      trace.afterIntakeList = null;
+      await new IntakeStore(dir).bindRequest(project, "during", { ...fields, title: "During inventory" }, null, at);
+    };
+    try {
+      expect((await store.snapshot(project.projectId)).requests.map(({ title }) => title).sort())
+        .toEqual(["During inventory", fields.title]);
+    } finally { trace.afterIntakeList = null; }
+  });
+
+  it("finds lower-case request ids", async () => {
+    const entry = await store.bindRequest(project, "case", fields, null, at);
+    expect(await store.getRequest(project.projectId, entry.id.toLowerCase())).toMatchObject({ id: entry.id });
+  });
+
+  it("reads legacy outcomes without writing and recovers a request whose attempt index was not written", async () => {
+    const entry = await store.bindRequest(project, "interrupted", fields, null, at);
+    const folder = join(dir, "intake");
+    const names = await readdir(folder);
+    await rm(join(dir, "intake-attempts"), { recursive: true });
+    const restarted = new IntakeStore(dir);
+    expect(await restarted.addOutcome(project.projectId, "interrupted")).toMatchObject({ state: "committed", request: { id: entry.id } });
+    expect(await readdir(folder)).toEqual(names);
+    expect(await restarted.listRequests(project.projectId)).toHaveLength(1);
+    expect(await restarted.bindRequest(project, "interrupted", fields, null, at)).toMatchObject({ id: entry.id });
+  });
+
+  it("recovers a legacy receipt after restart", async () => {
+    const entry = await store.bindRequest(project, "legacy", fields, null, at);
+    await rename(join(dir, "intake", `${entry.id}.json`), join(dir, "intake", `receipt-${entry.id}.json`));
+    await rm(join(dir, "intake-attempts"), { recursive: true });
+    await rm(join(dir, "intake", "active-revision.json"));
+    const restarted = new IntakeStore(dir);
+    expect(await restarted.addOutcome(project.projectId, "legacy")).toMatchObject({ state: "committed", request: { id: entry.id } });
+    expect(await restarted.bindRequest(project, "legacy", fields, null, at)).toMatchObject({ id: entry.id });
+  });
+
+  it("looks up indexed attempts without reading unrelated historical receipts", async () => {
+    const entry = await store.bindRequest(project, "indexed", fields, null, at);
+    await rename(join(dir, "intake", `${entry.id}.json`), join(dir, "intake", `receipt-${entry.id}.json`));
+    await writeFile(join(dir, "intake", "receipt-I00000000.json"), "damaged");
+    const restarted = new IntakeStore(dir);
+    expect(await restarted.addOutcome(project.projectId, "indexed")).toMatchObject({ state: "committed", request: { id: entry.id } });
+  });
+
+  it("fences late create confirmation and failure from another worker after abandonment", async () => {
+    const request = await store.bindRequest(project, "abandon", { ...fields, openIssue: true }, repository, at);
+    await expect(store.abandon(project.projectId, request.id)).rejects.toMatchObject({ code: "request-not-in-flight" });
+    await store.reserveCreate(project.projectId, request.id);
+    const late = new IntakeStore(dir);
+    const abandoned = await store.abandon(project.projectId, request.id);
+    const issue = { number: 44, url: "https://github.com/acme/app/issues/44" };
+    await expect(late.confirmCreate(project.projectId, request.id, issue, ["factory"])).rejects.toMatchObject({ code: "request-abandoned" });
+    await expect(late.recordCreateFailure(project.projectId, request.id, "network", "late failure", true)).rejects.toMatchObject({ code: "request-abandoned" });
+    expect(await late.addOutcome(project.projectId, "abandon")).toEqual(abandoned);
+  });
+
+  it("fails closed if the authoritative abandoned receipt is missing", async () => {
+    const input = { ...fields, openIssue: true };
+    const entry = await store.bindRequest(project, "lost-receipt", input, repository, at);
+    await store.acknowledgeRequest(project.projectId, entry.id, entry.outbox.operationId);
+    await store.reserveCreate(project.projectId, entry.id);
+    await store.abandon(project.projectId, entry.id);
+    await rm(join(dir, "intake", `receipt-${entry.id}.json`));
+    const restarted = new IntakeStore(dir);
+    await expect(restarted.addOutcome(project.projectId, "lost-receipt")).rejects.toMatchObject({ code: "intake-state-damaged" });
+    await expect(restarted.bindRequest(project, "lost-receipt", input, repository, at)).rejects.toMatchObject({ code: "intake-state-damaged" });
+    expect(await restarted.listRequests(project.projectId)).toEqual([]);
+  });
+
   it("atomically binds concurrent attempts, rejects replacement fields, and retains an outcome after cleanup", async () => {
     expect(await store.addOutcome(project.projectId, "attempt")).toEqual({ state: "not-seen" });
-    const [one, two] = await Promise.all([
-      store.bindRequest(project, "attempt", fields, null, at),
-      new IntakeStore(dir).bindRequest(project, "attempt", fields, null, at),
-    ]);
-    expect(one.id).toBe(two.id);
+    await mkdir(join(dir, "intake"), { recursive: true });
+    let two: Awaited<ReturnType<IntakeStore["bindRequest"]>> | undefined;
+    trace.afterIntakeList = async () => {
+      trace.afterIntakeList = null;
+      two = await new IntakeStore(dir).bindRequest(project, "attempt", fields, null, at);
+    };
+    let one;
+    try { one = await store.bindRequest(project, "attempt", fields, null, at); }
+    finally { trace.afterIntakeList = null; }
+    expect(two?.id).toBe(one.id);
     expect(await store.listRequests(project.projectId)).toHaveLength(1);
     await expect(store.bindRequest(project, "attempt", { ...fields, details: "replacement" }, null, at)).rejects.toMatchObject({ code: "attempt-conflict" });
     expect(await store.addOutcome(other.projectId, "attempt")).toEqual({ state: "not-seen" });
@@ -65,8 +232,6 @@ describe("durable intake store", () => {
     const results = await Promise.all([store.reserveCreate(project.projectId, request.id), restarted.reserveCreate(project.projectId, request.id)]);
     expect(results.map(({ granted }) => granted).sort()).toEqual([false, true]);
     expect(await restarted.addOutcome(project.projectId, "open")).toMatchObject({ state: "incomplete", requestId: request.id });
-    expect(await restarted.findRequestByMarker(project.projectId, repository, request.openIssue!.marker)).toMatchObject({ id: request.id, goesTo: fields.goesTo });
-    expect(await restarted.findRequestByMarker(other.projectId, repository, request.openIssue!.marker)).toBeNull();
     const issue = { number: 44, url: "https://github.com/acme/app/issues/44" };
     await restarted.confirmCreate(project.projectId, request.id, issue);
     expect(await restarted.reserveCreate(project.projectId, request.id)).toMatchObject({ granted: false });

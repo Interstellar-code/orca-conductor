@@ -16,7 +16,7 @@ import { editRoutingRules, readFactorySettings, saveFactorySettings as writeFact
 
 const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
 const intake = {
-  intakeStatus: unexpectedIntakeCall, intakeAdd: unexpectedIntakeCall, intakeResume: unexpectedIntakeCall,
+  intakeStatus: unexpectedIntakeCall, intakeAdd: unexpectedIntakeCall, intakeResume: unexpectedIntakeCall, intakeAbandon: unexpectedIntakeCall,
   intakeAddOutcome: unexpectedIntakeCall, intakeIssues: unexpectedIntakeCall, intakeSend: unexpectedIntakeCall,
   intakeSendOutcome: unexpectedIntakeCall, intakePending: unexpectedIntakeCall, intakeSweep: unexpectedIntakeCall,
   intakeAutomations: unexpectedIntakeCall, factoryPending: unexpectedIntakeCall,

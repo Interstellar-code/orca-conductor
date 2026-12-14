@@ -26,6 +26,7 @@ const intake = {
   intakeStatus: unexpectedIntakeCall,
   intakeAdd: unexpectedIntakeCall,
   intakeResume: unexpectedIntakeCall,
+  intakeAbandon: unexpectedIntakeCall,
   intakeAddOutcome: unexpectedIntakeCall,
   intakeIssues: unexpectedIntakeCall,
   intakeSend: unexpectedIntakeCall,

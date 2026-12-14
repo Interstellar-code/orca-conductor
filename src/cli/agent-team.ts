@@ -126,7 +126,7 @@ async function main(): Promise<number> {
     const outcome = await reach();
     if (outcome.kind === "reply") {
       (outcome.isError ? process.stderr : process.stdout).write(outcome.text.endsWith("\n") ? outcome.text : `${outcome.text}\n`);
-      return outcome.isError ? 1 : 0;
+      return outcome.exitCode ?? (outcome.isError ? 1 : 0);
     }
     const retry = safe.has(command) && attempt < 8;
     if (outcome.kind === "dropped" && retry) {
@@ -146,14 +146,14 @@ async function main(): Promise<number> {
   }
 }
 
-type Outcome = { kind: "reply"; text: string; isError: boolean } | { kind: "dropped" } | { kind: "unreachable" };
+type Outcome = { kind: "reply"; text: string; isError: boolean; exitCode?: number } | { kind: "dropped" } | { kind: "unreachable" };
 
 /** One request over the socket: the plugin's reply, the connection dropped before one, or no plugin listening. */
 function send(path: string, request: unknown): Promise<Outcome> {
   return new Promise((resolve) => {
     const socket = connect(path);
     let buffer = "";
-    let reply: { text: string; isError: boolean } | null = null;
+    let reply: { text: string; isError: boolean; exitCode?: number } | null = null;
     let connected = false;
     socket.setEncoding("utf8");
     socket.setTimeout(620_000, () => {
@@ -170,7 +170,7 @@ function send(path: string, request: unknown): Promise<Outcome> {
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
         if (!line.trim()) continue;
-        let message: { kind?: string; id?: number; args?: string[]; timeoutMs?: number; text?: string; isError?: boolean };
+        let message: { kind?: string; id?: number; args?: string[]; timeoutMs?: number; text?: string; isError?: boolean; exitCode?: number };
         try {
           message = JSON.parse(line);
         } catch {
@@ -182,20 +182,20 @@ function send(path: string, request: unknown): Promise<Outcome> {
             if (!socket.destroyed) socket.write(JSON.stringify({ kind: "exec-result", id, ...answer }) + "\n");
           });
         } else if (typeof message.text === "string") {
-          reply = { text: message.text, isError: message.isError === true };
+          reply = { text: message.text, isError: message.isError === true, exitCode: message.exitCode };
         }
       }
     });
     socket.on("close", () => {
       if (!reply && buffer.trim()) {
         try {
-          const last = JSON.parse(buffer) as { text: string; isError: boolean };
-          if (typeof last.text === "string") reply = { text: last.text, isError: last.isError === true };
+          const last = JSON.parse(buffer) as { text: string; isError: boolean; exitCode?: number };
+          if (typeof last.text === "string") reply = { text: last.text, isError: last.isError === true, exitCode: last.exitCode };
         } catch {
           // Not a reply.
         }
       }
-      if (reply) resolve({ kind: "reply", text: reply.text, isError: reply.isError });
+      if (reply) resolve({ kind: "reply", ...reply });
       else resolve(connected ? { kind: "dropped" } : { kind: "unreachable" });
     });
     socket.on("error", () => undefined);

@@ -1,0 +1,32 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: web Paused 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Paused
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Factory status":
+    - term: Intake
+    - definition: GitHub label · Manual
+    - term: Automations
+    - definition: Paused
+    - term: In flight
+    - definition: 6 items
+    - term: Shipped this week
+    - definition: 1 item
+    - term: Escalations
+    - definition: 1 open
+  - region "Overview":
+    - heading "Overview" [level=2]

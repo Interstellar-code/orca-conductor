@@ -12,7 +12,7 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
-import { blankTeam, checkTeam, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
+import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
 import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
@@ -33,7 +33,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { listRuns, projectsByPath } from "./runs-list";
 import { newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { mutatePresets, PresetStoreError, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
@@ -273,7 +273,7 @@ function itemProgress(item: WorkItem): Pick<WorkItemView, "currentStage" | "runC
 
 const intakeUnavailable = async (): Promise<never> => { throw new Error("Intake is not available in this worker."); };
 const unavailableIntake: IntakeApi = {
-  intakeStatus: intakeUnavailable, intakeAdd: intakeUnavailable, intakeResume: intakeUnavailable, intakeAddOutcome: intakeUnavailable,
+  intakeStatus: intakeUnavailable, intakeAdd: intakeUnavailable, intakeResume: intakeUnavailable, intakeAbandon: intakeUnavailable, intakeAddOutcome: intakeUnavailable,
   intakeIssues: intakeUnavailable, intakeSend: intakeUnavailable, intakeSendOutcome: intakeUnavailable, intakePending: intakeUnavailable,
   intakeSweep: intakeUnavailable, intakeAutomations: intakeUnavailable, factoryPending: intakeUnavailable,
 };
@@ -641,6 +641,11 @@ export function createApi(deps: ApiDeps) {
     const leads = await Promise.all(picked.map((lead) => leadView({ ...deps, live: liveState }, lead, describe, fullIds.has(lead.terminalId) ? "full" : "compact")));
     const inFocus = (lead: LeadView) => (focusedPath ? lead.path === focusedPath : false);
     leads.sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || Number(a.ended) - Number(b.ended) || b.createdAt.localeCompare(a.createdAt));
+    const presets = await readPresets(orca).catch((error: unknown) => {
+      if (!(error instanceof PresetStoreError)) throw error;
+      return error.message;
+    });
+    const problems = deps.problems();
     return fitState({
       focused: context ? {
         workspaceId: focusedId,
@@ -656,9 +661,10 @@ export function createApi(deps: ApiDeps) {
       leads,
       planners: store.planners().filter((job) => job.root === focusedPath).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5),
       projects: projectList,
-      presets: await readPresets(orca),
+      presets: typeof presets === "string" ? [] : presets,
+      ...(typeof presets === "string" && { presetProblem: presets }),
       settings,
-      pluginReady: { cli: adapter.cliPath !== null, problems: deps.problems() },
+      pluginReady: { cli: adapter.cliPath !== null, problems: typeof presets === "string" && !problems.includes(presets) ? [...problems, presets] : problems },
     });
   }
 
@@ -941,7 +947,8 @@ export function createApi(deps: ApiDeps) {
       return { terminalId, file };
     },
     createTeam: async ({ root, name, presetId }: { root: string; name: string; presetId?: string }) => {
-      const preset = presetId ? (await readPresets(orca)).find((entry) => entry.id === presetId) : undefined;
+      const preset = presetId === undefined ? undefined : (await readPresets(orca)).find((entry) => entry.id === presetId);
+      if (presetId !== undefined && !preset) throw new Error(`Preset ${JSON.stringify(presetId)} was not found. Choose an existing preset.`);
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
       const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
       const file = await saveTeamFile(root, team, { slug });
@@ -1147,15 +1154,16 @@ export function createApi(deps: ApiDeps) {
     savePreset: async ({ preset }: { preset: { id?: string; team: Team } }) => {
       const checked = checkTeam(preset.team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
-      return mutatePresets(orca, (list) => {
-        // Saving a team as a preset again updates the preset of the same name.
-        const id = preset.id ?? list.find((item) => teamTitle(item.team).toLowerCase() === teamTitle(checked.team).toLowerCase())?.id ?? newPresetId();
+      return mutatePresets<{ ok: true; id: string } | { ok: false; errors: string[] }>(orca, (list) => {
+        const match = preset.id === undefined ? matchPreset(list, teamTitle(checked.team), "title") : undefined;
+        if (typeof match === "string") return { result: { ok: false, errors: [match] } };
+        const id = preset.id ?? match?.id ?? newPresetId();
         const entry: Preset = { id, team: checked.team, updatedAt: new Date().toISOString() };
         const presets = list.some((item) => item.id === id) ? list.map((item) => (item.id === id ? entry : item)) : [...list, entry];
         return { result: { ok: true as const, id }, presets };
       });
     },
-    /** Saves a preset edited in the team editor: same id, new team; its name must stay unique. */
+    /** Save by ID without forcing existing same-name presets to be renamed. */
     updatePreset: async ({ id, team }: { id: string; team: unknown }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
@@ -1163,7 +1171,8 @@ export function createApi(deps: ApiDeps) {
         const preset = list.find((item) => item.id === id);
         if (!preset) return { result: { ok: false, errors: ["preset: no preset has this id"] } };
         const title = teamTitle(checked.team);
-        if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
+        const key = title.toLowerCase();
+        if (key !== teamTitle(preset.team).toLowerCase() && list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === key)) {
           return { result: { ok: false, errors: [`name: another preset is also called "${title}"`] } };
         }
         const entry: Preset = { ...preset, team: { ...checked.team, preset: undefined }, updatedAt: new Date().toISOString() };
@@ -1174,17 +1183,17 @@ export function createApi(deps: ApiDeps) {
       const title = name.trim();
       if (!title) return { ok: false as const, error: "empty" as const };
       return mutatePresets<{ ok: true } | { ok: false; error: "missing" | "taken" }>(orca, (list) => {
-        if (!list.some((item) => item.id === id)) return { result: { ok: false, error: "missing" } };
-        if (list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === title.toLowerCase())) return { result: { ok: false, error: "taken" } };
+        const preset = list.find((item) => item.id === id);
+        if (!preset) return { result: { ok: false, error: "missing" } };
+        const key = title.toLowerCase();
+        if (key !== teamTitle(preset.team).toLowerCase() && list.some((item) => item.id !== id && teamTitle(item.team).toLowerCase() === key)) return { result: { ok: false, error: "taken" } };
         const updatedAt = new Date().toISOString();
         const presets = list.map((item) => (item.id === id ? { ...item, team: { ...item.team, name: title }, updatedAt } : item));
         return { result: { ok: true }, presets };
       });
     },
-    deletePreset: async ({ id }: { id: string }) => mutatePresets(orca, (list) => {
-      const presets = list.filter((item) => item.id !== id);
-      return { result: { ok: true }, presets: presets.length === list.length ? undefined : presets };
-    }),
+    deletePreset: async ({ id }: { id: string }) =>
+      mutatePresets(orca, () => ({ result: { ok: true }, deleteId: id })),
   };
 }
 

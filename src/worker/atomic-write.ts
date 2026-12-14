@@ -1,16 +1,31 @@
 import { open, rename, unlink } from "node:fs/promises";
+import { dirname } from "node:path";
 
-export async function writeAtomic(file: string, text: string, beforeReplace?: (stagedFile: string) => Promise<void>): Promise<void> {
+export async function syncDirectory(dir: string): Promise<void> {
+  let handle;
+  try {
+    handle = await open(dir, "r");
+    await handle.sync();
+  } catch (error) {
+    if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
+export async function writeAtomic(file: string, text: string, beforeReplace?: (stagedFile: string) => Promise<void>, durable = false): Promise<void> {
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open(temp, "wx", 0o600);
   try {
     try {
       await handle.writeFile(text);
+      if (durable) await handle.sync();
     } finally {
       await handle.close();
     }
     if (beforeReplace) await beforeReplace(temp);
     await rename(temp, file);
+    if (durable) await syncDirectory(dirname(file));
   } catch (error) {
     await unlink(temp).catch(() => undefined);
     throw error;

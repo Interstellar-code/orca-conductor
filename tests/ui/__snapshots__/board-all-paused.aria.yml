@@ -1,0 +1,30 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: All projects Paused 9 in flight
+  - tablist:
+    - tab "This project"
+    - tab "All projects" [selected]
+  - status: Paused
+  - button "Waiting on you · 5"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Factory status":
+    - term: Automations
+    - definition: Paused
+    - term: In flight
+    - definition: 9 items
+    - term: Shipped this week
+    - definition: 2 items
+    - term: Escalations
+    - definition: 2 open
+  - region "Overview":
+    - heading "Overview" [level=2]

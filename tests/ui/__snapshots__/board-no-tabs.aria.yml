@@ -1,0 +1,10 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Updated 2 min ago
+  - text: Waiting on you · 3
+  - button "Refresh"
+  - text: No factory views are available yet.

@@ -51,6 +51,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
                                                  Exits 4 when there is no actionable work and no overriding error.
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
   ${CLIENT_BIN} intake resume <request-id> [--project <id|path>]   Resume the original open-issue request, not a second Add
+  ${CLIENT_BIN} intake abandon <request-id> --project <id|path>    Stop reconciling an unresolved create; the GitHub issue may exist
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting

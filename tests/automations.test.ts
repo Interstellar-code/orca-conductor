@@ -39,6 +39,20 @@ describe("intake automations", () => {
     expect(() => automationSpecs({ ...settings, executable: "orca-conductor" })).toThrow(/absolute/);
   });
 
+  it("probes and creates only the scheduled sweep for a manual-only project", async () => {
+    const port: AutomationPort = {
+      list: vi.fn().mockResolvedValue({ kind: "supported", value: [] }),
+      create: vi.fn().mockResolvedValue({ kind: "supported", value: ["Intake sweep"] }),
+    };
+    const result = await ensureAutomations({ ...settings, repository: null }, { port, create: true });
+    expect(port.list).toHaveBeenCalledWith([specs[0]]);
+    expect(port.create).toHaveBeenCalledWith([specs[0]]);
+    expect(result.automations.map(({ name, status }) => [name, status])).toEqual([
+      ["Intake sweep", "created"], ["GitHub label trigger", "unconfigured"],
+    ]);
+    expect(result.reason).toBeUndefined();
+  });
+
   it("probes without creating and represents existing and missing rows", async () => {
     const port: AutomationPort = {
       list: vi.fn().mockResolvedValue({ kind: "supported", value: ["Intake sweep"] }),

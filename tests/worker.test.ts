@@ -45,6 +45,7 @@ const intake = {
   intakeStatus: unexpectedIntakeCall,
   intakeAdd: unexpectedIntakeCall,
   intakeResume: unexpectedIntakeCall,
+  intakeAbandon: unexpectedIntakeCall,
   intakeAddOutcome: unexpectedIntakeCall,
   intakeIssues: unexpectedIntakeCall,
   intakeSend: unexpectedIntakeCall,
@@ -470,13 +471,14 @@ it("resolves archived rows without their lead from workspace paths", async () =>
 });
 
 it("persists and validates the panel project scope", async () => {
-  const get = vi.spyOn(worker.storage, "get").mockResolvedValue(null);
+  let allProjects: boolean | null = null;
+  vi.spyOn(worker.storage, "get").mockImplementation(async (key) => key === "panel.allProjects" ? allProjects : null);
   const set = vi.spyOn(worker.storage, "set").mockResolvedValue(undefined);
   const { api } = factoryApi();
   expect(await api.panelScope()).toBe(false);
   expect(await api.panelScope({ allProjects: true })).toBe(true);
   expect(set).toHaveBeenCalledWith("panel.allProjects", true);
-  get.mockResolvedValue(true);
+  allProjects = true;
   expect(await api.panelScope()).toBe(true);
   await expect(api.panelScope({ allProjects: "true" as unknown as boolean })).rejects.toThrow();
 });
@@ -2037,7 +2039,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     await activateWorker(fakeHost, {
       ...(!enabled && { scheduledIntake: false }),
       intakePorts: { github: () => ({
-        listIssues, getIssue: async () => null, findIssuesByMarker: async () => [],
+        listIssues, getIssue: async () => null, findIssuesByMarkers: async () => new Map(),
         createIssue: async () => { throw new Error("Scheduled intake must not create remote issues."); },
         ensureLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },
         addLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },

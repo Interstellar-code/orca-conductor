@@ -10,7 +10,7 @@ import { requestOwnerAction } from "../src/cli/orca-conductor";
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
-import { checkTeam, serializeTeam } from "../src/shared/team";
+import { blankTeam, checkTeam, serializeTeam, type Preset } from "../src/shared/team";
 import { step } from "../src/shared/engine";
 import type { OrcaAdapter, WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, type Api } from "../src/worker/api";
@@ -71,7 +71,7 @@ const runsPage: RunListPage = {
   nextCursor: "c1",
 };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
   const queries: RunListQuery[] = [];
@@ -82,11 +82,11 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; worksp
   let detailCalls = 0;
   const factory: { items: ItemsQuery[]; events: EventsQuery[] } = { items: [], events: [] };
   const api = {
-    state: async () => ({ leads: options.leads ?? [], projects: options.projects ?? [project], presets: [
+    state: async () => ({ leads: options.leads ?? [], projects: options.projects ?? [project], presets: options.presets ?? [
       { id: "p-9", team: { ...team, name: "Fast pair", candidates: [{ name: "", agent: "codex", model: "gpt-5.5", notes: "" }] }, updatedAt: "" },
       { id: "p-7", team: { ...team, name: "Fast review", mode: "delegation" }, updatedAt: "" },
       { id: "p-5", team: { ...team, name: "web" }, updatedAt: "" },
-    ], settings: { directive: true, defaultTeam: "" } }),
+    ], presetProblem: options.presetProblem, settings: { directive: true, defaultTeam: "" } }),
     start: async (input: StartInput) => {
       started.push(input);
       return { terminalId: "term_new", workspaceId: "w1", path: input.workspacePath ?? "/wt/new" };
@@ -306,6 +306,16 @@ none
     expect(started[0]).not.toHaveProperty("newWorkspace");
   });
 
+  it("keeps project-file plans usable and reports the store error for preset plans", async () => {
+    const presetProblem = "The preset store uses unsupported version 2. Update Conductor.";
+    const { run, started } = harness({ projects: [project], workspaces: [{ path: root, projectId: project.id }], presets: [], presetProblem });
+    expect(await run("start", root, "--plan", path, "--phase", "1")).toMatchObject({ isError: false });
+    expect(await run("start", root, "--plan", path, "--phase", "2", "--entry", "HEAD")).toMatchObject({
+      isError: true, text: expect.stringContaining(`[TEAM_RESOLVE]: ${presetProblem}`),
+    });
+    expect(started).toHaveLength(1);
+  });
+
   it("does not call start when flags conflict, the workspace is not registered, or plan validation fails", async () => {
     const { run, started } = start();
     for (const [args, expected] of [
@@ -356,6 +366,23 @@ describe("starting from a preset", () => {
     expect((await run("start", "/code/app", "--preset", "nope", "Do it")).text).toContain('No preset "nope". Presets: "Fast pair", "Fast review", "web"');
     expect((await run("start", "/code/app", "--preset", "p-9", "--team", "web", "Do it")).text).toContain("not both");
     expect((await run("start", "/code/app", "Do it", "--preset")).isError).toBe(true);
+    expect(started).toEqual([]);
+  });
+
+  it.each([
+    { flag: "--preset", wanted: "FAST REVIEW" },
+    { flag: "--team", wanted: "FAST REVIEW" },
+    { flag: "--preset", wanted: "fast r" },
+    { flag: "--team", wanted: "fast r" },
+  ])("lists titles and IDs for ambiguous $flag $wanted instead of starting", async ({ flag, wanted }) => {
+    const presets = [
+      { id: "p-7", team: blankTeam("Fast review"), updatedAt: "" },
+      { id: "p-9", team: blankTeam("fast REVIEW"), updatedAt: "" },
+    ];
+    const { run, started } = harness({ presets });
+    expect(await run("start", "/code/app", flag, wanted, "Review it")).toMatchObject({
+      isError: true, text: expect.stringMatching(/"Fast review" \(p-7\).*"fast REVIEW" \(p-9\).*use.*ID/i),
+    });
     expect(started).toEqual([]);
   });
 

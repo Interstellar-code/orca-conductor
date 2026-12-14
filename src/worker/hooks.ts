@@ -10,7 +10,7 @@ import { blankTeam, teamTitle, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, Store, TeamSource } from "./store";
 import { verifyStageBinding } from "./stage-runner";
-import { resolveNamedTeam } from "./teams";
+import { AmbiguousPresetError, PresetStoreError, resolveNamedTeam } from "./teams";
 
 /** A word of a shell command: its value, and the text it was written as when it comes from the command as given. */
 export interface ShellWord {
@@ -84,6 +84,7 @@ export interface HookDeps {
   socket: string;
   nodeBin: string;
   settings(): Promise<{ directive: boolean; defaultTeam: string }>;
+  notifyPresetProblem?(title: string, message: string): Promise<void>;
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
 }
@@ -98,7 +99,15 @@ function workspaceParts(workspaceId: string | null): { projectId: string | null;
 /** The lead session a native `@team` start makes, or why it can't. */
 export async function nativeLead(deps: HookDeps, input: { terminalId: string; workspaceId: string | null; path: string; agent: string; directive: { name: string; mode: TeamMode | null } }): Promise<{ session: LeadSession; note: string } | null> {
   const settings = await deps.settings();
-  const found = await resolveNamedTeam(deps.orca, input.path, input.directive.name, settings.defaultTeam);
+  let found: { team: Team; source: TeamSource } | null;
+  try {
+    found = await resolveNamedTeam(deps.orca, input.path, input.directive.name, settings.defaultTeam);
+  } catch (error) {
+    if (error instanceof AmbiguousPresetError) await deps.notifyPresetProblem?.("Conductor: ambiguous preset", error.message);
+    else if (error instanceof PresetStoreError) await deps.notifyPresetProblem?.("Conductor: unreadable preset store", error.message);
+    else throw error;
+    return null;
+  }
   let team: Team;
   let source: TeamSource;
   let note = "";
@@ -206,11 +215,10 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
     const parts = workspaceParts(event.workspaceId);
     if (directive && parts.path) {
       const made = await nativeLead(deps, { terminalId: event.terminalId, workspaceId: event.workspaceId, path: parts.path, agent: event.agent, directive });
-      if (made) {
-        await deps.store.setLead(made.session);
-        prompt = P.leadStartPrompt(made.session.team, sourceText(made.session), directive.request) + (made.note ? `\n\n${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
-        systemPrompt = P.orchestratorPrompt(made.session.team, sourceText(made.session));
-      }
+      if (!made) return { ...event, env };
+      await deps.store.setLead(made.session);
+      prompt = P.leadStartPrompt(made.session.team, sourceText(made.session), directive.request) + (made.note ? `\n\n${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
+      systemPrompt = P.orchestratorPrompt(made.session.team, sourceText(made.session));
     }
   }
   // Orca can end the options with `--` before the prompt (Claude's agent view: `claude --plugin-dir <dir> -- <prompt>`).

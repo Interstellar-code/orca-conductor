@@ -60,7 +60,7 @@ beforeEach(async () => {
       listIssues: async (query) => [...remote.values()].filter((row) => (!query?.state || query.state === "all" || row.state === query.state)
         && (!query?.label || row.labels.includes(query.label))),
       getIssue: async (number) => remote.get(number) ?? null,
-      findIssuesByMarker: async (marker) => [...remote.values()].filter((row) => row.body.split("\n").includes(marker)),
+      findIssuesByMarkers: async (markers) => new Map(markers.map((marker) => [marker, [...remote.values()].filter((row) => row.body.split("\n").includes(marker))])),
       ensureLabel: async () => {},
       addLabel: async (number, label) => { remote.get(number)!.labels.push(label); },
       createIssue: async (title, body, label) => {
@@ -81,6 +81,27 @@ function barrier() {
 
 const recorded = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
 
+it("refuses abandonment from another service before an authorized POST is dispatched", async () => {
+  const entered = barrier();
+  const resume = barrier();
+  const client = deps.github!(repository, projectPath);
+  const createIssue = vi.fn(client.createIssue);
+  const adding = new IntakeService({ ...deps, github: () => ({ ...client, createIssue, ensureLabel: async () => {
+    entered.release();
+    await resume.promise;
+  } }) }).add({ ...addInput, openIssue: true });
+  await entered.promise;
+  const otherWorker = new IntakeService(deps);
+  const outcome = await otherWorker.addOutcome({ ...selection, attemptId: addInput.attemptId });
+  try {
+    if (outcome.state !== "incomplete") throw new Error("Missing in-flight create");
+    expect(createIssue).not.toHaveBeenCalled();
+    await expect(otherWorker.abandon({ ...selection, requestId: outcome.requestId })).rejects.toMatchObject({ code: "create-active" });
+  } finally { resume.release(); }
+  expect(await adding).toMatchObject({ ok: true });
+  expect(createIssue).toHaveBeenCalledOnce();
+});
+
 it("binds before remote create, gives overlapping callers no second grant, and reconciles the original issue after restart", async () => {
   const client = deps.github!(repository, projectPath);
   const create = client.createIssue;
@@ -94,13 +115,14 @@ it("binds before remote create, gives overlapping callers no second grant, and r
   });
   const service = new IntakeService({ ...deps, github: () => client });
   expect(await service.addOutcome({ ...selection, attemptId: "attempt" })).toEqual({ state: "not-seen" });
-  const adding = service.add({ ...addInput, openIssue: true });
+  const original = { ...addInput, details: "keep this body\n<!-- conductor-intake: example marker", openIssue: true };
+  const adding = service.add(original);
   await entered.promise;
   const incomplete = await service.addOutcome({ ...selection, attemptId: "attempt" });
   expect(incomplete.state).toBe("incomplete");
   if (incomplete.state !== "incomplete") throw new Error("Missing incomplete binding");
   const requestId = incomplete.requestId;
-  const concurrent = await Promise.all([service.resume({ ...selection, requestId }), service.add({ ...addInput, openIssue: true })]);
+  const concurrent = await Promise.all([service.resume({ ...selection, requestId }), service.add(original)]);
   expect(concurrent).toEqual([expect.objectContaining({ ok: false, code: "uncertain-create", requestId }), expect.objectContaining({ ok: false, requestId })]);
   await expect(service.add({ ...addInput, openIssue: true, details: "other" })).rejects.toMatchObject({ code: "attempt-conflict" });
   await expect(service.resume({ projectId: "second", requestId })).rejects.toMatchObject({ code: "request-not-found" });
@@ -112,7 +134,7 @@ it("binds before remote create, gives overlapping callers no second grant, and r
   expect(await restarted.addOutcome({ ...selection, attemptId: "attempt" })).toMatchObject({ state: "committed", request: { id: requestId } });
   expect(await restarted.addOutcome({ projectId: "second", attemptId: "attempt" })).toEqual({ state: "not-seen" });
   expect(client.createIssue).toHaveBeenCalledTimes(1);
-  expect(remote.get(44)?.body).toMatch(/^keep this body\n\n<!-- conductor-intake:/);
+  expect(remote.get(44)?.body).toMatch(/^keep this body\n<!-- conductor-intake: example marker\n\n<!-- conductor-intake:/);
   expect(await recorded("request-added")).toHaveLength(1);
 });
 
@@ -126,9 +148,9 @@ it("keeps a killed GitHub create uncertain even when the echoed title names an H
         killed: true, signal: "SIGTERM", stderr: "", code: null,
       });
     }
-    if (args.includes("state=all")) {
+    if (args[1] === "graphql") {
       markerLookups.push(args);
-      return "[]";
+      return JSON.stringify({ data: { repository: { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
     }
     return "{}"; // Factory label already exists.
   };
@@ -179,12 +201,12 @@ it("discovers a marked issue using its original manual kind and target, never as
   const service = new IntakeService({ ...deps, github: () => client });
   const adding = service.add({ ...addInput, openIssue: true });
   await created.promise;
-  remote.set(45, issue(45, { body: "<!-- conductor-intake:I12345678:unverified -->" }));
+  remote.set(45, issue(45, { body: "<!-- conductor-intake:I12345678:00000000-0000-4000-8000-000000000001 -->" }));
   const context = await service.context(selection);
   const inspection = await service.inspect(context);
   expect(inspection.view).toMatchObject({ count: 1, github: [], blocked: [{ reason: "unverified-claim" }] });
   expect(inspection.candidates).toEqual([expect.objectContaining({ source: "manual", kind: "chore", goesTo: addInput.goesTo, issue: { number: 44, url: issue(44).url } })]);
-  await service.confirmMarkedIssue(context, inspection.candidates[0]);
+  expect(inspection.candidates[0].confirmCreate).toBe(true);
   resume.release();
   expect(await adding).toMatchObject({ ok: true });
   const restarted = new IntakeService({ ...deps, store: new IntakeStore(storage), github: () => client });
@@ -289,22 +311,36 @@ it("preserves each Send number's outcome when interrupted between effects", asyn
 });
 
 it("uses every page for both pending counts and for browser counts before display limits", async () => {
-  const raw = (number: number, row: GithubIssue) => ({ number, title: row.title, body: row.body, state: row.state, html_url: row.url, labels: row.labels.map((name) => ({ name })), user: { login: row.author }, created_at: row.createdAt });
+  const raw = (row: GithubIssue) => ({ ...row, id: `issue-${row.number}`, state: row.state.toUpperCase(),
+    author: { login: row.author }, labels: { nodes: row.labels.map((name) => ({ name })), pageInfo: { hasNextPage: false } } });
   const all = Array.from({ length: 102 }, (_, index) => issue(index + 1, {
     title: index === 101 ? "Unlabelled WINNER" : `Issue ${index + 1}`, labels: index === 101 ? [] : ["factory"],
   }));
   const seen: string[][] = [];
   const runner: GhRunner = async (_binary, args) => {
     seen.push(args);
-    const page = args.includes("page=2") ? 1 : 0;
-    const rows = args.includes("labels=factory") ? all.filter(({ labels }) => labels.includes("factory")) : all;
-    return JSON.stringify(rows.slice(page * 100, page * 100 + 100).map((row) => raw(row.number, row)));
+    const page = args.includes("cursor=next") ? 1 : 0;
+    const rows = args.includes("label=factory") ? all.filter(({ labels }) => labels.includes("factory")) : all;
+    return JSON.stringify({ data: { repository: { issues: {
+      nodes: rows.slice(page * 100, page * 100 + 100).map(raw), pageInfo: { hasNextPage: page === 0, endCursor: "next" },
+    } } } });
   };
   const service = new IntakeService({ ...deps, github: (_, cwd) => createGithubClient({ repository, cwd, runner, binary: "fake-gh" }) });
   expect(await service.pending(selection)).toMatchObject({ work: true, count: 101, github: expect.arrayContaining([expect.objectContaining({ number: 101 })]) });
   expect(await service.factoryPending(selection)).toMatchObject({ work: true, count: 101 });
   expect(await service.issues({ ...selection, filter: "all", search: "winner", limit: 1 })).toMatchObject({ counts: { all: 102, in: 101, notIn: 1 }, issues: [{ number: 102, state: "not-in-factory" }] });
-  expect(seen.filter((args) => args.includes("page=2"))).toHaveLength(3);
+  expect(seen.filter((args) => args.includes("cursor=next"))).toHaveLength(3);
+});
+
+it("treats a project with no configured repository as manual-only without recording a discovery error", async () => {
+  await writeFile(join(projectPath, ".conductor", "factory.json"), '{"version":1}');
+  const service = new IntakeService(deps);
+  expect(await service.factoryPending(selection)).toMatchObject({ work: false, githubError: null });
+  expect(await service.status(selection)).toMatchObject({ github: { enabled: false, error: null } });
+  expect(await service.add(addInput)).toMatchObject({ ok: true });
+  expect(await service.factoryPending(selection)).toMatchObject({ work: true, count: 1, githubError: null });
+  expect(await recorded("sweep-ran")).toEqual([]);
+  await expect(service.issues(selection)).rejects.toMatchObject({ code: "no-repository" });
 });
 
 it("blocks all work when paused, preserves source-off rows, and audits state or GitHub failures distinctly", async () => {
@@ -323,6 +359,37 @@ it("blocks all work when paused, preserves source-off rows, and audits state or 
   await writeFile(join(root, "factory-state.json"), "not valid JSON");
   await expect(failing.factoryPending(selection)).rejects.toMatchObject({ code: "state_unreadable" });
   expect(await recorded("sweep-ran")).toHaveLength(2);
+});
+
+it("persists one precheck error per code and UTC hour, including after restart", async () => {
+  const before = "2026-12-10T09:59:58.000Z";
+  const boundary = "2026-12-10T10:00:00.000Z";
+  const client = deps.github!(repository, projectPath);
+  let code: "network" | "gh-unauthenticated" = "network";
+  client.listIssues = async () => { throw new GithubError(code, "GitHub unavailable"); };
+  const makeService = () => new IntakeService({
+    ...deps, store: new IntakeStore(storage), github: () => client,
+  });
+  const service = makeService();
+  tick = before;
+  expect(await service.pending(selection)).toMatchObject({ work: false, githubError: "GitHub unavailable" });
+  tick = "2026-12-10T09:59:59.000Z";
+  const restarted = makeService();
+  await restarted.factoryPending(selection);
+  code = "gh-unauthenticated";
+  await restarted.factoryPending(selection);
+  tick = boundary;
+  code = "network";
+  await restarted.factoryPending(selection);
+  tick = "2026-12-10T10:00:01.000Z";
+  await restarted.factoryPending(selection);
+
+  const persisted = (await new EventLog(storage).list()).events.filter(({ action }) => action === "sweep-ran");
+  expect(persisted.map(({ at, data }) => [at, data?.result, data?.reason])).toEqual([
+    [boundary, "error", "network"],
+    ["2026-12-10T09:59:59.000Z", "error", "gh-unauthenticated"],
+    [before, "error", "network"],
+  ]);
 });
 
 it("keeps a manual-only request ok when the request-added audit append fails, and replays it later", async () => {

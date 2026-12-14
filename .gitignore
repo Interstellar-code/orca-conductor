@@ -5,6 +5,7 @@ dev/shots/
 .DS_Store
 # Generated harness pages and local run fixtures (dev/build-harness.mjs, dev/make-team-harness.mjs)
 dev/fixtures.js
+dev/board-fixtures.js
 dev/sidebar.js
 dev/*-harness.html
 dev/teams.js

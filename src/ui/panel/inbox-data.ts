@@ -173,7 +173,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage):
   }
   function finishAdd(record: AddRecord, outcome: IntakeAddOutcome | { state: "unknown"; error: string }, replyError?: string): InboxAddState {
     const result = { ...outcome, fields: record.fields, target: record.target, replyError };
-    if (outcome.state === "committed") {
+    if (outcome.state === "committed" || outcome.state === "abandoned") {
       clear(record);
       addStates.delete(record.selector.projectId);
     } else addStates.set(record.selector.projectId, result);
@@ -191,6 +191,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage):
     let result: IntakeAddResult;
     try { result = await write(); }
     catch (reason) { return reconcileAdd(record, inboxError(reason)); }
+    if (!result.ok && result.code === "request-abandoned") return reconcileAdd(record);
     return result.ok ? finishAdd(record, { state: "committed", request: result.request })
       : finishAdd(record, { state: "incomplete", ...result });
   }
