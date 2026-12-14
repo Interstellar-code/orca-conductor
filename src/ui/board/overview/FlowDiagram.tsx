@@ -39,7 +39,8 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
       case "start": { const group = teamGroups.get(edge.to); return group?.shared ? flowColors.shared : group?.color ?? flowColors.shared; }
     }
   };
-  return <div className="overview-diagram-scroll" ref={container}>
+  return <div className="overview-diagram-scroll" ref={container} role="region" aria-label={t("board.overview.flow")}
+    tabIndex={layout.width * scale > width ? 0 : undefined}>
     <ul className="overview-sr-only" aria-label={t("board.overview.numbers")}>
       <li>{t("board.overview.githubIntake")}: {view.intake.github.enabled ? t("board.overview.githubToday", { label: view.intake.github.label ?? "", count: countText(view, view.intake.github.today) }) : t("board.overview.off")}</li>
       <li>{t("board.overview.manualIntake")}: {view.intake.manual.enabled ? t("board.overview.manualToday", { count: countText(view, view.intake.manual.today) }) : t("board.overview.off")}</li>

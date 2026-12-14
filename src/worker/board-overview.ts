@@ -59,7 +59,7 @@ function groupsOf(view: WorkstreamsView, projectId: string, runs: readonly Run[]
       continue;
     }
     const finish = finishes.get(itemId);
-    const team = event.data?.team ?? finish?.data?.team;
+    const team = finish?.data?.team;
     const shippedItem = itemMap.get(itemId);
     if (typeof team === "string" && shippedItem) {
       lastByTeam.set(team, { label: itemLabel(shippedItem), title: shippedItem.title, at: event.at, runId: finish?.runId ?? null });
@@ -84,6 +84,8 @@ function groupsOf(view: WorkstreamsView, projectId: string, runs: readonly Run[]
 }
 
 export function createOverviewApi(deps: OverviewDeps) {
+  let loggedSince = "";
+  const loggedUnattributed = new Set<string>();
   return { boardOverview: async (selector: WorkstreamsSelector = {}): Promise<BoardOverviewView> => {
     const now = deps.now();
     const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
@@ -130,7 +132,20 @@ export function createOverviewApi(deps: OverviewDeps) {
         if ((event.kind === "team" && event.action === "finished") || (event.kind === "conductor" && event.action === "stage-started")) recordTeam(event);
       }
       const classified = classifyEdges([...historicalFinishes, ...rows], { since, owners: { waiting: base.you.waiting, approvedToday: base.you.approvedToday, teamByRun, ownerNeededCodes: deps.ownerNeededCodes } });
-      classified.unattributed.forEach((event) => deps.logUnattributed?.(event as FactoryEvent));
+      if (deps.logUnattributed) {
+        if (loggedSince !== since) {
+          loggedSince = since;
+          loggedUnattributed.clear();
+        }
+        for (const event of classified.unattributed) {
+          const key = JSON.stringify([project.projectId, event.id]);
+          if (loggedUnattributed.has(key)) continue;
+          deps.logUnattributed(event as FactoryEvent);
+          // Keep diagnostics bounded even when many projects are viewed in one day.
+          if (loggedUnattributed.size === 4000) loggedUnattributed.delete(loggedUnattributed.values().next().value!);
+          loggedUnattributed.add(key);
+        }
+      }
       base.edges = classified.edges;
       base.truncated = events.value.truncated;
       base.intake.github.today = classified.edges.find((e) => e.id === "intake-github")!.count;

@@ -15,7 +15,7 @@
 @media (prefers-reduced-motion: reduce) { .overview-dot-moving { display: none; } .overview-dot-still { display: initial; } }
 .overview-node { position: absolute; box-sizing: border-box; text-align: left; font: inherit; color: var(--fg); overflow: hidden; }
 button.overview-node { cursor: pointer; }
-button.overview-node:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.overview-diagram-scroll:focus-visible, button.overview-node:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .overview-intake { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--node-color) 35%, var(--flow-border)); border-radius: 8px; background: color-mix(in srgb, var(--node-color) 8%, var(--flow-canvas)); }
 .overview-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: var(--node-color, var(--flow-conductor)); border-radius: 6px; background: color-mix(in srgb, currentColor 14%, transparent); }
 .overview-node-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }

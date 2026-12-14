@@ -2,7 +2,7 @@ import { z } from "zod";
 import { askedBy, boardRunStatus, filterRows, splitOrder, type BoardRunFilter, type BoardRunStatus } from "../shared/board-runs";
 import { teamTitle } from "../shared/team";
 import type { EndReason } from "../shared/collab";
-import type { ProjectSelector, RunDetail, RunFactory, RunListPage, RunListQuery } from "../shared/views";
+import type { ProjectSelector, RunDetail, RunFactory, RunListEntry, RunListPage, RunListQuery } from "../shared/views";
 import type { LeadSession } from "./store";
 
 export interface BoardRunRow {
@@ -35,9 +35,12 @@ export interface BoardRunInfo {
 
 export interface BoardRunsDeps {
   runs(query: RunListQuery): Promise<RunListPage>;
+  /** Look up the scoped index row without reading archived run contents. */
+  runEntry(runId: string, projectId: string | undefined): Promise<RunListEntry | null>;
   runDetail(input: { runId: string }): Promise<RunDetail | null>;
-  /** Leads must have project IDs resolved from their own workspace, never from the focused project. */
-  leads(): Promise<LeadSession[]>;
+  /** Leads with no live or archived run; project IDs come from their own workspace. */
+  leadsWithoutRuns(): Promise<LeadSession[]>;
+  lead(leadId: string): Promise<LeadSession | undefined>;
   resolveProject(selector: ProjectSelector): Promise<string>;
   worktreeExists(path: string): Promise<boolean>;
   now?(): number;
@@ -54,25 +57,28 @@ const infoSchema = z.strictObject({ ...selector, runId: z.string().min(1) })
 type Scope = { projectId?: string; allProjects?: boolean };
 
 export function createBoardRunsApi(deps: BoardRunsDeps) {
-  async function entries(input: Scope) {
-    const projectId = input.allProjects ? undefined : await deps.resolveProject({ projectId: input.projectId });
-    const rows = [] as RunListPage["entries"];
+  async function entries(query: RunListQuery, rows: RunListEntry[]) {
     let cursor: string | undefined;
     do {
-      const page = await deps.runs({ scope: "all", projectId, limit: 200, cursor });
+      const page = await deps.runs({ ...query, limit: 200, cursor });
       rows.push(...page.entries);
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
-    return { rows, projectId };
   }
+  const projectOf = (input: Scope) => input.allProjects ? undefined : deps.resolveProject({ projectId: input.projectId });
 
   return {
     async boardRuns(query: Scope & { filter?: BoardRunFilter } = {}): Promise<BoardRunRow[]> {
       const input = runsSchema.parse(query);
-      const [{ rows, projectId }, leads] = await Promise.all([entries(input), deps.leads()]);
-      const cutoff = (deps.now?.() ?? Date.now()) - 24 * 60 * 60 * 1000;
-      const leadIds = new Set(rows.map(row => row.leadAgentId));
-      const result: BoardRunRow[] = rows.filter(row => row.status === "active" || (row.endedAt !== null && Date.parse(row.endedAt) >= cutoff)).map(row => {
+      const projectId = await projectOf(input);
+      const endedAfter = new Date((deps.now?.() ?? Date.now()) - 24 * 60 * 60 * 1000).toISOString();
+      const rows: RunListEntry[] = [];
+      const [leads] = await Promise.all([
+        deps.leadsWithoutRuns(),
+        entries({ scope: "live", status: "active", projectId }, rows),
+        entries({ scope: "all", status: "closed", projectId, endedAfter }, rows),
+      ]);
+      const result: BoardRunRow[] = rows.map(row => {
         const factory = row.factory ?? null;
         return {
           id: row.id, kind: "run", team: row.team, title: factory ? `${factory.itemLabel} ${row.title}` : row.title,
@@ -84,7 +90,7 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
         };
       });
       for (const lead of leads) {
-        if (lead.endedAt || leadIds.has(lead.terminalId) || (projectId !== undefined && lead.projectId !== projectId)) continue;
+        if (lead.endedAt || (projectId !== undefined && lead.projectId !== projectId)) continue;
         const waiting = !!lead.brief && !lead.brief.confirmedBy;
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined);
         result.push({ id: `lead:${lead.terminalId}`, kind: "starting", team, title: lead.brief?.brief.title || team,
@@ -97,10 +103,10 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
 
     async boardRunInfo(query: Scope & { runId: string }): Promise<BoardRunInfo | null> {
       const input = infoSchema.parse(query);
-      const [{ rows }, detail, leads] = await Promise.all([entries(input), deps.runDetail({ runId: input.runId }), deps.leads()]);
-      const row = rows.find(entry => entry.id === input.runId);
-      if (!row || !detail) return null;
-      const lead = leads.find(value => value.terminalId === row.leadAgentId);
+      const row = await deps.runEntry(input.runId, await projectOf(input));
+      if (!row) return null;
+      const [detail, lead] = await Promise.all([deps.runDetail({ runId: row.id }), deps.lead(row.leadAgentId)]);
+      if (!detail) return null;
       const ask = askedBy(detail);
       const worktreePath = row.projectPath;
       return {

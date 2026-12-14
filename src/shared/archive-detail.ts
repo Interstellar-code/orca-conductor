@@ -56,10 +56,11 @@ export function itemNowOf(item: { id: string; status: WorkItemStatus; flow: { wo
   return { kind: "moved", runId: null, ...location };
 }
 
-// FactoryEvent fields and action names from M2 F5.6; decision events are Jev.
-export function decisionsOf(events: readonly { at: string; kind: string; action: string; text: string; data: { [key: string]: string | number | boolean | null } | null }[]): ArchiveDecision[] {
+// FactoryEvent fields and action names from M2 F5.6.
+export function decisionsOf(events: readonly { at: string; actor: string; kind: string; action: string; text: string; data: { [key: string]: string | number | boolean | null } | null }[]): ArchiveDecision[] {
   const result: ArchiveDecision[] = [];
   for (const event of events) {
+    if (event.actor === "jev" || event.kind === "decision") continue;
     let verdict: ArchiveDecision["result"] | null = null;
     if (event.kind === "you") {
       if (event.action === "gate-approved") verdict = "approved";
@@ -82,10 +83,10 @@ export function changesOf(tasks: readonly { files: readonly string[] }[]): strin
 }
 
 // Run, BoardTask and FactoryEvent fields from M2 F8 and F5.6.
-export function timelineOf(run: { createdAt: string; endedAt: string | null; endReason: string | null; tasks: readonly { id: string; title: string; state: string; updatedAt: string }[] }, events: readonly { at: string; text: string; runId: string | null }[], runId: string): ArchiveTimelineEntry[] {
+export function timelineOf(run: { createdAt: string; endedAt: string | null; endReason: string | null; tasks: readonly { id: string; title: string; state: string; updatedAt: string }[] }, events: readonly { at: string; actor: string; kind: string; text: string; runId: string | null }[], runId: string): ArchiveTimelineEntry[] {
   const entries: ArchiveTimelineEntry[] = [{ at: run.createdAt, text: "Run started" }];
   for (const task of run.tasks) if (task.state === "done") entries.push({ at: task.updatedAt, text: task.title });
-  for (const event of events) if (event.runId === runId) entries.push({ at: event.at, text: event.text });
+  for (const event of events) if (event.runId === runId && event.actor !== "jev" && event.kind !== "decision") entries.push({ at: event.at, text: event.text });
   if (run.endedAt) entries.push({ at: run.endedAt, text: run.endReason ? `Run closed: ${run.endReason}` : "Run closed" });
   return entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }

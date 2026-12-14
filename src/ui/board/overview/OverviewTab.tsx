@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { Button, Spinner } from "../../kit";
@@ -16,17 +16,20 @@ type OverviewProps = BoardTabProps & {
 
 export function OverviewTab(props: OverviewProps) {
   const [picked, setPicked] = useState<string | null>(null);
-  const [hideTip, setHideTip] = useState(false);
+  const flowHeading = useRef<HTMLHeadingElement>(null);
   const { scope, projects } = props;
   const all = "allProjects" in scope;
   const projectId = all ? projects.find((project) => project.projectId === picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
   return <section className="stack">
-    {!hideTip && <aside className="row wrap">
+    {props.viewState !== "tip-dismissed" && <aside className="row wrap">
       <span>{t("board.overview.intro")} {props.hasTab("workstreams") && t("board.overview.introWorkstreams")}</span>
-      <Button size="sm" variant="ghost" onClick={() => setHideTip(true)}>{t("board.overview.hideTip")}</Button>
+      <Button size="sm" variant="ghost" onClick={() => {
+        props.setViewState("tip-dismissed");
+        flowHeading.current?.focus();
+      }}>{t("board.overview.hideTip")}</Button>
     </aside>}
     <header>
-      <h2>{t("board.overview.flow")}</h2>
+      <h2 ref={flowHeading} tabIndex={-1}>{t("board.overview.flow")}</h2>
       <p className="muted">{t("board.overview.description")}</p>
     </header>
     {all && projectId && <label className="row">

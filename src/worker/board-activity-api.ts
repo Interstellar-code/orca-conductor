@@ -101,14 +101,14 @@ export function boardActivity(deps: ActivityDeps) {
       if (route) return route;
       const workstream = visit?.workstream ?? value.goesTo?.workstream;
       const block = visit?.stage ?? value.goesTo?.block;
-      return workstream && block ? { tab: "workstreams", workstream, block } : null;
+      return projectId !== undefined && workstream && block ? { tab: "workstreams", workstream, block } : null;
     }
     const rows: ActivityRow[] = await Promise.all(events.map(async (event) => {
       const value = event.itemId ? await getItem(event.itemId) : null;
       let target: BoardRoute | null = null;
       try {
         if (event.action === "paused" || event.action === "resumed") target = null;
-        else if ((event.kind === "automation" && event.action === "sweep-ran") || (event.kind === "you" && event.action === "settings-changed")) target = { tab: "settings", section: "automations" };
+        else if ((event.kind === "automation" && event.action === "sweep-ran") || (event.kind === "you" && event.action === "settings-changed")) target = projectId === undefined ? null : { tab: "settings", section: "automations" };
         else if (targetOrderFor(event) === "item") target = await itemTarget(value) ?? runTarget(event.runId);
         else target = runTarget(event.runId) ?? await itemTarget(value);
       } catch { target = null; }

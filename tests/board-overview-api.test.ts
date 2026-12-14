@@ -73,6 +73,27 @@ describe("board overview projection", () => {
     const view = await createOverviewApi(source).boardOverview({});
     expect(view.groups[0].teams[0].last).toEqual({ label: "#34", title: "Released", at: "2026-12-07T10:00:00.000Z", runId: "run" });
   });
+  it("attributes a shipped item card to its last finishing team, independently of the ship arrow", async () => {
+    const finish = { ...event(6, "team", "finished", { team: "alpha" }), itemId: "i", runId: "alpha-run", at: "2026-12-08T15:00:00.000Z" };
+    const ship = { ...event(7, "conductor", "shipped", { team: "shared" }), itemId: "i", at: "2026-12-08T16:00:00.000Z" };
+    const source = deps([ship, finish]);
+    source.history = async () => [ship, finish];
+    source.items = async () => [{ version: 1, id: "i", title: "Released", details: "", kind: "feature", source: "github", sourceRef: { kind: "github", id: "34", label: null, url: null }, status: "shipped", projectId: "p", projectPath: null, projectName: null, workspaceId: null, labels: [], goesTo: null, flow: null, visits: [], createdAt: at, updatedAt: at }];
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups[0].teams[0].last).toEqual({ label: "#34", title: "Released", at: ship.at, runId: "alpha-run" });
+    expect(view.groups[1].teams[0].last).toBeNull();
+    expect(view.edges.find((edge) => edge.id === "back:shared:shipped")?.count).toBe(1);
+  });
+  it("logs an unattributed event once across refreshes", async () => {
+    const row = event(8, "conductor", "escalated");
+    const source = deps([row]);
+    const logged: string[] = [];
+    source.logUnattributed = (entry) => logged.push(entry.id);
+    const api = createOverviewApi(source);
+    await api.boardOverview({});
+    await api.boardOverview({});
+    expect(logged).toEqual([row.id]);
+  });
   it("attributes a current escalation using a historical factory team key", async () => {
     const source = deps([{ ...event(7, "conductor", "escalated"), runId: "run" }]);
     source.history = async () => [

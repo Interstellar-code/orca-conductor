@@ -68,6 +68,22 @@ describe("board activity", () => {
     expect((await read({ allProjects: true })).rows.map((r) => r.id)).toEqual([event(2).id, event(1).id]);
     await expect(read({ allProjects: true, projectId: "p1" })).rejects.toThrow();
   });
+  it("avoids project-specific destinations in all-project activity while preserving run targets", async () => {
+    const visit = { workstream: "flow", stage: "build", at: "2026-01-01T00:00:00Z", leftAt: null, runId: null, note: "" };
+    const read = fixture([
+      event(1, { kind: "you", action: "settings-changed", projectId: "p2" }),
+      event(2, { kind: "github", action: "labeled", itemId, projectId: "p2" }),
+      event(3, { kind: "github", action: "labeled", itemId, runId: "live", projectId: "p2" }),
+    ], { [itemId]: item("working", { projectId: "p2", visits: [visit] }) }, { live: "active" });
+    expect((await read({ allProjects: true })).rows.map((row) => row.target)).toEqual([
+      { tab: "runs", run: "live" }, null, null,
+    ]);
+    expect((await read({ projectId: "p2" })).rows.map((row) => row.target)).toEqual([
+      { tab: "workstreams", workstream: "flow", block: "build" },
+      { tab: "workstreams", workstream: "flow", block: "build" },
+      { tab: "settings", section: "automations" },
+    ]);
+  });
   it("isolates failed item and run lookups to affected rows", async () => {
     const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
     const read = boardActivity({
