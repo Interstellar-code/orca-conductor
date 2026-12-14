@@ -8,7 +8,7 @@
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail } = BoardFixtures;
+  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } = BoardFixtures;
   const openedAt = Date.now();
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
@@ -98,6 +98,7 @@
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             return boardRunDetail(input.runId);
           case "api.runDetail": return boardRunDetail(input.runId);
+          case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
           case "api.boardActivity": {
             const rows = input.filter === "all" && !input.before ? [{

@@ -8,8 +8,13 @@ import type { BoardGo, BoardScope } from "../tabs";
 
 export function RunDetail({ row, scope, go, hasTab }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
   const factory = row.factory;
-  const canOpenWhere = "projectId" in scope && row.projectId === scope.projectId && hasTab("workstreams") && factory?.workstreamId;
-  if (!row.archived) return <RunReport runId={row.id} embedded team={row.team} onWhere={canOpenWhere ? () => go({ tab: "workstreams", workstream: factory.workstreamId!, ...(factory.blockId ? { block: factory.blockId } : {}) }, { from: "runs" }) : undefined} />;
+  if (!row.archived) return <RunReport runId={row.id} embedded team={row.team} boardHref={(to, run) => {
+    if (!row.projectId || ("projectId" in scope && row.projectId !== scope.projectId)) return null;
+    const project = "allProjects" in scope ? { projectId: row.projectId } : {};
+    if (to === "where" && hasTab("workstreams") && factory?.workstreamId) return { tab: "workstreams", workstream: factory.workstreamId, ...(factory.blockId ? { block: factory.blockId } : {}), ...project };
+    const file = run.boardLocator?.projectId === row.projectId ? run.boardLocator.team?.file : null;
+    return to === "team" && hasTab("teams") && file ? { tab: "teams", team: file, ...project } : null;
+  }} onBoardNavigate={(route) => go(route, { from: "runs" })} />;
   return <LiteRun row={row} go={go} hasTab={hasTab} />;
 }
 

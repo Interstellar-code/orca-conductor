@@ -13,7 +13,7 @@ import * as P from "../shared/prompt";
 import { plannerPrompt } from "../shared/planner";
 import { PRESET_TEAM_IDS } from "../shared/preset-teams";
 import { startProblems } from "../shared/role-start";
-import { teamFileName, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
+import { teamFileName, TEAM_SUFFIX, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from "../shared/team";
 import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
@@ -35,8 +35,9 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, PresetStoreError, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
+import { capabilityCatalog } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
@@ -53,6 +54,7 @@ import type { WorkItems } from "./work-items";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
+import { createWorkstreamEditApi } from "./workstream-edit";
 import { boardActivity } from "./board-activity-api";
 import { createBoardArchiveApi } from "./board-archive-api";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
@@ -459,8 +461,8 @@ export function createApi(deps: ApiDeps) {
     return project.root;
   }
 
-  async function loadProjectView(id: string): Promise<ProjectionProject | null> {
-    const selected = await factoryRoot(adapter, { projectId: id });
+  async function loadProjectView(id: string, selection = factoryRoot(adapter, { projectId: id })): Promise<ProjectionProject | null> {
+    const selected = await selection;
     if (!selected.ok) return null;
     const [catalog, config] = await Promise.all([listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root)]);
     if (!catalog.ok || !config.ok) return null;
@@ -983,9 +985,36 @@ export function createApi(deps: ApiDeps) {
     runDetail: async ({ runId }: { runId: string }) => {
       await store.load();
       const run = store.get(runId);
-      if (run) return detailView(run, deps, false, await runDescriptions()(run));
-      const archived = await store.readArchived(runId);
-      return archived ? detailView(archived, deps, true, await runDescriptions()(archived)) : null;
+      if (!run) {
+        const archived = await store.readArchived(runId);
+        return archived ? detailView(archived, deps, true, await runDescriptions()(archived)) : null;
+      }
+      const candidate = store.lead(run.leadAgentId);
+      const item = run.itemId ? await workItems.get(run.itemId) : undefined;
+      const sameWorkspaceLead = candidate?.workspaceId === run.workspaceId ? candidate : undefined;
+      const projectId = run.projectId ?? item?.projectId ?? workspaceProjectId(run.workspaceId) ?? sameWorkspaceLead?.projectId;
+      const lead = sameWorkspaceLead?.projectId && sameWorkspaceLead.projectId !== projectId ? undefined : sameWorkspaceLead;
+      const file = lead?.source.kind === "file" ? lead.source.file : null;
+      const selection = projectId && (item && run.workstream || file) ? factoryRoot(adapter, { projectId }) : undefined;
+      const [factory, project] = await Promise.all([
+        describeRun(run, {
+          item: async () => item ?? null,
+          project: (id) => loadProjectView(id, id === projectId ? selection : undefined),
+        }),
+        selection,
+      ]);
+      const detail = detailView(run, deps, false, factory);
+      if (factory || lead) {
+        const path = file && file === `${TEAMS_DIR}/${baseName(file)}` && file.endsWith(TEAM_SUFFIX) ? file : null;
+        detail.boardLocator = {
+          projectId: project?.ok ? project.projectId : null,
+          team: lead ? {
+            title: teamTitle(lead.team, file ?? undefined),
+            file: project?.ok && path && existsSync(join(project.root, path)) ? path : null,
+          } : null,
+        };
+      }
+      return detail;
     },
     leadRuns: async ({ terminalId }: { terminalId: string }) => {
       const describe = runDescriptions();
@@ -1163,6 +1192,7 @@ export function createApi(deps: ApiDeps) {
       modelChoices(agent, wait === true, { orca: (name, waiting) => orcaModels.list(name, waiting), cli: (name) => adapter.agentModels(name) }),
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
+    capabilityCatalog: async () => capabilityCatalog(adapter),
     validateTeam: async ({ team, root }: { team: unknown; root?: string }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
@@ -1289,6 +1319,7 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
+    ...createWorkstreamEditApi({ adapter }),
     ...createBoardInboxApprovalsReads({ approvals: approvalReads, settings: api.factorySettings }),
     ...createBoardRunsApi({
       runs: api.runs, runDetail: api.runDetail, resolveProject,

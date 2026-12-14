@@ -10,6 +10,13 @@ test("archive export remains selectable when copying fails and does not follow a
       get: () => bridge,
       set: (value) => {
         bridge = value;
+        let cancelled = false;
+        value.files = { saveAs: async (options: { suggestedName: string; mimeType: string; data: string }) => {
+          if (options.suggestedName !== "R1.md" || options.mimeType !== "text/markdown" || options.data !== "Export of R1") throw new Error("Wrong export passed to Orca");
+          if (cancelled) return { status: "saved" };
+          cancelled = true;
+          return { status: "cancelled" };
+        } };
         const request = value.plugin.request.bind(value.plugin);
         const rows = ["R1", "R2"].map((id) => ({ id, title: `Run ${id}`, itemTitle: `Run ${id}`, itemLabel: "", createdAt: "2026-12-01T00:00:00Z", endedAt: "2026-12-02T00:00:00Z", outcome: "done", tasks: { total: 0, done: 0 } }));
         value.plugin.request = async (name: string, input: { runId?: string }) => {
@@ -29,6 +36,12 @@ test("archive export remains selectable when copying fails and does not follow a
   await page.getByRole("button", { name: "Copy" }).click();
   await expect(page.getByRole("alert")).toContainText("select and copy");
   await expect(text).toHaveValue("Export of R1");
+  const save = page.getByRole("button", { name: "Save file" });
+  await save.click();
+  await expect(page.getByText("Export saved.")).toHaveCount(0);
+  await expect(text).toHaveValue("Export of R1");
+  await save.click();
+  await expect(page.getByText("Export saved.")).toBeVisible();
   await page.getByRole("button", { name: /Run R2/ }).click();
   await expect(page.getByRole("heading", { name: "Run R2" })).toBeVisible();
   await expect(text).toHaveCount(0);

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { componentsOf } from "../../shared/flow";
 import type { RunDetail } from "../../shared/views";
+import type { BoardRoute } from "../../shared/board-views";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Empty, Icon, Spinner, TONE, useNow } from "../kit";
 import { call } from "../orca";
@@ -18,12 +19,12 @@ function focusAgent(terminalId: string) {
   call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
 }
 
-export function RunReport({ runId, embedded, team, onWhere, onTeam }: {
+export function RunReport({ runId, embedded, team, boardHref, onBoardNavigate }: {
   runId: string;
   embedded?: boolean;
   team?: string | null;
-  onWhere?: () => void;
-  onTeam?: () => void;
+  boardHref?: (to: "where" | "team", run: RunDetail) => BoardRoute | null;
+  onBoardNavigate?: (route: BoardRoute, run: RunDetail) => void;
 }) {
   const { run, loading, error, refresh, loadedAt } = useRunDetail(runId);
   const now = useNow(2000);
@@ -69,10 +70,12 @@ export function RunReport({ runId, embedded, team, onWhere, onTeam }: {
   };
   const latest = [...run.events].reverse().slice(0, 12);
   const countOf = (entry: ComponentPage) => (entry === "flow" ? run.events.length : run.events.filter((event) => event.component === entry).length);
+  const where = boardHref?.("where", run);
+  const teamRoute = boardHref?.("team", run);
 
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
-      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team} onWhere={onWhere} onTeam={onTeam} />
+      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team ?? run.boardLocator?.team?.title} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
       <PlanSignalsPanel run={run} />
@@ -143,11 +146,11 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, t
       </div>
       <dl className="r-head-facts">
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
-        {factory ? embedded && factory.where && onWhere ? <>
+        {factory ? factory.where && onWhere ? <>
           <FactoryFacts item={factory.item} where={null} />
           <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
         </> : <FactoryFacts item={factory.item} where={factory.where} /> : null}
-        {embedded && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
+        {(embedded || run.boardLocator) && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
         <div><dt>{t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (

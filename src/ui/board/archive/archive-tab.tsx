@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../../../shared/board-views";
+import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
 import { t } from "../../i18n";
 import { call, onChanged, orca } from "../../orca";
 import type { BoardTabProps } from "../tabs";
+import { followUpDraft } from "./follow-up-draft";
 import "./archive.css";
 
 type Query = ArchiveQuery & { allProjects?: boolean };
@@ -136,7 +138,10 @@ function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveD
   const [tab, setTab] = useState("Members");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [exported, setExported] = useState<{ filename: string; text: string } | null>(null);
+  const [exported, setExported] = useState<{ filename: string; mime: string; text: string } | null>(null);
+  const [savingExport, setSavingExport] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [draftBusy, setDraftBusy] = useState(false);
   const exportGeneration = useRef(0);
   const [menu, setMenu] = useState(false);
   const exportControl = useRef<HTMLSpanElement>(null);
@@ -154,9 +159,17 @@ function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveD
     const generation = ++exportGeneration.current;
     setError(null); setNotice(null); setExported(null); setMenu(false);
     try {
-      const file = await request<{ filename: string; text: string }>("archiveExport", { runId: row.id, format, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
+      const file = await request<{ filename: string; mime: string; text: string }>("archiveExport", { runId: row.id, format, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
       if (generation === exportGeneration.current) setExported(file);
     } catch (reason) { if (generation === exportGeneration.current) setError(message(reason)); }
+  }
+  async function prepareDraft() {
+    setError(null); setDraft(null); setDraftBusy(true);
+    try {
+      const file = await request<{ text: string }>("archiveExport", { runId: row.id, format: "json", ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
+      setDraft(followUpDraft(JSON.parse(file.text) as Run, row.team));
+    } catch (reason) { setError(message(reason)); }
+    finally { setDraftBusy(false); }
   }
   async function copyExport() {
     if (!exported) return;
@@ -165,10 +178,25 @@ function ArchiveDetailPane({ detail, select, scopeKey }: { detail: Omit<ArchiveD
     try { await navigator.clipboard.writeText(exported.text); if (generation === exportGeneration.current) setNotice("Copied to the clipboard."); }
     catch { if (generation === exportGeneration.current) setError("Could not copy. Please select and copy the exported text."); }
   }
+  async function saveExport() {
+    const files = orca().files;
+    if (!exported || !files) return;
+    const generation = exportGeneration.current;
+    setSavingExport(true); setError(null); setNotice(null);
+    try {
+      const result = await files.saveAs({ suggestedName: exported.filename, mimeType: exported.mime, data: exported.text });
+      if (generation === exportGeneration.current && result.status === "saved") setNotice("Export saved.");
+    } catch (reason) {
+      if (generation === exportGeneration.current) setError(`Could not save the export: ${message(reason)}`);
+    } finally { setSavingExport(false); }
+  }
   const tabs = ["Members", "Tasks", "Decisions and checks", "Changes", "Timeline"];
   return <><header><p>{outcome(row)} · {row.itemLabel} {location(row)} · {row.id}</p><h2>{row.itemTitle || row.title}</h2><p>{[row.team, detail.lead && [detail.lead.agent, detail.lead.model].filter(Boolean).join(" / "), row.mode, `${date(row.createdAt)} → ${date(row.endedAt ?? row.createdAt)} · ${duration(row)}`, row.rounds && `rounds ${row.round} of ${row.rounds}`].filter(Boolean).join(" · ")}</p>
-    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled title="Follow-up is unavailable in this editor.">Follow-up run</button><button disabled title="Reopening is unavailable in this editor.">Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div><p>Follow-up and reopening are unavailable in this editor.</p>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
-    {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3><p>Copy the exported text and save it as a file.</p><button type="button" onClick={() => void copyExport()}>Copy</button><textarea aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
+    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button disabled title="Reopening is unavailable in this editor.">Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div><p>Reopening is unavailable in this editor.</p>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
+    {draft !== null && <section className="ba-export"><h3>Follow-up draft</h3><p>This draft does not start a run or link one to the original. Copy it to a new run and review it before confirming.</p><textarea aria-label="Follow-up draft" readOnly value={draft} onFocus={event => event.currentTarget.select()} /></section>}
+    {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3>
+      {orca().files ? <button type="button" disabled={savingExport} onClick={() => void saveExport()}>Save file</button> : <p>Copy the exported text and save it as a file.</p>}
+      <button type="button" onClick={() => void copyExport()}>Copy</button><textarea aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
     <section><h3>What happened</h3><p>{detail.closing.text}</p><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></section>
     {detail.problems.filter(problem => problem.part === "item").map((problem, index) => <p key={index}>Could not load item: {problem.message}</p>)}
     {row.itemId && (detail.journey.length > 1 || detail.now) && <section><h3>Journey of {row.itemLabel} {row.itemTitle}</h3>{detail.journey.map(run => <button key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>{location(run)} · {date(run.endedAt ?? run.createdAt)} · {outcome(run)}</button>)}{detail.now && <p>Now: {detail.now.kind}{detail.now.stage ? ` · ${detail.now.stage}` : ""}</p>}</section>}

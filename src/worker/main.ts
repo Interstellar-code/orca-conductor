@@ -523,7 +523,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openTeamFile",
-    "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreams",
+    "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
   ] satisfies (keyof Api)[]);
   for (const [name, handler] of Object.entries(api)) {
     // Preset installation is a CLI operation, not a frame capability.

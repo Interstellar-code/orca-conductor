@@ -96,7 +96,7 @@ async function readFlow(path: string, id: string): Promise<StoredFlow | BadFlow 
   }
 }
 
-async function readCatalog(root: string): Promise<Catalog> {
+export async function readWorkstreamCatalog(root: string): Promise<Catalog> {
   const directory = await flowDirectory(root);
   const files: StoredFlow[] = [];
   const bad: BadFlow[] = [];
@@ -149,7 +149,7 @@ export async function listWorkstreamFlows(project: FactoryProject, resolveTeam: 
   const settings = await readFactorySettings(root);
   if (!settings.ok) return settings;
   try {
-    const { files, bad } = await readCatalog(root);
+    const { files, bad } = await readWorkstreamCatalog(root);
     const flows = Object.fromEntries(files.map(({ id, flow }) => [id, flow]));
     const context = await flowContext(flows, settings.settings, resolveTeam);
     const present = new Set([...Object.keys(flows), ...bad.map(({ id }) => id)]);
@@ -207,7 +207,7 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
     let context: Omit<FlowContext, "workstreamId">;
     try {
       if (createOnly && await lstatIfPresent(path)) return exists();
-      const catalog = await readCatalog(root);
+      const catalog = await readWorkstreamCatalog(root);
       const corrupt = catalog.bad.find((row) => row.id === id);
       if (corrupt) return createOnly ? exists() : { ok: false, error: corrupt };
       const settings = await readFactorySettings(root);

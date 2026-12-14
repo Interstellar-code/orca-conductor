@@ -10,6 +10,7 @@ interface OrcaFrame {
   plugin: { request<T = unknown>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T>; on(name: string, handler: (data: any) => void): { dispose(): void } };
   on(event: string, handler: (data: any) => void): { dispose(): void };
   shell?: { openExternal(url: string): Promise<{ opened: boolean }> };
+  files?: { saveAs(options: { suggestedName: string; mimeType?: string; data: string }): Promise<{ status: "saved" | "cancelled" }> };
   document?: {
     get(): Promise<{ version: number; readOnly: boolean; content: { kind: "text"; text: string } }>;
     onDidChange(handler: (doc: { version: number; readOnly: boolean; content: { kind: "text"; text: string } }) => void): { dispose(): void };

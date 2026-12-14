@@ -71,6 +71,17 @@ test("Fixed roles save advice-only capabilities and start dependencies", async (
   });
 });
 
+test("The role editor offers available names from the Orca MCP catalogue", async ({ page }) => {
+  const url = pathToFileURL(resolve("dev/team-harness.html"));
+  url.search = "file=rich&catalogue=mcp";
+  await page.goto(url.href);
+  const card = page.locator(".te-card").filter({ has: page.getByRole("textbox", { name: "Role name" }) }).first();
+  await card.getByRole("switch", { name: "Assign MCP servers" }).click();
+  await card.getByRole("combobox", { name: "+ server", exact: true }).selectOption("codegraph");
+  await expect(card.getByRole("button", { name: "Remove MCP server codegraph" })).toBeVisible();
+  await expect(card.getByLabel("MCP server name", { exact: true })).toHaveCount(0);
+});
+
 test("Read-only team remains inspectable but cannot be edited or saved", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 900 });
   await openEditor(page, "rich", true);

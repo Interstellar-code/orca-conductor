@@ -3651,8 +3651,8 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     for (const key4 of normalized2.allKeys) {
       if (key4 === "__proto__")
         continue;
-      const id9 = ids[key2];
-      const k = typeof key2 === "symbol" ? `syms[${syms.indexOf(key2)}]` : esc(key2);
+      const id9 = ids[key4];
+      const k = typeof key4 === "symbol" ? `syms[${syms.indexOf(key4)}]` : esc(key4);
       const isPresent = `${k} in input`;
       const schema = shape[key4];
       const optin = schema?._zod?.optin;
@@ -19949,7 +19949,7 @@ function approvalControls(kind2, reason2, source) {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync5, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname8, isAbsolute as isAbsolute9, join as join25 } from "node:path";
+import { dirname as dirname8, isAbsolute as isAbsolute10, join as join26 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -20114,8 +20114,8 @@ function parseOmpModels(output2) {
   if (!Array.isArray(rows)) return null;
   const selectors = /* @__PURE__ */ new Set();
   for (const row3 of rows) {
-    const selector = row3?.selector;
-    if (typeof selector === "string" && selector.trim()) selectors.add(selector.trim());
+    const selector2 = row3?.selector;
+    if (typeof selector2 === "string" && selector2.trim()) selectors.add(selector2.trim());
   }
   return [...selectors];
 }
@@ -20340,7 +20340,7 @@ var PresetSchema = object({
 function matchPreset(presets, name2, mode = "exact") {
   const wanted = name2.trim();
   if (mode !== "title") {
-    const byId = presets.find(({ id: id8 }) => id8 === wanted);
+    const byId = presets.find(({ id: id9 }) => id9 === wanted);
     if (byId) return byId;
   }
   const key4 = wanted.toLowerCase();
@@ -20349,7 +20349,7 @@ function matchPreset(presets, name2, mode = "exact") {
     matches = presets.filter(({ team }) => teamTitle(team).toLowerCase().startsWith(key4));
   }
   if (matches.length <= 1) return matches[0];
-  const choices = matches.map(({ id: id8, team }) => `${JSON.stringify(teamTitle(team))} (${id8})`);
+  const choices = matches.map(({ id: id9, team }) => `${JSON.stringify(teamTitle(team))} (${id9})`);
   return `${JSON.stringify(wanted)} matches ${matches.length} presets: ${choices.join(", ")}. Use a preset ID.`;
 }
 function newPresetId(random = Math.random) {
@@ -20387,7 +20387,7 @@ function startProblems(team, options) {
   for (const role2 of team.roles) {
     const start = startOf(role2);
     const name2 = role2.name;
-    const add = (code, message) => problems.push({ role: name2, code, message });
+    const add = (code, message2) => problems.push({ role: name2, code, message: message2 });
     if (start.kind === "after") {
       if (!start.roles.length) add("no-roles", `${name2} waits for another role, but none is picked.`);
       const edges = [];
@@ -20910,8 +20910,9 @@ function claimTask(run, agentId, id9, now2) {
   const member = memberOf(run, agentId);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
-  const ready = run.tasks.filter((task2) => taskReady(run, task2) && mayTake(member, task2, run));
-  const task = id9 ? taskOf(run, id9) : ready.find((entry) => entry.role !== null) ?? ready[0];
+  const gate2 = openRole(run);
+  const ready2 = run.tasks.filter((task2) => taskReady(run, task2) && gate2(task2.role ?? member.role) && mayTake(member, task2, run));
+  const task = id9 ? taskOf(run, id9) : ready2.find((entry) => entry.role !== null) ?? ready2[0];
   if (!task) return { run, error: id9 ? `There is no task ${id9}.` : "No open task is ready for you." };
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
@@ -20928,7 +20929,7 @@ function claimTask(run, agentId, id9, now2) {
   const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
-function completeTask(run, agentId, id9, result, now2) {
+function completeTask(run, agentId, id9, result, now2, verdict) {
   const task = taskOf(run, id9);
   if (!task) return { run, error: `There is no task ${id9}.` };
   if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
@@ -20937,6 +20938,24 @@ function completeTask(run, agentId, id9, result, now2) {
   const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result.trim(), verdict, acceptedAt: void 0, updatedAt: now2 };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
+}
+function acceptTasks(run, ids, now2) {
+  const tasks = ids.map((id9) => taskOf(run, id9));
+  const errors = ids.flatMap((id9, index) => !tasks[index] ? [`There is no task ${id9}.`] : tasks[index].state !== "done" ? [`${tasks[index].id} is not done.`] : []);
+  if (errors.length) return { run, errors };
+  const accepted = new Set(tasks.map((task) => task.id));
+  if (!run.tasks.some((task) => accepted.has(task.id) && !task.acceptedAt)) return { run, errors };
+  return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((task) => accepted.has(task.id) && !task.acceptedAt ? { ...task, acceptedAt: now2 } : task) }, errors };
+}
+function releaseRoles(run, roles, now2) {
+  const released = [...run.startReleased ?? []];
+  for (const role2 of roles) if (!released.some((name2) => sameRole(name2, role2))) released.push(role2.trim());
+  return released.length === (run.startReleased?.length ?? 0) ? run : { ...run, updatedAt: now2, startReleased: released };
+}
+function closeMember(run, agentId, now2) {
+  const member = memberOf(run, agentId);
+  if (!member || member.closedAt) return run;
+  return updateMember(run, agentId, { retired: true, closedAt: now2 }, now2);
 }
 function releaseTask(run, agentId, id9, now2) {
   const task = taskOf(run, id9);
@@ -21978,7 +21997,7 @@ function mergedIndex(dirs) {
         if (!(key4 in merged)) merged[key4] = map2;
         continue;
       }
-      const into = merged[key2] ??= {};
+      const into = merged[key4] ??= {};
       for (const [id9, entry] of Object.entries(map2)) if (!(id9 in into)) into[id9] = entry;
     }
   }
@@ -22033,117 +22052,6 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync as existsSync2 } from "node:fs";
 import { homedir as homedir2, platform } from "node:os";
 import { delimiter, dirname, join as join3, posix as posix2, win32 as win322 } from "node:path";
-
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at3 = paneKey.indexOf(":");
-  return at3 < 0 ? paneKey : paneKey.slice(0, at3);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" }
-};
-function cliModelArgs(agent, model, effort) {
-  const flags = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags || !model) return null;
-  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text2) => words.findIndex((_, at3) => run.every((word, k) => at3 + k < words.length && text2(words[at3 + k]) === word));
-var PLAIN = { text: (word) => word, make: (text2) => text2 };
-function withFullAccess(agent, words, before, kind2 = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at3 = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at3) at3 -= auto.length;
-  }
-  next = [...next.slice(0, at3), ...yolo.map(kind2.make), ...next.slice(at3)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output2) {
-  const models = [];
-  for (const line of output2.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output2) {
-  let catalog2;
-  try {
-    catalog2 = JSON.parse(output2);
-  } catch {
-    return null;
-  }
-  const rows = catalog2?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row3 of rows) {
-    const selector2 = row3?.selector;
-    if (typeof selector2 === "string" && selector2.trim()) selectors.add(selector2.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
 
 // src/worker/caller.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -22679,7 +22587,7 @@ exec tail -f /dev/null`],
 // src/worker/api.ts
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir9, writeFile as writeFile4 } from "node:fs/promises";
-import { dirname as dirname4, isAbsolute as isAbsolute7, join as join18 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute8, join as join19 } from "node:path";
 
 // src/shared/factory-settings.ts
 var workstreamIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
@@ -22849,152 +22757,24 @@ var ENFORCEMENT = {
   claude: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } },
   default: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } }
 };
-var name = string2().trim().min(1);
-var optionalText = string2().trim().optional().transform((value) => value ? value : void 0);
-var RuntimeSchema = object({
-  agent: name,
-  model: optionalText,
-  effort: optionalText,
-  surface: _enum2(SURFACES).optional()
-});
-var RoleSchema = RuntimeSchema.extend({
-  name,
-  folders: array(string2().trim().min(1)).default([]),
-  instructions: string2().default(""),
-  /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
-  ownTab: boolean2().optional()
-});
-var CandidateSchema = RuntimeSchema.extend({
-  /** A short handle the lead picks it by; derived from the model or agent when left empty. */
-  name,
-  /** What it is good at and suited for, its cost or speed, and work it must not be given. */
-  notes: string2().default("")
-});
-function candidateHandle(runtime) {
-  const model = typeof runtime.model === "string" ? runtime.model.trim().split("/").pop() ?? "" : "";
-  const base = (model || (typeof runtime.agent === "string" ? runtime.agent : "")).replace(/^claude-/, "");
-  return base.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "") || "candidate";
-}
-function fillCandidateNames(value) {
-  if (!Array.isArray(value)) return value;
-  const named = (entry) => entry && typeof entry === "object" && typeof entry.name === "string" ? entry.name.trim() : "";
-  const taken = new Set(value.map(named).filter(Boolean).map((entry) => entry.toLowerCase()));
-  return value.map((entry) => {
-    if (!entry || typeof entry !== "object" || named(entry)) return entry;
-    const base = candidateHandle(entry);
-    let handle = base;
-    for (let index = 2; taken.has(handle.toLowerCase()); index += 1) handle = `${base}-${index}`;
-    taken.add(handle.toLowerCase());
-    return { ...entry, name: handle };
-  });
-}
-var CandidatesSchema = preprocess(fillCandidateNames, array(CandidateSchema));
-var SessionsSchema = object({
-  shareTabs: boolean2().optional(),
-  lazyStart: boolean2().optional()
-});
-var TeamSchema = object({
-  version: literal(1),
-  /** Shown in pickers; the file name when empty. */
-  name: string2().default(""),
-  goal: string2().default(""),
-  /** How the lead runs a request: a fixed collaboration mode, "auto" to pick one per request, or "none". */
-  mode: _enum2(TEAM_MODES).default("auto"),
-  lead: RuntimeSchema,
-  /** Fixed roles. May be empty when the team has candidate members. */
-  roles: array(RoleSchema).default([]),
-  /** The pool of models the lead gives work to by their descriptions. */
-  candidates: CandidatesSchema.default([]),
-  /** Tab use of a team run; see SessionsSchema. */
-  sessions: SessionsSchema.optional(),
-  /** The preset the team was made from; a copy, so later edits of the preset don't change it. */
-  preset: object({ id: string2(), name: string2() }).optional()
-}).superRefine((team, ctx) => {
-  const roleNames = /* @__PURE__ */ new Set();
-  team.roles.forEach((role2, index) => {
-    const key2 = role2.name.toLowerCase();
-    if (roleNames.has(key2)) ctx.addIssue({ code: "custom", path: ["roles", index, "name"], message: `duplicate role name "${role2.name}"` });
-    roleNames.add(key2);
-  });
-  const candidateNames = /* @__PURE__ */ new Set();
-  team.candidates.forEach((candidate, index) => {
-    const key2 = candidate.name.toLowerCase();
-    if (candidateNames.has(key2)) ctx.addIssue({ code: "custom", path: ["candidates", index, "name"], message: `duplicate candidate name "${candidate.name}"` });
-    if (roleNames.has(key2)) ctx.addIssue({ code: "custom", path: ["candidates", index, "name"], message: `candidate "${candidate.name}" has the name of a role` });
-    candidateNames.add(key2);
-  });
-  if (!team.roles.length && !team.candidates.length) ctx.addIssue({ code: "custom", path: ["roles"], message: "a team needs at least one role or one candidate member" });
-});
-function checkTeam(value) {
-  const result = TeamSchema.safeParse(value);
-  if (result.success) return { ok: true, team: result.data };
-  return { ok: false, errors: result.error.issues.map((issue3) => `${issue3.path.join(".") || "team"}: ${issue3.message}`) };
-}
-function parseTeam(text2) {
-  let value;
-  try {
-    value = JSON.parse(text2);
-  } catch (error62) {
-    return { ok: false, errors: [`team file is not valid JSON: ${error62.message}`] };
-  }
-  return checkTeam(value);
-}
-function serializeTeam(team) {
-  return JSON.stringify(team, null, 2) + "\n";
-}
-function sessionsOf(team) {
-  return { shareTabs: team.sessions?.shareTabs !== false, lazyStart: team.sessions?.lazyStart !== false };
-}
-function tabAliases(team) {
-  if (!sessionsOf(team).shareTabs) return {};
-  const aliases = {};
-  const leaders = /* @__PURE__ */ new Map();
-  for (const role2 of team.roles) {
-    if (role2.ownTab) continue;
-    const runtime = JSON.stringify([role2.agent, role2.model ?? "", role2.effort ?? "", role2.surface ?? ""]);
-    const leader = leaders.get(runtime);
-    if (leader) aliases[role2.name.trim().toLowerCase()] = leader;
-    else leaders.set(runtime, role2.name);
-  }
-  return aliases;
-}
-function runtimeLabel(runtime) {
-  return `${runtime.agent}${runtime.model ? `/${runtime.model}` : ""}${runtime.effort ? ` · ${runtime.effort}` : ""}`;
-}
-function teamTitle(team, file2) {
-  if (team.name.trim()) return team.name.trim();
-  const base = (file2 ?? "").split("/").pop() ?? "";
-  return base.endsWith(TEAM_SUFFIX) ? base.slice(0, -TEAM_SUFFIX.length) : base || "team";
-}
-function teamFileName(title2) {
-  const slug2 = title2.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "team";
-  return `${slug2}${TEAM_SUFFIX}`;
-}
-function blankTeam(name2 = "") {
-  return { version: 1, name: name2, goal: "", mode: "auto", lead: { agent: "claude", model: void 0, effort: void 0 }, roles: [], candidates: [{ name: "claude", agent: "claude", model: void 0, effort: void 0, notes: "" }] };
-}
-var PresetSchema = object({
-  id: name,
-  team: TeamSchema,
-  updatedAt: string2().default("")
-});
-function matchPreset(presets, name2, mode = "exact") {
-  const wanted = name2.trim();
-  if (mode !== "title") {
-    const byId = presets.find(({ id: id9 }) => id9 === wanted);
-    if (byId) return byId;
-  }
-  const key2 = wanted.toLowerCase();
-  let matches = presets.filter(({ team }) => teamTitle(team).toLowerCase() === key2);
-  if (!matches.length && mode === "prefix" && key2) {
-    matches = presets.filter(({ team }) => teamTitle(team).toLowerCase().startsWith(key2));
-  }
-  if (matches.length <= 1) return matches[0];
-  const choices = matches.map(({ id: id9, team }) => `${JSON.stringify(teamTitle(team))} (${id9})`);
-  return `${JSON.stringify(wanted)} matches ${matches.length} presets: ${choices.join(", ")}. Use a preset ID.`;
-}
-function newPresetId(random = Math.random) {
-  return `p-${Math.floor(random() * 4294967296).toString(16).padStart(8, "0")}`;
+function capabilityPlan(role2, facts) {
+  const surface = surfaceOf(role2);
+  const plan = (kind2) => {
+    const setting = role2[kind2];
+    if (!setting) return { mode: "own", level: "own", names: [], note: null };
+    const catalog2 = facts[kind2];
+    const names = setting.names.map((name2) => {
+      const found = catalog2?.find((entry) => entry.name.toLowerCase() === name2.toLowerCase());
+      if (!catalog2) return { name: name2, usable: true };
+      if (!found) return { name: name2, usable: false, reason: "not found by Orca" };
+      if (!found.agents.includes(role2.agent)) return { name: name2, usable: false, reason: `not available for ${role2.agent}` };
+      return { name: name2, usable: true };
+    });
+    const unusable = names.filter((entry) => !entry.usable).map((entry) => entry.name);
+    const level = setting.mode === "add" ? "advice" : (ENFORCEMENT[role2.agent] ?? ENFORCEMENT.default)[surface][kind2];
+    return { mode: setting.mode, level, names, note: unusable.length ? `Not available for ${role2.agent}: ${unusable.join(", ")}.` : null };
+  };
+  return { skills: plan("skills"), mcp: plan("mcp") };
 }
 
 // src/shared/prompt.ts
@@ -27328,8 +27108,8 @@ var Store = class {
         keepRows = true;
         for (const row3 of rows) this.archiveIndex.set(row3.id, row3);
         const receipts = archiveRetryReceiptsSchema.safeParse(parsed?.retryReceipts);
-        if (receipts.success && receipts.data.every((receipt2) => ids.has(receipt2.runId))) {
-          for (const receipt2 of receipts.data) this.archivedRetryReceipts.push(receipt2);
+        if (receipts.success && receipts.data.every((receipt3) => ids.has(receipt3.runId))) {
+          for (const receipt3 of receipts.data) this.archivedRetryReceipts.push(receipt3);
           keepReceipts = true;
           if (rows.every((row3) => row3.archiveSummary)) return;
         }
@@ -27908,12 +27688,12 @@ function prepareGateAction(source, ref, name2, note) {
   }
   return { ...record2, name: name2 };
 }
-function committedGate(input2, receipt2, snapshot) {
-  const undoable = input2.name !== "undo" && canUndoGate(snapshot, { ...input2.gate, actionId: receipt2.operationId });
+function committedGate(input2, receipt3, snapshot) {
+  const undoable = input2.name !== "undo" && canUndoGate(snapshot, { ...input2.gate, actionId: receipt3.operationId });
   const message2 = input2.name === "approve" ? "Gate approved" : input2.name === "send-back" ? "Gate sent back" : "Gate action undone";
   return {
     projectId: input2.projectId,
-    last: { actionId: receipt2.operationId, cardId: input2.cardId, at: receipt2.at, message: message2, undoable, undoUntil: undoable ? "next-block-start" : null },
+    last: { actionId: receipt3.operationId, cardId: input2.cardId, at: receipt3.at, message: message2, undoable, undoUntil: undoable ? "next-block-start" : null },
     ...undoable && { gate: input2.gate }
   };
 }
@@ -28325,7 +28105,7 @@ var WorkItems = class {
         data: outcome.outcome === "routed" ? null : { code: outcome.code }
       };
       const route = { operation: binding, outcome, event, at: at3, auditKey: `route:${id9}:${binding.operationId}` };
-      receipt2 = { ...route, visitOrdinal, acknowledged: false };
+      receipt3 = { ...route, visitOrdinal, acknowledged: false };
       record2.receipts = { ...record2.receipts, [binding.operationId]: { route, visitOrdinal, acknowledged: false } };
       item.updatedAt = at3;
       record2.revision++;
@@ -30370,8 +30150,8 @@ ${prompt}`;
 // src/worker/commands.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 var CommandRefused = class extends Error {
-  constructor(code, commandId, message) {
-    super(message);
+  constructor(code, commandId, message2) {
+    super(message2);
     this.code = code;
     this.commandId = commandId;
   }
@@ -30809,7 +30589,7 @@ function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", appr
     commands,
     settings: readFactorySettings,
     advance,
-    log: (message) => adapter.orca.log(message)
+    log: (message2) => adapter.orca.log(message2)
   });
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
   resetOrchestrationSupport();
@@ -31008,7 +30788,7 @@ async function resolveModel(model) {
 function specBrief(spec) {
   return [spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n").slice(0, 2e4);
 }
-async function sendMember(id9, text2, leadId) {
+async function sendMember(id9, text2, leadId, valid = () => true) {
   const member = store.member(id9);
   const lead = member ? store.lead(member.leadTerminalId) : void 0;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
@@ -31021,20 +30801,22 @@ async function sendMember(id9, text2, leadId) {
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
-  if (!await isIdleAgent(id9, workspaceId)) return false;
+  if (!await isIdleAgent(id9, workspaceId) || !valid()) return false;
   const typed = await orca().send(id9, text2);
   if (typed && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
   return typed;
 }
-async function sendIfIdle(id9, text2) {
-  if (store.member(id9)) return sendMember(id9, text2);
+async function sendIfIdle(id9, text2, valid = () => true) {
+  if (store.member(id9)) return sendMember(id9, text2, void 0, valid);
   const workspaceId = store.lead(id9)?.workspaceId ?? null;
-  if (!await isIdleAgent(id9, workspaceId)) return false;
+  if (!await isIdleAgent(id9, workspaceId) || !valid()) return false;
   return orca().send(id9, text2);
 }
-async function sendWhenIdle(id9, text2, attempts = 8) {
+async function sendWhenIdle(id9, text2, attempts = 8, valid = () => true) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (await sendIfIdle(id9, text2)) return true;
+    if (!valid()) return false;
+    if (await sendIfIdle(id9, text2, valid)) return true;
+    if (!valid()) return false;
     const member = store.member(id9);
     if (member && !await agentAlive(id9, store.lead(member.leadTerminalId)?.workspaceId ?? null)) return false;
     await sleep(750);
@@ -31438,26 +31220,21 @@ async function moveAlong(runId, depth) {
   const settings = !roleChecks && location?.projectRoot ? await readFactorySettings(location.projectRoot) : void 0;
   const fallback = roleChecks && location ? await roleChecks.fallback(location.projectRoot) : settings?.ok && settings.settings.decisions.rolestart?.fallback === "hold" ? "hold" : "team-lead";
   let action2 = null;
-  await store.mutate(runId, (current) => {
-    const step2 = nextStep(current);
-    if (step2.kind === "dispatch") {
-      const next = assignTasks(current, step2.assignments, now());
-      action2 = { kind: "dispatch", run: next, assignments: step2.assignments };
-      return next;
-    }
-    if (step2.kind === "verdicts") {
-      let next = markVerdictsDelivered(current, step2.taskIds, true, now());
-      const owners = /* @__PURE__ */ new Map();
-      for (const id9 of step2.taskIds) {
-        const owner = taskOf(current, id9).owner;
-        owners.set(owner, [...owners.get(owner) ?? [], id9]);
+  try {
+    await store.mutate(runId, (current) => {
+      if (current.members.some((member) => closingMembers.has(member.agentId))) return current;
+      const step2 = nextStep(current, { fallback, commandNotices: !!roleChecks });
+      if (step2.kind === "dispatch") {
+        const next = assignTasks(current, step2.assignments, now());
+        action2 = { kind: "dispatch", run: next, assignments: step2.assignments };
+        return next;
       }
       if (step2.kind === "verdicts") {
         let next = markVerdictsDelivered(current, step2.taskIds, true, now());
         const owners = /* @__PURE__ */ new Map();
-        for (const id8 of step2.taskIds) {
-          const owner = taskOf(current, id8).owner;
-          owners.set(owner, [...owners.get(owner) ?? [], id8]);
+        for (const id9 of step2.taskIds) {
+          const owner = taskOf(current, id9).owner;
+          owners.set(owner, [...owners.get(owner) ?? [], id9]);
         }
         const stamp = now();
         for (const owner of owners.keys()) next = updateMember(next, owner, { state: "working", collected: false, dispatchedAt: stamp }, stamp);
@@ -32590,7 +32367,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             if (verdict.approve && result.task) {
               const { id: id9, title: title2, updatedAt } = result.task;
               state = { ...state, planVoteOutbox: [...state.planVoteOutbox ?? [], {
-                operationId: `plan-vote:${run.id}:${id9}:${randomUUID4()}`,
+                operationId: `plan-vote:${run.id}:${id9}:${randomUUID5()}`,
                 taskId: id9,
                 title: title2,
                 at: updatedAt,
@@ -32957,9 +32734,9 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         });
         if (!error62) {
           const run = store.get(runId);
-          const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
+          const ready2 = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
           const id9 = input2.id.toUpperCase();
-          reply = ready.length ? `${id9} is done. Ready for you next: ${ready.join(", ")} (action "claim").` : `${id9} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`;
+          reply = ready2.length ? `${id9} is done. Ready for you next: ${ready2.join(", ")} (action "claim").` : `${id9} is done. No task is ready for you: post "done" with a summary and end your turn; you are woken when one opens up.`;
         }
       } else if (input2.action === "release") {
         error62 = need(input2.id, "the task id") ?? void 0;
@@ -33383,6 +33160,27 @@ async function modelChoices(agent, wait, sources) {
     if (ids.length) return { source: "cli", models: ids.map((id9) => ({ id: id9, label: id9, isDefault: false, efforts: null })), listing };
   }
   return { source: "builtin", models: (MODEL_SUGGESTIONS[name2] ?? []).map((id9) => ({ id: id9, label: id9, isDefault: false, efforts: null })), listing };
+}
+
+// src/worker/capability-catalog.ts
+var mcpList = external_exports.object({ servers: external_exports.array(external_exports.object({ name: external_exports.string().min(1), agentsOff: external_exports.array(external_exports.string()) })) });
+var mcpAgents = /* @__PURE__ */ new Set(["claude", "codex", "opencode", "copilot", "pi", "amp", "grok", "cursor", "droid", "antigravity"]);
+var mcpAgentId = (id9) => id9 === "opencode2" ? "opencode" : id9;
+async function capabilityCatalog(adapter) {
+  const [agents, listing] = await Promise.all([
+    adapter.installedAgents(),
+    adapter.runCli(["mcp", "list"], 5e3).then((value) => mcpList.safeParse(value), () => null)
+  ]);
+  if (agents === null) throw new Error("Orca could not list installed agents.");
+  return {
+    agents: agents.map((id9) => ({ id: id9, chat: CHAT_OFFERED.has(id9) })),
+    skills: null,
+    mcp: listing?.success ? listing.data.servers.map(({ name: name2, agentsOff }) => ({
+      name: name2,
+      summary: "Configured in Orca. Workspace settings may restrict access.",
+      agents: agents.filter((id9) => mcpAgents.has(mcpAgentId(id9)) && !agentsOff.includes(mcpAgentId(id9)))
+    })) : null
+  };
 }
 
 // src/worker/orca-models.ts
@@ -34588,7 +34386,7 @@ var IntakeStore = class {
         createFailure: null,
         openIssue: input2.openIssue ? {
           repository: repository.toLowerCase(),
-          marker: `<!-- conductor-intake:${id9}:${randomUUID6()} -->`,
+          marker: `<!-- conductor-intake:${id9}:${randomUUID7()} -->`,
           state: "unattempted"
         } : null,
         createdAt: at3,
@@ -35861,7 +35659,7 @@ async function readFlow(path, id9) {
     return unreadable(id9, path);
   }
 }
-async function readCatalog(root) {
+async function readWorkstreamCatalog(root) {
   const directory = await flowDirectory(root);
   const files = [];
   const bad = [];
@@ -35913,7 +35711,7 @@ async function listWorkstreamFlows(project3, resolveTeam) {
   const settings = await readFactorySettings(root);
   if (!settings.ok) return settings;
   try {
-    const { files, bad } = await readCatalog(root);
+    const { files, bad } = await readWorkstreamCatalog(root);
     const flows = Object.fromEntries(files.map(({ id: id9, flow }) => [id9, flow]));
     const context = await flowContext(flows, settings.settings, resolveTeam);
     const present = /* @__PURE__ */ new Set([...Object.keys(flows), ...bad.map(({ id: id9 }) => id9)]);
@@ -35968,7 +35766,7 @@ async function writeFlow(project3, id9, input2, resolveTeam, createOnly) {
     let context;
     try {
       if (createOnly && await lstatIfPresent2(path)) return exists2();
-      const catalog2 = await readCatalog(root);
+      const catalog2 = await readWorkstreamCatalog(root);
       const corrupt = catalog2.bad.find((row3) => row3.id === id9);
       if (corrupt) return createOnly ? exists2() : { ok: false, error: corrupt };
       const settings = await readFactorySettings(root);
@@ -36120,14 +35918,14 @@ async function readWorkstreams(project3, deps) {
     const blocks = [];
     const running = [];
     for (const block2 of flow.blocks) {
-      const key2 = qualifiedBlockKey({ workstream: id9, block: block2.id });
+      const key4 = qualifiedBlockKey({ workstream: id9, block: block2.id });
       const resolved = block2.kind === "team" ? await resolveTeam(block2.team).catch((error62) => {
         if (error62 instanceof AmbiguousPresetError) return null;
         throw error62;
       }) : null;
       const team = resolved ? resolved.source.kind === "file" ? resolved.source.file : `preset:${resolved.source.presetId}` : null;
       if (team) teams.get(team)?.stages.push({ projectId, workstreamId: id9, workstream: flow.name, blockId: block2.id, stageTitle: block2.title });
-      const group = !problems.length ? live.get(key2) : void 0;
+      const group = !problems.length ? live.get(key4) : void 0;
       let state = "idle";
       for (const item of group ?? []) {
         if (!isActive(item.status)) continue;
@@ -36304,8 +36102,49 @@ function createBoardApi({ adapter, changed }) {
   };
 }
 
+// src/worker/workstream-edit.ts
+import { isAbsolute as isAbsolute6, join as join18 } from "node:path";
+var selectorSchema3 = external_exports.strictObject({
+  projectId: external_exports.string().min(1).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute6).optional()
+});
+function createWorkstreamEditApi({ adapter }) {
+  return {
+    async workstreamEditContext(selector2 = {}) {
+      const project3 = await factoryRoot(adapter, selectorSchema3.parse(selector2));
+      if (!project3.ok) return project3;
+      const { root } = project3;
+      const settings = await readFactorySettings(root);
+      if (!settings.ok) return settings;
+      try {
+        const [catalog2, files, presets] = await Promise.all([
+          readWorkstreamCatalog(root),
+          teamFiles(root),
+          readPresets(adapter.orca)
+        ]);
+        const teams = [
+          ...files.flatMap(({ file: file2, title: title2, team }) => team ? [{ name: title2, source: "file", file: file2, lead: team.lead, roles: team.roles }] : []),
+          ...presets.map(({ id: id9, team }) => ({ name: teamTitle(team), source: "preset", id: id9, lead: team.lead, roles: team.roles }))
+        ];
+        return {
+          ...project3,
+          flows: Object.fromEntries(catalog2.files.map(({ id: id9, flow, digest: digest4, modifiedAt }) => [id9, { flow, digest: digest4, modifiedAt }])),
+          bad: catalog2.bad,
+          teams,
+          commands: settings.settings.commands.map((command) => ({ ...command, kind: "terminal", last: null })),
+          decisionPoints: resolveDecisionPoints(settings.settings).map(({ id: id9, name: name2, fallback }) => ({ id: id9, label: name2, fallback })),
+          gates: settings.settings.gates,
+          links: { intake: true, decisions: true }
+        };
+      } catch {
+        return { ok: false, error: { code: "read_failed", path: join18(root, PROJECT_DIR, "workstreams"), message: "Could not read the project's workstreams or teams." } };
+      }
+    }
+  };
+}
+
 // src/worker/board-activity-api.ts
-import { isAbsolute as isAbsolute6 } from "node:path";
+import { isAbsolute as isAbsolute7 } from "node:path";
 
 // src/shared/board-activity.ts
 var ACTIVITY_FILTERS = ["all", "conductor", "command", "automation", "github", "team", "you"];
@@ -36341,7 +36180,7 @@ var querySchema = external_exports.strictObject({
   limit: external_exports.int().min(0).max(100).default(50),
   tabs: external_exports.array(external_exports.enum(BOARD_TABS.map((tab) => tab.id))).optional(),
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute6).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute7).optional(),
   allProjects: external_exports.boolean().optional()
 }).refine((query) => !query.allProjects || !query.projectId && !query.workspacePath, "Select one project or all projects.");
 function boardActivity(deps) {
@@ -36767,11 +36606,11 @@ function createOverviewApi(deps) {
           loggedUnattributed.clear();
         }
         for (const event of classified.unattributed) {
-          const key2 = JSON.stringify([project3.projectId, event.id]);
-          if (loggedUnattributed.has(key2)) continue;
+          const key4 = JSON.stringify([project3.projectId, event.id]);
+          if (loggedUnattributed.has(key4)) continue;
           deps.logUnattributed(event);
           if (loggedUnattributed.size === 4e3) loggedUnattributed.delete(loggedUnattributed.values().next().value);
-          loggedUnattributed.add(key2);
+          loggedUnattributed.add(key4);
         }
       }
       base.edges = classified.edges;
@@ -37121,11 +36960,11 @@ async function leadView(deps, lead, describe3, size = "full") {
 }
 async function runReportFile(root, runId) {
   const relative6 = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
-  await mkdir9(join18(root, PROJECT_DIR, "runs"), { recursive: true });
-  const ignore = join18(root, PROJECT_DIR, ".gitignore");
+  await mkdir9(join19(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join19(root, PROJECT_DIR, ".gitignore");
   await writeFile4(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile4(join18(root, relative6), contents, { flag: "wx" }).catch((error62) => {
+  await writeFile4(join19(root, relative6), contents, { flag: "wx" }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
   });
   return relative6;
@@ -37219,7 +37058,7 @@ async function focusedProjectInfo(adapter, workspaces, projects) {
 }
 var approvalsSelector = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute7).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute8).optional(),
   allProjects: external_exports.boolean().optional()
 });
 var approvalsQuery = approvalsSelector.extend({
@@ -37318,8 +37157,14 @@ function createApi(deps) {
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString());
   const factoryState = deps.factoryState ?? new FactoryState(dirname4(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
-  async function loadProjectView(id9) {
-    const selected = await factoryRoot(adapter, { projectId: id9 });
+  async function teamSettingsRoot(root, team) {
+    if (team.mode === "none" || !team.roles.some((role2) => role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command)) return root;
+    const project3 = await factoryRoot(adapter, { workspacePath: root });
+    if (!project3.ok) throw new Error(project3.error.message);
+    return project3.root;
+  }
+  async function loadProjectView(id9, selection = factoryRoot(adapter, { projectId: id9 })) {
+    const selected = await selection;
     if (!selected.ok) return null;
     const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root)]);
     if (!catalog2.ok || !config2.ok) return null;
@@ -37404,7 +37249,7 @@ function createApi(deps) {
   async function writeSettings(selector2, action2, payload, ownerContext, save) {
     const project3 = await factoryRoot(adapter, selector2);
     if (!project3.ok) return project3;
-    const path = join18(project3.root, PROJECT_DIR, "factory.json");
+    const path = join19(project3.root, PROJECT_DIR, "factory.json");
     if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project3, action: action2, payload }, ownerContext)) {
       return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
     }
@@ -37805,7 +37650,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
       let file2 = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync3(join18(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join19(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file2, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file: file2, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -37832,9 +37677,36 @@ ${prompt}`, focus: false });
     runDetail: async ({ runId }) => {
       await store2.load();
       const run = store2.get(runId);
-      if (run) return detailView(run, deps, false, await runDescriptions()(run));
-      const archived = await store2.readArchived(runId);
-      return archived ? detailView(archived, deps, true, await runDescriptions()(archived)) : null;
+      if (!run) {
+        const archived = await store2.readArchived(runId);
+        return archived ? detailView(archived, deps, true, await runDescriptions()(archived)) : null;
+      }
+      const candidate = store2.lead(run.leadAgentId);
+      const item = run.itemId ? await workItems.get(run.itemId) : void 0;
+      const sameWorkspaceLead = candidate?.workspaceId === run.workspaceId ? candidate : void 0;
+      const projectId = run.projectId ?? item?.projectId ?? workspaceProjectId(run.workspaceId) ?? sameWorkspaceLead?.projectId;
+      const lead = sameWorkspaceLead?.projectId && sameWorkspaceLead.projectId !== projectId ? void 0 : sameWorkspaceLead;
+      const file2 = lead?.source.kind === "file" ? lead.source.file : null;
+      const selection = projectId && (item && run.workstream || file2) ? factoryRoot(adapter, { projectId }) : void 0;
+      const [factory, project3] = await Promise.all([
+        describeRun(run, {
+          item: async () => item ?? null,
+          project: (id9) => loadProjectView(id9, id9 === projectId ? selection : void 0)
+        }),
+        selection
+      ]);
+      const detail = detailView(run, deps, false, factory);
+      if (factory || lead) {
+        const path = file2 && file2 === `${TEAMS_DIR}/${baseName(file2)}` && file2.endsWith(TEAM_SUFFIX) ? file2 : null;
+        detail.boardLocator = {
+          projectId: project3?.ok ? project3.projectId : null,
+          team: lead ? {
+            title: teamTitle(lead.team, file2 ?? void 0),
+            file: project3?.ok && path && existsSync3(join19(project3.root, path)) ? path : null
+          } : null
+        };
+      }
+      return detail;
     },
     leadRuns: async ({ terminalId }) => {
       const describe3 = runDescriptions();
@@ -37850,7 +37722,7 @@ ${prompt}`, focus: false });
     pause: (selector2 = {}, source = "socket") => factoryControl(selector2, true, source),
     saveFactorySettings: (input2, ownerContext) => {
       const { settings, expectedRevision } = input2;
-      return writeSettings(input2, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join18(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
+      return writeSettings(input2, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join19(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
     },
     routing: async ({ allProjects, ...selector2 } = {}) => {
       if (allProjects !== void 0 && typeof allProjects !== "boolean") return routingFailure("invalid_selector", "Select one project or all projects.");
@@ -37861,7 +37733,7 @@ ${prompt}`, focus: false });
       if (selector2.projectId !== void 0 || selector2.workspacePath !== void 0) return routingFailure("invalid_selector", "Select one project or all projects.");
       const listed = await orca2.host.call("project.list", {}).catch(() => null);
       if (!listed) return routingFailure("host_failed", "Could not read the projects from the Orca host.");
-      const reads = listed.projects.flatMap(({ id: id9, path, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute7(path) ? [projectRouting({ ok: true, projectId: id9, root: path }).then((view) => ({ ...view, projectId: id9 }))] : []);
+      const reads = listed.projects.flatMap(({ id: id9, path, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute8(path) ? [projectRouting({ ok: true, projectId: id9, root: path }).then((view) => ({ ...view, projectId: id9 }))] : []);
       return { ok: true, projects: await Promise.all(reads) };
     },
     routingTest: async (input2 = {}) => {
@@ -37898,7 +37770,7 @@ ${prompt}`, focus: false });
       const selected = allProjects ? null : await factoryRoot(adapter, selector2);
       if (selected && !selected.ok) throw new Error(selected.error.message);
       const { projects: projects2 } = await orca2.host.call("project.list", {});
-      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path && isAbsolute7(path) ? [{ ok: true, projectId: id9, root: path, projectName: name2 || baseName(path) }] : []);
+      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path && isAbsolute8(path) ? [{ ok: true, projectId: id9, root: path, projectName: name2 || baseName(path) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
@@ -38006,6 +37878,7 @@ ${prompt}`, focus: false });
     agentModels: async ({ agent, wait }) => modelChoices(agent, wait === true, { orca: (name2, waiting) => orcaModels.list(name2, waiting), cli: (name2) => adapter.agentModels(name2) }),
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
+    capabilityCatalog: async () => capabilityCatalog(adapter),
     validateTeam: async ({ team, root }) => {
       const checked2 = checkTeam(team);
       if (!checked2.ok) return { ok: false, errors: checked2.errors };
@@ -38047,8 +37920,8 @@ ${prompt}`, focus: false });
         const preset2 = list.find((item) => item.id === id9);
         if (!preset2) return { result: { ok: false, errors: ["preset: no preset has this id"] } };
         const title2 = teamTitle(checked2.team);
-        const key2 = title2.toLowerCase();
-        if (key2 !== teamTitle(preset2.team).toLowerCase() && list.some((item) => item.id !== id9 && teamTitle(item.team).toLowerCase() === key2)) {
+        const key4 = title2.toLowerCase();
+        if (key4 !== teamTitle(preset2.team).toLowerCase() && list.some((item) => item.id !== id9 && teamTitle(item.team).toLowerCase() === key4)) {
           return { result: { ok: false, errors: [`name: another preset is also called "${title2}"`] } };
         }
         const entry = { ...preset2, team: { ...checked2.team, preset: void 0 }, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
@@ -38061,8 +37934,8 @@ ${prompt}`, focus: false });
       return mutatePresets(orca2, (list) => {
         const preset2 = list.find((item) => item.id === id9);
         if (!preset2) return { result: { ok: false, error: "missing" } };
-        const key2 = title2.toLowerCase();
-        if (key2 !== teamTitle(preset2.team).toLowerCase() && list.some((item) => item.id !== id9 && teamTitle(item.team).toLowerCase() === key2)) return { result: { ok: false, error: "taken" } };
+        const key4 = title2.toLowerCase();
+        if (key4 !== teamTitle(preset2.team).toLowerCase() && list.some((item) => item.id !== id9 && teamTitle(item.team).toLowerCase() === key4)) return { result: { ok: false, error: "taken" } };
         const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
         const presets = list.map((item) => item.id === id9 ? { ...item, team: { ...item.team, name: title2 }, updatedAt } : item);
         return { result: { ok: true }, presets };
@@ -38141,6 +38014,7 @@ ${prompt}`, focus: false });
   return {
     ...api,
     ...board,
+    ...createWorkstreamEditApi({ adapter }),
     ...createBoardInboxApprovalsReads({ approvals: approvalReads, settings: api.factorySettings }),
     ...createBoardRunsApi({
       runs: api.runs,
@@ -38245,7 +38119,7 @@ ${prompt}`, focus: false });
 // src/worker/approvals-log.ts
 import { randomUUID as randomUUID8 } from "node:crypto";
 import { readFile as readFile12 } from "node:fs/promises";
-import { join as join19, resolve } from "node:path";
+import { join as join20, resolve } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 var REPLAY_WINDOW = 200;
 var issuedOperation = /^owner:(\d+):[0-9a-f-]{36}$/;
@@ -38280,7 +38154,7 @@ var ApprovalJournal = class {
     this.dir = dir;
     this.stateRoot = stateRoot;
     this.authority = resolve(dir, "approval-journal.json");
-    this.materialized = join19(dir, "last.json");
+    this.materialized = join20(dir, "last.json");
   }
   authority;
   materialized;
@@ -38400,15 +38274,15 @@ var ApprovalJournal = class {
 };
 
 // src/worker/approvals.ts
-import { randomBytes as randomBytes4, randomUUID as randomUUID8 } from "node:crypto";
+import { randomBytes as randomBytes4, randomUUID as randomUUID9 } from "node:crypto";
 import { lstat as lstat7, mkdir as mkdir11, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
-import { join as join21 } from "node:path";
+import { join as join22 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants5 } from "node:fs";
 import { lstat as lstat6, mkdir as mkdir10, open as open7, readdir as readdir7, rename as rename4 } from "node:fs/promises";
-import { join as join20 } from "node:path";
+import { join as join21 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
 async function checked(operation2) {
@@ -38441,8 +38315,8 @@ var ApprovalStore = class {
   constructor(dir, lockOptions = {}) {
     this.dir = dir;
     this.lockOptions = lockOptions;
-    this.folder = join20(dir, "approvals");
-    this.keyPath = join20(dir, "approvals.key");
+    this.folder = join21(dir, "approvals");
+    this.keyPath = join21(dir, "approvals.key");
   }
   folder;
   keyPath;
@@ -38514,7 +38388,7 @@ var ApprovalStore = class {
   }
   async read(name2, key4) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
-    const record2 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join20(this.folder, name2))));
+    const record2 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join21(this.folder, name2))));
     const { mac: mac3, ...fields2 } = record2;
     if (`${record2.id}.json` !== name2 || !timingSafeEqual3(Buffer.from(mac3, "hex"), macFor(key4, fields2))) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
@@ -38548,11 +38422,11 @@ var ApprovalStore = class {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) {
       await mkdir10(this.folder, { mode: 448 });
     }
-    const staged = join20(this.dir, "approval-record.pending");
+    const staged = join21(this.dir, "approval-record.pending");
     validateStateFile(staged);
     await writeAtomic(staged, canonicalJson(record2));
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2);
-    await rename4(staged, join20(this.folder, name2));
+    await rename4(staged, join21(this.folder, name2));
     return record2;
   }
 };
@@ -38655,7 +38529,7 @@ var ApprovalService = class {
   constructor(dir, deps) {
     this.dir = dir;
     this.deps = deps;
-    this.folder = join21(dir, "approval-transitions");
+    this.folder = join22(dir, "approval-transitions");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
@@ -39104,7 +38978,7 @@ var ApprovalService = class {
     return names.filter((name2) => approvalName.test(name2) || auditName.test(name2));
   }
   async readJournal(name2) {
-    const path = join21(this.folder, name2);
+    const path = join22(this.folder, name2);
     try {
       if (!await this.folderExists() || !validateStateFile(path)) return void 0;
       const entry = journalSchema.parse(JSON.parse(await readFile13(path, "utf8")));
@@ -39117,7 +38991,7 @@ var ApprovalService = class {
   async writeJournal(name2, entry) {
     try {
       if (!await this.folderExists()) await mkdir11(this.folder, { mode: 448 });
-      const path = join21(this.folder, name2);
+      const path = join22(this.folder, name2);
       validateStateFile(path);
       await writeAtomic(path, canonicalJson(journalSchema.parse(entry)));
     } catch {
@@ -39148,7 +39022,7 @@ var ApprovalService = class {
 };
 
 // src/worker/automations.ts
-import { isAbsolute as isAbsolute8 } from "node:path";
+import { isAbsolute as isAbsolute9 } from "node:path";
 var unverifiedAutomationPort = {
   async list() {
     return { kind: "unsupported" };
@@ -39161,7 +39035,7 @@ function quote(value) {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function automationSpecs(settings) {
-  if (!isAbsolute8(settings.executable)) throw new Error("Automation executable must be an absolute path");
+  if (!isAbsolute9(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project3 = quote(settings.project);
   const specs = [{
@@ -40515,9 +40389,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname5, join as join22, resolve as resolve3 } from "node:path";
+import { dirname as dirname5, join as join23, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
-  return join22(dirname5(currentFile(home2)), "client-paths");
+  return join23(dirname5(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text2, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -40665,77 +40539,17 @@ function clientScript(file2) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join22(home2, ".local", "bin");
+  const dir = join23(home2, ".local", "bin");
   mkdirSync3(dir, { recursive: true });
-  const path = join22(dir, CLIENT_BIN);
+  const path = join23(dir, CLIENT_BIN);
   replaceFile(path, clientScript(resolve3(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
-// src/worker/commands.ts
-import { randomUUID as randomUUID10 } from "node:crypto";
-var CommandRefused = class extends Error {
-  constructor(code, commandId, message2) {
-    super(message2);
-    this.code = code;
-    this.commandId = commandId;
-  }
-};
-var CommandRunner = class {
-  constructor(adapter, now2 = Date.now) {
-    this.adapter = adapter;
-    this.now = now2;
-  }
-  async start(input2) {
-    const { path, projectRoot, commandId } = input2;
-    let line;
-    let title2;
-    let timeoutMinutes;
-    if (commandId === void 0) {
-      line = input2.oneOff;
-      title2 = "Conductor command";
-      timeoutMinutes = 10;
-    } else {
-      const config2 = await readFactorySettings(projectRoot);
-      if (!config2.ok) throw new CommandRefused(config2.error.code, commandId, config2.error.message);
-      const command = resolveCommand(config2.settings.commands, commandId, input2.workstream ?? "");
-      if (!command) throw new CommandRefused("unknown-command", commandId, `Command ${JSON.stringify(commandId)} is not defined for this workstream.`);
-      ({ line, name: title2, timeoutMinutes } = command);
-    }
-    const token = randomUUID10();
-    const startedAt = this.now();
-    const terminalId = await this.adapter.runInTerminal(path, wrapLine(line, token), title2);
-    return { terminalId, token, line, startedAt, timeoutMinutes };
-  }
-  /** A null result means the command is still running. No timer is created here. */
-  async poll(handle) {
-    const { terminalId, token, startedAt, timeoutMinutes } = handle;
-    let result;
-    try {
-      const lines = await this.adapter.readTerminal(terminalId, void 0, true).catch(async (error62) => {
-        if (await this.adapter.terminalAlive(terminalId)) throw error62;
-        return null;
-      });
-      const exitCode = lines?.length ? parseMarker(`${lines.join("\n")}
-`, token) : null;
-      const alive = lines !== null && (exitCode !== null || await this.adapter.terminalAlive(terminalId));
-      const durationMs = Math.max(0, this.now() - startedAt);
-      const timedOut = exitCode === null && alive && commandTimedOut(durationMs, timeoutMinutes);
-      if (exitCode === null && alive && !timedOut) return null;
-      result = { exitCode, timedOut, durationMs };
-    } catch (error62) {
-      if (commandTimedOut(Math.max(0, this.now() - startedAt), timeoutMinutes)) await this.adapter.closeTerminal(terminalId);
-      throw error62;
-    }
-    await this.adapter.closeTerminal(terminalId);
-    return result;
-  }
-};
-
 // src/worker/decisions.ts
 import { execFile as execFile5 } from "node:child_process";
 import { access, mkdir as mkdir12, readFile as readFile14 } from "node:fs/promises";
-import { dirname as dirname6, join as join23 } from "node:path";
+import { dirname as dirname6, join as join24 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -40802,7 +40616,7 @@ var Decider = class {
   git;
   memory = /* @__PURE__ */ new Map();
   stateFile() {
-    return this.deps.dir ? join23(this.deps.dir, "plan-decisions.json") : null;
+    return this.deps.dir ? join24(this.deps.dir, "plan-decisions.json") : null;
   }
   async loadSelections() {
     const file2 = this.stateFile();
@@ -40899,8 +40713,8 @@ var Decider = class {
     }
     if (candidates.length === 1) {
       selectedPath = candidates[0];
-      await this.saveSelection(key2, { workspacePath, baseline, selectedPath });
-    } else if (existing?.selectedPath && await fileExists(join23(workspacePath, existing.selectedPath))) {
+      await this.saveSelection(key4, { workspacePath, baseline, selectedPath });
+    } else if (existing?.selectedPath && await fileExists(join24(workspacePath, existing.selectedPath))) {
       selectedPath = existing.selectedPath;
     } else {
       await this.saveSelection(key4, { workspacePath, baseline, selectedPath: null });
@@ -41113,7 +40927,7 @@ function createStageObserver({ runs, terminalAlive, commands, decide, pollChecks
       if (effect.how === "pr-checks") return await pollChecks?.(item) ?? null;
       if (effect.how !== "command") {
         const run = runs.get(effect.runId);
-        return run ? { ...key2, type: "exit-result", ...evaluateStageExit(run, effect.how, project3.settings, (id9) => runs.get(id9)) } : null;
+        return run ? { ...key4, type: "exit-result", ...evaluateStageExit(run, effect.how, project3.settings, (id9) => runs.get(id9)) } : null;
       }
     }
     if (effect.started && receipt3?.kind === "command" && commands) {
@@ -41229,8 +41043,8 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
         const gate2 = graph?.blocks.find((block2) => block2.kind === "gate" && block2.purpose === "plan" && graph.links.some((link) => link.from === block2.id && link.on === "approved" && link.to === effect.block));
         const check2 = gate2 && graph?.blocks.find((block2) => block2.kind === "decision" && block2.point === "plancheck" && graph.links.some((link) => link.from === block2.id && link.on === "yes" && link.to === gate2.id));
         if (!check2) return item;
-        const seq = flow.seq + 1;
-        const visit5 = `${id9}:visit:${seq}:${effect.workstream}/${check2.id}`;
+        const seq2 = flow.seq + 1;
+        const visit5 = `${id9}:visit:${seq2}:${effect.workstream}/${check2.id}`;
         const { gateOutcome: _gate, planImport: _plan, ...rest } = flow;
         return save(
           id9,
@@ -41241,7 +41055,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
             block: check2.id,
             clockFrom: at3,
             lastResult: { ...flow.lastResult ?? { outcome: null, note: "", planPath: null, files: [] }, failure: input2.detail },
-            pendingEffect: { id: `${id9}:${seq}:0`, type: "decide", visit: visit5 },
+            pendingEffect: { id: `${id9}:${seq2}:0`, type: "decide", visit: visit5 },
             awaiting: { kind: "decision", code: "decision-held", point: "plancheck", reason: input2.detail, at: at3 }
           },
           "working",
@@ -41249,7 +41063,7 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
           {
             expectedRevision: revision,
             openVisit: { workstream: effect.workstream, stage: check2.id, note: input2.detail, runId: null },
-            events: [{ operationId: `engine:${id9}:${seq}:0`, at: at3, event: {
+            events: [{ operationId: `engine:${id9}:${seq2}:0`, at: at3, event: {
               kind: "conductor",
               action: "stage-moved",
               actor: "conductor",
@@ -41507,11 +41321,11 @@ function createEngine({ items, state, writer, project: project3, prepareReconcil
           const seq2 = current.seq + 1;
           await save(
             id9,
-            { ...current, seq, pendingEffect: null, awaiting: { kind: "escalation", code, reason: reason2, at: at3 } },
+            { ...current, seq: seq2, pendingEffect: null, awaiting: { kind: "escalation", code, reason: reason2, at: at3 } },
             "escalated",
             at3,
             { expectedRevision: revision, events: [{
-              operationId: `engine:${id9}:${seq}:0`,
+              operationId: `engine:${id9}:${seq2}:0`,
               at: at3,
               event: { kind: "conductor", action: "escalated", actor: "conductor", text: reason2, data: { code, reason: reason2, blockId: current.block } }
             }] }
@@ -41945,10 +41759,10 @@ async function gatePass({ items, writer, project: project3, state, clock, log })
 
 // src/worker/owner-lockout.ts
 import { existsSync as existsSync4, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join24 } from "node:path";
+import { join as join25 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
-  const file2 = join24(dir, "owner-lockout.json");
+  const file2 = join25(dir, "owner-lockout.json");
   return {
     load() {
       try {
@@ -42488,9 +42302,9 @@ async function pollPrChecks(port, item, now2 = Date.now()) {
 var pluginRoot = (() => {
   const here = dirname8(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join25(here, ".."));
+    return realpathSync2(join26(here, ".."));
   } catch {
-    return join25(here, "..");
+    return join26(here, "..");
   }
 })();
 var debugStatus = false;
@@ -42839,7 +42653,7 @@ async function archiveFactoryRuns(store2, items, now2) {
 async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
-  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute9(path) ? [{ projectId: id9, projectPath: path, projectName: name2 || baseName(path) }] : []);
+  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute10(path) ? [{ projectId: id9, projectPath: path, projectName: name2 || baseName(path) }] : []);
   const recoveredProjects = /* @__PURE__ */ new Set();
   const recoveringProjects = /* @__PURE__ */ new Map();
   const recoverProject = (project3) => {
@@ -42927,7 +42741,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const { project: project3, settings: settings2 } = create ? await intake.actionContext(input2) : await intake.context(input2);
       const { repository, label } = settings2.intake.github;
       return ensureAutomations({
-        executable: join25(pluginRoot, "bin", "orca-conductor"),
+        executable: join26(pluginRoot, "bin", "orca-conductor"),
         project: project3.projectId,
         repository,
         label,
@@ -42953,7 +42767,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.log(`intake recovery: ${String(error62)}`);
   });
   checkActive();
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join25(pluginRoot, "bin", "agent-team"), kickoff);
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join26(pluginRoot, "bin", "agent-team"), kickoff, commands);
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {

@@ -1,4 +1,5 @@
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
 import type { FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
@@ -74,11 +75,18 @@ export const boardRunsFixture: BoardRunRow[] = [
   endedAt: status === "ended" ? ago(5) : null,
 }));
 
+const buildTeamFile = ".conductor/teams/build.team.json";
+export const boardTeamsFixture = {
+  files: [{ file: buildTeamFile, title: "Build", team: { ...PRESET_TEAMS[0]!.team, name: "Build" }, errors: [] }],
+  presets: [], usage: null,
+};
+
 export function boardRunDetail(id: string): RunDetail | null {
   const row = boardRunsFixture.find((run) => run.id === id);
   if (!row) return null;
   return {
     id, title: row.title, mode: "team", archived: false, itemId: null, leadAgentId: "lead", reason: "",
+    boardLocator: { projectId: row.projectId, team: { title: "Build", file: buildTeamFile } },
     status: row.endedAt ? "closed" : "active", round: 1, rounds: 2, planApproval: false, createdAt: row.startedAt,
     updatedAt: row.endedAt ?? row.startedAt, endedAt: row.endedAt, endReason: null, outcome: null, outcomeBy: null,
     derivedOutcome: null, outcomeNote: "", supersededBy: null, brief: null, plan: null, signals: null, leadReadSeq: 0,

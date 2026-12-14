@@ -15,6 +15,17 @@ test("Runs filters and selects a live or ended report", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("embedded report opens the run's Teams entry and returns to the selected run", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-board", production: true });
+  await page.getByRole("button", { name: /Second live run/ }).click();
+  const report = page.getByRole("region", { name: "Run report" });
+  await report.getByRole("button", { name: "Build →" }).click();
+  await expect(page.getByRole("button", { name: "Open team editor" })).toBeVisible();
+  await expect(page.getByText(".conductor/teams/build.team.json", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Back to Runs/ }).click();
+  await expect(report).toContainText("Second live run");
+});
+
 test("Runs reports a failed read without pretending the list is empty", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-error" });
   await expect(page.getByRole("alert")).toContainText("Runs unavailable");
