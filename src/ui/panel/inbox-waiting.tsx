@@ -3,8 +3,8 @@ import type { IntakeStatus, ProjectIntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
 import { Badge, Banner, Button, Empty, Icon, useNow } from "../kit";
 import { useInboxAddRecovery } from "./inbox-add";
-import { InboxActionsContext, inboxError, inboxTarget, readInboxSettings, sameInboxTarget, useInboxPending,
-  type InboxActions, type InboxSelector, type InboxTarget } from "./inbox-data";
+import { inboxTarget, sameInboxTarget, type InboxActions, type InboxSelector, type InboxTarget } from "../../shared/inbox-actions";
+import { InboxActionsContext, inboxError, readInboxSettings, useInboxPending } from "./inbox-data";
 import { inboxSources, pendingModel, sweepEstimate, sweepMessage, type InboxBlockedRow } from "./inbox-model";
 import { selectorOf, type PanelScope } from "./tabs";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
@@ -51,7 +51,7 @@ export function useSweep(scope: PanelScope) {
   const state = useSyncExternalStore(session?.subscribe ?? noSubscribe, session?.snapshot ?? idleSnapshot);
   return {
     ...state, deny,
-    run: () => { if (!deny) void session?.run(() => { void reader?.refresh(); }); },
+    run: () => { if (!deny) void session?.run(() => { void reader?.refresh(true); }); },
     retry: () => { void reader?.refresh(true); },
   };
 }

@@ -547,6 +547,35 @@ it("recovers a claim with real settings and route audit failures across restart"
   expect(await audit("routed")).toEqual([expect.objectContaining({ at: originalTime, projectId, actor: "conductor" })]);
 });
 
+it.each(["before discovery", "during discovery", "between candidates"])("rejects changed reviewed settings %s before admitting further claims", async (when) => {
+  remote.set(44, issue(44));
+  remote.set(45, issue(45));
+  const client = deps.github!(repository, projectPath);
+  const listIssues = vi.fn(async (...args: Parameters<typeof client.listIssues>) => {
+    const rows = await client.listIssues(...args);
+    if (when === "during discovery") await settings(false, true);
+    return rows;
+  });
+  const intake = new IntakeService({ ...deps, github: () => ({ ...client, listIssues }) });
+  const context = await intake.context(scope);
+  const binding = { root: projectPath, revision: context.revision, paused: false, repository, label: context.settings.intake.github.label };
+  if (when === "before discovery") await settings(false, true);
+  const route = vi.fn<IntakeReceiptPort["route"]>(async () => {
+    if (when === "between candidates") await settings(false, true);
+    return "routed";
+  });
+  await expect(new IntakeSweep({ intake, items, writer, receipt: { route } }).run(scope, binding))
+    .rejects.toMatchObject({ code: "stale-target" });
+  if (when === "between candidates") {
+    expect(await items.all()).toHaveLength(1);
+    expect(await store.listClaims(projectId)).toEqual([]);
+  } else {
+    expect(await items.all()).toEqual([]);
+    expect(await store.listClaims(projectId)).toEqual([]);
+  }
+  if (when === "before discovery") expect(listIssues).not.toHaveBeenCalled();
+});
+
 it("clears the original no-match claim after an owner pick without removing the new visit", async () => {
   await installSupport();
   const intake = new IntakeService(deps);

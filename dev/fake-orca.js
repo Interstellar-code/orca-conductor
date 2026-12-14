@@ -561,6 +561,7 @@
       pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
       focused: focused && {
         ...focused,
+        ...(params.get("review") === "inbox" && { projectId: "web" }),
         name: params.get("workspace") === "long" ? "feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit" : focused.name,
         projectName: projects.find((project) => project.id === focused.projectId)?.name,
         agents: main && params.get("agents") !== "none" && !launched.some((launch) => launch.terminalId === "loose-agent")
@@ -674,6 +675,8 @@
   const inboxFixtures = window.__INBOX_FIXTURES;
   const inboxRequests = [];
   window.__inboxRequests = inboxRequests;
+  const reviewListeners = new Map();
+  if (params.get("review") === "inbox") window.__wakeInboxReview = () => reviewListeners.get("inbox-review-changed")?.();
   let releaseInbox;
   window.__releaseInbox = () => releaseInbox?.();
   window.__resolveInboxSend = () => sessionStorage.setItem(`fake.inbox/${inbox}/resolved`, "1");
@@ -957,6 +960,13 @@
         if (sidebar && (name.startsWith("api.intake") || (inbox && ["api.routeTargets", "api.factorySettings"].includes(name)))) {
           return inboxRequest(name, input);
         }
+        if (name === "api.inboxReview") {
+          if (params.get("review") !== "inbox") return false;
+          const review = await window.__readInboxReview();
+          if (review) reviewListeners.get("inbox-review")?.(review);
+          return !!review;
+        }
+        if (name === "api.answerInbox" && params.get("review") === "inbox") return window.__answerInboxReview(input);
         const method = name.startsWith("api.") ? name.slice(4) : "";
         if (method === "boardTakenOver") {
           const scope = scopeOf(input);
@@ -1156,6 +1166,10 @@
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {
+        if (event.startsWith("inbox-review")) {
+          reviewListeners.set(event, listener);
+          return { dispose() { reviewListeners.delete(event); } };
+        }
         if (event === "changed") changeListeners.add(listener);
         return { dispose() { changeListeners.delete(listener); } };
       },

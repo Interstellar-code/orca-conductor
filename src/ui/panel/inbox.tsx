@@ -3,10 +3,8 @@ import type { IntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
 import { Empty, Spinner } from "../kit";
 import { InboxAdd } from "./inbox-add";
-import {
-  inboxError, inboxTarget, readInboxSettings, useInboxPending, useInboxPendingOwner,
-  type InboxTarget,
-} from "./inbox-data";
+import { inboxTarget, type InboxTarget } from "../../shared/inbox-actions";
+import { inboxError, readInboxSettings, useInboxPending, useInboxPendingOwner } from "./inbox-data";
 import { InboxImport } from "./inbox-import";
 import { InboxWaiting } from "./inbox-waiting";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";

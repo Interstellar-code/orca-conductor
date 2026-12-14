@@ -1,22 +1,50 @@
 .board-inbox-columns { display: grid; grid-template-columns: minmax(0, 31fr) minmax(0, 69fr); align-items: start; gap: 16px; }
 .board-inbox-columns > * { min-width: 0; }
 @media (max-width: 900px) { .board-inbox-columns { grid-template-columns: minmax(0, 1fr); } }
-.board-inbox > header { --gap: 12px; }
-.board-inbox > header > .stack { --gap: 4px; }
-.board-inbox h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.board-inbox h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.board-inbox > header { --gap: 12px; align-items: center; }
+.board-inbox > header > .stack { --gap: 4px; flex: 1 1 32ch; }
+.board-inbox > header .badge { height: 28px; padding-inline: 10px; }
+.board-inbox h2, .board-inbox h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .board-inbox p { margin: 0; }
-.board-inbox .card { --gap: 12px; padding: 16px; background: var(--surface); }
+.board-inbox .card { --gap: 10px; padding: 14px 16px; background: var(--card); border-radius: 10px; }
+.board-inbox .card h2, .board-inbox .card h3 { font-size: 13.5px; font-weight: 700; }
+.board-inbox .inbox-card .field > .label, .board-inbox .inbox-add-options .label { font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.board-inbox .inbox-card textarea { min-height: 84px; }
+.board-inbox .board-inbox-queue > header > h3 { color: var(--muted-fg); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 .board-inbox .card > header { --gap: 10px; }
+.board-inbox .inbox-add-options > .field { flex: 1 1 12ch; }
+.board-inbox .inbox-issue-row > label { min-width: 0; cursor: pointer; }
 .board-inbox .board-inbox-github { align-items: flex-start; }
 .board-inbox .board-inbox-tools { align-items: end; }
+.board-inbox .board-inbox-tools .field { flex: 0 1 22ch; }
 .board-inbox .board-inbox-tools .input { min-width: 0; }
 .board-inbox .inbox-issues { --gap: 6px; margin: 0; padding: 0; list-style: none; }
-.board-inbox .inbox-issues > li { --gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow-wrap: anywhere; }
-.board-inbox .inbox-issues > li strong { font-size: 12.5px; font-weight: 600; }
-.board-inbox .inbox-issue > .grow { min-width: 0; }
-.board-inbox .inbox-issue-labels { --gap: 5px; }
-.board-inbox .tile { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: calc(var(--radius) - 2px); background: var(--muted); color: var(--muted-fg); }
-.board-inbox .tile.manual { color: var(--warning); }
-.board-inbox-link { --gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
+.board-inbox .inbox-issues > li { --gap: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow-wrap: anywhere; }
+.board-inbox .inbox-issues > li strong { font-size: 13px; font-weight: 600; }
+.board-inbox .inbox-issue.selected { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); background: color-mix(in srgb, var(--primary) 8%, var(--bg)); }
+.board-inbox .inbox-issue-row { --gap: 10px; }
+.board-inbox .inbox-issue-row input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--primary); }
+.board-inbox .inbox-issue-number { flex: none; width: 34px; color: var(--muted-fg); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.board-inbox .inbox-issue-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.board-inbox .inbox-issue-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-inbox .inbox-issue-labels { --gap: 5px; justify-content: flex-end; }
+.board-inbox .inbox-issue-labels { max-width: 38%; }
+.board-inbox .inbox-issue-labels .badge { max-width: 100%; height: auto; min-height: 20px; white-space: normal; }
+.board-inbox .inbox-issue:has(.inbox-duplicate) { border-color: color-mix(in srgb, var(--warn) 52%, var(--border)); }
+.board-inbox .inbox-duplicate > span { color: var(--warn); }
+.board-inbox .inbox-duplicate { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted-fg); font-size: 11.5px; }
+.board-inbox .inbox-duplicate .btn { height: 26px; font-size: 12px; }
+.board-inbox .inbox-card > footer { gap: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.board-inbox .tile { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: calc(var(--radius) - 2px); background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info); }
+.board-inbox .tile.manual, .board-inbox .tile.inbox-edit-tile { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+html.light .board-inbox :is(header, .inbox-issues) .badge {
+  color: color-mix(in srgb, var(--tone, var(--muted-fg)) 55%, var(--fg));
+}
+.board-inbox-link { --gap: 6px; margin-inline-start: auto; max-width: 100%; }
+.board-inbox .inbox-card > footer > .btn { flex: none; }
+@media (max-width: 620px) {
+  .board-inbox .inbox-issue-row { flex-wrap: wrap; }
+  .board-inbox .inbox-issue-labels { max-width: 100%; }
+  .board-inbox .inbox-issue-copy strong { white-space: normal; }
+}
 .board-inbox-link code { max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 3px); background: var(--bg); font-size: 11.5px; overflow-wrap: anywhere; }

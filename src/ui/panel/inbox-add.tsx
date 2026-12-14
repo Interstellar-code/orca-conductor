@@ -5,10 +5,8 @@ import type { IntakeStatus, RouteTargetsView } from "../../shared/views";
 import { WORK_ITEM_KINDS, type WorkItemKind } from "../../shared/work-items";
 import { t } from "../i18n";
 import { AutoText, Banner, Button, Field, Icon, Segmented, Switch } from "../kit";
-import {
-  InboxActionsContext, inboxError, readInboxTargets, sameInboxTarget,
-  type InboxActions, type InboxAddState, type InboxTarget,
-} from "./inbox-data";
+import { sameInboxTarget, type InboxActions, type InboxAddState, type InboxTarget } from "../../shared/inbox-actions";
+import { InboxActionsContext, inboxError, readInboxTargets } from "./inbox-data";
 import { inboxSources } from "./inbox-model";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
 
@@ -32,8 +30,9 @@ function addSession(actions: InboxActions, projectId: string) {
     set({ busy: true, error: null, storage });
     try {
       const result = await write();
-      if (result?.state === "abandoned") set({ result: null, draft: emptyDraft });
-      else if (result?.state === "committed") set({ result, draft: { ...emptyDraft, target: result.target } });
+      if (!result) set({ result: null });
+      else if (result.state === "abandoned") set({ result: null, draft: emptyDraft });
+      else if (result?.state === "committed") set({ result, draft: { ...emptyDraft, target: actions.resetIssueChoice ? null : result.target } });
       else if (result) {
         const { title, details, kind, goesTo } = result.fields;
         // The current frame can retain the original input's whitespace; reload restores normalized fields.
@@ -55,6 +54,13 @@ function addSession(actions: InboxActions, projectId: string) {
       }
     },
     submit(fields: IntakeAddFields, target: InboxTarget | null) { return run(() => actions.add(selector, fields, target)); },
+    discard(attemptId: string) {
+      return run(async () => {
+        if (!actions.discardAdd) throw new Error(t("inbox.liveDenied"));
+        await actions.discardAdd(selector, attemptId);
+        return null;
+      });
+    },
     resume(requestId: string) { return run(() => actions.resume(selector, requestId)); },
     check() { return run(() => actions.checkAdd(selector), true); },
   };
@@ -81,10 +87,11 @@ interface AddProps {
   status: IntakeStatus | null;
   target: InboxTarget | null;
   titleRef?: Ref<HTMLInputElement>;
+  submitLabel?: string;
   refresh(): void;
 }
 
-export function InboxAdd({ projectId, status, target, titleRef, refresh }: AddProps) {
+export function InboxAdd({ projectId, status, target, titleRef, submitLabel, refresh }: AddProps) {
   const { actions, session, view } = useInboxAddRecovery(projectId);
   const { draft, result, busy, error, storage, hydrated } = view;
   const lease = useContext(ScopeLease);
@@ -119,7 +126,7 @@ export function InboxAdd({ projectId, status, target, titleRef, refresh }: AddPr
   const routeError = targets?.lease === lease ? targets.error : null;
   const canAdd = editable && !reason && !requestError && title.length > 0;
   const recoveryText = recovery?.state === "incomplete" ? t("inbox.addIncomplete", { error: recovery.message })
-    : recovery?.state === "not-seen" ? t("inbox.addNotSeen")
+    : recovery?.state === "not-seen" ? t(recovery.attemptId ? "board.inbox.unrecorded" : "inbox.addNotSeen")
     : recovery?.state === "unknown" ? t("inbox.addUnknown", { error: recovery.error }) : null;
   return (
     <section className="card stack inbox-card" aria-label={t("inbox.addTitle")}>
@@ -128,9 +135,9 @@ export function InboxAdd({ projectId, status, target, titleRef, refresh }: AddPr
         <div><h2 className="h2">{t("inbox.addTitle")}</h2><p className="tiny muted">{t("inbox.addIntro")}</p></div>
       </header>
       <Field label={t("inbox.title")} hint={title.length >= 180 ? t("inbox.countTitle", { count: title.length }) : undefined}>
-        <input ref={titleRef} className="input" value={draft.title} readOnly={!editable} onChange={(event) => session.edit({ title: event.target.value })} />
+        <input ref={titleRef} className="input" placeholder={submitLabel ? t("board.inbox.titlePlaceholder") : undefined} value={draft.title} readOnly={!editable} onChange={(event) => session.edit({ title: event.target.value })} />
       </Field>
-      <Field label={t("inbox.details")}><AutoText value={draft.details} readOnly={!editable} onChange={(details) => session.edit({ details })} /></Field>
+      <Field label={t("inbox.details")}><AutoText placeholder={submitLabel ? t("board.inbox.detailsPlaceholder") : undefined} value={draft.details} readOnly={!editable} onChange={(details) => session.edit({ details })} /></Field>
       <div className="row wrap inbox-add-options">
         <div className="stack" role="group" aria-label={t("inbox.kind")}>
           <span className="label">{t("inbox.kind")}</span>
@@ -161,12 +168,14 @@ export function InboxAdd({ projectId, status, target, titleRef, refresh }: AddPr
       {recoveryText ? <Banner tone="error">{recovery?.replyError ? `${recovery.replyError} ` : ""}{recoveryText}</Banner> : null}
       {recovery ? <div className="row wrap">
         <Button disabled={busy} onClick={() => void session.check()}>{t("inbox.checkStatus")}</Button>
-        {recovery.state === "incomplete" ? <Button disabled={busy || !!reason} onClick={() => void session.resume(recovery.requestId)}>{t("inbox.resume")}</Button> : null}
+        {recovery.state === "not-seen" && recovery.attemptId && actions.discardAdd
+          ? <Button disabled={busy} onClick={() => void session.discard(recovery.attemptId!)}>{t("board.inbox.releaseAdd")}</Button> : null}
+        {recovery.state === "incomplete" ? <Button disabled={busy || !!reason} onClick={() => void session.resume(recovery.requestId).then(refresh)}>{t("inbox.resume")}</Button> : null}
       </div> : null}
       {result?.state === "committed" ? <p role="status">{t("inbox.added")}</p> : null}
       <Button variant="primary" icon="plus" block disabled={!canAdd} onClick={() => {
         if (canAdd) void session.submit({ title, details: draft.details, kind: draft.kind, goesTo: draft.goesTo, openIssue: optedIn }, draft.target).then(refresh);
-      }}>{busy ? t("inbox.adding") : t("inbox.add")}</Button>
+      }}>{busy ? t("inbox.adding") : submitLabel ?? t("inbox.add")}</Button>
     </section>
   );
 }

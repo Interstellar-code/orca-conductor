@@ -1,6 +1,56 @@
 import { expect, test } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar } from "./harness";
+
+test("Board Inbox waits for the dashboard across remount, decline and a fresh confirmation", async ({ page }) => {
+  const sidebar = await page.context().newPage();
+  let proposal: { token: string; command: Record<string, unknown> } | null = null;
+  let answer: (approved: boolean) => void;
+  await sidebar.exposeFunction("__readInboxReview", () => proposal && ({
+    ...proposal, root: "/checkout/web", revision: "fixture", repository: "example/software", label: "factory",
+    recovery: null, expiresAt: Date.parse("2026-12-08T17:01:00Z"),
+  }));
+  await sidebar.exposeFunction("__answerInboxReview", (input: { token: string; approve: boolean; projectId: string }) => {
+    if (!proposal || input.token !== proposal.token || input.projectId !== proposal.command.projectId) throw new Error("Wrong review");
+    proposal = null;
+    answer(input.approve);
+  });
+  await page.exposeFunction("__requestInboxReview", async (command: Record<string, unknown>) => {
+    const response = new Promise<boolean>((resolve) => { answer = resolve; });
+    proposal = { command, token: crypto.randomUUID() };
+    await sidebar.evaluate(() => (window as unknown as { __wakeInboxReview(): void }).__wakeInboxReview());
+    return response;
+  });
+  await openSidebar(sidebar, { scenario: "shell-stubs", params: { review: "inbox" }, width: 400 });
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "inbox-review", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const title = inbox.getByRole("textbox", { name: "Title" });
+  const add = inbox.getByRole("button", { name: "Add to factory" });
+  const review = sidebar.getByRole("region", { name: "Review Inbox action" });
+  await title.fill("Keep report preferences");
+  await inbox.getByRole("textbox", { name: "Details" }).fill("Save the selected filter");
+  await inbox.getByRole("switch", { name: "Also open a GitHub issue" }).click();
+  await add.click();
+  await expect(inbox.getByText(/Review this action in the Conductor sidebar/)).toBeVisible();
+  await expect(review).toContainText("Keep report preferences");
+  await sidebar.reload();
+  await expect(review).toContainText("Save the selected filter");
+  await expect(review).toContainText("example/software");
+  await expect(review).toContainText("/checkout/web");
+  await expectNoSideScroll(sidebar);
+  await expectLook(sidebar, review, "inbox-dashboard-review.png");
+  await expectLook(page, inbox, "board-inbox-awaiting-review.png");
+  await review.getByRole("button", { name: "Decline" }).click();
+  await expect(inbox.getByText(/Inbox action declined/)).toBeVisible();
+  await expect(title).toHaveValue("Keep report preferences");
+  await expect(inbox.getByText("Keep report preferences", { exact: true })).toHaveCount(0);
+  await add.click();
+  await review.getByRole("button", { name: "Confirm action" }).click();
+  await expect(inbox.getByText("Keep report preferences", { exact: true })).toHaveCount(1);
+  await expect(review).toHaveCount(0);
+  await sidebar.close();
+  expect(errors).toEqual([]);
+});
 
 test("Board Inbox can browse GitHub while the queue is locked", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "refresh-held" });
@@ -12,13 +62,170 @@ test("Board Inbox can browse GitHub while the queue is locked", async ({ page })
   await expect(inbox.getByText("Handle spaces in the Windows launcher")).toBeVisible();
   await expect(inbox.getByText("In factory · next sweep")).toBeVisible();
   await inbox.getByRole("button", { name: "All open (3)", exact: true }).click();
-  await inbox.getByRole("textbox", { name: "Search open issues" }).fill("pin");
+  await inbox.getByRole("searchbox", { name: "Search open issues" }).fill("pin");
   await expect(inbox.getByText("Pin an agent per role")).toBeVisible();
   await expect(inbox.getByText("Keep report filters after a refresh")).toHaveCount(0);
-  await expect(inbox.getByRole("checkbox")).toHaveCount(0);
-  await expect(inbox.getByRole("button", { name: /send to factory|run sweep now|add request/i })).toHaveCount(0);
+  await expect(inbox.getByRole("checkbox", { name: /Pin an agent per role/ })).toBeVisible();
   await inbox.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(inbox.getByText("Export the run report as Markdown")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Board Inbox queues a routed request with an issue, sends selected issues and sweeps", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const add = inbox.getByRole("button", { name: /Add (request|to factory)/i });
+  await expect(add).toBeDisabled();
+  await inbox.getByRole("textbox", { name: "Title" }).fill("Improve the changelog");
+  await inbox.getByRole("textbox", { name: "Details" }).fill("Include release links");
+  await inbox.getByRole("combobox", { name: /Goes to/ }).selectOption({ label: "Development · Planning" });
+  await inbox.getByRole("switch", { name: "Also open a GitHub issue" }).click();
+  await add.click();
+  await expect(inbox.getByText("Improve the changelog", { exact: true })).toBeVisible();
+  await expect(inbox.getByRole("textbox", { name: "Title" })).toHaveValue("");
+  await inbox.getByRole("checkbox", { name: /Keep report filters/ }).check();
+  await inbox.getByRole("checkbox", { name: /Pin an agent/ }).check();
+  await inbox.getByRole("button", { name: /Send .*to factory/i }).click();
+  await expect(inbox.getByText("#48 · Labelled")).toBeVisible();
+  await expect(inbox.getByText("#45 · Labelled")).toBeVisible();
+  await page.reload();
+  await inbox.getByRole("button", { name: "Acknowledge results" }).click();
+  await expect(inbox.getByText("Send results")).toHaveCount(0);
+  await inbox.getByRole("button", { name: /Run sweep now/i }).click();
+  await expect(inbox.getByText("No requests waiting for the next sweep.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Board Inbox resumes the recorded request and resets issue publication after reload", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "inbox-resume", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  await expect(inbox.getByRole("textbox", { name: "Title" })).toHaveValue("Improve filtering");
+  await expect(inbox.getByRole("button", { name: "Add to factory" })).toBeDisabled();
+  await inbox.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(inbox.getByText("Request added.")).toBeVisible();
+  await page.reload();
+  await expect(inbox.getByText("Improve filtering", { exact: true })).toHaveCount(1);
+  await expect(inbox.getByRole("switch", { name: "Also open a GitHub issue" })).not.toBeChecked();
+  await expect(inbox.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Board Inbox releases an unrecorded draft and sets aside uncertain labels without retrying", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "inbox-recovery", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const title = inbox.getByRole("textbox", { name: "Title" });
+  await expect(title).toHaveValue("Recover my draft");
+  await expect(title).not.toBeEditable();
+  await expect(inbox.getByText("Unresolved: #48")).toBeVisible();
+  await expect(inbox.getByText("Pin an agent per role")).toBeVisible();
+  await expectLook(page, inbox, "board-inbox-recovery.png");
+  await expect(inbox.getByRole("button", { name: "Acknowledge results" })).toBeDisabled();
+  await inbox.getByRole("button", { name: "Return to draft" }).click();
+  await expect(title).toBeEditable();
+  await expect(title).toHaveValue("Recover my draft");
+  await title.fill("Corrected draft");
+  await inbox.getByRole("button", { name: "Add to factory" }).click();
+  await expect(inbox.getByText("Corrected draft", { exact: true })).toBeVisible();
+  await inbox.getByRole("button", { name: "Set batch aside" }).click();
+  await expect(inbox.getByText("Send results")).toHaveCount(0);
+  await page.reload();
+  await inbox.getByRole("checkbox", { name: /Pin an agent/ }).check();
+  await inbox.getByRole("button", { name: "Send 1 to factory" }).click();
+  await expect(inbox.getByText("#45 · Labelled")).toBeVisible();
+  await expect(inbox.getByRole("checkbox", { name: /Keep report filters/ })).not.toBeChecked();
+  await expect(inbox.getByText("#48 · Labelled")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Board Inbox never offers project writes in All projects", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  await expect(inbox.getByRole("textbox", { name: "Title" })).toBeVisible();
+  await page.getByRole("tab", { name: "All projects", exact: true }).click();
+  await expect(inbox.getByRole("textbox", { name: "Title" })).toHaveCount(0);
+  await expect(inbox.getByRole("button", { name: /send .*to factory|run sweep now|add request/i })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Board Inbox opens the configured repository and keeps a copy fallback on cancellation", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
+  const button = page.getByRole("button", { name: "Open on GitHub" });
+  await button.click();
+  await expect(page.getByRole("status").filter({ hasText: "GitHub didn’t open" })).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { __openedGithub?: string }).__openedGithub))
+    .toBe("https://github.com/example/software/issues?q=is%3Aissue");
+  await expect(page.getByRole("button", { name: "Copy GitHub link" })).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+for (const decision of ["dismiss", "close"]) {
+  test(`Board Inbox duplicate review: ${decision}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true, scenario: "inbox-duplicate" });
+    const row = page.getByText("Keep report filters after a refresh", { exact: true });
+    const close = page.getByRole("button", { name: "Close as duplicate", exact: true });
+    await expect(page.getByText(/Possible duplicate of #44: .*88% match/)).toBeVisible();
+    await page.getByRole("checkbox", { name: /Keep report filters/ }).check();
+    await close.click();
+    const confirm = page.getByRole("button", { name: "Close issue #48 as duplicate" });
+    await expect(confirm).toBeVisible();
+    if (decision === "close") await expectLook(page, page.locator(".fb-shell"), "board-inbox-duplicate.png");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(row).toBeVisible();
+    await expect(close).toBeVisible();
+    if (decision === "close") {
+      await close.click();
+      await confirm.click();
+    } else {
+      await page.getByRole("button", { name: "Not a duplicate" }).click();
+    }
+    await expect(page.getByText(/Possible duplicate of #44/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: decision === "close" ? "Send 0 to factory" : "Send 1 to factory" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Pin an agent per role")).toBeVisible();
+    await expect(row).toHaveCount(decision === "close" ? 0 : 1);
+    await expect(close).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("Board Inbox shows a selectable GitHub URL if clipboard access is refused", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async () => { throw new DOMException("Clipboard access denied", "NotAllowedError"); },
+    } });
+  });
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const url = inbox.getByText("https://github.com/example/software/issues?q=is%3Aissue", { exact: true });
+  await expect(url).toBeHidden();
+  await inbox.getByRole("button", { name: "Copy GitHub link" }).click();
+  await expect(url).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Board Refresh replaces an unresponsive Inbox issue read", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        let held = false;
+        frame.plugin.request = (name, input, options) => {
+          if (name === "api.intakeIssues" && !held) {
+            held = true;
+            return new Promise(() => {});
+          }
+          return request(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  });
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox" });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  await expect(inbox.getByRole("status").filter({ hasText: /loading/i })).toBeVisible();
+  await page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(inbox.getByText("Keep report filters after a refresh")).toBeVisible({ timeout: 2_000 });
   expect(errors).toEqual([]);
 });
 
@@ -29,7 +236,8 @@ for (const [width, theme] of [[1400, "dark"], [800, "light"]] as const) {
     await expect(inbox.getByText("Export the run report as Markdown")).toBeVisible();
     await expect(inbox.getByText("Keep report filters after a refresh")).toBeVisible();
     await expect(inbox.getByText("enhancement", { exact: true })).toBeVisible();
-    await expect(inbox.getByText('orca-conductor intake add "<title>" --project "<id-or-path>"', { exact: true })).toBeVisible();
+    await expect(inbox.getByRole("switch", { name: "Also open a GitHub issue" })).toBeEnabled();
+    await expect(inbox.getByRole("button", { name: /Run sweep now/i })).toBeEnabled();
     await expect(inbox.getByText(/use Inbox in the Conductor sidebar/i)).toHaveCount(0);
     await expectLook(page, inbox, `board-polish-inbox-${theme}-${width}.png`);
     await expectNoSideScroll(page);

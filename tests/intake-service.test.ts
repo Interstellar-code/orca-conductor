@@ -1,14 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventLog } from "../src/worker/event-log";
+import { readFactorySettings } from "../src/worker/factory-settings";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGithubClient, GithubError, type GhRunner, type GithubIssue } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps, type SendLabelEvidence } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
+import { acquireWorkLock } from "../src/worker/work-lock";
 
 const now = "2026-12-10T09:00:00.000Z";
 const later = "2027-01-02T10:00:00.000Z";
@@ -80,6 +82,73 @@ function barrier() {
 }
 
 const recorded = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
+
+it("rejects a missing GitHub target while allowing a manual-only Add", async () => {
+  const service = new IntakeService(deps);
+  expect(await service.add({ ...addInput, openIssue: true }, null)).toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+  expect(await service.add({ ...addInput, attemptId: "manual" }, null)).toMatchObject({ ok: true });
+});
+
+it("rechecks the target after ensuring the label before creating an issue", async () => {
+  const client = deps.github!(repository, projectPath);
+  const service = new IntakeService({ ...deps, github: () => ({ ...client, ensureLabel: async () => {
+    await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, intake: { github: { enabled: true, repository: "acme/other" } },
+    }));
+  } }) });
+  expect(await service.add({ ...addInput, openIssue: true }, { repository, label: "factory" }))
+    .toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+});
+
+it("rejects a resumed request bound to a different repository", async () => {
+  const failing = new IntakeService({ ...deps, github: () => ({
+    ...deps.github!(repository, projectPath), ensureLabel: async () => { throw new Error("offline"); },
+  }) });
+  const result = await failing.add({ ...addInput, openIssue: true });
+  if (result.ok) throw new Error("Expected an incomplete request");
+  await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+    version: 1, intake: { github: { enabled: true, repository: "acme/other" } },
+  }));
+  const service = new IntakeService(deps);
+  expect(await service.resume({ ...selection, requestId: result.requestId }, { repository: "acme/other", label: "factory" }))
+    .toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+});
+
+it.each([
+  { repository: "acme/old", label: "factory" },
+  { repository, label: "old-label" },
+])("rejects a resumed Send bound to a different target", async (bound) => {
+  remote.set(44, issue(44, { labels: [] }));
+  await store.bindSend("first", "resume-send", bound.repository, bound.label, [44]);
+  const service = new IntakeService(deps);
+  await expect(service.send({ ...selection, sendId: "resume-send", numbers: [44] }, { repository, label: "factory" }))
+    .rejects.toMatchObject({ code: "stale-target" });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
+
+it("rejects a Send with no confirmed target", async () => {
+  remote.set(44, issue(44, { labels: [] }));
+  const service = new IntakeService(deps);
+  await expect(service.send({ ...selection, sendId: "missing", numbers: [44] }, null))
+    .rejects.toMatchObject({ code: "stale-target" });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
+
+it("does not label an issue if the target changes after label preparation", async () => {
+  remote.set(44, issue(44, { labels: [] }));
+  const client = deps.github!(repository, projectPath);
+  const service = new IntakeService({ ...deps, github: () => ({ ...client, ensureLabel: async () => {
+    await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, intake: { github: { enabled: true, repository, label: "other" } },
+    }));
+  } }) });
+  expect(await service.send({ ...selection, sendId: "changed", numbers: [44] }, { repository, label: "factory" }))
+    .toMatchObject({ labelled: 0, results: [{ number: 44, result: "error" }] });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
 
 it("refuses abandonment from another service before an authorized POST is dispatched", async () => {
   const entered = barrier();
@@ -398,4 +467,102 @@ it("keeps a manual-only request ok when the request-added audit append fails, an
   expect(result).toMatchObject({ ok: true });
   const local = await new IntakeService({ ...deps, store: new IntakeStore(storage) }).inspect(await failing.context(selection), { discover: false });
   expect(local.requestAudits).toHaveLength(1);
+});
+
+function duplicateFixture() {
+  const title = "Export markdown document";
+  remote.set(1, issue(1, { title }));
+  remote.set(2, issue(2, { title }));
+  const comments: string[] = [];
+  const client = {
+    ...deps.github!(repository, projectPath),
+    listComments: async () => comments.map((body, index) => ({ id: index + 1, body, author: "owner", createdAt: now })),
+    addComment: vi.fn(async (_number: number, body: string) => { comments.push(body); }),
+    closeDuplicate: vi.fn(async (number: number) => { remote.get(number)!.state = "closed"; }),
+  };
+  const input = { ...selection, target: { repository, label: "factory" }, number: 2, original: 1, decision: "close" as const };
+  const open = (readSettings?: IntakeServiceDeps["readSettings"]) =>
+    new IntakeService({ ...deps, store: new IntakeStore(storage), github: () => client, readSettings });
+  return { input, client, open };
+}
+
+it.each(["validation", "patch"])("excludes dismissal and competing close during %s without holding work.lock", async (point) => {
+  const { input, client, open } = duplicateFixture();
+  const entered = barrier();
+  const resume = barrier();
+  const hold = async () => { entered.release(); await resume.promise; };
+  if (point === "patch") client.closeDuplicate.mockImplementationOnce(async (number) => {
+    await hold();
+    remote.get(number)!.state = "closed";
+  });
+  const first = open(async (path) => {
+    if (point === "validation" && client.addComment.mock.calls.length) await hold();
+    return readFactorySettings(path);
+  });
+  const closing = first.reviewDuplicate(input);
+  await entered.promise;
+  try {
+    const lock = await acquireWorkLock(storage);
+    await lock.release();
+    const competing = open();
+    await expect(competing.reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-busy" });
+    await expect(competing.reviewDuplicate(input)).rejects.toMatchObject({ code: "duplicate-busy" });
+    expect(client.closeDuplicate).toHaveBeenCalledTimes(point === "patch" ? 1 : 0);
+  } finally { resume.release(); }
+  await expect(closing).resolves.toEqual({ ok: true });
+  await expect(open().reviewDuplicate(input)).resolves.toEqual({ ok: true });
+  await expect(open().reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+  expect(client.addComment).toHaveBeenCalledOnce();
+});
+
+it("fences conflicting originals across projects after an uncertain close and reconciles on refresh", async () => {
+  const { input, client, open } = duplicateFixture();
+  remote.set(3, issue(3, { title: "Export markdown document" }));
+  client.closeDuplicate.mockImplementationOnce(async () => { throw new GithubError("network", "reply lost", true); });
+  await expect(open().reviewDuplicate(input)).rejects.toThrow("reply lost");
+  await expect(open().reviewDuplicate({ ...input, original: 3 })).rejects.toMatchObject({ code: "duplicate-uncertain" });
+  await expect(open().reviewDuplicate({ ...input, projectId: "second", original: 3 })).rejects.toMatchObject({ code: "duplicate-uncertain" });
+  expect(client.addComment).toHaveBeenCalledOnce();
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+  expect(await store.duplicateCloseState(repository, 2)).toMatchObject({ original: 1, phase: "dispatching" });
+  // While #2 is still open, refresh surfaces the pending original (#1), not a competing candidate.
+  const openView = await open().issues({ ...selection, filter: "in" });
+  if (Array.isArray(openView)) throw new Error("Expected single project view");
+  expect(openView.issues.find((row) => row.number === 2)?.duplicate?.number).toBe(1);
+  // Once GitHub reflects the closed state, an open-only refresh reconciles the durable record without another PATCH.
+  remote.get(2)!.state = "closed";
+  const refreshed = await open().issues({ ...selection, filter: "in" });
+  if (Array.isArray(refreshed)) throw new Error("Expected single project view");
+  expect(refreshed.issues.some((row) => row.number === 2)).toBe(false);
+  expect(await store.duplicateCloseState(repository, 2)).toMatchObject({ original: 1, phase: "closed" });
+  expect(await store.listUnresolvedDuplicateCloses(repository)).toEqual([]);
+  await expect(open().reviewDuplicate({ ...input, original: 3 })).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(client.closeDuplicate).toHaveBeenCalledOnce();
+});
+
+it.each(["before", "after"])("recovers a dead review owner %s PATCH without duplicating effects", async (point) => {
+  const { input, client, open } = duplicateFixture();
+  const folder = join(storage, "intake-attempts");
+  let ownerPath = "";
+  let owner = "";
+  client.closeDuplicate.mockImplementationOnce(async (number) => {
+    const name = (await readdir(folder)).find((name) => name.startsWith("duplicate-claim-"))!;
+    ownerPath = join(folder, name);
+    owner = await readFile(ownerPath, "utf8");
+    if (point === "after") remote.get(number)!.state = "closed";
+    throw new GithubError("network", "PATCH reply lost", true);
+  });
+  await expect(open().reviewDuplicate(input)).rejects.toThrow("PATCH reply lost");
+  // Restore the exact on-disk claim a crash leaves behind. Its local token is no longer active.
+  await writeFile(ownerPath, owner);
+  expect(await store.duplicateState("first", repository, 2, 1)).toBe("dispatching");
+  if (point === "after") {
+    await expect(open().reviewDuplicate({ ...input, decision: "dismiss" })).rejects.toMatchObject({ code: "duplicate-stale" });
+  }
+  await expect(open().reviewDuplicate(input)).resolves.toEqual({ ok: true });
+  expect(client.addComment).toHaveBeenCalledOnce();
+  expect(client.closeDuplicate).toHaveBeenCalledTimes(point === "after" ? 1 : 2);
+  expect(await store.duplicateState("first", repository, 2, 1)).toBe("closed");
+  expect((await readdir(folder)).some((name) => name.startsWith("duplicate-claim-"))).toBe(false);
 });
