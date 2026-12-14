@@ -55,6 +55,8 @@ for (const [width, theme] of [[1400, "dark"], [1400, "light"], [800, "dark"]] as
     const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width, theme });
     const settings = page.getByRole("region", { name: "Settings", exact: true });
     await expect(settings.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
+    await expect(settings.getByRole("row").filter({ hasText: "Intake sweep" })).toContainText("Installed");
+    await expect(settings.getByRole("row").filter({ hasText: "Stage hand-off" })).toContainText("4 min ago");
     await expect(settings.getByRole("button", { name: "Open factory.json" })).toHaveClass(/btn/);
     await expectLook(page, settings, `board-polish-settings-${theme}-${width}.png`);
     await expectNoSideScroll(page);

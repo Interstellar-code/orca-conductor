@@ -41,6 +41,10 @@ export function fixtureFor(scenario: BoardScenario) {
     inFlight: quiet ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
+  if (scenario === "settings-flow-warning") {
+    summary.problems = ["Project web: the engine skips it (invalid-flow): Support is invalid."];
+    summary.automations.push({ name: "GitHub label trigger", enabled: true, lastRunAt: null, nextAt: null, state: "never", reason: null, detail: null });
+  }
   const missing = { ok: false, error: { code: "no_project", path: "", message: "Project not found." } } as const;
   function status(id: string): FactoryStatusResult {
     if (!projects.some((project) => project.projectId === id)) return missing;
@@ -50,15 +54,20 @@ export function fixtureFor(scenario: BoardScenario) {
       sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error") return { ok: false, error: { code: "no_project", path: "", message: "The settings could not be read." } };
+    if (scenario === "settings-error") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
-    if (scenario === "settings" || scenario === "settings-unconfigured") {
+    if (scenario === "settings-hold-route") settings.decisions.route = { fallback: "hold" };
+    if (scenario.startsWith("settings") && scenario !== "settings-defaults") {
       settings.gates.reworkLimit = 2;
       settings.gates.escalateAfterHours = 4;
-      if (scenario === "settings") settings.archive = { keepDays: 45, keepAtLeast: 150 };
+      if (scenario !== "settings-unconfigured") {
+        settings.intake.github.repository = "example/software";
+        settings.archive = { keepDays: 45, keepAtLeast: 150 };
+        settings.routing.rules.push({ id: "long-path", when: { filesUnder: [`src/${"deeply-nested-directory/".repeat(7)}`] }, goesTo: { workstream: "docs", block: null } });
+      }
     }
     const state = status(id);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,

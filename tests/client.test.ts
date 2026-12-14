@@ -837,7 +837,7 @@ describe("factory settings and workstreams CLI", () => {
         calls.push(["routing", input]);
         const view = { ok: true, projectId: "p1", fallback: "send-to-owner", rules: [
           { id: "bug-label", when: "label: bug", workstreamId: "support", workstream: "Support", firstStage: "Triage", active: true, problem: null },
-        ], manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" } };
+        ], manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" } };
         return input.allProjects ? { ok: true, projects: [view] } : view;
       },
       routingTest: async (input: unknown) => (calls.push(["routingTest", input]), {
@@ -932,7 +932,9 @@ describe("factory settings and workstreams CLI", () => {
 
   it("reads scoped or all-project routing and tests facts without CLI rule writes", async () => {
     const { run, calls } = commands();
-    expect(await run("routing", "list", "--project", "p1")).toMatchObject({ isError: false, text: expect.stringContaining("label: bug → Support › Triage") });
+    const routes = await run("routing", "list", "--project", "p1");
+    expect(routes).toMatchObject({ isError: false, text: expect.stringContaining("label: bug → Support › Triage") });
+    expect(routes.text).toContain("Manual request: Use the selected target, otherwise the first matching rule.");
     expect(await run("routing", "list", "--all-projects")).toMatchObject({ isError: false, data: { projects: [{ projectId: "p1" }] } });
     expect(await run("routing", "test", "--label", "Bug, feature", "--files", "src/ui/a.tsx,docs/a.md", "--kind", "chore"))
       .toMatchObject({ isError: false, text: expect.stringContaining("Routed to support") });

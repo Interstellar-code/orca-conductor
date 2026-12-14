@@ -580,7 +580,7 @@ function routingLines(view: RoutingView): string[] {
   return [
     `${view.projectId} · fallback: ${view.fallback}`,
     ...view.rules.map((rule) => `${rule.when} → ${rule.workstream}${rule.firstStage ? ` › ${rule.firstStage}` : ""}${rule.active ? "" : ` · inactive: ${rule.problem}`}`),
-    `${view.manual.when} → ${view.manual.workstream} → ${view.manual.firstStage}`,
+    `${view.manual.when}: ${view.manual.workstream}.`,
   ];
 }
 
