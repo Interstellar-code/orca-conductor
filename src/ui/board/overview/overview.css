@@ -1,8 +1,8 @@
 .overview-diagram-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
-.overview-diagram-scaled { overflow: clip; }
-.overview-legend { flex-wrap: wrap; gap: 6px; }
-.overview-legend-item { gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 11px; font-weight: 600; }
-.overview-legend-item .overview-swatch { background: currentColor; }
+.overview-diagram-scaled { overflow: clip; margin-inline: auto; }
+.overview-legend { flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.overview-legend-item { gap: 5px; min-height: 20px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--legend-tone) 15%, transparent); font-size: 11px; font-weight: 600; }
+.overview-legend-item .overview-swatch { background: var(--legend-tone); }
 .overview-skeleton { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .overview-skeleton span { height: 54px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--pop); }
 .overview-diagram-stage { position: relative; transform-origin: top left; font-size: 13px; }
@@ -36,13 +36,12 @@ button.overview-node { cursor: pointer; }
 .overview-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--group-color); }
 .overview-group-count { flex: none; border-radius: 10px; padding: 1px 6px; background: color-mix(in srgb, var(--group-color) 12%, transparent); color: var(--muted-fg, var(--flow-shared)); }
 .overview-team { padding: 7px 10px; border: 1px solid var(--team-border); border-radius: 8px; background: var(--team-fill); }
-.overview-team-idle { opacity: .6; }
+.overview-team-idle { background: color-mix(in srgb, var(--team-fill) 60%, var(--flow-canvas)); }
 .overview-team-escalated { border-color: var(--flow-escalated); }
 .overview-team-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .overview-team-heading strong { color: var(--group-color); }
 .light .overview-automation-heading { color: #087486; }
 .light .overview-group strong, .light .overview-team-heading strong { color: color-mix(in srgb, var(--group-color) 45%, black); }
-.light .overview-team-idle { opacity: 1; }
 .overview-state { flex: none; border-radius: 8px; padding: 1px 6px; color: var(--flow-shared); background: color-mix(in srgb, currentColor 12%, transparent); }
 .overview-team-working .overview-state { color: var(--flow-working); }
 .overview-team-waiting .overview-state { color: var(--flow-automation); }
@@ -57,9 +56,8 @@ button.overview-node { cursor: pointer; }
 .ov-tip-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ov-tip > .btn { flex: none; height: 22px; margin: -2px -4px -2px 0; color: var(--muted-fg); font-size: 12px; }
 .ov-flow { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 2px); background: var(--bg); }
-.ov-flow-head { display: flex; flex-direction: column; gap: 2px; }
+.ov-flow-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ov-flow-head > h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.ov-flow-head > p { margin: 0; font-size: 11.5px; }
+.ov-flow-head > p { flex: 1 1 55ch; margin: 0; font-size: 11.5px; }
 .ov-project { --gap: 8px; font-size: 12px; color: var(--muted-fg); }
 .ov-project .select { width: auto; min-width: 140px; height: 28px; padding-block: 0; font-size: 12px; color: var(--fg); }
-.overview-legend { margin-bottom: 8px; }
