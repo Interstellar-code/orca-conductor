@@ -130,7 +130,7 @@ describe("approvals owner boundary on the activated worker", () => {
       for (const caller of [undefined, foreign, { panel: { ...trusted.panel, surface: "editor" } }]) {
         const result = await handle(trusted, caller) as { ok: boolean; code?: string; error?: string };
         expect(result.ok, `${name} accepted an unverified caller`).toBe(false);
-        expect(result.code ?? result.error, name).toMatch(/^(GRANT_FORBIDDEN|not-owner)$/);
+        expect(result.code, name).toBe("GRANT_WRONG_SURFACE");
       }
     }
     for (const name of OWNER_PANEL_NAMES) {
@@ -138,10 +138,26 @@ describe("approvals owner boundary on the activated worker", () => {
       expect(await wire(`api.${name}`, trusted, true), name).toMatchObject({ isError: true, data: { code: "GRANT_FORBIDDEN" } });
     }
     expect(await wire("owner-action-request", { action: "resume", input: { projectId } }, true)).toMatchObject({ isError: true });
-    await expect(panel("pendingGrants", {}, foreign)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
+    await expect(panel("pendingGrants", {}, foreign)).resolves.toEqual([]);
     expect(await pending()).toEqual([]);
     const { events } = await new EventLog(namespace).list({ limit: 200 });
     expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "approval-refused" })]));
+  });
+
+  it("returns the card-specific refusal for an invalid queue request", async () => {
+    await expect(panel("confirmBriefCard", { projectId })).resolves.toMatchObject({
+      ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: "unsupported",
+      message: "Review the card and submit a valid owner request.",
+    });
+  });
+
+  it("reports a stale brief without confirming it", async () => {
+    const view = await panel("approvals", { projectId }) as ApprovalsView;
+    const brief = view.cards.find((card) => card.kind === "brief")!;
+    await expect(panel("confirmBriefCard", { projectId, cardId: brief.id, revision: "stale" })).resolves.toMatchObject({
+      ok: false, error: "stale", message: "The card changed. Review it again.",
+    });
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("denies F7 socket and automatic rerouting of an owner wait, then rejects stale and substituted challenges", async () => {

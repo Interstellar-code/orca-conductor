@@ -3,7 +3,7 @@ import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { ApprovalError, canonicalJson, digestBrief, type ApprovalPrincipal, type ApprovalRecord, type ApprovalState } from "../shared/approvals";
+import { ApprovalError, canonicalJson, digestBrief, type ApprovalErrorCode, type ApprovalPrincipal, type ApprovalRecord, type ApprovalState } from "../shared/approvals";
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { toJson } from "../shared/json";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
@@ -105,9 +105,10 @@ type FactoryEffectName = "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "r
 type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
+type QueuePanelResult = ApprovalResult & ({ ok: true } | { code: ApprovalErrorCode });
 export type OwnerApi = {
   [K in OwnerActionName]: K extends QueueActionName
-    ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<ApprovalResult>
+    ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<QueuePanelResult>
     : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
       : K extends "returnToFactory" ? { lands: "block" | "inbox" } : Record<string, unknown>>>;
 } & {
@@ -185,6 +186,7 @@ const redeemInput = z.strictObject({ requestId: id, code: z.string().max(64) });
 const requestInput = z.strictObject({ action: z.enum(OWNER_ACTION_NAMES), input: z.unknown() });
 const denyInput = z.strictObject({ requestId: id });
 const boardInput = z.strictObject({ projectId: id });
+const invalidOwnerRequest = "Review the action and submit a valid owner request.";
 
 export function fromPanel(context: unknown): boolean {
   if (!context || typeof context !== "object" || !("panel" in context)) return false;
@@ -279,24 +281,20 @@ export class OwnerRegistry {
       if (this.deps.queue && rawGateAction(action)) continue;
       handle(action, async (input, context) => {
         const card = this.deps.queue && isQueueAction(action);
-        const rejected = async (error: unknown) => {
-          const result = await this.refusal(error);
-          return card ? result.approvalResult ?? approvalFailure(error) : result;
-        };
-        if (!this.allowPanel(action, context)) return rejected(new ApprovalError("GRANT_FORBIDDEN"));
+        let result: RegistryResult;
         try {
-          const result = await this.execute(await this.prepare(action, input, "panel"), "panel");
-          return card ? result.approvalResult ?? (result.ok ? result : approvalFailure(new ApprovalError(result.code, result.error))) : result;
+          if (!this.allowPanel(action, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
+          result = await this.execute(await this.prepare(action, input, "panel"), "panel");
         } catch (error) {
-          return rejected(error);
+          result = await this.refusal(error);
         }
+        if (!card) return result;
+        if (result.ok) return result.approvalResult ?? result;
+        return { ...(result.approvalResult ?? approvalFailure(new ApprovalError(result.code, result.error))), code: result.code };
       });
     }
     handle("pendingGrants", async (_input, context) => {
-      if (!this.allowPanel("pendingGrants", context)) {
-        await this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
-        throw new ApprovalError("GRANT_FORBIDDEN");
-      }
+      if (!this.allowPanel("pendingGrants", context)) return [];
       this.expire();
       return [...this.pending].map(([requestId, { prepared, code, openedAt }]): GrantRequestView => ({
         requestId, action: prepared.action, target: prepared.target, detail: `Project ${prepared.projectId}\n${prepared.detail}`, code,
@@ -304,8 +302,9 @@ export class OwnerRegistry {
       }));
     });
     handle("denyGrantRequest", async (input, context) => {
+      if (!this.allowPanel("denyGrantRequest", context)) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"));
       const checked = denyInput.safeParse(input);
-      if (!this.allowPanel("denyGrantRequest", context) || !checked.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+      if (!checked.success) return this.refusal(new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest));
       this.expire();
       const denied = this.close(checked.data.requestId);
       if (!denied) return this.refusal(new ApprovalError("GRANT_REQUEST_EXPIRED"));
@@ -438,7 +437,7 @@ export class OwnerRegistry {
 
   private async refusal(error: unknown, operationId?: string, audit = true): Promise<RegistryResult<never>> {
     const typed = error instanceof ApprovalError ? error : error instanceof ApprovalActionRefused
-      ? new ApprovalError(error.code === "not-owner" || error.code === "unsupported" || error.code === "note-required" ? "GRANT_FORBIDDEN" : "APPROVAL_SCOPE_MISMATCH", error.message)
+      ? error.code === "not-owner" ? new ApprovalError("GRANT_FORBIDDEN") : new ApprovalError("APPROVAL_SCOPE_MISMATCH", error.message)
       : new ApprovalError("APPROVAL_UNREADABLE");
     if (audit) {
       try {
@@ -447,7 +446,8 @@ export class OwnerRegistry {
         return { ok: false, code: "APPROVAL_UNREADABLE", error: new ApprovalError("APPROVAL_UNREADABLE").message };
       }
     }
-    return { ok: false, code: typed.code, error: typed.message, ...(error instanceof ApprovalActionRefused && { approvalResult: approvalFailure(error) }) };
+    return { ok: false, code: typed.code, error: typed.message,
+      ...(error instanceof ApprovalActionRefused && { approvalResult: { ...approvalFailure(error), message: typed.message } }) };
   }
 
   private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"]): Promise<RegistryResult> {
@@ -506,7 +506,7 @@ export class OwnerRegistry {
       }
     }
     const parsed = schemas[action].safeParse(raw);
-    if (!parsed.success) throw new ApprovalError("GRANT_FORBIDDEN", "Review the action and submit a valid owner request.");
+    if (!parsed.success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest);
     const operationId = randomUUID();
     if (action === "grantApproval") return this.preparePlan(parsed.data as OwnerInput<"grantApproval">, via, operationId);
     const input = parsed.data as OwnerInput<Exclude<OwnerActionName, "grantApproval">>;

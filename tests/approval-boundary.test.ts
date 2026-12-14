@@ -471,7 +471,7 @@ describe("layer 3: the code comes from the verified panel only", () => {
   it("uses the verified panel for factory gate actions and the frozen CLI challenge for Resume", async () => {
     const inputs = await sampleInputs();
     for (const action of panelOnlyFactoryActions) {
-      expect(await panel(action, inputs[action], foreignCaller)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      expect(await panel(action, inputs[action], foreignCaller)).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
       expect(effectSpies[action]).not.toHaveBeenCalled();
       expect(await panel(action, inputs[action])).toMatchObject({ ok: true });
       expect(effectSpies[action]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(inputs[action]), expect.objectContaining({
@@ -492,15 +492,15 @@ describe("layer 3: the code comes from the verified panel only", () => {
 
   it("refuses a caller whose contributionId is not Conductor's panel on every registered handler", async () => {
     for (const name of OWNER_ACTION_NAMES) {
-      await expect(panel(name, { planPath }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-      await expect(panel(name, { planPath }, editorCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-      await expect(panel(name, { planPath }, {})).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await expect(panel(name, { planPath }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+      await expect(panel(name, { planPath }, editorCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+      await expect(panel(name, { planPath }, {})).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     }
-    await expect(panelCall("pendingGrants", {}, foreignCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
-    await expect(panelCall("pendingGrants", {}, editorCaller)).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
-    await expect(panelCall("pendingGrants", {}, { caller: panelCaller.panel })).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
-    await expect(panelCall("pendingGrants", { panel: panelCaller.panel }, {})).rejects.toMatchObject({ code: "GRANT_FORBIDDEN" });
-    await expect(panel("denyGrantRequest", { requestId: "req-1" }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(panelCall("pendingGrants", {}, foreignCaller)).resolves.toEqual([]);
+    await expect(panelCall("pendingGrants", {}, editorCaller)).resolves.toEqual([]);
+    await expect(panelCall("pendingGrants", {}, { caller: panelCaller.panel })).resolves.toEqual([]);
+    await expect(panelCall("pendingGrants", { panel: panelCaller.panel }, {})).resolves.toEqual([]);
+    await expect(panel("denyGrantRequest", { requestId: "req-1" }, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(panelCall("boardGrantStatus", { projectId: "repo" }, foreignCaller)).resolves.toBeNull();
     expect(await approvals.readApprovalRecords()).toEqual([]);
   });
@@ -639,7 +639,7 @@ describe("the registry holds the owner actions", () => {
 
     for (const { action, panelInput, cliInput } of cases) {
       // Agent-reachable surfaces reject every one.
-      await expect(panel(action, panelInput, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      await expect(panel(action, panelInput, foreignCaller)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
       await expect(handleOwnerAction({
         command: action, client: true, terminalId: "lead", input: panelInput, workspaceId: null, userDataPath: null, cwd: workspace,
       }, registry)).resolves.toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });

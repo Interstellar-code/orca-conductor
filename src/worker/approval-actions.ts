@@ -29,7 +29,7 @@ export class ApprovalActionRefused extends Error {
 
 export function requireApprovalAction(source: ApprovalSource | null, revision: string, name: ApprovalAction["name"]): ApprovalSource {
   if (!source) throw new ApprovalActionRefused("gone", "This approval card is no longer waiting.");
-  if (source.card.revision !== revision) throw new ApprovalActionRefused("stale", "This approval card changed. Review it again.");
+  if (source.card.revision !== revision) throw new ApprovalActionRefused("stale", "The card changed. Review it again.");
   const action = source.card.actions.find((action) => action.name === name);
   if (!action?.enabled) throw new ApprovalActionRefused("unsupported", action?.why ?? "This action is not available on the card.");
   return source;
@@ -38,7 +38,7 @@ export function requireApprovalAction(source: ApprovalSource | null, revision: s
 export function approvalFailure(error: unknown, undo = false): Extract<ApprovalResult, { ok: false }> {
   if (error instanceof ApprovalActionRefused) return { ok: false, error: error.code, message: error.message };
   if (error instanceof ApprovalError) {
-    const code = error.code === "GRANT_FORBIDDEN" ? "not-owner"
+    const code = error.code === "GRANT_FORBIDDEN" || error.code === "GRANT_WRONG_SURFACE" ? "not-owner"
       : undo && (error.code === "APPROVAL_USED" || error.code === "APPROVAL_SCOPE_MISMATCH") ? "final"
       : error.code === "APPROVAL_SCOPE_MISMATCH" || error.code === "APPROVAL_DIGEST_MISMATCH" || error.code === "GRANT_DIGEST_STALE" ? "stale" : "grant-failed";
     return { ok: false, error: code, message: error.message };

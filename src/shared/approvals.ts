@@ -124,7 +124,8 @@ const approvalErrors = {
   GRANT_CODE_INVALID: "The code was not accepted. Check the code in the Conductor panel.",
   GRANT_REQUEST_EXPIRED: "The approval request ended. Open a new request and check the Conductor panel.",
   GRANT_RATE_LIMITED: "Too many owner requests or wrong codes. Wait a few minutes, then open a new request.",
-  GRANT_FORBIDDEN: "This action requires owner verification. Use the Conductor panel or an interactive owner terminal.",
+  GRANT_WRONG_SURFACE: "Owner actions work in the Conductor sidebar panel. Open it from the Conductor icon in Orca's sidebar.",
+  GRANT_FORBIDDEN: "Only the owner can do this.",
 } as const;
 
 export type ApprovalErrorCode = keyof typeof approvalErrors;
