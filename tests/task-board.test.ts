@@ -112,6 +112,10 @@ describe("dispatching tasks to idle members", () => {
     expect(runFinished({ ...run, round: 2 })).toBe(false);
     const empty = { ...run, tasks: [] };
     expect(nextStep(empty)).toEqual({ kind: "next-round", round: 2 });
+    const held = { ...empty, initialStaffing: ["reviewer"] };
+    expect(nextStep(held)).toEqual({ kind: "none" });
+    expect(runFinished({ ...held, round: 2 })).toBe(false);
+    expect(nextStep({ ...run, initialStaffing: held.initialStaffing })).toMatchObject({ kind: "dispatch" });
   });
 
   it("names roles with ready work but no member, for the plugin to staff", () => {

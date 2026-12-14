@@ -8,7 +8,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { ApprovalService } from "../src/worker/approvals";
-import { handleShim, initCollaboration, materializeApprovalKickoff } from "../src/worker/collab";
+import { handleShim, initCollaboration, materializeApprovalKickoff, resumeFactoryStaffing } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
 import { readPlanDigest } from "../src/worker/plan-import";
 import { StageRunner } from "../src/worker/stage-runner";
@@ -37,7 +37,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-async function setup(decision: "approved" | "skipped" = "approved") {
+async function setup(decision: "approved" | "skipped" = "approved", staff = false) {
   const project = { root, settings: defaultFactorySettings(), flows: { development: { flow: FLOW_PRESETS.find(({ id }) => id === "development")!.flow } } };
   const items = new WorkItems(namespace);
   const item = await items.create({ title: "Feature", kind: "feature", projectId: "repo", source: "manual" }, at);
@@ -56,7 +56,8 @@ async function setup(decision: "approved" | "skipped" = "approved") {
     openVisit: async (repo, id, block) => repo === "repo" && id === item.id && block === "pgate" ? at : null });
   const grant = decision === "approved" ? await approvals.grantPlanApproval({ principal: { type: "owner", via: "panel", osUser: "owner" },
     scope: { repo: "repo", planPath, phase: null }, planDigest: digest, workspaceRoot: workspace, factoryGrant: gate, operationId: "plan-approved" }) : undefined;
-  item.flow = { ...transition.state!, planImport: { repo: "repo", canonicalPath: planPath, phase: null, digest, labels: [1, 2], tasks: board, review: "required-passed" },
+  const tasks = staff ? [{ ...board[0]!, role: "builder" }, board[1]!] : board;
+  item.flow = { ...transition.state!, planImport: { repo: "repo", canonicalPath: planPath, phase: null, digest, labels: [1, 2], tasks, review: "required-passed" },
     gateOutcome: { decision, operationId: "plan-approved", visit: "v:development/pgate", note: "Reviewed", ...(grant && { approvalId: grant.id }) } };
   const orca = { storage: { get: async () => PRESET_TEAMS.map((preset) => ({ ...preset, updatedAt: at })) }, log() {} } as unknown as OrcaWorker;
   const adapter = new OrcaAdapter(orca);
@@ -73,6 +74,89 @@ async function setup(decision: "approved" | "skipped" = "approved") {
 }
 
 const start = (input: unknown = {}, lead = terminalId) => handleShim({ command: "kickoff", terminalId: lead, workspaceId, cwd: workspace, userDataPath: null, input });
+
+it("publishes the admitted stage while Pause holds its initial member", async () => {
+  const { adapter, kickoff } = await setup("approved", true);
+  const admitStaffing = async () => false;
+  const deps = { ...kickoff, admitStaffing };
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", deps);
+  vi.mocked(adapter.launch).mockClear().mockResolvedValue({ terminalId: "builder", surface: "terminal", note: null });
+  vi.spyOn(adapter, "rename").mockResolvedValue();
+  expect(await start()).toMatchObject({ isError: false });
+  expect(runs.allRuns()).toMatchObject([{ members: [] }]);
+  expect(adapter.launch).not.toHaveBeenCalled();
+});
+
+it("records a refused member launch without treating it as a Pause hold", async () => {
+  const { adapter, kickoff } = await setup("approved", true);
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", { ...kickoff, admitStaffing: async () => true });
+  vi.mocked(adapter.launch).mockClear().mockRejectedValue(new Error("Model unavailable"));
+  expect(await start()).toMatchObject({ isError: false });
+  const [run] = runs.allRuns();
+  expect(run?.initialStaffing).toBeUndefined();
+  expect(run?.posts).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining("Model unavailable") })]));
+});
+
+it("notifies the idle lead if the held member cannot start on Resume", async () => {
+  const { adapter, kickoff } = await setup("approved", true);
+  let paused = true;
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", { ...kickoff, admitStaffing: async () => !paused });
+  vi.mocked(adapter.launch).mockClear().mockRejectedValue(new Error("Model unavailable"));
+  vi.spyOn(adapter, "stateOf").mockReturnValue("done");
+  vi.spyOn(adapter, "isIdle").mockReturnValue(true);
+  const send = vi.spyOn(adapter, "send").mockResolvedValue(true);
+  expect(await start()).toMatchObject({ isError: false });
+  expect(send).not.toHaveBeenCalled();
+  paused = false;
+  await resumeFactoryStaffing("repo");
+  expect(send).toHaveBeenCalledWith(terminalId, expect.stringContaining("builder could not start: Model unavailable"));
+  expect(runs.allRuns()[0]?.initialStaffing).toBeUndefined();
+});
+
+it("keeps the initial role pending when Pause state cannot be read", async () => {
+  const { adapter, kickoff } = await setup("approved", true);
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", {
+    ...kickoff, admitStaffing: async () => { throw new Error("Cannot read pause state"); },
+  });
+  vi.mocked(adapter.launch).mockClear();
+  expect(await start()).toMatchObject({ isError: false });
+  expect(runs.allRuns()).toMatchObject([{ initialStaffing: ["builder"], members: [] }]);
+  expect(adapter.launch).not.toHaveBeenCalled();
+});
+
+it("does not lose Resume when it races the release of kickoff staffing locks", async () => {
+  const { adapter, kickoff } = await setup("approved", true);
+  let holding!: () => void;
+  let release!: (allowed: boolean) => void;
+  let staffed!: () => void;
+  const held = new Promise<void>((resolve) => { holding = resolve; });
+  const heldDecision = new Promise<boolean>((resolve) => { release = resolve; });
+  const joined = new Promise<void>((resolve) => { staffed = resolve; });
+  const admitStaffing = vi.fn(async () => true).mockImplementationOnce(() => {
+    holding();
+    return heldDecision;
+  });
+  initCollaboration(adapter, runs, async (lead) => ({ team: lead.team, source: "Fixture" }), "agent-team", { ...kickoff, admitStaffing });
+  vi.mocked(adapter.launch).mockClear().mockResolvedValue({ terminalId: "builder", surface: "terminal", note: null });
+  vi.spyOn(adapter, "rename").mockResolvedValue();
+  vi.spyOn(adapter, "isIdle").mockReturnValue(false);
+  runs.onChange = (id) => { if (id && runs.get(id)?.members.length) staffed(); };
+  const starting = start();
+  await held;
+  const close = await handleShim({ command: "close", terminalId, workspaceId, cwd: workspace, userDataPath: null, input: {} });
+  expect(close).toMatchObject({ isError: true });
+  expect(runs.allRuns()).toMatchObject([{ status: "active", members: [] }]);
+  await resumeFactoryStaffing("unrelated-project");
+  expect(admitStaffing).toHaveBeenCalledTimes(1);
+  await resumeFactoryStaffing("repo");
+  await resumeFactoryStaffing("repo");
+  release(false);
+  expect(await starting).toMatchObject({ isError: false });
+  await joined;
+  expect(admitStaffing).toHaveBeenCalledTimes(2);
+  expect(adapter.launch).toHaveBeenCalledTimes(1);
+  expect(runs.allRuns()).toMatchObject([{ members: [{ role: "builder" }] }]);
+});
 
 it("binds the signed worker board and exact gate approval before publication", async () => {
   const { grant, approvals } = await setup();
@@ -117,6 +201,28 @@ it.each(["before save, unchanged", "before save, changed", "after save, changed"
     expect(restarted.get(reserved.id)?.tasks.map(({ title }) => title)).toEqual(board.map(({ title }) => title));
   }
   expect((await approvals.readApprovalRecords()).find(({ id }) => id === grant!.id)?.status).toBe("used");
+});
+
+it("restores initial staffing before publishing an old signed reservation", async () => {
+  const { approvals, kickoff } = await setup("approved", true);
+  const reserve = runs.reserveFactoryKickoff.bind(runs);
+  vi.spyOn(runs, "reserveFactoryKickoff").mockImplementation((id, mark, effect, { initialStaffing: _, ...legacy }) =>
+    reserve(id, mark, effect, legacy));
+  const consume = approvals.consumePlanApproval.bind(approvals);
+  vi.spyOn(approvals, "consumePlanApproval").mockImplementation(({ run: { initialStaffing: _, ...legacy }, ...intent }) =>
+    consume({ ...intent, run: legacy }));
+  vi.spyOn(runs, "create").mockRejectedValueOnce(new Error("interrupted before writing the run"));
+  expect(await start()).toMatchObject({ isError: true });
+  const restarted = new Store(namespace);
+  await restarted.load();
+  let publishedRoles: string[] | undefined;
+  restarted.onChange = (id) => { if (id) publishedRoles = restarted.get(id)?.initialStaffing; };
+  await approvals.recover(async (intent) => {
+    expect(intent.run.initialStaffing).toBeUndefined();
+    const result = await materializeApprovalKickoff(restarted, intent, kickoff);
+    if ("code" in result) return result.code;
+  });
+  expect(publishedRoles).toEqual(["builder"]);
 });
 
 it("accepts a signed skip without a grant and rejects a replaced or unsigned board", async () => {

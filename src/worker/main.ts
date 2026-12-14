@@ -24,7 +24,7 @@ import { ApprovalService, type ApprovalKickoffIntent } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -32,6 +32,7 @@ import { EventLog } from "./event-log";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
+import { factoryStaffingAllowed } from "./gates-settings";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -217,6 +218,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed, kickoffChanged: changed,
+      admitStaffing: (run) => factoryStaffingAllowed(workItems, factoryState, run, clock()),
       consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
       refusePlanStart: async (id, effectId, visit, code) => {
         await engine.handle(id, { type: "plan-approval-refused", effectId, visit, detail: new ApprovalError(code).message });
@@ -254,6 +256,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         if (!current.paused) return { projectId, changed: false };
         const result = await engine.resume(projectId, operationId, true, principal.via);
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
+        if (result.changed) void resumeFactoryStaffing(projectId);
         return { projectId, changed: result.changed };
       } },
     };

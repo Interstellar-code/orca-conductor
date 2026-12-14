@@ -13,13 +13,14 @@ import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { currentVisit } from "../src/shared/work-items";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { ApprovalService, type ApprovalKickoffIntent } from "../src/worker/approvals";
-import { handleShim, initCollaboration } from "../src/worker/collab";
+import { handleShim, initCollaboration, resumeFactoryStaffing } from "../src/worker/collab";
 import { CommandRunner } from "../src/worker/commands";
 import { Decider } from "../src/worker/decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineProject } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { factoryStaffingAllowed } from "../src/worker/gates-settings";
 import { resolvePlanTeam } from "../src/worker/plan-import";
 import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
@@ -173,6 +174,7 @@ async function createHarness(opts: {
 
   vi.spyOn(adapter, "send").mockResolvedValue(true);
   vi.spyOn(adapter, "notify").mockResolvedValue(undefined);
+  vi.spyOn(adapter, "rename").mockResolvedValue();
   vi.spyOn(adapter, "listWorkspaces").mockImplementation(async () =>
     worktreeCreated
       ? [{ id: "repo::dev-wt", path: worktreePath, projectId, branch: "factory/dev", hostId: "local", kind: "worktree", name: "Dev WT" }]
@@ -284,6 +286,7 @@ async function createHarness(opts: {
     {
       approvals,
       item: (id) => activeItems.get(id),
+      admitStaffing: (run) => factoryStaffingAllowed(activeItems, state, run, nowIso()),
       refreshGate: () => undefined,
       consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
       refusePlanStart: async (id, effectId, visit, code) => {
@@ -384,6 +387,25 @@ async function createHarness(opts: {
 }
 
 describe("Development preset walk-through", () => {
+  it("holds member staffing after stage admission and resumes it without an engine tick", async () => {
+    const h = await createHarness();
+    const item = await h.routeManual();
+    advance(10);
+    await h.engine.tick();
+    await state.setPaused(projectId, true, nowIso());
+    const kickoff = await h.kickoffCurrent(item.id);
+    expect(kickoff.res.isError).toBe(false);
+    expect(kickoff.run?.members).toEqual([]);
+    const { id: runId, initialStaffing } = kickoff.run!;
+    expect(initialStaffing).toContain("planner");
+
+    const operation = await state.prepareResumeId(projectId, "resume-staffing");
+    expect(await h.engine.resume(projectId, operation!)).toMatchObject({ ok: true, changed: true });
+    await resumeFactoryStaffing(projectId);
+    expect(runs.get(runId)?.members.map(({ role }) => role)).toEqual(initialStaffing);
+    expect(runs.get(runId)?.initialStaffing).toBeUndefined();
+  });
+
   it("walks Planning rework on stale review, Plan approval grant, Build checks fail (no unit), Build pass, unit fail retry without reconsuming, QA, Release gate, and shipped", async () => {
     const h = await createHarness({ unitExitCodes: [1, 0], runReleaseStage: false });
     const item = await h.routeManual("Build widget");
