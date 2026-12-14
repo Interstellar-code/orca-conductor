@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Workstream edit details</title><script src="WorkstreamFlow.js"></script></head>
+<body style="margin:0;background:#0f1115;color:#e6e6e6;font-family:-apple-system,sans-serif">
+<div data-wf-root style="height:900px;width:1440px"></div>
+<script>
+const errors=[];
+window.addEventListener('error', (event)=>errors.push(event.message));
+const log=[];
+const click=(selector,text='')=>{
+  const target=[...document.querySelectorAll(selector)].find(el=>el.textContent.includes(text));
+  log.push((text||selector)+':'+Boolean(target));
+  target?.click();
+};
+const check=(text)=>log.push(text+':'+document.querySelector('[data-wf-root]').textContent.includes(text));
+const steps=[
+  ()=>click('button','Edit flow'),
+  ()=>click('.react-flow__node[data-id="pgate"]'),
+  ()=>{check('Escalate after');check('It is never approved for you.');},
+  ()=>click('.react-flow__node[data-id="plan"]'),
+  ()=>check('PR checks'),
+  ()=>click('.react-flow__node[data-id="pcheck"]'),
+  ()=>{check('Decision point: Plan check');check('Sent to you');},
+];
+steps.forEach((step,i)=>setTimeout(step,900+i*450));
+setTimeout(()=>{
+  const result=document.createElement('pre');
+  result.id='res';
+  result.hidden=true;
+  result.textContent=JSON.stringify(log)+' err:'+JSON.stringify(errors);
+  document.body.appendChild(result);
+},900+steps.length*450);
+</script></body></html>
