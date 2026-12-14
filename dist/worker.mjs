@@ -22596,7 +22596,12 @@ exec tail -f /dev/null`],
     return this.agentModels("pi");
   }
   async focusTerminal(terminalId) {
-    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => void 0));
+    try {
+      await this.orca.host.call("terminal.focus", { terminalId });
+    } catch {
+      const result = await this.runCli(["terminal", "switch", "--terminal", terminalId]);
+      if (!result?.navigated) throw new Error("Orca could not show that terminal.");
+    }
   }
   async closeTerminal(terminalId) {
     await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]));
@@ -27445,7 +27450,7 @@ function teamName(lead) {
   return lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null;
 }
 function createApprovalQueue(deps) {
-  async function collect(context, at3, cardId) {
+  async function collect(context, at3, { cardId, runId: requestedRun } = {}) {
     const rows = [];
     const problems = [];
     const runsById = /* @__PURE__ */ new Map();
@@ -27460,7 +27465,7 @@ function createApprovalQueue(deps) {
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
-    for (const lead of context.leads) {
+    for (const lead of requestedRun ? [] : context.leads) {
       const id9 = `brief:${lead.terminalId}`;
       if (cardId !== void 0 && cardId !== id9) continue;
       const pending = lead.brief;
@@ -27497,10 +27502,14 @@ function createApprovalQueue(deps) {
       }
       return pending;
     }
-    const items = (await deps.items.all().catch((error62) => {
+    const requestedItem = requestedRun ? runsById.get(requestedRun)?.itemId : void 0;
+    const items = (requestedRun ? requestedItem ? [await deps.items.get(requestedItem).catch((error62) => {
+      problems.push(`Work item: ${String(error62)}`);
+      return null;
+    })] : [] : await deps.items.all().catch((error62) => {
       problems.push(`Work items: ${String(error62)}`);
       return [];
-    })).filter((item) => inScope(context, approvalItemProject(item, context)));
+    })).filter((item) => !!item && inScope(context, approvalItemProject(item, context)));
     for (let item of items) {
       if (cardId !== void 0 && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`) && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
       if (!item.flow || item.flow.takenOver || item.status === "shipped" || item.status === "ended") continue;
@@ -27597,12 +27606,13 @@ function createApprovalQueue(deps) {
     async read(context, query = {}) {
       const at3 = deps.clock();
       const { scope } = context;
-      const data = await collect(context, at3);
-      const cards = data.rows.map(({ card: card2 }) => card2);
+      const data = await collect(context, at3, { runId: query.runId });
+      const cards = data.rows.map(({ card: card2 }) => card2).filter((card2) => !query.runId || card2.run?.id === query.runId);
       const leads = new Map(context.leads.map((lead) => [lead.terminalId, lead]));
       const leadOf = (run) => leads.get(run.leadAgentId);
-      const plans = memberPlans(data.runs, leadOf, new Map(data.items.map((item) => [item.id, item])));
-      const eventScope = scope.allProjects ? { allProjects: true } : scope.projectId ? { projectId: scope.projectId } : null;
+      const runs = query.runId ? data.runs.filter(({ id: id9 }) => id9 === query.runId) : data.runs;
+      const plans = memberPlans(runs, leadOf, new Map(data.items.map((item) => [item.id, item])));
+      const eventScope = query.runId ? null : scope.allProjects ? { allProjects: true } : scope.projectId ? { projectId: scope.projectId } : null;
       const [approved, last2] = await Promise.all([
         eventScope ? countApprovalsToday(deps.events, eventScope, new Date(at3)).catch((error62) => {
           data.problems.push(`Approval events: ${String(error62)}`);
@@ -27620,7 +27630,7 @@ function createApprovalQueue(deps) {
         cards: selectApprovalCards(cards, query),
         counts: summarize(cards, plans, approved),
         last: last2 && inScope(context, last2.projectId) ? last2.last : null,
-        comingUp: comingUp(
+        comingUp: query.runId ? { entries: [], total: 0 } : comingUp(
           data.items,
           (item) => data.graphs.get(approvalItemProject(item, context) ?? ""),
           data.runs.map((run) => ({ run, team: teamName(leadOf(run)) })),
@@ -27631,7 +27641,7 @@ function createApprovalQueue(deps) {
       };
     },
     async resolve(context, cardId) {
-      const data = await collect(context, deps.clock(), cardId);
+      const data = await collect(context, deps.clock(), { cardId });
       return data.rows.find(({ card: card2 }) => card2.id === cardId) ?? null;
     }
   };
@@ -36274,7 +36284,7 @@ var flag = external_exports.literal(true).optional();
 var boardRouteSchema = external_exports.discriminatedUnion("tab", [
   external_exports.strictObject({ tab: external_exports.literal("overview") }),
   external_exports.strictObject({ tab: external_exports.literal("inbox") }),
-  external_exports.strictObject({ tab: external_exports.literal("approvals"), card: id7, projectId: id7 }),
+  external_exports.strictObject({ tab: external_exports.literal("approvals"), card: id7, run: id7, projectId: id7 }),
   external_exports.strictObject({ tab: external_exports.literal("workstreams"), workstream: id7, block: id7, edit: flag, problems: flag, projectId: id7 }),
   external_exports.strictObject({ tab: external_exports.literal("teams"), team: id7, step: external_exports.int().nonnegative().optional(), projectId: id7 }),
   external_exports.strictObject({ tab: external_exports.literal("runs"), run: id7, start: flag }),
@@ -37182,8 +37192,8 @@ var BOARD_RUN_STATUS_MARKS = { ...ITEM_STATE_ICONS, ended: "■" };
 function boardRunStatus(input2) {
   if (input2.itemStatus === "escalated") return "escalated";
   if (input2.itemStatus === "shipped") return "shipped";
-  if (input2.attention || input2.briefWaiting) return "needs";
-  if (input2.itemStatus === "waiting") return "waiting";
+  if (!input2.closed && (input2.attention || input2.briefWaiting)) return "needs";
+  if (input2.waitingOnChecks) return "waiting";
   return input2.closed ? "ended" : "working";
 }
 function filterRows(rows, filter) {
@@ -37244,10 +37254,17 @@ function createBoardRunsApi(deps) {
         const factory = row3.factory ?? null;
         return {
           id: row3.id,
+          leadId: row3.leadAgentId,
           kind: "run",
           team: row3.team,
           title: factory ? `${factory.itemLabel} ${row3.title}` : row3.title,
-          status: boardRunStatus({ itemStatus: factory?.itemStatus ?? null, attention: row3.members.attention > 0, briefWaiting: false, closed: row3.status === "closed" }),
+          status: boardRunStatus({
+            itemStatus: factory?.itemStatus ?? null,
+            waitingOnChecks: factory?.waitingOn === "checks",
+            attention: row3.members.attention > 0,
+            briefWaiting: false,
+            closed: row3.status === "closed"
+          }),
           factory,
           meta: { where: null, detail: null },
           round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
@@ -37265,10 +37282,12 @@ function createBoardRunsApi(deps) {
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0);
         result.push({
           id: `lead:${lead.terminalId}`,
+          leadId: lead.terminalId,
           kind: "starting",
           team,
           title: lead.brief?.brief.title || team,
-          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, closed: false }),
+          ...waiting && !lead.factory ? { briefCardId: `brief:${lead.terminalId}` } : {},
+          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, waitingOnChecks: false, closed: false }),
           factory: null,
           meta: { where: null, detail: waiting ? "Waiting for the brief" : null },
           round: null,
@@ -37578,7 +37597,8 @@ var approvalsQuery = approvalsSelector.extend({
   limit: external_exports.int().min(1).max(200).optional(),
   comingUpLimit: external_exports.int().min(0).max(200).optional(),
   actionableOnly: external_exports.boolean().optional(),
-  cardId: external_exports.string().min(1).optional()
+  cardId: external_exports.string().min(1).optional(),
+  runId: external_exports.string().min(1).optional()
 });
 var approvalLinkInput = approvalsSelector.extend({
   cardId: external_exports.string().min(1),
@@ -38200,18 +38220,23 @@ ${prompt}`, focus: false });
       const lead = sameWorkspaceLead?.projectId && sameWorkspaceLead.projectId !== projectId ? void 0 : sameWorkspaceLead;
       const file2 = lead?.source.kind === "file" ? lead.source.file : null;
       const selection = projectId && (item && run.workstream || file2) ? factoryRoot(adapter, { projectId }) : void 0;
-      const [factory, project3] = await Promise.all([
+      const catalog2 = projectId && item && run.workstream ? loadProjectView(projectId, selection) : void 0;
+      const [factory, project3, loaded] = await Promise.all([
         describeRun(run, {
           item: async () => item ?? null,
-          project: (id9) => loadProjectView(id9, id9 === projectId ? selection : void 0)
+          project: (id9) => id9 === projectId && catalog2 ? catalog2 : loadProjectView(id9)
         }),
-        selection
+        selection,
+        catalog2
       ]);
       const detail = detailView(run, deps, false, factory);
       if (factory || lead) {
         const path = file2 && file2 === `${TEAMS_DIR}/${baseName(file2)}` && file2.endsWith(TEAM_SUFFIX) ? file2 : null;
+        const { workstream, block: block2 } = run;
+        const where = project3?.ok && workstream && block2 && loaded?.flows.get(workstream)?.blocks.some(({ id: id9 }) => id9 === block2) ? { workstream, block: block2 } : void 0;
         detail.boardLocator = {
           projectId: project3?.ok ? project3.projectId : null,
+          ...where ? { where } : {},
           team: lead ? {
             title: teamTitle(lead.team, file2 ?? void 0),
             file: project3?.ok && path && existsSync3(join21(project3.root, path)) ? path : null

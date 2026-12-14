@@ -1127,6 +1127,9 @@
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
             projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
             team: { title: "web", file: ".conductor/teams/web.team.json" },
+            ...(detail.factory?.workstreamId && detail.factory?.blockId ? {
+              where: { workstream: detail.factory.workstreamId, block: detail.factory.blockId },
+            } : {}),
           } };
           if (checksSettled && input.runId === checksId) return { ...detail, factory: { ...detail.factory, waitingOn: null } };
           return JSON.parse(JSON.stringify(detail));

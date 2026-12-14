@@ -367,6 +367,7 @@ const approvalsSelector = z.strictObject({
 const approvalsQuery = approvalsSelector.extend({
   filter: z.enum(["all", "plans", "ui", "escalations"]).optional(), limit: z.int().min(1).max(200).optional(),
   comingUpLimit: z.int().min(0).max(200).optional(), actionableOnly: z.boolean().optional(), cardId: z.string().min(1).optional(),
+  runId: z.string().min(1).optional(),
 });
 const approvalLinkInput = approvalsSelector.extend({
   cardId: z.string().min(1), revision: z.string().min(1), kind: z.enum(["plan", "run", "run-report", "lead", "item"]),
@@ -1003,18 +1004,23 @@ export function createApi(deps: ApiDeps) {
       const lead = sameWorkspaceLead?.projectId && sameWorkspaceLead.projectId !== projectId ? undefined : sameWorkspaceLead;
       const file = lead?.source.kind === "file" ? lead.source.file : null;
       const selection = projectId && (item && run.workstream || file) ? factoryRoot(adapter, { projectId }) : undefined;
-      const [factory, project] = await Promise.all([
+      const catalog = projectId && item && run.workstream ? loadProjectView(projectId, selection) : undefined;
+      const [factory, project, loaded] = await Promise.all([
         describeRun(run, {
           item: async () => item ?? null,
-          project: (id) => loadProjectView(id, id === projectId ? selection : undefined),
+          project: (id) => id === projectId && catalog ? catalog : loadProjectView(id),
         }),
-        selection,
+        selection, catalog,
       ]);
       const detail = detailView(run, deps, false, factory);
       if (factory || lead) {
         const path = file && file === `${TEAMS_DIR}/${baseName(file)}` && file.endsWith(TEAM_SUFFIX) ? file : null;
+        const { workstream, block } = run;
+        const where = project?.ok && workstream && block && loaded?.flows.get(workstream)?.blocks.some(({ id }) => id === block)
+          ? { workstream, block } : undefined;
         detail.boardLocator = {
           projectId: project?.ok ? project.projectId : null,
+          ...(where ? { where } : {}),
           team: lead ? {
             title: teamTitle(lead.team, file ?? undefined),
             file: project?.ok && path && existsSync(join(project.root, path)) ? path : null,

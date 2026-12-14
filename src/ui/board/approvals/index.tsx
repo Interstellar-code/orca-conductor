@@ -21,16 +21,17 @@ export function BoardApprovalsTab(props: BoardTabProps) {
   const scope = useMemo<PanelScope>(() => ({ ready: true, allProjects: "allProjects" in props.scope,
     projectId: "projectId" in props.scope ? props.scope.projectId : null, workspacePath: null }), [props.scope]);
   const state = props.viewState && typeof props.viewState === "object" ? props.viewState as { pickedRun?: string } : {};
-  return <RefreshEpoch.Provider value={props.refreshKey}><Approvals key={JSON.stringify(props.scope)} scope={scope} selector={props.scope}
-    cardId={props.route.tab === "approvals" ? props.route.card : undefined}
-    targetProject={props.route.tab === "approvals" ? props.route.projectId : undefined}
-    pickedId={state.pickedRun ?? null} onPick={(pickedRun) => props.setViewState({ ...state, pickedRun })} /></RefreshEpoch.Provider>;
+  const route = props.route.tab === "approvals" ? props.route : null;
+  return <RefreshEpoch.Provider value={props.refreshKey}><Approvals key={JSON.stringify([props.scope, route?.run])} scope={scope} selector={props.scope}
+    cardId={route?.card} targetProject={route?.projectId} runId={route?.run}
+    pickedId={route?.run ?? state.pickedRun ?? null} onPick={(pickedRun) => { if (!route?.run) props.setViewState({ ...state, pickedRun }); }} /></RefreshEpoch.Provider>;
 }
 
-function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }: { scope: PanelScope; selector: BoardTabProps["scope"]; cardId?: string; targetProject?: string; pickedId: string | null; onPick(id: string): void }) {
-  const { value: view, error, retry } = useApprovals(scope, "all");
+function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, onPick }: { scope: PanelScope; selector: BoardTabProps["scope"]; cardId?: string; targetProject?: string; runId?: string; pickedId: string | null; onPick(id: string): void }) {
   const outsideScope = !!targetProject && "projectId" in selector && selector.projectId !== targetProject;
   const targetSelector = targetProject ? { projectId: targetProject } : selector;
+  const runScope = runId && targetProject ? { ...scope, allProjects: false, projectId: targetProject, ready: !outsideScope } : scope;
+  const { value: view, error, retry } = useApprovals(runScope, "all", runId);
   const target = usePolled(cardId && !outsideScope ? JSON.stringify([targetSelector, cardId]) : null,
     () => readApprovals(targetSelector, { filter: "all", cardId }), 15_000);
   const targetCard = target.value?.cards.find((card) => card.id === cardId);
@@ -94,10 +95,10 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
   const tiles = view && !error && !view.problems.length ? statTiles(view.counts) : null;
   const labels = [t("board.approvals.waitingOnYou"), t("board.approvals.waitingOnLead"), t("board.approvals.escalated"), t("board.approvals.approvedToday", { byYou: "–", byLeads: "–" })];
   return <section className="stack board-approvals">
-    <h2>{t("board.tabs.approvals")}</h2>
-    <div className="board-approval-stats">{labels.map((label, index) => <div className={`card board-approval-stat tone-${tiles?.[index]?.tone ?? "muted"}`} key={index}>
+    <h2>{t(runId ? "board.runs.approvalsHeading" : "board.tabs.approvals")}</h2>
+    {!runId && <div className="board-approval-stats">{labels.map((label, index) => <div className={`card board-approval-stat tone-${tiles?.[index]?.tone ?? "muted"}`} key={index}>
       <strong>{tiles?.[index]?.value ?? "–"}</strong><span className="small muted">{tiles?.[index]?.label ?? label}</span>
-    </div>)}</div>
+    </div>)}</div>}
     <div className="board-approval-columns">
       <section className="stack"><h3>{t("board.approvals.waitingOnYou")}{view ? ` · ${view.counts.waitingOnYou}` : ""}</h3>
         {error && <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t(view ? "approvals.staleView" : "approvals.readFailed", { error })}</Banner>}
@@ -112,8 +113,8 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <Empty icon="clipboard">{t("approvals.emptyHint")}</Empty>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
           renderActions={(_, links) => <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />} />)}
-        <TakenOver scope={scope} owner={false} />
-        {view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
+        {!runId && <TakenOver scope={scope} owner={false} />}
+        {!runId && view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}
         {showAll && fullComingUp.error && <Banner tone="error" action={<Button size="sm" onClick={fullComingUp.retry}>{t("app.retry")}</Button>}>{fullComingUp.error}</Banner>}
       </section>

@@ -722,7 +722,7 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 </div>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
 <aside style="width:290px;flex:none;display:flex;flex-direction:column;gap:8px">
-<button type="button" onClick="{{ openStart }}" style="display:flex;align-items:center;justify-content:center;gap:6px;height:30px;flex:none;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:13px;font-weight:650;cursor:pointer"><span style="font-size:15px;line-height:1">+</span>Start a run</button>
+<div style="padding:8px 10px;border:1px solid #2a2f37;border-radius:6px;font-size:12px;color:#9aa3ad">Starting, stopping and replying are unavailable here. <strong style="color:#e6e6e6">Open in the Conductor panel</strong> to act.</div>
 <div role="group" aria-label="Show runs" style="display:flex;gap:6px"><button type="button" aria-pressed="{{ rf_allPressed }}" onClick="{{ rf_all }}" style="{{ rf_allStyle }}">{{ rf_allLabel }}</button><button type="button" aria-pressed="{{ rf_needsPressed }}" onClick="{{ rf_needs }}" style="{{ rf_needsStyle }}">{{ rf_needsLabel }}</button><button type="button" aria-pressed="{{ rf_workingPressed }}" onClick="{{ rf_working }}" style="{{ rf_workingStyle }}">{{ rf_workingLabel }}</button></div>
 <div style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
 <sc-for list="{{ runs }}" as="run" hint-placeholder-count="8">
@@ -1525,15 +1525,15 @@ rrHasStage: !!sel.ws && !!sel.stageId, rrNoStage: !sel.ws || !sel.stageId, rrSta
 rrHasTeam: sel.team !== "one-off team", rrNoTeam: sel.team === "one-off team", rrTeam: sel.team, rrTeamGo: () => this.goTeam(sel.team, "Runs"),
 rrApOn: apN > 0, rrApLabel: "Approvals for this run · " + apN, rrApGo: () => this.setState({ tab: "approvals", apRun: sel.id, back: backRuns, rpOpen: null }),
 rrActOn: actN > 0, rrActLabel: "Activity for this run · " + actN, rrActGo: () => this.setState({ tab: "activity", act: "all", actItem: sel.item, actRun: sel.id, back: backRuns, rpOpen: null }),
-rrLive: !ended, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
+rrLive: false, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
 rrArchOn: !!arSel, rrArchLabel: "Ended run · from Archive",
 }, this.runBody(st, sel, ended, !!arSel), {
 rrWt: () => this.setState({ rrNote: "Opened the worktree " + (sel.item ? "factory/item-" + sel.item : "factory/one-off") + " in a new Orca terminal." }),
 rrStopLabel: stopAsk ? "Stop this run? Click again" : "Stop run",
 rrStopStyle: "display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;color:#e5484d;background:none;border:1px solid " + (stopAsk ? "#e5484d" : "color-mix(in srgb, #e5484d 45%, #2a2f37)"),
 rrStop: () => { if (!stopAsk) { this.setState({ stopAsk: sel.id }); return; } const s = Object.assign({}, st.stopped || {}); s[sel.id] = true; this.setState({ stopped: s, stopAsk: null, rrNote: "Stopped " + sel.id + ". Its worktree stays; it moves to Archive after a day." }); },
-rrNeedsOn: sel.id === "R8D3B5E2" && !st.answered && !ended,
-rrAnswerOpen: !!st.answerOpen && sel.id === "R8D3B5E2",
+rrNeedsOn: false,
+rrAnswerOpen: false,
 rrAnswerToggle: () => this.setState({ answerOpen: !st.answerOpen }),
 answerRef: (el) => { this.answerEl = el; if (el && !this.answerFocused) { this.answerFocused = true; el.focus(); } if (!el) this.answerFocused = false; },
 rrAnswerSend: () => { const v = this.answerEl && this.answerEl.value.trim(); this.setState({ answered: true, answerOpen: false, rrNote: "Sent to ui 2" + (v ? ": " + v.slice(0, 60) + (v.length > 60 ? "…" : "") : "") + ". It goes on with T2." }); },

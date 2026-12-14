@@ -218,7 +218,8 @@ function fixtureWorker(sources: Sources) {
   };
   const context = { ...scope, leads: sources.leads ?? [] };
   const queue = createApprovalQueue({
-    items: { all: async () => items, routeSnapshot: async (id) => id === route.id && items.includes(route) ? { item: route, visit: null, revision: 7 } : undefined },
+    items: { all: async () => items, get: async (id) => items.find((item) => item.id === id),
+      routeSnapshot: async (id) => id === route.id && items.includes(route) ? { item: route, visit: null, revision: 7 } : undefined },
     store: { allRuns: () => sources.runs ?? [] }, events, clock: () => at, last: async () => sources.last ?? null,
     project: async (id) => id === projectId ? { ...project, settings: { ...settings, gates: { ...settings.gates, runReleaseStage: sources.releaseStage ?? false } } } : null,
     targets: async (id) => id === projectId ? [
@@ -242,6 +243,18 @@ describe("published approvals fixtures", () => {
     const source = scenarios[name];
     const { queue, context } = fixtureWorker(source);
     expect(await queue.read(context, source.filterUI ? { filter: "ui" } : undefined)).toStrictEqual(APPROVALS_FIXTURES[name]);
+  });
+
+  it("limits cards, member plans and counts to the requested run within project scope", async () => {
+    const { queue, context } = fixtureWorker(factory);
+    const qa = await queue.read(context, { runId: "qa-46", limit: 1 });
+    expect(qa.cards).toEqual([expect.objectContaining({ run: expect.objectContaining({ id: "qa-46" }) })]);
+    expect(qa.counts.byFilter.all).toBe(1);
+    expect(qa.counts.waitingOnLeads).toBe(0);
+    expect(qa.comingUp).toEqual({ entries: [], total: 0 });
+    const outside = await queue.read({ ...context, scope: { projectId: "other", allProjects: false, reason: null } }, { runId: "qa-46" });
+    expect(outside.cards).toEqual([]);
+    expect(outside.counts.byFilter.all).toBe(0);
   });
 
   it("reproduces the factory header with the same actionable totals and qualified automation history", async () => {

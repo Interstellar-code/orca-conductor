@@ -48,7 +48,7 @@ export interface ApprovalQueueScope {
 }
 
 export interface ApprovalQueueDeps {
-  items: Pick<WorkItems, "all" | "routeSnapshot">;
+  items: Pick<WorkItems, "all" | "get" | "routeSnapshot">;
   store: Pick<Store, "allRuns">;
   events: Pick<EventLog, "list">;
   project(projectId: string): Promise<EngineProject | null>;
@@ -111,7 +111,7 @@ function teamName(lead: LeadSession | undefined): string | null {
 
 /** Read-only projection. Actions re-resolve the source, then validate the exact visit/revision under the owning lock. */
 export function createApprovalQueue(deps: ApprovalQueueDeps) {
-  async function collect(context: ApprovalQueueScope, at: string, cardId?: string) {
+  async function collect(context: ApprovalQueueScope, at: string, { cardId, runId: requestedRun }: Pick<ApprovalsQuery, "cardId" | "runId"> = {}) {
     const rows: ApprovalSource[] = [];
     const problems: string[] = [];
     const runsById = new Map<string, Run>();
@@ -126,7 +126,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
-    for (const lead of context.leads) {
+    for (const lead of requestedRun ? [] : context.leads) {
       const id = `brief:${lead.terminalId}`;
       if (cardId !== undefined && cardId !== id) continue;
       const pending = lead.brief;
@@ -153,8 +153,11 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       }
       return pending;
     }
-    const items = (await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; }))
-      .filter((item) => inScope(context, approvalItemProject(item, context)));
+    const requestedItem = requestedRun ? runsById.get(requestedRun)?.itemId : undefined;
+    const items = (requestedRun
+      ? requestedItem ? [await deps.items.get(requestedItem).catch((error) => { problems.push(`Work item: ${String(error)}`); return null; })] : []
+      : await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; }))
+      .filter((item): item is WorkItem => !!item && inScope(context, approvalItemProject(item, context)));
     for (let item of items) {
       if (cardId !== undefined && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`)
         && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
@@ -247,24 +250,25 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
     async read(context: ApprovalQueueScope, query: ApprovalsQuery = {}): Promise<ApprovalsView> {
       const at = deps.clock();
       const { scope } = context;
-      const data = await collect(context, at);
-      const cards = data.rows.map(({ card }) => card);
+      const data = await collect(context, at, { runId: query.runId });
+      const cards = data.rows.map(({ card }) => card).filter((card) => !query.runId || card.run?.id === query.runId);
       const leads = new Map(context.leads.map((lead) => [lead.terminalId, lead]));
       const leadOf = (run: Run) => leads.get(run.leadAgentId);
-      const plans = memberPlans(data.runs, leadOf, new Map(data.items.map((item) => [item.id, item])));
-      const eventScope = scope.allProjects ? { allProjects: true as const } : scope.projectId ? { projectId: scope.projectId } : null;
+      const runs = query.runId ? data.runs.filter(({ id }) => id === query.runId) : data.runs;
+      const plans = memberPlans(runs, leadOf, new Map(data.items.map((item) => [item.id, item])));
+      const eventScope = query.runId ? null : scope.allProjects ? { allProjects: true as const } : scope.projectId ? { projectId: scope.projectId } : null;
       const [approved, last] = await Promise.all([
         eventScope ? countApprovalsToday(deps.events, eventScope, new Date(at)).catch((error) => { data.problems.push(`Approval events: ${String(error)}`); return { byYou: 0, byLeads: 0 }; }) : { byYou: 0, byLeads: 0 },
         eventScope ? deps.last?.().catch((error) => { data.problems.push(`Last action: ${String(error)}`); return null; }) : null,
       ]);
       return { scope, at, filter: query.filter ?? "all", cards: selectApprovalCards(cards, query), counts: summarize(cards, plans, approved),
         last: last && inScope(context, last.projectId) ? last.last : null,
-        comingUp: comingUp(data.items, (item) => data.graphs.get(approvalItemProject(item, context) ?? ""),
+        comingUp: query.runId ? { entries: [], total: 0 } : comingUp(data.items, (item) => data.graphs.get(approvalItemProject(item, context) ?? ""),
           data.runs.map((run) => ({ run, team: teamName(leadOf(run)) })), Math.min(200, Math.max(0, query.comingUpLimit ?? 5))),
         memberPlans: plans, problems: data.problems };
     },
     async resolve(context: ApprovalQueueScope, cardId: string): Promise<ApprovalSource | null> {
-      const data = await collect(context, deps.clock(), cardId);
+      const data = await collect(context, deps.clock(), { cardId });
       return data.rows.find(({ card }) => card.id === cardId) ?? null;
     },
   };

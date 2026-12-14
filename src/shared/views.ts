@@ -447,7 +447,11 @@ export interface RunDetail extends RunEndFields {
   itemId: string | null;
   factory?: RunFactory;
   /** Navigation context resolved from persisted run/session identity, never from the focused workspace. */
-  boardLocator?: { projectId: string | null; team: { title: string; file: string | null } | null };
+  boardLocator?: {
+    projectId: string | null;
+    team: { title: string; file: string | null } | null;
+    where?: { workstream: string; block: string };
+  };
   archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;
@@ -513,6 +517,7 @@ export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | 
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;
+  runId?: string;
   limit?: number;
   comingUpLimit?: number;
   actionableOnly?: boolean;

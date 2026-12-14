@@ -1388,6 +1388,7 @@ export const STRINGS = {
    },
    "runs": {
     "description": "Running teams and runs ended in the last 24 hours.",
+    "olderInArchive": "Find older runs in Archive",
     "unavailable": "Starting, stopping and replying are unavailable here.",
     "error": "Could not load runs: {{message}}",
     "loading": "Loading runs…",
@@ -1400,6 +1401,9 @@ export const STRINGS = {
     "notFound": "This run is no longer available.",
     "starting": "Waiting for the run to start.",
     "showLead": "Show lead terminal",
+    "reviewBrief": "View brief approval",
+    "approvals": "Approvals for this run · {{count}}",
+    "approvalsHeading": "Approvals for this run",
     "archivedNotice": "Open Archive for the full record.",
     "openArchive": "Open in Archive",
     "openWorktree": "Open worktree",
@@ -1408,7 +1412,9 @@ export const STRINGS = {
     "worktreeLocation": "The worktree is at {{path}}.",
     "runActions": "Run actions",
     "team": "Team",
-    "noTeam": "No team"
+    "noTeam": "No team",
+    "noItem": "No work item",
+    "oneOffWhere": "One-off · no workstream"
    },
    "activity": {
     "title": "Activity",

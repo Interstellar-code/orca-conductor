@@ -11,11 +11,11 @@ export const BOARD_RUN_STATUS_WORDS: Record<BoardRunStatus, string> = {
   escalated: "Escalated", shipped: "Shipped", ended: "Ended",
 };
 
-export function boardRunStatus(input: { itemStatus: WorkItemStatus | null; attention: boolean; briefWaiting: boolean; closed: boolean }): BoardRunStatus {
+export function boardRunStatus(input: { itemStatus: WorkItemStatus | null; attention: boolean; briefWaiting: boolean; waitingOnChecks: boolean; closed: boolean }): BoardRunStatus {
   if (input.itemStatus === "escalated") return "escalated";
   if (input.itemStatus === "shipped") return "shipped";
-  if (input.attention || input.briefWaiting) return "needs";
-  if (input.itemStatus === "waiting") return "waiting";
+  if (!input.closed && (input.attention || input.briefWaiting)) return "needs";
+  if (input.waitingOnChecks) return "waiting";
   return input.closed ? "ended" : "working";
 }
 

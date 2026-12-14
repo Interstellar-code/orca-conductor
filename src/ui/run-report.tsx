@@ -58,8 +58,8 @@ function StandaloneReport({ runId }: { runId: string }) {
   return <><RunReport runId={runId} boardHref={(to, run) => {
     // The production board registers both destinations. A worker without the board locator has neither.
     if (!run.boardLocator?.projectId) return null;
-    if (to === "where" && !run.archived && run.factory?.workstreamId) {
-      return { tab: "workstreams", workstream: run.factory.workstreamId, ...(run.factory.blockId ? { block: run.factory.blockId } : {}) };
+    if (to === "where" && !run.archived && run.boardLocator.where) {
+      return { tab: "workstreams", ...run.boardLocator.where };
     }
     const file = run.boardLocator?.team?.file;
     return to === "team" && file ? { tab: "teams", team: file } : null;

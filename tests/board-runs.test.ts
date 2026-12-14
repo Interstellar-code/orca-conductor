@@ -4,7 +4,7 @@ import { boardRunMeta } from "../src/ui/board/run-meta";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
-const base = { itemStatus: null, attention: false, briefWaiting: false, closed: false } as const;
+const base = { itemStatus: null, attention: false, briefWaiting: false, waitingOnChecks: false, closed: false } as const;
 
 describe("board run status", () => {
   it.each([
@@ -12,7 +12,8 @@ describe("board run status", () => {
     [{ ...base, itemStatus: "shipped", attention: true }, "shipped"],
     [{ ...base, itemStatus: "waiting", attention: true }, "needs"],
     [{ ...base, briefWaiting: true }, "needs"],
-    [{ ...base, itemStatus: "waiting", closed: true }, "waiting"],
+    [{ ...base, itemStatus: "waiting", waitingOnChecks: true, closed: true }, "waiting"],
+    [{ ...base, itemStatus: "waiting", attention: true, closed: true }, "ended"],
     [base, "working"],
     [{ ...base, closed: true }, "ended"],
   ] as const)("uses precedence for %o", (input, expected) => {

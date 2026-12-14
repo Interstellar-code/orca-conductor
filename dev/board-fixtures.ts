@@ -8,7 +8,7 @@ export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
-  "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "board", "older", "runs-board", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -63,20 +63,21 @@ export function fixtureFor(scenario: BoardScenario) {
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings, paused: state.ok && state.paused,
       pausedSince: state.ok ? state.pausedSince : null, decisions: resolveDecisionPoints(settings) };
   }
-  function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string }): ApprovalsView {
-    const cards: ApprovalCard[] = [];
-    if (scenario === "approvals-loaded" && (input.allProjects || input.projectId === projectId)) {
+  function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
+    let cards: ApprovalCard[] = [];
+    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting") && (input.allProjects || input.projectId === projectId)) {
       const base = {
         revision: "1", project: { id: projectId, name: "web", path: null }, where: { workstream: null, stage: null, text: "" },
         item: null, since: ago(5), waitingSeconds: 300, continuation: null, escalation: null, decision: null, route: null,
         evidence: null, advice: null, run: null, worktreePath: null, links: [], retryModel: null,
       };
       cards.push({
-        ...base, id: "brief", kind: "brief", title: "Confirm the migration brief", summary: "", plan: null,
+        ...base, id: scenario === "runs-starting" ? "brief:starting" : "brief", kind: "brief", title: "Confirm the migration brief", summary: "", plan: null,
         brief: { goal: "Keep Sidebar approval working", acceptance: 2, roles: ["fixer"], tasks: 3 },
         actions: [{ name: "confirm-brief", enabled: true, label: "Confirm and start", why: null, needsNote: false }],
       }, {
         ...base, id: "gate", kind: "plan-gate", title: "Review the migration plan", summary: "Check the proposed rollout.", brief: null,
+        run: scenario === "runs-board" ? { id: "second", leadAgentId: "starting", team: "Build", round: 1, rounds: 2, progress: { done: 0, total: 0 } } : null,
         plan: { path: "docs/plans/migration.md", digest: "sha256:example", phase: null, review: null },
         actions: [
           { name: "approve", enabled: true, label: "Approve", why: null, needsNote: false },
@@ -84,12 +85,13 @@ export function fixtureFor(scenario: BoardScenario) {
         ],
       });
     }
-    const each = cards.length ? 1 : 0;
-    const byKind = { brief: each, "plan-gate": each, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0 };
-    const byFilter = { all: cards.length, plans: each, ui: 0, escalations: 0 };
+    if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
+    const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
+      "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0 };
+    const byFilter = { all: cards.length, plans: byKind["plan-gate"], ui: 0, escalations: 0 };
     return {
       scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },
-      filter: "all", cards: input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards,
+      filter: "all", cards: (input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards).slice(0, input.limit),
       counts: { waitingOnYou: cards.length, byKind, byFilter, actionableByKind: byKind, actionableByFilter: byFilter,
         escalated: 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
       last: null, comingUp: { entries: [], total: 0 },
@@ -104,10 +106,10 @@ export const boardRunsFixture: BoardRunRow[] = [
   { id: "second", title: "Second live run", status: "working" },
   { id: "ended", title: "Ended run", status: "ended" },
 ].map(({ id, title, status }) => ({
-  id, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", archived: false, projectId,
+  id, leadId: id === "second" ? "starting" : `lead-${id}`, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", archived: false, projectId,
   factory: id === "second" ? {
     itemId: "W000001", itemLabel: "#1", itemTitle: "Second live run", itemStatus: "working",
-    workstreamId: null, workstreamName: null, workstreamColor: null, blockId: null, blockTitle: null,
+    workstreamId: "development", workstreamName: "Development", workstreamColor: null, blockId: "old-build", blockTitle: "Original Build stage",
     stageNumber: null, round: null, limit: null, extra: 0, waitingOn: null,
   } : null,
   meta: { where: null, detail: null }, round: null, tasks: { done: 0, total: 0 }, endReason: null, startedAt: ago(60),
@@ -124,7 +126,8 @@ export function boardRunDetail(id: string): RunDetail | null {
   const row = boardRunsFixture.find((run) => run.id === id);
   if (!row) return null;
   return {
-    id, title: row.title, mode: "team", archived: false, itemId: null, leadAgentId: "lead", reason: "",
+    id, title: row.title, mode: "team", archived: false, itemId: row.factory?.itemId ?? null, leadAgentId: row.leadId, reason: "",
+    ...(row.factory ? { factory: row.factory } : {}),
     boardLocator: { projectId: row.projectId, team: { title: "Build", file: buildTeamFile } },
     status: row.endedAt ? "closed" : "active", round: 1, rounds: 2, planApproval: false, createdAt: row.startedAt,
     updatedAt: row.endedAt ?? row.startedAt, endedAt: row.endedAt, endReason: null, outcome: null, outcomeBy: null,
