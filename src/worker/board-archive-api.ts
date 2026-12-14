@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { archiveMarkdown, changesOf, closingOf, criteriaOf, decisionsOf, itemNowOf, journeyOf, timelineOf } from "../shared/archive-detail";
-import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../shared/board-views";
+import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../shared/board-views";
 import type { Run } from "../shared/collab";
 import type { FactoryEvent, WorkItem } from "../shared/work-items";
 import type { RunDetail } from "../shared/views";
@@ -9,8 +9,10 @@ export interface BoardArchiveDeps {
   rows(projectId?: string): Promise<ArchiveRow[]>;
   row(runId: string, projectId?: string): Promise<ArchiveRow | null>;
   journey(itemId: string, projectId?: string): Promise<ArchiveRow[]>;
-  runDetail(input: { runId: string }): Promise<RunDetail | null>;
+  runDetail(input: { runId: string }): Promise<Pick<RunDetail, "members" | "tasks"> | null>;
   rawRun(runId: string): Promise<Run | null>;
+  lead(leadId: string): (NonNullable<ArchiveDetail["lead"]> & { path: string; projectId: string | null }) | null;
+  workspaceExists(path: string): boolean;
   item(id: string): Promise<WorkItem | null>;
   events(runId: string): Promise<FactoryEvent[]>;
   liveRuns(): Promise<Run[]>;
@@ -57,7 +59,7 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
     return { rows: page, total: filtered.length, nextCursor: offset + page.length < filtered.length ? page[page.length - 1].id : null,
       facets: { workstreams: [...workstreams.values()], none, teams: [...teams].map(([title, count]) => ({ title, count })), unknown } };
   }
-  async function detail(input: { runId: string } & Scope): Promise<Omit<ArchiveDetail, "followUp" | "reopen"> | null> {
+  async function detail(input: { runId: string } & Scope): Promise<ArchiveDetail | null> {
     const projectId = await projectFor(input);
     const row = await deps.row(input.runId, projectId);
     if (!row) return null;
@@ -72,9 +74,29 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
     if (eventsResult.status === "rejected") problems.push({ part: "events", message: String(eventsResult.reason) });
     if (liveResult.status === "rejected") problems.push({ part: "item", message: String(liveResult.reason) });
     const item = itemResult.status === "fulfilled" ? itemResult.value : null;
+    const sameProject = !item || item.projectId === row.projectId;
+    const now = raw.itemId && sameProject && itemResult.status === "fulfilled" && liveResult.status === "fulfilled"
+      ? itemNowOf(item, liveResult.value.filter((run) => run.projectId === row.projectId)) : null;
+    const leadRecord = deps.lead(raw.leadAgentId);
+    const lead = leadRecord && (!leadRecord.projectId || leadRecord.projectId === row.projectId) ? leadRecord : null;
+    const itemBlock: Extract<ArchiveAction, { ok: false }>["reason"] | null = !raw.itemId ? null
+      : !sameProject ? "item-moved"
+      : !now ? "item-unavailable"
+      : now.kind === "live" ? "item-live"
+      : now.kind === "shipped" ? "item-shipped"
+      : now.kind === "gone" || (now.kind === "ended" && item?.visits.at(-1)?.runId === raw.id) ? null
+      : "item-moved";
+    const followUp: ArchiveAction = itemBlock ? { ok: false, reason: itemBlock }
+      : !lead ? { ok: false, reason: "team-gone" }
+      : !lead.path || !deps.workspaceExists(lead.path) ? { ok: false, reason: "workspace-gone" }
+      : { ok: true };
+    const reopen: ArchiveAction = itemBlock ? { ok: false, reason: itemBlock }
+      : !raw.itemId ? { ok: false, reason: "no-item" }
+      : !item ? { ok: false, reason: "item-gone" }
+      : { ok: true };
     const events = eventsResult.status === "fulfilled" ? eventsResult.value : [];
-    return { row, lead: null, closing: closingOf(raw), hasBrief: !!raw.brief, criteria: criteriaOf(raw),
-      journey: raw.itemId ? journeyOf(projectRows, raw.itemId) : [], now: raw.itemId && itemResult.status === "fulfilled" && liveResult.status === "fulfilled" ? itemNowOf(item, liveResult.value) : null,
+    return { row, lead: lead && { agent: lead.agent, model: lead.model }, closing: closingOf(raw), hasBrief: !!raw.brief, criteria: criteriaOf(raw),
+      journey: raw.itemId ? journeyOf(projectRows, raw.itemId) : [], now, followUp, reopen,
       members: projected.members.map(member => ({ role: member.role, agent: member.agent, model: member.model, state: member.retired ? "retired" : member.state, result: member.result })),
       tasks: projected.tasks.map(task => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
       decisions: decisionsOf(events), changes: changesOf(raw.tasks), timeline: timelineOf(raw, events, raw.id), problems };
@@ -92,7 +114,7 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
       const view = await detail({ runId: run.id, projectId: parsed.projectId, allProjects: parsed.allProjects });
       if (!view) throw new Error("Run not found");
       const slug = run.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "run";
-      return { filename: `${run.id}-${slug}.md`, mime: "text/markdown", text: archiveMarkdown(view as ArchiveDetail) };
+      return { filename: `${run.id}-${slug}.md`, mime: "text/markdown", text: archiveMarkdown(view) };
     },
   };
 }

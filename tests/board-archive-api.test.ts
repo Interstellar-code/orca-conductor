@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createRun } from "../src/shared/collab";
+import type { WorkItem } from "../src/shared/work-items";
 import type { RunListEntry } from "../src/shared/views";
 import { createBoardArchiveApi, type BoardArchiveDeps } from "../src/worker/board-archive-api";
 
@@ -12,7 +14,8 @@ describe("board archive", () => {
     const deps: BoardArchiveDeps = {
       rows: async () => entries.map(row => ({ ...row, itemId: null, itemLabel: null, itemTitle: null, itemRuns: 0, workstream: null, stage: null, followUpOf: null, notes: "", round: 0, rounds: 0 })),
       row: async () => null, journey: async () => [],
-      runDetail: async () => null, rawRun: async () => null, item: async () => null, events: async () => [], liveRuns: async () => [], resolveProject: async () => "project",
+      runDetail: async () => null, rawRun: async () => null, lead: () => null, workspaceExists: () => false,
+      item: async () => null, events: async () => [], liveRuns: async () => [], resolveProject: async () => "project",
     };
     const api = createBoardArchiveApi(deps);
     const first = await api.archiveRuns({ team: "Alpha", limit: 1 });
@@ -29,11 +32,47 @@ describe("board archive", () => {
       rows: async () => [], row: async (_id, projectId) => projectId === "project-b" ? { ...entry("b", "Private", "2026-01-02T00:00:00Z", "Beta", "done"), itemId: null, itemLabel: null, itemTitle: null, itemRuns: 0, workstream: null, stage: null, followUpOf: null, notes: "", round: 0, rounds: 0 } : null,
       journey: async () => [], runDetail: async () => { throw new Error("unexpected detail"); },
       rawRun: async () => { throw new Error("unexpected contents read"); }, item: async () => null,
+      lead: () => { throw new Error("unexpected lead read"); }, workspaceExists: () => false,
       events: async () => [], liveRuns: async () => [], resolveProject: async id => id ?? "project-a",
     };
     const api = createBoardArchiveApi(deps);
     expect(await api.archiveDetail({ runId: "b", projectId: "project-a" })).toBeNull();
     await expect(api.archiveExport({ runId: "b", projectId: "project-a", format: "json" })).rejects.toThrow("Run not found");
     await expect(api.archiveExport({ runId: "b", projectId: "project-a", format: "markdown" })).rejects.toThrow("Run not found");
+  });
+  it("reports historical lead metadata and checks the item's current lifecycle before offering actions", async () => {
+    const run = { ...createRun({ id: "original", leadAgentId: "lead", workspaceId: "w", mode: "team", title: "Closed", now: "2026-01-01T00:00:00Z" }),
+      status: "closed" as const, itemId: "W000001", projectId: "project" };
+    const row = { ...entry(run.id, run.title, run.createdAt, "Team", "done"), itemId: run.itemId,
+      itemLabel: "#1", itemTitle: "Closed", itemRuns: 1, workstream: null, stage: null, followUpOf: null, notes: "", round: 1, rounds: 1 };
+    let item: WorkItem | null = { id: run.itemId, projectId: run.projectId, status: "ended", flow: null, visits: [{ runId: run.id }] } as WorkItem;
+    let live: ReturnType<typeof createRun>[] = [];
+    let workspaceExists = true;
+    let unreadable = false;
+    const api = createBoardArchiveApi({
+      rows: async () => [row], row: async () => row, journey: async () => [row],
+      rawRun: async () => run, runDetail: async () => ({ members: [], tasks: [] }),
+      lead: () => ({ agent: "claude-code", model: "opus", path: "/checkout", projectId: "project" }),
+      workspaceExists: () => workspaceExists,
+      item: async () => { if (unreadable) throw new Error("unreadable item"); return item; },
+      events: async () => [], liveRuns: async () => live, resolveProject: async () => "project",
+    });
+    const read = () => api.archiveDetail({ runId: run.id });
+    expect(await read()).toMatchObject({ lead: { agent: "claude-code", model: "opus" }, followUp: { ok: true }, reopen: { ok: true } });
+    workspaceExists = false;
+    expect(await read()).toMatchObject({ followUp: { ok: false, reason: "workspace-gone" }, reopen: { ok: true } });
+    workspaceExists = true;
+    item = { ...item, status: "working" };
+    live = [{ ...run, id: "next", status: "active" }];
+    expect(await read()).toMatchObject({ now: { kind: "live", runId: "next" }, followUp: { ok: false, reason: "item-live" }, reopen: { ok: false, reason: "item-live" } });
+    live = [];
+    item = { ...item, status: "ended", visits: [{ runId: "newer" }] } as WorkItem;
+    expect(await read()).toMatchObject({ followUp: { ok: false, reason: "item-moved" }, reopen: { ok: false, reason: "item-moved" } });
+    item = { ...item, status: "shipped" };
+    expect(await read()).toMatchObject({ followUp: { ok: false, reason: "item-shipped" }, reopen: { ok: false, reason: "item-shipped" } });
+    item = null;
+    expect(await read()).toMatchObject({ now: { kind: "gone" }, followUp: { ok: true }, reopen: { ok: false, reason: "item-gone" } });
+    unreadable = true;
+    expect(await read()).toMatchObject({ now: null, followUp: { ok: false, reason: "item-unavailable" }, reopen: { ok: false, reason: "item-unavailable" } });
   });
 });
