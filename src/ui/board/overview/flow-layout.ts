@@ -1,12 +1,15 @@
 interface Rect { x: number; y: number; width: number; height: number }
-interface FlowGroup { id: string; teams: { name: string }[] }
+interface FlowGroup { id: string; shared?: boolean; teams: { name: string }[] }
 interface FlowEdge { id: string; from: string; to: string; kind: string }
 interface FlowInput { groups: FlowGroup[]; edges: FlowEdge[] }
-interface FlowPath { d: string; label: { x: number; y: number } }
+interface FlowPath { d: string; label: { x: number; y: number }; midpoint: { x: number; y: number } }
+
+export const groupKey = (group: Pick<FlowGroup, "id" | "shared">) => JSON.stringify([!!group.shared, group.id]);
 
 function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   const mx = (x1 + x2) / 2;
-  return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: (y1 + y2) / 2 - 6 } };
+  const my = (y1 + y2) / 2;
+  return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: my - 6 }, midpoint: { x: mx, y: my } };
 }
 
 export function layoutFlow(view: FlowInput) {
@@ -15,9 +18,10 @@ export function layoutFlow(view: FlowInput) {
   let nextY = 0;
   for (const group of view.groups) {
     if (!group.teams.length) continue;
-    groups.push({ id: group.id, y: nextY });
+    const id = groupKey(group);
+    groups.push({ id, y: nextY });
     for (const [index, team] of group.teams.entries()) {
-      teams.push({ name: team.name, groupId: group.id, x: 906, y: nextY + 22 + 62 * index, width: 394, height: 54 });
+      teams.push({ name: team.name, groupId: id, x: 906, y: nextY + 22 + 62 * index, width: 394, height: 54 });
     }
     nextY += 22 + 62 * (group.teams.length - 1) + 54 + 10;
   }
@@ -56,7 +60,7 @@ export function layoutFlow(view: FlowInput) {
       case "requests": paths[edge.id] = curve(230, top + 55, 479, top + 78); break;
       case "waiting": paths[edge.id] = curve(485, top + 132, 236, top + 201); break;
       case "approved": paths[edge.id] = curve(230, top + 219, 479, top + 168); break;
-      case "tick": paths[edge.id] = { d: `M600,${top + 232} L600,${top + 206}`, label: { x: 608, y: top + 222 } }; break;
+      case "tick": paths[edge.id] = { d: `M600,${top + 232} L600,${top + 206}`, label: { x: 608, y: top + 222 }, midpoint: { x: 600, y: top + 219 } }; break;
     }
   }
   return { width: 1300, height, nodes, groups, teams, paths };

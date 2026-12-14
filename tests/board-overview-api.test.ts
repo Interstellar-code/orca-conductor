@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { createOverviewApi, type OverviewDeps } from "../src/worker/board-overview";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import type { FactoryEvent } from "../src/shared/work-items";
+import type { WorkstreamsView } from "../src/shared/views";
+
+const at = "2026-12-08T17:00:00.000Z";
+const event = (id: number, kind: FactoryEvent["kind"], action: string, data: FactoryEvent["data"] = null): FactoryEvent => ({
+  id: `2026-12-${String(id).padStart(6, "0")}`, at, kind, action, data, text: "", meta: "", itemId: `item-${id}`, runId: null, projectId: "p", actor: "conductor",
+});
+const streams: WorkstreamsView = {
+  teams: [
+    { projectId: "p", teamKey: "alpha", stages: ["a", "a"].map((workstreamId, i) => ({ projectId: "p", workstreamId, workstream: "A", blockId: String(i), stageTitle: "Build" })) },
+    { projectId: "p", teamKey: "shared", stages: ["a", "b"].map((workstreamId) => ({ projectId: "p", workstreamId, workstream: workstreamId, blockId: "1", stageTitle: "Build" })) },
+    { projectId: "p", teamKey: "unused", stages: [] },
+  ],
+  workstreams: ["a", "b"].map((id) => ({ projectId: "p", projectName: "Project", id, name: id.toUpperCase(), color: "blue", digest: "", summary: { stages: 1, decisions: 0, commands: 0, gates: 0, inFlight: 1 }, problems: [],
+    blocks: [{ id: "1", kind: "team" as const, stage: "1", title: "Build", team: id === "a" ? "alpha" : "shared", lead: null, roles: id === "a" ? 3 : 2, skills: [], exit: null, reworkMax: null, live: { items: 1, state: id === "a" ? "needs" as const : "idle" as const } }],
+    running: id === "a" ? [{ projectId: "p", itemId: "i", label: "#1", title: "Item", blockId: "1", stageTitle: "Build", team: "alpha", state: "needs" as const, awaiting: "gate" as const, since: at, round: 2, rounds: 3, go: { to: "run" as const, id: "run", projectId: "p" } }] : [],
+  })),
+};
+function deps(events: FactoryEvent[] = []): OverviewDeps {
+  return {
+    now: () => new Date(at),
+    resolveScope: async () => ({ projectId: "p", projectName: "Project", root: "/root", allProjects: false, reason: null }),
+    settings: async () => defaultFactorySettings(),
+    workstreams: async () => streams,
+    approvals: async () => ({ waitingOnYou: 5, approvedToday: { byYou: 2, byLeads: 0 } }),
+    runs: async () => [{ id: "run", projectId: "p", tasks: { done: 4, total: 11 } }],
+    events: async ({ before, limit }) => { const start = before ? events.findIndex((e) => e.id === before) + 1 : 0; const page = events.slice(start, start + limit!); return { events: page, nextBefore: start + page.length < events.length ? page[page.length - 1].id : null }; },
+    history: async () => [],
+    items: async () => [],
+    automation: async () => ({ name: "Intake sweep", state: "ran", reason: null, lastRunAt: "2026-12-08T16:59:00.000Z", nextAt: "2026-12-08T17:04:00.000Z", paused: false }),
+    ownerNeededCodes: new Set(),
+  };
+}
+
+describe("board overview projection", () => {
+  it("retains a real shared workstream alongside the synthetic shared group", async () => {
+    const source = deps();
+    source.workstreams = async () => ({
+      ...streams,
+      workstreams: streams.workstreams.map((stream) => stream.id === "a" ? { ...stream, id: "shared" } : stream),
+      teams: streams.teams.map((team) => ({ ...team, stages: team.stages.map((stage) => stage.workstreamId === "a" ? { ...stage, workstreamId: "shared" } : stage) })),
+    });
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups.map((group) => [group.id, group.shared, group.teams.map((team) => team.name)])).toEqual([
+      ["shared", false, ["alpha"]], ["shared", true, ["shared"]],
+    ]);
+  });
+
+  it("joins current counts, groups, run progress and automation", async () => {
+    const view = await createOverviewApi(deps([event(1, "github", "labeled"), event(2, "conductor", "routed"), event(3, "conductor", "stage-started", { team: "alpha" })])).boardOverview({});
+    expect(view.intake.github.today).toBe(1);
+    expect(view.conductor).toMatchObject({ routedToday: 1, handoffsToday: 2, reworkLimit: 2 });
+    expect(view.you).toEqual({ waiting: 5, approvedToday: 2 });
+    expect(view.groups.map((g) => [g.id, g.teams.map((t) => t.name)])).toEqual([["a", ["alpha"]], ["shared", ["shared"]]]);
+    expect(view.groups[0].teams[0]).toMatchObject({ state: "needs", roles: 3, item: { tasks: { done: 4, total: 11 } } });
+    expect(view.automation).toMatchObject({ everyMinutes: 5, nextAt: "2026-12-08T17:04:00.000Z" });
+  });
+  it("ignores older and other-project events and deduplicates routed items", async () => {
+    const old = { ...event(1, "github", "labeled"), at: "2026-12-07T01:00:00.000Z" };
+    const other = { ...event(2, "github", "labeled"), projectId: "other" };
+    const routed = event(3, "conductor", "routed");
+    const view = await createOverviewApi(deps([old, other, routed, { ...routed, id: "2026-12-000004" }])).boardOverview({});
+    expect(view.intake.github.today).toBe(0);
+    expect(view.conductor.routedToday).toBe(1);
+  });
+  it("preserves the most urgent state while showing the oldest item", async () => {
+    const source = deps();
+    source.workstreams = async () => {
+      const copy = structuredClone(streams);
+      copy.workstreams[0].running.push({ ...copy.workstreams[0].running[0], itemId: "new", title: "New", state: "escalated", since: "2026-12-08T17:01:00.000Z" });
+      return copy;
+    };
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups[0].teams[0]).toMatchObject({ state: "escalated", extra: 1, item: { title: "Item" } });
+  });
+  it("shows a previously shipped item using its last finished run", async () => {
+    const source = deps();
+    source.history = async () => [
+      { ...event(7, "conductor", "shipped"), itemId: "i", at: "2026-12-07T10:00:00.000Z" },
+      { ...event(6, "team", "finished", { team: "alpha" }), itemId: "i", runId: "run", at: "2026-12-07T09:00:00.000Z" },
+    ];
+    source.items = async () => [{ version: 1, id: "i", title: "Released", details: "", kind: "feature", source: "github", sourceRef: { kind: "github", id: "34", label: null, url: null }, status: "shipped", projectId: "p", projectPath: null, projectName: null, workspaceId: null, labels: [], goesTo: null, flow: null, visits: [], createdAt: at, updatedAt: at }];
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups[0].teams[0].last).toEqual({ label: "#34", title: "Released", at: "2026-12-07T10:00:00.000Z", runId: "run" });
+  });
+  it("attributes a shipped item card to its last finishing team, independently of the ship arrow", async () => {
+    const finish = { ...event(6, "team", "finished", { team: "alpha" }), itemId: "i", runId: "alpha-run", at: "2026-12-08T15:00:00.000Z" };
+    const ship = { ...event(7, "conductor", "shipped", { team: "shared" }), itemId: "i", at: "2026-12-08T16:00:00.000Z" };
+    const source = deps([ship, finish]);
+    source.history = async () => [ship, finish];
+    source.items = async () => [{ version: 1, id: "i", title: "Released", details: "", kind: "feature", source: "github", sourceRef: { kind: "github", id: "34", label: null, url: null }, status: "shipped", projectId: "p", projectPath: null, projectName: null, workspaceId: null, labels: [], goesTo: null, flow: null, visits: [], createdAt: at, updatedAt: at }];
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups[0].teams[0].last).toEqual({ label: "#34", title: "Released", at: ship.at, runId: "alpha-run" });
+    expect(view.groups[1].teams[0].last).toBeNull();
+    expect(view.edges.find((edge) => edge.id === "back:shared:shipped")?.count).toBe(1);
+  });
+  it("logs an unattributed event once across refreshes", async () => {
+    const row = event(8, "conductor", "escalated");
+    const source = deps([row]);
+    const logged: string[] = [];
+    source.logUnattributed = (entry) => logged.push(entry.id);
+    const api = createOverviewApi(source);
+    await api.boardOverview({});
+    await api.boardOverview({});
+    expect(logged).toEqual([row.id]);
+  });
+  it("attributes a current escalation using a historical factory team key", async () => {
+    const source = deps([{ ...event(7, "conductor", "escalated"), runId: "run" }]);
+    source.history = async () => [
+      { ...event(6, "team", "finished", { team: "alpha" }), runId: "run", at: "2026-12-07T09:00:00.000Z" },
+    ];
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.edges.find((edge) => edge.id === "back:alpha:escalated")?.count).toBe(1);
+  });
+  it("shows a live item with no navigation target", async () => {
+    const source = deps();
+    source.workstreams = async () => {
+      const copy = structuredClone(streams);
+      copy.workstreams[0].running[0].go = null;
+      return copy;
+    };
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups[0].teams[0].item).toMatchObject({ title: "Item", go: null });
+  });
+  it("reports damaged workstream problems when no teams can be drawn", async () => {
+    const source = deps();
+    source.workstreams = async () => ({ teams: [], workstreams: [{ ...streams.workstreams[0], problems: [{ blockId: null, code: "invalid", text: "Damaged flow" }] }] });
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.errors.teams).toContain("Damaged flow");
+  });
+  it("reports an unreadable team source independently", async () => {
+    const source = deps(); source.workstreams = async () => { throw new Error("broken flow"); };
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.errors.teams).toBe("broken flow");
+    expect(view.you.waiting).toBe(5);
+    expect(view.groups).toEqual([]);
+  });
+  it("does not invent a start edge for an inactive shared team", async () => {
+    const view = await createOverviewApi(deps()).boardOverview({});
+    expect(view.edges.map((e) => e.id)).toContain("start:alpha");
+    expect(view.edges.map((e) => e.id)).not.toContain("start:shared");
+  });
+  it("reports unreadable events instead of presenting counts as reliable", async () => {
+    const source = deps(); source.events = async () => { throw new Error("unreadable"); };
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.errors.events).toBe("unreadable");
+    expect(view.edges).toEqual([]);
+  });
+  it("returns no-focused-project without reading project data", async () => {
+    const source = deps(); source.resolveScope = async () => ({ projectId: null, projectName: null, root: null, allProjects: true, reason: "no-focused-project" });
+    source.settings = async () => { throw new Error("unexpected read"); };
+    const view = await createOverviewApi(source).boardOverview({ allProjects: true });
+    expect(view.scope.reason).toBe("no-focused-project");
+    expect(view.errors).toEqual({ events: null, teams: null });
+  });
+  it.each([[3000, false], [4000, false], [4001, true]])("caps %i events correctly", async (count, truncated) => {
+    const view = await createOverviewApi(deps(Array.from({ length: count }, (_, i) => event(i + 1, "github", "labeled")))).boardOverview({});
+    expect(view.intake.github.today).toBe(Math.min(count, 4000));
+    expect(view.truncated).toBe(truncated);
+  });
+});

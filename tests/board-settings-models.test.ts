@@ -50,6 +50,12 @@ describe("automation rows", () => {
     expect(manualOnly.rows.map(({ needs }) => needs)).toEqual([null, "github"]);
   });
 
+  it("does not advertise a live GitHub label trigger without a configured repository", () => {
+    const row: IntakeAutomationRow = { ...intakeRows[1], status: "unconfigured", trigger: "No GitHub repository", command: null };
+    expect(buildAutomationRows(intake, { automations: [row] }, undefined, now).rows).toMatchObject([
+      { trigger: "No GitHub repository", chip: "not-created", command: null },
+    ]);
+  });
   it("does not infer an installed hand-off or manufacture intake rows from summary alone", () => {
     const disabledHandoff = { ...summaryRows[0], enabled: false };
     expect(buildAutomationRows(intake, undefined, { automations: [summaryRows[2], disabledHandoff] }, now).rows).toEqual([]);

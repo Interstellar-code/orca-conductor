@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
+import type { ActivityFilter } from "./board-activity";
+import type { FactoryEventKind, WorkItemStatus } from "./work-items";
 
 export const BOARD_TABS = [
   { id: "overview", label: "Overview" },
@@ -66,6 +69,38 @@ export interface BoardProjectView {
   name: string;
 }
 
+export interface ActivityQuery {
+  filter?: ActivityFilter;
+  itemId?: string;
+  before?: string;
+  limit?: number;
+  tabs?: BoardTab[];
+  projectId?: string;
+  workspacePath?: string;
+  allProjects?: boolean;
+}
+
+export interface ActivityRow {
+  id: string;
+  at: string;
+  kind: FactoryEventKind;
+  filter: Exclude<ActivityFilter, "all">;
+  text: string;
+  meta: string;
+  actor: string;
+  itemId: string | null;
+  itemLabel: string | null;
+  runId: string | null;
+  target: BoardRoute | null;
+}
+
+export interface ActivityPage {
+  rows: ActivityRow[];
+  nextBefore: string | null;
+  count: number | null;
+  item: { id: string; label: string; title: string } | null;
+}
+
 // Status names set by the workstream engine and gates (M2 F8 and F9).
 export const ITEM_STATE_ICONS = {
   working: "▶",
@@ -91,7 +126,7 @@ export interface OverviewTeam {
   name: string;
   state: OverviewTeamState;
   roles: number;
-  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null; go: { to: "run" | "approvals"; id: string } } | null;
+  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null; go: { to: "run" | "approvals"; id: string } | null } | null;
   extra: number;
   last: { label: string; title: string; at: string; runId: string | null } | null;
 }
@@ -114,4 +149,100 @@ export interface BoardOverviewView {
   groups: OverviewGroup[];
   edges: OverviewEdge[];
   errors: { events: string | null; teams: string | null };
+}
+
+export interface TakenOverRow {
+  itemId: string;
+  label: string;
+  title: string;
+  workstream: string;
+  block: string | null;
+  parkedAt: string;
+  parkedBy: "taken-over" | "stopped";
+  worktreePath: string | null;
+  workspaceId: string | null;
+  seq: number;
+  canReturn: boolean;
+  why: string | null;
+  lands: "block" | "inbox";
+}
+
+export interface TakenOverView {
+  scope: ApprovalsView["scope"];
+  rows: TakenOverRow[];
+}
+
+export interface BoardComingUpView {
+  scope: ApprovalsView["scope"];
+  entries: ComingUpEntry[];
+  total: number;
+}
+
+export type GithubUrlResult = { url: string; reason: null } | { url: null; reason: string };
+
+// Archive views (M4 F12.4).
+export interface ArchiveQuery {
+  q?: string;
+  workstream?: string;
+  team?: string;
+  outcome?: ("done" | "partial" | "failed" | "cancelled" | "unknown")[];
+  endedAfter?: string;
+  sort?: "newest" | "oldest";
+  projectId?: string | null;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface ArchiveRow extends RunListEntry {
+  itemId: string | null;
+  itemLabel: string | null;
+  itemTitle: string | null;
+  itemRuns: number;
+  workstream: { id: string; name: string; color: string } | null;
+  stage: string | null;
+  followUpOf: string | null;
+  notes: string;
+  round: number;
+  rounds: number;
+}
+
+export interface ArchivePage {
+  rows: ArchiveRow[];
+  total: number;
+  nextCursor: string | null;
+  facets: {
+    workstreams: { id: string; name: string; color: string; count: number }[];
+    none: number;
+    teams: { title: string; count: number }[];
+    unknown: number;
+  };
+}
+
+export type ArchiveAction = { ok: true } | { ok: false; reason: "item-live" | "item-moved" | "item-shipped" | "no-item" | "item-gone" | "team-gone" | "workspace-gone" };
+export interface ItemNow {
+  kind: "inbox" | "live" | "moved" | "shipped" | "ended" | "gone";
+  runId: string | null;
+  status?: WorkItemStatus;
+  workstream?: string | null;
+  stage?: string | null;
+}
+export interface ArchiveCriterion { index: number; text: string; verdict: { met: boolean | null; evidence: string } | null }
+export interface ArchiveDecision { at: string; text: string; result: "pass" | "fail" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" }
+export interface ArchiveTimelineEntry { at: string; text: string }
+export interface ArchiveDetail {
+  row: ArchiveRow;
+  lead: { agent: string | null; model: string | null } | null;
+  closing: { text: string; source: "lead" | "plugin" };
+  hasBrief: boolean;
+  criteria: ArchiveCriterion[];
+  journey: ArchiveRow[];
+  now: ItemNow | null;
+  members: { role: string; agent: string | null; model: string | null; state: "done" | "failed" | "working" | "attention" | "retired"; result: string | null }[];
+  tasks: { id: string; title: string; state: "done" | "dropped" | "open"; owner: string | null; result: string; sentBack: boolean }[];
+  decisions: ArchiveDecision[];
+  changes: string[];
+  timeline: ArchiveTimelineEntry[];
+  followUp: ArchiveAction;
+  reopen: ArchiveAction;
+  problems: { part: string; message: string }[];
 }

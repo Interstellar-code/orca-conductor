@@ -91,6 +91,22 @@ describe("factory event log", () => {
     expect((await later).map(({ text }) => text)).toEqual(["Late"]);
   });
 
+  it("resumes a bounded scan after an invalid record without skipping older events", async () => {
+    const rows = Array.from({ length: 201 }, (_, i) => JSON.stringify({
+      ...eventInput(), id: `2026-12-${String(i + 1).padStart(6, "0")}`, at: T1,
+    }));
+    rows[1] = "invalid";
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    await actual.writeFile(eventMonthFile(dir, "2026-12"), rows.join("\n") + "\n");
+    const options = { limit: 200, budget: 200, include: () => true };
+    const first = await events.scan(options);
+    expect(first.nextBefore).toBe("2026-12-000002");
+    expect(first.events).toHaveLength(199);
+    const second = await events.scan({ ...options, before: first.nextBefore! });
+    expect(second.events.map((event) => event.id)).toEqual(["2026-12-000001"]);
+    expect(second.nextBefore).toBeNull();
+  });
+
   it("accepts a valid cursor older than the since boundary", async () => {
     const old = await events.append(eventInput(), T1);
     await events.append(eventInput(), NEXT_MONTH);
@@ -142,6 +158,18 @@ describe("factory event log", () => {
     const raw = await actual.readFile(file, "utf8");
     expect(raw.startsWith("{")).toBe(true);
     expect((await events.list()).events).toEqual([first]);
+  });
+
+  it("counts matching item events across months without counting other items or projects", async () => {
+    const itemId = "W00000001";
+    await events.append(eventInput({ itemId, projectId: "app" }), T1);
+    await events.append(eventInput({ itemId, projectId: "app", action: "held" }), T2);
+    await events.append(eventInput({ itemId: "W00000002", projectId: "app" }), T3);
+    await events.append(eventInput({ itemId, projectId: "app" }), NEXT_MONTH);
+    await events.append(eventInput({ itemId, projectId: "other" }), NEXT_MONTH);
+    const include = (event: { action: string }) => event.action !== "held";
+    expect(await events.countItem(itemId, { projectId: "app" }, include)).toBe(2);
+    expect(await events.countItem(itemId, { allProjects: true }, include)).toBe(3);
   });
 
   it("filters by itemId, runId and kind, rejects unknown before, and pages from a filtered-out valid cursor", async () => {

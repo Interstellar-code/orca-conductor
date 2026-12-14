@@ -51,11 +51,11 @@ export function buildAutomationRows(
 ): { rows: AutomationRow[]; reason: string | null } {
   const runs = new Map(summary?.automations.map((run) => [run.name, run]));
   const rows: AutomationRow[] = [];
-  for (const { name, runs: runner, command, precheck, status } of probe?.automations ?? []) {
+  for (const { name, runs: runner, command, precheck, status, trigger } of probe?.automations ?? []) {
     const sweep = name === "Intake sweep";
     rows.push({
       name, runs: runner, command, precheck, chip: chips[status],
-      trigger: sweep ? `Every ${intake.sweepMinutes} min` : `github.labeled label=${intake.github.label}`,
+      trigger: status === "unconfigured" ? trigger : sweep ? `Every ${intake.sweepMinutes} min` : `github.labeled label=${intake.github.label}`,
       needs: sweep ? (intake.github.enabled || intake.manual.enabled ? null : "github-or-manual") : (intake.github.enabled ? null : "github"),
       lastRun: lastRun(runs.get(name), now),
     });

@@ -8,16 +8,22 @@
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const { scenarios, fixtureFor } = BoardFixtures;
+  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES } = BoardFixtures;
+  const openedAt = Date.now();
   const requested = params.get("scenario");
-  const scenario = scenarios.includes(requested) ? requested : "running";
+  const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
+  const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
+  const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
   const listeners = new Map();
   const requests = [];
+  const overviewRequests = [];
+  let overviewCalls = 0;
   let summaryCalls = 0;
   let releaseRefresh;
   window.__releaseBoardRefresh = () => releaseRefresh?.();
   window.__boardRequests = requests;
+  window.__overviewRequests = overviewRequests;
   window.__boardFixture = {
     scenario, projects: fixture.projects,
     navigate: (route) => listeners.get("board-navigate")?.forEach((handler) => handler(route)),
@@ -42,6 +48,21 @@
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.boardOverview": {
+            overviewRequests.push(input);
+            if (overviewScenario === "loading") return new Promise(() => {});
+            if (overviewScenario === "call-error" && (params.get("then") !== "error" || overviewCalls++ > 0)) {
+              throw new Error("The factory flow could not be read.");
+            }
+            const view = fixtureOverviewProject(OVERVIEW_FIXTURES[overviewScenario], fixture.projects.find(({ projectId }) => projectId === input.projectId));
+            const groups = params.get("shared-collision") === "yes"
+              ? view.groups.map((group) => group.id === "development" ? { ...group, id: "shared" } : group)
+              : view.groups;
+            return { ...view, groups, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
+          }
+          case "api.openReport":
+            if (params.get("report") === "transport") throw new Error("Report transport failed.");
+            return params.get("report") === "error" ? { ok: false, error: "Report unavailable." } : { ok: true };
           case "api.factorySummary": {
             if (scenario === "refresh-held" && ++summaryCalls > 1) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
@@ -50,6 +71,7 @@
             if (scenario === "summary-error") throw new Error("The summary could not be read.");
             const allProjects = input.allProjects === true;
             return { ...fixture.summary,
+              ...(overview && overviewScenario === "needs-you" ? { waitingOnYou: 5 } : {}),
               ...(allProjects ? { intake: 6, inFlight: 9, waitingOnYou: 5, shippedThisWeek: 2, escalations: 2 } : {}),
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
           }

@@ -1,0 +1,55 @@
+- region "Overview":
+  - complementary:
+    - text: The conductor takes in issues and ideas, routes each one to a workstream, starts the team for each stage and stops at the gates that need you. Open Workstreams to see every work item stage by stage.
+    - button "Hide this tip"
+  - heading "Factory flow" [level=2]
+  - paragraph: "/Who hands what to whom\\. Arrows show the direction; a moving dot is a hand-off in the last \\d+ seconds\\. Select a node to open it: intake opens the Inbox, You opens Approvals, a team opens its run\\./"
+  - text: Development Support Shared Gate
+  - region "Factory flow":
+    - list "Factory flow in numbers":
+      - listitem: "GitHub intake: label: factory · 3 today"
+      - listitem: "Manual intake: added by you · 1 today"
+      - listitem: "/Conductor: Routed today 2, Hand-offs today \\d+, Retry limit 2/"
+      - listitem: "You: 3 waiting on you; 1 approved today"
+      - listitem: "Orca automation: every 5 min, Sweeps intake, Ran 1 min ago · next in 4 min"
+      - listitem: "/plan-review: working, #\\d+ · Intake through Orca automations · 4 of \\d+ tasks/"
+      - listitem: "/plan-build: working, #\\d+ · Rebrand Ensemble to Conductor · 4 of \\d+ tasks/"
+      - listitem: "/bug-triage: waiting on checks, #\\d+ · Triage a report · 4 of \\d+ tasks/"
+      - listitem: "/bug-fix: working, #\\d+ · Fix a report · 4 of \\d+ tasks/"
+      - listitem: "/qa-live: idle, #\\d+ shipped at \\d+:\\d+/"
+      - listitem: "/release: idle, #\\d+ shipped at \\d+:\\d+/"
+    - 'button "GitHub intake: open the Inbox"':
+      - strong: GitHub intake
+      - text: "label: factory · 3 today"
+    - 'button "Manual intake: open the Inbox"':
+      - strong: Manual intake
+      - text: added by you · 1 today
+    - 'button "You: open Approvals"':
+      - strong: You
+      - text: 3 waiting on you
+    - strong: Conductor
+    - text: /web Routed today 2 items Hand-offs today \d+ Retry limit 2 rounds Merge, release · your gate Orca automation every 5 min Sweeps intake Ran 1 min ago · next in 4 min/
+    - strong: Development
+    - text: 2 teams · 7 roles
+    - strong: Support
+    - text: 2 teams · 5 roles
+    - strong: Shared
+    - text: 2 teams · 5 roles
+    - 'button /plan-review: open the run for #\d+/':
+      - strong: plan-review
+      - text: "/▶ working #\\d+ · Intake through Orca automations · 4 of \\d+ tasks/"
+    - 'button /plan-build: open the run for #\d+/':
+      - strong: plan-build
+      - text: "/▶ working #\\d+ · Rebrand Ensemble to Conductor · 4 of \\d+ tasks/"
+    - 'button /bug-triage: open the run for #\d+/':
+      - strong: bug-triage
+      - text: "/◷ waiting on checks #\\d+ · Triage a report · 4 of \\d+ tasks/"
+    - 'button /bug-fix: open the run for #\d+/':
+      - strong: bug-fix
+      - text: "/▶ working #\\d+ · Fix a report · 4 of \\d+ tasks/"
+    - 'button /qa-live: open the run for #\d+/':
+      - strong: qa-live
+      - text: "/idle #\\d+ shipped at \\d+:\\d+/"
+    - 'button /release: open the run for #\d+/':
+      - strong: release
+      - text: "/idle #\\d+ shipped at \\d+:\\d+/"
