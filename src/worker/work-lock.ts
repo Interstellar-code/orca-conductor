@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { digestBrief } from "../shared/approvals";
 import { setTimeout as delay } from "node:timers/promises";
-import { validateFactoryPaths, validateStateFile, workLockDir, workLockOwnerFile } from "../shared/paths";
+import { validateFactoryPaths, workLockDir, workLockOwnerFile } from "../shared/paths";
 import { isTimestamp } from "../shared/work-items";
 
 export const WORK_LOCK_ATTEMPTS = 5;
@@ -26,10 +26,14 @@ export async function assertWorkstreamWriteAdmitted(dir: string, stateRoot: stri
     const operation = join(folder, entry);
     const pending = join(operation, "pending");
     if (!validateFactoryPaths(undefined, operation) || !validateFactoryPaths(undefined, pending)) continue;
-    if ((target.itemId && validateStateFile(join(pending, workstreamDeleteKey(["item", target.itemId]))))
+    const has = async (key: string[]) => lstat(join(pending, workstreamDeleteKey(key))).then(() => true, error => {
+      if (error.code === "ENOENT") return false;
+      throw new Error(`Cannot inspect workstream deletion ${entry}.`, { cause: error });
+    });
+    if ((target.itemId && await has(["item", target.itemId]))
       || (target.workstream && (
-        (target.projectId && validateStateFile(join(pending, workstreamDeleteKey(["project", target.projectId, target.workstream]))))
-        || (target.projectId == null && target.projectPath && validateStateFile(join(pending, workstreamDeleteKey(["path", target.projectPath, target.workstream]))))
+        (target.projectId && await has(["project", target.projectId, target.workstream]))
+        || (target.projectId == null && target.projectPath && await has(["path", target.projectPath, target.workstream]))
       ))) throw new Error(`Retry pending workstream deletion ${entry} before making this change.`);
   }
 }

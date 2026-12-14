@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as atomic from "../src/worker/atomic-write";
 import { EventLog } from "../src/worker/event-log";
+import { ApprovalJournal } from "../src/worker/approvals-log";
+import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems, type FlowLease } from "../src/worker/work-items";
+import { workstreamDeleteKey } from "../src/worker/work-lock";
 import { WorkstreamDeletes } from "../src/worker/workstream-delete";
 import type { WorkItem } from "../src/shared/work-items";
 import type { Flow } from "../src/shared/workstream-flow";
@@ -116,8 +119,31 @@ it.each([1, 2, 3, 4, 5])("retries the persisted delete after effect %i but befor
     await expect(events.append({ kind: "you", action: "settings-changed", actor: "user", projectId: "other", text: "Unrelated write" }, at))
       .resolves.toMatchObject({ projectId: "other" });
     const replay = new WorkstreamDeletes(namespace, undefined, items, new EventLog(namespace));
-    if (failure === 3) await run(lease => replay.replay(lease, async () => projectPath));
-    else await run(lease => replay.start(lease, request));
+    if (failure === 3) {
+      const operation = workstreamDeleteKey([project.projectId, request.operationId]);
+      const journal = join(namespace, "workstream-deletes", operation, "journal.json");
+      const saved = await readFile(journal, "utf8");
+      const marker = join(namespace, "workstream-deletes", operation, "pending", workstreamDeleteKey(["item", active.id]));
+      await rm(marker);
+      await mkdir(marker);
+      await writeFile(journal, "{");
+      await expect(run(lease => replay.replay(lease, async () => projectPath)))
+        .rejects.toThrow(`Cannot read workstream deletion journal ${operation}`);
+      await expect(items.setStatus(active.id, "needs", at)).rejects.toThrow(operation);
+      await expect(items.setStatus(unrelated.id, "open", at)).resolves.toMatchObject({ status: "open" });
+      const approval = new ApprovalJournal(namespace);
+      await expect(approval.transact(async tx => {
+        await tx.prepare("unrelated", { actionId: "unrelated" });
+        return tx.commit("unrelated", null);
+      })).resolves.toMatchObject({ sequence: 1 });
+      await expect(new IntakeStore(namespace).bindRequest(
+        { projectId: "other", projectPath, projectName: "Other" }, "unrelated",
+        { title: "Unrelated intake", kind: "bug", details: "", goesTo: null, openIssue: false }, null, at,
+      )).resolves.toBeDefined();
+      await items.setStatus(unrelated.id, "needs", at);
+      await writeFile(journal, saved);
+      await run(lease => replay.replay(lease, async () => projectPath));
+    } else await run(lease => replay.start(lease, request));
     await expect(readFile(target, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const result = await run(lease => replay.retry(lease, request));
     if (!result) throw new Error("Expected the completed delete receipt");
