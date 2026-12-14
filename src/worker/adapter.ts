@@ -657,7 +657,12 @@ export class OrcaAdapter {
   }
 
   async focusTerminal(terminalId: string): Promise<void> {
-    await this.orca.host.call("terminal.focus", { terminalId }).catch(() => this.runCli(["terminal", "switch", "--terminal", terminalId]).catch(() => undefined));
+    try {
+      await this.orca.host.call("terminal.focus", { terminalId });
+    } catch {
+      const result = await this.runCli<{ navigated?: boolean }>(["terminal", "switch", "--terminal", terminalId]);
+      if (!result?.navigated) throw new Error("Orca could not show that terminal.");
+    }
   }
 
   async closeTerminal(terminalId: string): Promise<void> {

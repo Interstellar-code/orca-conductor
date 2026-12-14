@@ -557,6 +557,9 @@
     ];
     const state = {
       ...base, leads, projects,
+      planners: teamsScene === "planner-focus" ? [{
+        terminalId: "team-planner", file: ".conductor/teams/review.team.json", goal: "", status: "planning", errors: [], startedAt: "2026-12-08T14:00:00Z",
+      }] : [],
       presets: teamsScene === "none" ? [] : [sidebarPreset],
       pluginReady: { cli: params.get("setup") !== "problem", problems: params.get("setup") === "problem" ? ["The Conductor CLI could not be installed."] : [] },
       focused: focused && {
@@ -577,6 +580,7 @@
   };
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const teamsScene = params.get("teams");
+  let plannerFocusFails = teamsScene === "planner-focus";
   let teamReadError = params.get("teamRead") === "error";
   if (params.has("teamRead")) window.__setTeamReadError = (value) => { teamReadError = value; };
   let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
@@ -1144,6 +1148,9 @@
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
             projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
             team: { title: "web", file: ".conductor/teams/web.team.json" },
+            ...(detail.factory?.workstreamId && detail.factory?.blockId ? {
+              where: { workstream: detail.factory.workstreamId, block: detail.factory.blockId },
+            } : {}),
           } };
           if (checksSettled && input.runId === checksId) return { ...detail, factory: { ...detail.factory, waitingOn: null } };
           return JSON.parse(JSON.stringify(detail));
@@ -1162,7 +1169,14 @@
           location.assign(report.href);
           return { ok: true };
         }
-        if (name === "api.focus") { window.__focused.push(input.terminalId); return { ok: true }; }
+        if (name === "api.focus") {
+          if (input.terminalId === "team-planner" && plannerFocusFails) {
+            plannerFocusFails = false;
+            throw new Error("Terminal unavailable.");
+          }
+          window.__focused.push(input.terminalId);
+          return { ok: true };
+        }
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {

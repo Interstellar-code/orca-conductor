@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBoardRunsApi, type BoardRunsDeps } from "../src/worker/board-runs-api";
 import type { RunDetail, RunListEntry } from "../src/shared/views";
 import type { LeadSession } from "../src/worker/store";
+import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 function entry(id: string, projectId: string | null, endedAt: string | null, createdAt = "2026-12-08T12:00:00Z"): RunListEntry {
@@ -49,7 +50,17 @@ describe("board runs reads", () => {
       ["lead:starting", "needs"], ["live", "working"], ["recent", "ended"], ["boundary", "ended"],
     ]);
     expect((await api.boardRuns({ allProjects: true })).map(row => row.id)).toContain("other");
-    expect((await api.boardRuns({ projectId: "A", filter: "needs" })).map(row => row.id)).toEqual(["lead:starting"]);
+    expect(await api.boardRuns({ projectId: "A", filter: "needs" })).toEqual([
+      expect.objectContaining({ id: "lead:starting", leadId: "starting", briefCardId: "brief:starting" }),
+    ]);
+  });
+
+  it("counts only the closed visit that still awaits checks as Working", async () => {
+    const earlier = { ...entry("earlier", "A", "2026-12-08T14:00:00Z"), factory: { ...runWaitingOnChecks, waitingOn: null } };
+    const latest = { ...entry("latest", "A", "2026-12-08T15:00:00Z"), factory: runWaitingOnChecks };
+    const api = setup([earlier, latest]);
+    expect((await api.boardRuns({ projectId: "A" })).map(({ id, status }) => [id, status])).toEqual([["latest", "waiting"], ["earlier", "ended"]]);
+    expect((await api.boardRuns({ projectId: "A", filter: "working" })).map(({ id }) => id)).toEqual(["latest"]);
   });
 
   it("shows a run once as ended when it closes between list reads", async () => {

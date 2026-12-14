@@ -62,6 +62,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
+  let starting = scenario === "runs-starting" || scenario === "runs-chat";
+  let detailFailure = false;
   let probeCalls = 0;
   let retentionCalls = 0;
   let inboxLocked = params.get("feature") === "inbox" && requested === "refresh-held";
@@ -184,6 +186,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },
+    failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
+    restoreRunDetail: () => { detailFailure = false; },
     releaseArchiveSearch: () => releaseArchiveSearch?.(),
     failTeamOperation: () => failTeamOperation?.(),
     restoreTeamUsage: () => { teamUsageUnavailable = false; },
@@ -213,9 +218,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
           return new Promise(() => {});
         }
         switch (name) {
-          case "api.approvals":
-            if (scenario === "approvals-loaded" || scenario === "approvals-empty") return fixture.approvals(input);
-            break;
+          case "api.approvals": return fixture.approvals(input);
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
             return null;
@@ -302,15 +305,30 @@ function projectWorkstreams({ projectId, name: projectName }) {
               ? workstreams().live : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
-          case "api.boardRuns":
+          case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
-            if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
+            if (!input.allProjects && input.projectId !== "web") return [];
+            if (starting) {
+              const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
+              const row = { ...boardRunsFixture[1], id: `lead:${leadId}`, leadId, kind: "starting", title: "Starting run",
+                factory: null, status: "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
+              return [row, boardRunsFixture[0]];
+            }
+            if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
             return params.get("archive") === "paged"
               ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
               : boardRunsFixture;
-          case "api.boardRunDetail":
+          }
+          case "api.boardRunDetail": {
+            if (detailFailure) throw new Error("Run detail unavailable");
+            if (params.get("archive") === "paged" && input.runId === "R38" && (input.allProjects || input.projectId === "web")) {
+              return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
-            return activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            const detail = activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
+          }
+          case "api.focus": throw new Error("Terminal is gone.");
           case "api.openRunWorktree":
             return (input.runId === "second" || input.runId === "lead:starting") && input.projectId === "web"
               ? { ok: true, opened: true, path: "/checkout/build" }

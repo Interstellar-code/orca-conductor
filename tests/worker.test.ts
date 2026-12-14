@@ -657,6 +657,17 @@ beforeEach(async () => {
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
 });
 
+it("reports terminal focus outcome from Orca's CLI when the host cannot focus it", async () => {
+  const call = vi.fn().mockRejectedValue(new Error("Host focus unavailable"));
+  const adapter = new OrcaAdapter({ ...worker, host: { ...worker.host, call } });
+  const cli = vi.spyOn(adapter, "runCli");
+  cli.mockResolvedValueOnce({ navigated: true }).mockResolvedValueOnce({ navigated: false }).mockRejectedValueOnce(new Error("Terminal is gone"));
+  await adapter.focusTerminal("lead1");
+  expect(cli).toHaveBeenCalledWith(["terminal", "switch", "--terminal", "lead1"]);
+  await expect(adapter.focusTerminal("lead1")).rejects.toThrow("could not show that terminal");
+  await expect(adapter.focusTerminal("lead1")).rejects.toThrow("Terminal is gone");
+});
+
 describe("openWorktree", () => {
   it("focuses a live run's lead and falls back to the stored checkout", async () => {
     const workspace: WorkspaceRow = { id: "w", kind: "folder", name: "Review", project: "Review", projectId: "review", path: root, branch: null, hostId: "local" };

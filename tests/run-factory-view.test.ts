@@ -103,7 +103,11 @@ it("resolves legacy names from IDs and omits the factory projection for one-off 
   const missing = qaRun(runId(3), "WFFFFFFFF", 2);
   for (const run of [legacy, oneOff, missing]) await store.create(run);
   expect((await api.runDetail({ runId: legacy.id }))?.factory).toMatchObject({ workstreamName: "Renamed Support", workstreamColor: flow.color, blockTitle: "Renamed QA" });
-  expect((await api.runDetail({ runId: legacy.id }))?.boardLocator).toEqual({ projectId, team: null });
+  expect((await api.runDetail({ runId: legacy.id }))?.boardLocator).toEqual({ projectId, team: null, where: { workstream, block: "qa" } });
+  const removed = { ...qaRun(runId(5), id, 1), block: "removed", blockTitle: "Original stage" };
+  await store.create(removed);
+  expect(await api.runDetail({ runId: removed.id })).toMatchObject({ factory: { blockTitle: "Original stage" }, boardLocator: { projectId } });
+  expect((await api.runDetail({ runId: removed.id }))?.boardLocator?.where).toBeUndefined();
   const unresolvable = { ...qaRun(runId(4), id, 1), projectId: "unknown-project" };
   await store.create(unresolvable);
   expect((await api.runDetail({ runId: unresolvable.id }))?.boardLocator?.projectId ?? null).toBeNull();

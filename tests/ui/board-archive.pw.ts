@@ -3,7 +3,7 @@ import type {} from "../../dev/board-harness";
 import { openBoardPage } from "./board-harness";
 import { expectNoSideScroll } from "./harness";
 
-type HarnessRequests = Window & { __boardRequests: { name: string; input: { q?: string; cursor?: string; endedAfter?: string } }[] };
+type HarnessRequests = { __boardRequests: { name: string; input: { q?: string; cursor?: string; endedAfter?: string } }[] };
 async function archiveRequests(page: Page) {
   return page.evaluate(() => {
     const harness = window as unknown as HarnessRequests;

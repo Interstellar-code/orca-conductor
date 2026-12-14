@@ -87,6 +87,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   const [narrowDetail, setNarrowDetail] = useState(!!selected);
   const backButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const restoreListFocus = useRef(false);
   const generation = useRef(0);
   const loaded = useRef(50);
   const filters = useMemo<Query>(() => ({
@@ -140,6 +141,10 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   }, [routeRun]);
   useEffect(() => {
     if (narrowDetail) backButton.current?.focus();
+    else if (restoreListFocus.current) {
+      restoreListFocus.current = false;
+      list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    }
   }, [narrowDetail]);
   useEffect(() => {
     let active = true;
@@ -240,7 +245,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
       </footer>}
     </div>
     <div className="ba-detail">
-      <button ref={backButton} className="btn sm ghost ba-back" onClick={() => { setNarrowDetail(false); requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()); }}>← Back to list</button>
+      <button ref={backButton} className="btn sm ghost ba-back" onClick={() => { restoreListFocus.current = true; setNarrowDetail(false); }}>← Back to list</button>
       {actionNotice?.runId === selected && <p className="ba-notice" role="status">{actionNotice.text}</p>}
       {selected && !detail && !detailError && <p className="small muted" role="status">Loading run…</p>}
       {detailError && <p className="ba-alert" role="alert">Could not load run: {detailError} <button className="btn sm" onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}

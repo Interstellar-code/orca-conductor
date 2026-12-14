@@ -22,6 +22,9 @@ declare global {
       navigate(route: BoardRoute): void;
       routeTo(route: BoardRoute): void;
       releaseArchiveSearch(): void;
+      completeStarting(): void;
+      failRunDetail(): void;
+      restoreRunDetail(): void;
     };
   }
 }

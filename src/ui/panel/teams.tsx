@@ -27,6 +27,7 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
   const [goal, setGoal] = useState("");
   const [planName, setPlanName] = useState("");
   const [planning, setPlanning] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; error: string | null } | null>(null);
   useEffect(load, [state.presets.length]);
   const rename = (id: string, value: string) => {
@@ -106,9 +107,14 @@ export function TeamsTab({ state, refresh, onEditPreset }: { state: AppState; re
             <div key={job.terminalId} className="row small" style={{ "--gap": "6px" } as CSSProperties}>
               {job.status === "planning" ? <Spinner /> : <Icon name={job.status === "done" ? "check" : "alert"} style={{ color: job.status === "done" ? "var(--ok)" : "var(--bad)" }} />}
               <span className="grow ellipsis">{t(job.status === "planning" ? "app.teams.planning" : job.status === "done" ? "app.teams.planned" : "app.teams.planFailed", { file: job.file.split("/").pop() ?? job.file })}</span>
-              {job.status === "done" ? <Button size="sm" variant="ghost" icon="external" onClick={() => open(job.file)} /> : <Button size="sm" variant="ghost" icon="terminal" title={t("app.focus")} onClick={() => void call("focus", { terminalId: job.terminalId })} />}
+              {job.status === "done" ? <Button size="sm" variant="ghost" icon="external" onClick={() => open(job.file)} /> : <Button size="sm" variant="ghost" icon="terminal" title={t("app.focus")} onClick={() => {
+                setFocusError(null);
+                void call("focus", { terminalId: job.terminalId }).catch((reason: unknown) =>
+                  setFocusError(t("app.teams.planFocusFailed", { error: reason instanceof Error ? reason.message : String(reason) })));
+              }} />}
             </div>
           ))}
+          {focusError && <p role="alert" className="tiny bad">{focusError}</p>}
         </div>
       ) : null}
 

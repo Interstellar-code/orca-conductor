@@ -1,6 +1,7 @@
 // The full run from the worker, refreshed when the worker reports a change and polled while the run is active.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RunDetail } from "../../shared/views";
+import type { BoardScope } from "../board/tabs";
 import { call, onChanged } from "../orca";
 
 export interface RunDetailState {
@@ -12,7 +13,7 @@ export interface RunDetailState {
   refresh(): Promise<void>;
 }
 
-export function useRunDetail(runId: string | null, pollMs = 3000): RunDetailState {
+export function useRunDetail(runId: string | null, scope?: BoardScope): RunDetailState {
   const [state, setState] = useState<Omit<RunDetailState, "refresh">>({ run: null, loading: true, error: null, loadedAt: 0 });
   const current = useRef(runId);
   const busy = useRef(false);
@@ -28,7 +29,7 @@ export function useRunDetail(runId: string | null, pollMs = 3000): RunDetailStat
     }
     busy.current = true;
     try {
-      const run = await call("runDetail", { runId });
+      const run = scope ? await call("boardRunDetail", { ...scope, runId }) : await call("runDetail", { runId });
       if (current.current === runId) setState({ run: run ?? null, loading: false, error: null, loadedAt: Date.now() });
     } catch (error) {
       if (current.current === runId) setState((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error.message : String(error) }));
@@ -39,7 +40,7 @@ export function useRunDetail(runId: string | null, pollMs = 3000): RunDetailStat
         void load();
       }
     }
-  }, [runId]);
+  }, [runId, scope]);
 
   useEffect(() => {
     setState({ run: null, loading: true, error: null, loadedAt: 0 });
@@ -51,10 +52,10 @@ export function useRunDetail(runId: string | null, pollMs = 3000): RunDetailStat
 
   const active = state.run?.status === "active";
   useEffect(() => {
-    if (!active || !pollMs) return;
-    const timer = setInterval(() => void load(), pollMs);
+    if (!active) return;
+    const timer = setInterval(() => void load(), 3000);
     return () => clearInterval(timer);
-  }, [active, load, pollMs]);
+  }, [active, load]);
 
   return { ...state, refresh: load };
 }
