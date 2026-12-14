@@ -6,6 +6,7 @@ import { componentsOf, type RunEvent } from "../src/shared/flow";
 import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
+import type { TeamsView } from "../src/ui/board/teams";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
@@ -13,6 +14,8 @@ export const scenarios = [
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
+  "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
+  "teams-loading", "teams-usage-unavailable", "teams-open-error",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -43,6 +46,10 @@ export function fixtureFor(scenario: BoardScenario) {
     inFlight: quiet ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
+  if (scenario === "settings-flow-warning") {
+    summary.problems = ["Project web: the engine skips it (invalid-flow): Support is invalid."];
+    summary.automations.push({ name: "GitHub label trigger", enabled: true, lastRunAt: null, nextAt: null, state: "never", reason: null, detail: null });
+  }
   const missing = { ok: false, error: { code: "no_project", path: "", message: "Project not found." } } as const;
   function status(id: string): FactoryStatusResult {
     if (!projects.some((project) => project.projectId === id)) return missing;
@@ -52,15 +59,20 @@ export function fixtureFor(scenario: BoardScenario) {
       sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error") return { ok: false, error: { code: "no_project", path: "", message: "The settings could not be read." } };
+    if (scenario === "settings-error") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
-    if (scenario === "settings" || scenario === "settings-unconfigured") {
+    if (scenario === "settings-hold-route") settings.decisions.route = { fallback: "hold" };
+    if (scenario.startsWith("settings") && scenario !== "settings-defaults") {
       settings.gates.reworkLimit = 2;
       settings.gates.escalateAfterHours = 4;
-      if (scenario === "settings") settings.archive = { keepDays: 45, keepAtLeast: 150 };
+      if (scenario !== "settings-unconfigured") {
+        settings.intake.github.repository = "example/software";
+        settings.archive = { keepDays: 45, keepAtLeast: 150 };
+        settings.routing.rules.push({ id: "long-path", when: { filesUnder: [`src/${"deeply-nested-directory/".repeat(7)}`] }, goesTo: { workstream: "docs", block: null } });
+      }
     }
     const state = status(id);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
@@ -118,10 +130,28 @@ export const boardRunsFixture: BoardRunRow[] = [
   endedAt: status === "ended" ? ago(5) : null,
 }));
 
-const buildTeamFile = ".conductor/teams/build.team.json";
-export const boardTeamsFixture = {
-  files: [{ file: buildTeamFile, title: "Build", team: { ...PRESET_TEAMS[0]!.team, name: "Build" }, errors: [] }],
-  presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }], usage: null,
+const planBuildPreset = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
+const buildTeamFile = ".conductor/teams/plan-build.team.json";
+export const brokenTeamFile = ".conductor/teams/broken.team.json";
+export const brokenTeamSource = '{ "name": "Broken", "goal": ';
+export const emptyBoardTeams: TeamsView = { files: [], presets: [], usage: {} };
+export const boardTeamsFixture: TeamsView = {
+  files: [
+    { file: buildTeamFile, title: "Build", team: { ...planBuildPreset.team, name: "Build",
+      goal: "Implement the requested change.", roles: [
+        { ...planBuildPreset.team.roles[0]!, folders: ["src/"], instructions: "Build the approved change." },
+        { ...planBuildPreset.team.roles[2]!, instructions: "Check correctness and regression coverage." },
+      ] }, errors: [] },
+    { file: ".conductor/teams/qa-unused.team.json", title: "QA spare", team: { ...planBuildPreset.team, name: "QA spare",
+      goal: "Verify the delivered change.", roles: [] }, errors: [] },
+    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."] },
+  ],
+  presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }],
+  usage: {
+    [buildTeamFile]: [
+      { workstreamId: "development", blockId: "build", label: "Development › Build" },
+    ],
+  },
 };
 
 export function boardRunDetail(id: string): RunDetail | null {

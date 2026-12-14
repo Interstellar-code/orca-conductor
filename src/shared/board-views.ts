@@ -202,6 +202,7 @@ export interface ArchiveRow extends RunListEntry {
   itemRuns: number;
   workstream: { id: string; name: string; color: string } | null;
   stage: string | null;
+  stageId?: string;
   followUpOf: string | null;
   notes: string;
   round: number;
@@ -234,6 +235,7 @@ export interface ArchiveTimelineEntry { at: string; text: string }
 export interface ArchiveDetail {
   row: ArchiveRow;
   lead: { agent: string | null; model: string | null } | null;
+  teamFile?: string;
   closing: { text: string; source: "lead" | "plugin" };
   hasBrief: boolean;
   criteria: ArchiveCriterion[];

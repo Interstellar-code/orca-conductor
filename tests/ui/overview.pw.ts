@@ -226,6 +226,16 @@ test("Paused header follows every tab and reads after exact focused writes in Al
   expect(writes(await requests(page))).toEqual([{ name: "api.resume", input: { projectId: "project" } }, { name: "api.pause", input: { projectId: "project" } }]);
 });
 
+test("all-projects live teams shows failed inventory without hiding healthy projects", async ({ page }) => {
+  await openOverview(page, "all-projects", 480, { teamsPartial: "1" });
+  const overview = panel(page);
+  await expect(overview.getByRole("heading", { name: "web · Shared", exact: true })).toBeVisible();
+  await expect(overview.getByRole("heading", { name: "support · Shared", exact: true })).toHaveCount(0);
+  await expect(overview.getByRole("alert")).toContainText("support: Could not read .conductor/teams/ (ENOTDIR).");
+  await expectNoSideScroll(page);
+  await expectLook(page, overview, "overview-partial-teams-480.png");
+});
+
 test("A→B→A holds the write guard, rebinds readback, and discards obsolete status", async ({ page }) => {
   await openOverview(page, "project-switch");
   await expect(resume(page)).toBeEnabled();

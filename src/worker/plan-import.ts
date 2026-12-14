@@ -6,9 +6,9 @@ import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { MAX_PLAN_BYTES, parsePlan, projectPlan, validatePlan } from "../shared/plan-template";
-import { matchPreset, TEAM_SUFFIX, type Preset, type Team } from "../shared/team";
+import { matchPreset, type Preset, type Team } from "../shared/team";
 import type { TeamSource } from "./store";
-import { AmbiguousPresetError, teamFiles } from "./teams";
+import { AmbiguousPresetError, findTeamFile, teamFiles, type TeamFile } from "./teams";
 
 interface ImportIssue {
   path: string;
@@ -44,8 +44,11 @@ export class InvalidPlanTeamFileError extends Error {}
 
 /** As with --team: explicit checkout file, title or filename stem, then a preset. */
 export async function resolvePlanTeam(root: string, name: string, presets: readonly Preset[] | (() => Promise<readonly Preset[]>)): Promise<ResolvedPlanTeam | null> {
-  const key = name.toLowerCase();
-  const file = (await teamFiles(root)).find((candidate) => candidate.file === name || candidate.title.toLowerCase() === key || candidate.file.toLowerCase().endsWith(`/${key}${TEAM_SUFFIX}`));
+  return resolvePlanTeamFromFiles(await teamFiles(root), name, presets);
+}
+
+export async function resolvePlanTeamFromFiles(files: readonly TeamFile[], name: string, presets: readonly Preset[] | (() => Promise<readonly Preset[]>)): Promise<ResolvedPlanTeam | null> {
+  const file = findTeamFile(files, name);
   if (file) {
     if (!file.team) throw new InvalidPlanTeamFileError(`The team file ${file.file} has problems: ${file.errors.join("; ")}`);
     return { team: file.team, source: { kind: "file", file: file.file } };

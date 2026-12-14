@@ -1,7 +1,7 @@
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
@@ -36,7 +36,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { capabilityCatalog } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
@@ -53,7 +53,7 @@ import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
 import { readWorkstreams } from "./workstreams";
-import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
+import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
 import { readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
@@ -591,7 +591,7 @@ export function createApi(deps: ApiDeps) {
   function projectRouting(project: FactoryProject): Promise<RoutingView> {
     return readRouting(project, async (routing) => ({
       ok: true, projectId: project.projectId, ...await routing.list(project),
-      manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+      manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" },
     }));
   }
 
@@ -616,8 +616,14 @@ export function createApi(deps: ApiDeps) {
     for (const project of list) {
       // Team files come from the project's main checkout.
       const root = workspaces.find((workspace) => workspace.projectId === project.id && workspace.path === project.path)?.path ?? project.path;
-      const files = await teamFiles(root);
-      views.push({ id: project.id, name: project.name, path: project.path, kind: project.kind, hostId: project.hostId, teams: files.map((file) => ({ file: file.file, title: file.title, errors: file.errors, mode: file.team?.mode ?? null })) });
+      const { id, name, path, kind, hostId } = project;
+      try {
+        const files = await teamFiles(root);
+        views.push({ id, name, path, kind, hostId, teams: files.map((file) => ({ file: file.file, title: file.title, errors: file.errors, mode: file.team?.mode ?? null })) });
+      } catch (error) {
+        if (!(error instanceof TeamDirectoryReadError)) throw error;
+        views.push({ id, name, path, kind, hostId, teams: [], teamProblem: error.message });
+      }
     }
     return views;
   }
@@ -858,9 +864,10 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Opens a file of the checkout at `root` in Orca (a team file opens in the team editor). */
-  async function openFileAt(root: string, file: string): Promise<{ ok: boolean; error?: string }> {
+  async function openFileAt(root: string, file: string, projectId?: string): Promise<{ ok: boolean; error?: string }> {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row = workspaces.find((entry) => entry.path === root);
+    const row = workspaces.find((entry) => entry.path === root && (projectId === undefined
+      || (entry.projectId === projectId && (entry.hostId === "local" || entry.hostId === null))));
     if (!row) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
       await adapter.openFile(row.id, file);
@@ -1038,6 +1045,19 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
+    async settingsOpenFile({ projectId }: { projectId?: string } = {}): Promise<{ ok: boolean; error?: string }> {
+      if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) return { ok: false, error: project.error.message };
+      const file = `${PROJECT_DIR}/factory.json`;
+      try {
+        if ((await lstat(join(project.root, PROJECT_DIR))).isDirectory() &&
+          (await lstat(join(project.root, file))).isFile()) return openFileAt(project.root, file, project.projectId);
+      } catch {
+        // A missing or unreadable path is not a request to create it.
+      }
+      return { ok: false, error: "There is no accessible factory.json file in this project." };
+    },
     factoryStatus: (selector: ProjectSelector = {}) => factoryControl(selector),
     pause: (selector: ProjectSelector = {}, source: "panel" | "cli" | "socket" = "socket") => factoryControl(selector, true, source),
     saveFactorySettings: (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
@@ -1103,8 +1123,17 @@ export function createApi(deps: ApiDeps) {
       await store.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca)]);
       const runs = store.allRuns();
-      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, presets, eventLog })));
-      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
+      const views = await Promise.all(readers.map(async (project): Promise<WorkstreamsView> => {
+        try {
+          return await readWorkstreams(project, { items, runs, presets, eventLog });
+        } catch (error) {
+          if (!allProjects || !(error instanceof TeamDirectoryReadError)) throw error;
+          return { workstreams: [], teams: [], projectProblems: [{ projectId: project.projectId, projectName: project.projectName, message: error.message }] };
+        }
+      }));
+      const projectProblems = views.flatMap((view) => view.projectProblems ?? []);
+      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams),
+        ...(projectProblems.length && { projectProblems }) };
     },
     saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
@@ -1292,38 +1321,42 @@ export function createApi(deps: ApiDeps) {
   }
   async function archiveRows(projectId?: string, selector?: { runId: string } | { itemId: string }): Promise<ArchiveRow[]> {
     await store.load();
-    const [workspaces, items] = await Promise.all([
-      adapter.listWorkspaces().catch(() => []),
-      workItems.all(),
-    ]);
+    const workspaces = await adapter.listWorkspaces().catch(() => []);
     const leads = new Map(resolveProjects(store.leads(), workspaces).map((lead) => [lead.terminalId, lead]));
     const paths = projectsByPath(workspaces);
-    const itemIndex = new Map(items.map((item) => [item.id, item]));
+    const items = new Map<string, WorkItem | null>();
     const project = projectViews();
     const rows: ArchiveRow[] = [];
     const live = store.allRuns();
 
     async function add(entry: ReturnType<typeof runEntry>, summary?: NonNullable<ReturnType<Store["archivedRuns"]>[number]["archiveSummary"]>) {
       const itemId = summary?.itemId ?? null;
-      if (selector && ("runId" in selector ? selector.runId !== entry.id : selector.itemId !== itemId)) return;
-      const candidate = itemId ? itemIndex.get(itemId) : undefined;
-      const owningProject = summary?.projectId ?? entry.projectId ?? candidate?.projectId ?? null;
+      const knownProject = summary?.projectId ?? entry.projectId;
+      if (projectId !== undefined && knownProject != null && knownProject !== projectId) return;
+      // List metadata is optional; detail reads the item separately and reports any failure.
+      if (itemId && !items.has(itemId)) items.set(itemId, await workItems.getForArchive(itemId).catch(() => null));
+      const candidate = itemId ? items.get(itemId) : null;
+      const owningProject = knownProject ?? candidate?.projectId ?? null;
       if (projectId !== undefined && owningProject !== projectId) return;
       const item = candidate?.projectId === owningProject ? candidate : undefined;
       const flow = owningProject && summary?.workstream ? (await project(owningProject))?.flows.get(summary.workstream) : undefined;
+      const stage = flow?.blocks.find(({ id }) => id === summary?.block);
       rows.push({ ...entry, projectId: owningProject, itemId, itemLabel: item ? itemLabel(item) : null,
         itemTitle: item?.title ?? null, itemRuns: 0,
         workstream: summary?.workstream ? { id: summary.workstream, name: summary.workstreamName ?? flow?.name ?? summary.workstream, color: flow?.color ?? "" } : null,
-        stage: summary?.blockTitle ?? flow?.blocks.find(({ id }) => id === summary?.block)?.title ?? summary?.block ?? null,
+        stage: summary?.blockTitle ?? stage?.title ?? summary?.block ?? null,
+        ...(stage && { stageId: stage.id }),
         followUpOf: summary?.followUpOf ?? null, notes: summary?.notes ?? "", round: summary?.round ?? 1, rounds: summary?.rounds ?? 1 });
     }
     const ids = new Set(live.map((run) => run.id));
-    await Promise.all([
-      ...live.filter((run) => run.status === "closed" && (!selector || ("runId" in selector ? run.id === selector.runId : run.itemId === selector.itemId)))
-        .map((run) => add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run))),
-      ...store.archivedRuns().filter((row) => !ids.has(row.id) && (!selector || ("runId" in selector ? row.id === selector.runId : row.archiveSummary?.itemId === selector.itemId)))
-        .map((row) => add(archivedEntry(row, leads.get(row.leadAgentId), row.projectPath ? paths.get(row.projectPath) : null), row.archiveSummary)),
-    ]);
+    for (const run of live) {
+      if (run.status !== "closed" || (selector && ("runId" in selector ? run.id !== selector.runId : run.itemId !== selector.itemId))) continue;
+      await add(runEntry(run, leads.get(run.leadAgentId)), archiveSummary(run));
+    }
+    for (const row of store.archivedRuns()) {
+      if (ids.has(row.id) || (selector && ("runId" in selector ? row.id !== selector.runId : row.archiveSummary?.itemId !== selector.itemId))) continue;
+      await add(archivedEntry(row, leads.get(row.leadAgentId), row.projectPath ? paths.get(row.projectPath) : null), row.archiveSummary);
+    }
     return rows;
   }
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
@@ -1387,13 +1420,22 @@ export function createApi(deps: ApiDeps) {
       rows: (projectId) => archiveRows(projectId),
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),
-      runDetail: api.runDetail, rawRun,
+      rawRun,
+      member: (id) => store.member(id) ?? null,
       lead(id) {
         const lead = store.lead(id);
         return lead ? { agent: lead.team.lead.agent, model: lead.team.lead.model ?? null, path: lead.path, projectId: lead.projectId } : null;
       },
+      async teamFile(run, projectId) {
+        const lead = store.lead(run.leadAgentId);
+        if (!lead || (lead.projectId && lead.projectId !== projectId) || lead.source.kind !== "file") return;
+        const { file } = lead.source;
+        if (file !== `${TEAMS_DIR}/${baseName(file)}` || !file.endsWith(TEAM_SUFFIX)) return;
+        const selected = await factoryRoot(adapter, { projectId });
+        if (selected.ok && existsSync(join(selected.root, file))) return file;
+      },
       workspaceExists: existsSync,
-      item: async (id) => await workItems.get(id) ?? null,
+      item: (id) => workItems.getForArchive(id),
       events: (runId) => history(undefined, runId),
       liveRuns: async () => { await store.load(); return store.allRuns().filter((run) => run.status === "active"); },
       resolveProject: (projectId) => resolveProject({ projectId }),
@@ -1474,11 +1516,17 @@ export function createApi(deps: ApiDeps) {
     }),
     async boardTeams({ projectId }: { projectId: string }) {
       const { root } = await requireProject({ projectId });
-      const [files, presets, streams] = await Promise.all([
-        teamFiles(root), readPresets(orca), api.workstreams({ projectId }).catch(() => null),
+      const [files, presets, catalog] = await Promise.all([
+        teamFiles(root), readPresets(orca), readWorkstreamCatalog(root).catch(() => null),
       ]);
-      const usage = streams && Object.fromEntries(streams.teams.map(({ teamKey, stages }) => [teamKey,
-        stages.map(({ workstreamId, blockId, workstream }) => ({ workstreamId, blockId, label: workstream }))]));
+      // A broken flow may contain references we cannot see. Do not report the readable subset as complete.
+      if (!catalog || catalog.bad.length || files.some((file) => file.unreadable)) return { files, presets, usage: null };
+      const usage: Record<string, { workstreamId: string; blockId: string; label: string }[]> = {};
+      for (const { id, flow } of catalog.files) for (const block of flow.blocks) {
+        if (block.kind !== "team" || !block.team || block.team.startsWith("preset:")) continue;
+        const entry = findTeamFile(files, block.team);
+        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id, blockId: block.id, label: `${flow.name} › ${block.title}` });
+      }
       return { files, presets, usage };
     },
     async boardTeamRead(input: { projectId: string; file: string }) {
@@ -1503,7 +1551,8 @@ export function createApi(deps: ApiDeps) {
     },
     async openBoardTeam({ projectId, file }: { projectId: string; file: string }) {
       const { root } = await requireProject({ projectId });
-      if (!(await teamFiles(root)).some((entry) => entry.file === file)) return { ok: false, error: "Team file not found." };
+      const entry = (await teamFiles(root)).find((entry) => entry.file === file);
+      if (!entry?.team) return { ok: false, error: entry?.unreadable ? "Could not read the team file." : entry ? "The team file is invalid. View its source instead." : "Team file not found." };
       return openFileAt(root, file);
     },
   };
