@@ -94,7 +94,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
   const tiles = view && !error && !view.problems.length ? statTiles(view.counts) : null;
   const labels = [t("board.approvals.waitingOnYou"), t("board.approvals.waitingOnLead"), t("board.approvals.escalated"), t("board.approvals.approvedToday", { byYou: "–", byLeads: "–" })];
   return <section className="stack board-approvals">
-    <header className="board-approval-header"><h2>{t("board.tabs.approvals")}</h2><p className="small muted">Review what's waiting here. Take owner actions in the Conductor sidebar panel.</p></header>
+    <header className="board-approval-header"><h2>{t("board.tabs.approvals")}</h2><p className="small muted">{t("board.approvals.description")}</p></header>
     <div className="board-approval-stats">{labels.map((label, index) => <div className={`card board-approval-stat tone-${tiles?.[index]?.tone ?? "muted"}`} key={index}>
       <strong>{tiles?.[index]?.value ?? "–"}</strong><span className="small muted">{tiles?.[index]?.label ?? label}</span>
     </div>)}</div>
@@ -117,7 +117,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}
         {showAll && fullComingUp.error && <Banner tone="error" action={<Button size="sm" onClick={fullComingUp.retry}>{t("app.retry")}</Button>}>{fullComingUp.error}</Banner>}
       </section>
-      <section className="stack board-approval-plans"><div className="board-approval-section-head"><h3>Plans the team lead approves, not you</h3></div>
+      <section className="stack board-approval-plans"><div className="board-approval-section-head"><h3>{t("board.approvals.plansHeading")}</h3></div>
         {endedTitle && <p className="small muted" role="status">{t("board.approvals.runEnded", { title: endedTitle })}</p>}
         {error && <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t(view ? "approvals.staleView" : "approvals.readFailed", { error })}</Banner>}
         {view && <MemberPlans runs={view.memberPlans} picked={picked} onPick={(id) => { setEndedTitle(null); onPick(id); }} now={now} />}
@@ -143,8 +143,8 @@ function MemberPlans({ runs, picked, onPick, now }: { runs: MemberPlanRun[]; pic
     {sortPlans(picked.plans).map((plan) => <article className="card stack board-plan" key={plan.taskId}>
       <div className="row wrap board-plan-head"><strong>{plan.taskId} · {plan.title}</strong><span className={`board-plan-status plan-${plan.status}`}>{t(`flow.plans.${plan.status}`)}</span></div>
       <p className="tiny muted">{[plan.member ?? plan.role, plan.status !== "pending" ? t(plan.delivered ? "flow.plans.delivered" : "flow.plans.notDelivered") : null, t("flow.tasks.updated", { ago: agoText(plan.updatedAt, now) })].filter(Boolean).join(" · ")}</p>
-      <div className={`board-plan-fields${plan.verdict ? " has-verdict" : ""}`}><div><span className="tiny muted">Plan</span><p className="board-plan-text">{plan.text}</p></div>
-      {plan.verdict && <div><span className="tiny muted">Team lead</span><p className="board-plan-verdict">{plan.verdict}</p></div>}</div>
+      <div className={`board-plan-fields${plan.verdict ? " has-verdict" : ""}`}><div><span className="tiny muted">{t("board.approvals.planLabel")}</span><p className="board-plan-text">{plan.text}</p></div>
+      {plan.verdict && <div><span className="tiny muted">{t("board.approvals.leadLabel")}</span><p className="board-plan-verdict">{plan.verdict}</p></div>}</div>
     </article>)}
   </>;
 }
