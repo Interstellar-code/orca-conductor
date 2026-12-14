@@ -9,7 +9,8 @@ import type { EventLog } from "./event-log";
 
 const querySchema = z.strictObject({
   filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(),
-  before: z.string().regex(EVENT_ID).optional(), limit: z.int().min(0).max(100).default(50),
+  before: z.string().regex(EVENT_ID).optional(), through: z.string().regex(EVENT_ID).optional(),
+  limit: z.int().min(0).max(100).default(50),
   tabs: z.array(z.enum(BOARD_TABS.map((tab) => tab.id) as [typeof BOARD_TABS[number]["id"], ...typeof BOARD_TABS[number]["id"][]])).optional(),
   projectId: z.string().min(1).optional(), workspacePath: z.string().refine(isAbsolute).optional(), allProjects: z.boolean().optional(),
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
@@ -49,6 +50,7 @@ export function boardActivity(deps: ActivityDeps) {
 
     const { events, nextBefore } = await deps.eventLog.scan({
       before: input.before,
+      through: input.through,
       limit: input.limit,
       budget: 2000,
       include(event) {

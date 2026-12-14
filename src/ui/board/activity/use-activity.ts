@@ -6,11 +6,13 @@ import type { BoardScope } from "../tabs";
 import { mergePages } from "./model";
 
 type State = { page: ActivityPage | null; loading: boolean; loadingOlder: boolean; error: string | null; olderError: string | null };
-export type ActivityState = State & { loadOlder(): Promise<void>; retry(): void };
+export type ActivityState = State & { through?: string | null; loadOlder(): Promise<void>; retry(): void };
 const initial: State = { page: null, loading: true, loadingOlder: false, error: null, olderError: null };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+// Preserve a scanned boundary or a visible tail at the end, not a completely empty feed.
+const loadedThrough = (page: ActivityPage | null) => page?.nextBefore ?? (page?.rows.length ? null : undefined);
 
-export function useActivity(filter: ActivityFilter, itemId: string | undefined, scope: BoardScope, tabs: BoardTab[], refreshKey: number, restoreThrough?: string): ActivityState {
+export function useActivity(filter: ActivityFilter, itemId: string | undefined, scope: BoardScope, tabs: BoardTab[], refreshKey: number, restoreThrough?: string | null): ActivityState {
   const queryKey = JSON.stringify({ ...scope, tabs, filter, itemId });
   const [result, setResult] = useState({ queryKey, state: initial });
   const initialView = useRef({ queryKey, through: restoreThrough });
@@ -23,6 +25,7 @@ export function useActivity(filter: ActivityFilter, itemId: string | undefined, 
     let pendingOlder = false;
     let state = initial;
     const query = JSON.parse(queryKey) as ActivityQuery;
+    if (initialView.current.queryKey !== queryKey) initialView.current.through = undefined;
     const update = (next: State) => { state = next; setResult({ queryKey, state }); };
     const load = async (direction: "head" | "older") => {
       if (!active) return;
@@ -38,28 +41,24 @@ export function useActivity(filter: ActivityFilter, itemId: string | undefined, 
       if (direction === "older") update({ ...state, loadingOlder: true, olderError: null });
       else if (!previous) update({ ...state, loading: true, error: null });
       try {
-        let page = await call("boardActivity", { ...query, before });
+        const through = direction === "head" ? (previous ? loadedThrough(previous) : initialView.current.through) : undefined;
+        const range = { ...query, through: through ?? undefined };
+        let page = await call("boardActivity", { ...range, before });
         if (!active) return;
         if (direction === "older" && previous) {
           page = { ...previous, rows: mergePages(page.rows, previous.rows), nextBefore: page.nextBefore };
-        } else {
-          // Refresh through the displayed tail, not just the head. This also reads the
-          // gap when more than one page arrived and refreshes the old rows' destinations.
-          const through = previous?.nextBefore ?? previous?.rows.at(-1)?.id
-            ?? (initialView.current.queryKey === queryKey ? initialView.current.through : undefined);
-          if (through && page.nextBefore && page.nextBefore > through) {
-            const rows = [...page.rows];
-            let cursor: string | null = page.nextBefore;
-            while (cursor && cursor > through) {
-              const next: ActivityPage = await call("boardActivity", { ...query, before: cursor, limit: 100 });
-              if (!active) return;
-              for (const row of next.rows) rows.push(row);
-              cursor = next.nextBefore;
-            }
-            page = { ...page, rows, nextBefore: cursor };
+        } else if (through !== undefined && page.nextBefore && page.nextBefore !== through) {
+          const rows = page.rows;
+          let cursor: string | null = page.nextBefore;
+          while (cursor && cursor !== through) {
+            const next: ActivityPage = await call("boardActivity", { ...range, before: cursor, limit: 100 });
+            if (!active) return;
+            for (const row of next.rows) rows.push(row);
+            cursor = next.nextBefore;
           }
+          page = { ...page, nextBefore: cursor };
         }
-        update({ page, loading: false, loadingOlder: false, error: null, olderError: direction === "head" ? state.olderError : null });
+        update({ page, loading: false, loadingOlder: false, error: null, olderError: direction === "head" && page.nextBefore ? state.olderError : null });
       } catch (error) {
         if (!active) return;
         if (direction === "older") update({ ...state, loadingOlder: false, olderError: message(error) });
@@ -84,8 +83,10 @@ export function useActivity(filter: ActivityFilter, itemId: string | undefined, 
       controls.current?.refresh();
     }
   }, [refreshKey]);
+  const state = result.queryKey === queryKey ? result.state : initial;
   return {
-    ...(result.queryKey === queryKey ? result.state : initial),
+    ...state,
+    through: loadedThrough(state.page),
     loadOlder: async () => { await controls.current?.older(); },
     retry: () => controls.current?.refresh(),
   };

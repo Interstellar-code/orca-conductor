@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { ACTIVITY_FILTERS, type ActivityFilter } from "../../../shared/board-activity";
 import type { BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
@@ -7,7 +8,7 @@ import { Handoffs } from "./handoffs";
 import { useActivity } from "./use-activity";
 import "./activity.css";
 
-type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number; through?: string; scrollScope?: string };
+type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number; through?: string | null; scrollScope?: string };
 
 export function ActivityTab({ scope, route, go, viewState, setViewState, refreshKey, readyTabs = ["activity"] }: BoardTabProps & { readyTabs?: BoardTab[] }) {
   const saved = (viewState && typeof viewState === "object" ? viewState : {}) as View;
@@ -30,8 +31,12 @@ export function ActivityTab({ scope, route, go, viewState, setViewState, refresh
 function ActivityFeed({ view, scope, readyTabs, refreshKey, go, setViewState }: Pick<BoardTabProps, "scope" | "refreshKey" | "go" | "setViewState"> & { view: View; readyTabs: BoardTab[] }) {
   const kind = view.kind ?? "all";
   const data = useActivity(kind, view.item, scope, readyTabs, refreshKey, view.through);
+  const { page, through } = data;
+  useLayoutEffect(() => {
+    if (page && through !== view.through) setViewState({ ...view, through });
+  }, [page, through, view, setViewState]);
   return <Feed data={data} filter={kind} item={view.item} go={go} scrollTop={view.scrollTop ?? 0}
-    onScroll={(scrollTop) => setViewState({ ...view, scrollTop, through: data.page?.nextBefore ?? data.page?.rows.at(-1)?.id })}
+    onScroll={(scrollTop) => setViewState({ ...view, scrollTop })}
     onFilter={(next) => { if (next !== kind) setViewState({ ...view, kind: next, scrollTop: 0, through: undefined }); }}
     onItem={(next) => setViewState({ ...view, item: next, scrollTop: 0, through: undefined })} />;
 }

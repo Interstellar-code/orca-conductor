@@ -33665,8 +33665,10 @@ var EventLog = class {
     }
     return count2;
   }
-  async scan({ before, limit, budget, include }) {
+  async scan({ before, through, limit, budget, include }) {
     if (before !== void 0 && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    if (through !== void 0 && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
+    const throughMonth = through?.slice(0, 7);
     const months = await this.months();
     const events = [];
     let remaining = budget;
@@ -33675,6 +33677,7 @@ var EventLog = class {
       const month = months[m];
       if (!pastCursor && month > before.slice(0, 7)) continue;
       if (!pastCursor && month < before.slice(0, 7)) break;
+      if (throughMonth && month < throughMonth) break;
       const { lines } = await this.lines(month);
       let index = lines.length - 1;
       if (!pastCursor) {
@@ -33683,13 +33686,14 @@ var EventLog = class {
         index = slot - 2;
         pastCursor = true;
       }
-      for (; index >= 0; index--) {
+      const floor = month === throughMonth ? Number(through.slice(8)) - 1 : -1;
+      for (; index >= 0 && index >= floor; index--) {
         const event = this.record(month, index, lines[index]);
         if (event && include(event)) {
           delete event.dedupKey;
           events.push(event);
         }
-        if (--remaining === 0 || events.length === limit) {
+        if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
         }
       }
@@ -36579,6 +36583,7 @@ var querySchema = external_exports.strictObject({
   filter: external_exports.enum(ACTIVITY_FILTERS).default("all"),
   itemId: external_exports.string().regex(WORK_ITEM_ID).optional(),
   before: external_exports.string().regex(EVENT_ID).optional(),
+  through: external_exports.string().regex(EVENT_ID).optional(),
   limit: external_exports.int().min(0).max(100).default(50),
   tabs: external_exports.array(external_exports.enum(BOARD_TABS.map((tab) => tab.id))).optional(),
   projectId: external_exports.string().min(1).optional(),
@@ -36610,6 +36615,7 @@ function boardActivity(deps) {
     if (input2.limit === 0) return { rows: [], nextBefore: null, count: count2, item };
     const { events, nextBefore } = await deps.eventLog.scan({
       before: input2.before,
+      through: input2.through,
       limit: input2.limit,
       budget: 2e3,
       include(event) {

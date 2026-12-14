@@ -57,9 +57,13 @@ describe("board activity", () => {
       expect(first.rows).toEqual([]);
       expect(first.nextBefore).toBe(event(103).id);
       expect(first.count).toBe(1052);
-      const second = await read({ itemId, filter: "command", limit: 1, before: first.nextBefore! });
-      expect(second.rows.map((row) => row.id)).toEqual([event(1).id]);
-      expect(second.count).toBe(1052);
+      const bounded = await read({ itemId, filter: "command", limit: 1, before: first.nextBefore!, through: event(50).id });
+      expect(bounded.rows).toEqual([]);
+      expect(bounded.nextBefore).toBe(event(50).id);
+      const older = await read({ itemId, filter: "command", limit: 1, before: bounded.nextBefore!, through: event(1).id });
+      expect(older.rows.map((row) => row.id)).toEqual([event(1).id]);
+      expect(older.nextBefore).toBeNull();
+      expect(older.count).toBe(1052);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -142,7 +146,7 @@ describe("board activity", () => {
   });
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
-    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
+    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
     const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
     await expect(broken({})).rejects.toThrow("locked");
   });

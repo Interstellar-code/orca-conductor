@@ -45,10 +45,11 @@ test("refresh bridges a multipage burst and updates destinations on already-load
     const request = bridge.request.bind(bridge);
     const id = (slot: number) => `2026-12-${String(slot).padStart(6, "0")}`;
     let head = 0;
-    bridge.request = ((name: string, input: { before?: string; limit?: number }) => {
+    bridge.request = ((name: string, input: { before?: string; through?: string; limit?: number }) => {
       if (name !== "api.boardActivity") return request(name, input);
-      const latest = input.before ? Number(input.before.slice(8)) - 1 : ++head === 1 ? 110 : 300;
-      const slots = Array.from({ length: Math.min(input.limit ?? 50, latest) }, (_, index) => latest - index);
+      const latest = input.before ? Number(input.before.slice(8)) - 1 : ++head === 1 ? 110 : 298 + head;
+      const floor = input.through ? Number(input.through.slice(8)) : 1;
+      const slots = Array.from({ length: Math.min(input.limit ?? 50, latest - floor + 1) }, (_, index) => latest - index);
       const rows = slots.map((slot) => ({ id: id(slot), at: "2026-12-08T16:00:00Z", kind: "command", filter: "command", text: `Event ${slot}`, meta: "", actor: "user", itemId: null, itemLabel: null, runId: null,
         target: slot === 50 && head === 1 ? { tab: "inbox" } : null }));
       return Promise.resolve({ rows, nextBefore: slots.at(-1)! > 1 ? id(slots.at(-1)!) : null, count: null, item: null });
@@ -59,10 +60,14 @@ test("refresh bridges a multipage burst and updates destinations on already-load
   await expect(page.getByText("Event 61", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Load older events" }).click();
   await expect(page.getByRole("button", { name: "Command Event 50", exact: true })).toBeVisible();
-  await refresh.click();
-  await expect.poll(async () => (await page.locator(".activity-copy strong").allTextContents()).slice(0, 290))
-    .toEqual(Array.from({ length: 290 }, (_, i) => `Event ${300 - i}`));
+  const rows = page.locator(".activity-copy strong");
+  for (const latest of [300, 301, 302]) {
+    await refresh.click();
+    await expect(rows).toHaveText(Array.from({ length: latest - 10 }, (_, i) => `Event ${latest - i}`));
+  }
   await expect(page.getByRole("button", { name: "Command Event 50", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load older events" }).click();
+  await expect(rows).toHaveText(Array.from({ length: 302 }, (_, i) => `Event ${302 - i}`));
 });
 
 test("Back reopens the filtered feed at its loaded scroll position", async ({ page }) => {
@@ -95,6 +100,39 @@ test("Back reopens the filtered feed at its loaded scroll position", async ({ pa
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(before);
 });
 
+test("Back keeps unscrolled older events without replaying them after filter changes", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "activity-empty" });
+  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = ((name: string, input: { filter?: string; before?: string }) => {
+      if (name !== "api.boardActivity" || input.filter !== "command") return request(name, input);
+      const slot = input.before ? 1 : 2;
+      return Promise.resolve({
+        rows: [{ id: `2026-12-00000${slot}`, at: "2026-12-08T16:00:00Z", kind: "command", filter: "command",
+          text: slot === 2 ? "Recent command" : "Older command", meta: "", target: slot === 2 ? { tab: "inbox" } : null }],
+        nextBefore: input.before ? null : "2026-12-000002", count: null, item: null,
+      });
+    }) as typeof bridge.request;
+  });
+  const commands = page.getByRole("button", { name: "Commands", exact: true });
+  const older = page.getByRole("button", { name: "Load older events" });
+  const recent = page.getByRole("button", { name: "Command Recent command", exact: true });
+  await commands.click();
+  await older.click();
+  await expect(page.getByText("Older command", { exact: true })).toBeVisible();
+  expect(await page.locator(".activity-list").evaluate((list) => list.scrollTop)).toBe(0);
+  await recent.click();
+  await page.getByRole("button", { name: "Back to Activity" }).click();
+  await expect(page.getByText("Older command", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await commands.click();
+  await expect(older).toBeVisible();
+  await expect(page.getByText("Older command", { exact: true })).toHaveCount(0);
+});
+
 test("keyboard picker opens, pages, selects a delegation, and closes on Escape", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "board" });
   const picker = page.getByRole("button", { name: /Pick a run/ });
@@ -106,8 +144,12 @@ test("keyboard picker opens, pages, selects a delegation, and closes on Escape",
   const more = page.getByRole("menuitem", { name: "Load more" });
   await expect(more).toBeFocused();
   await more.press("Enter");
+  await expect(more).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: /First live run/ })).toBeFocused();
   const ended = page.getByRole("menuitem", { name: /Ended run.*Ended/ });
-  await ended.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(ended).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(picker).toBeFocused();
   await expect(page.getByRole("button", { name: /Ended run →/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Task split 3", exact: true })).toBeVisible();
@@ -153,6 +195,23 @@ test("feed failures retry without erasing the loaded page", async ({ page }) => 
   await expect(alert).toContainText("Could not load older events: The event log is locked.");
   await expect(page.getByText("Factory paused", { exact: true })).toBeVisible();
   await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Load older events" })).toHaveCount(0);
+});
+
+test("refresh clears the older retry if the feed now ends at the head", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "activity-older-error", feature: "activity" });
+  await page.getByRole("button", { name: "Load older events" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Could not load older events: The event log is locked.");
+  await page.evaluate(() => {
+    const bridge = window.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = ((name: string, input: unknown) => name !== "api.boardActivity" ? request(name, input) :
+      Promise.resolve({ rows: [], nextBefore: null, count: null, item: null })) as typeof bridge.request;
+  });
+  await page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByText("No factory activity yet.")).toBeVisible();
   await expect(alert).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Load older events" })).toHaveCount(0);
 });

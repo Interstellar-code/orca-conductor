@@ -49,7 +49,11 @@ export function RunPicker({ runs, picked, onPick, onMore, hasMore, onOpenPicked,
       items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length]?.focus();
     }}>
       {runs.map((run) => <button type="button" role="menuitem" tabIndex={-1} className={run.id === picked?.id ? "selected" : ""} key={run.id} onClick={() => { onPick(run); close(); }}><span className="mono">{run.team}</span><span>{run.factory?.itemLabel ? `${run.factory.itemLabel} · ` : ""}{run.title}</span>{run.status === "closed" && <span className="badge">{t("board.activity.ended")}</span>}</button>)}
-      {hasMore && <button type="button" role="menuitem" tabIndex={-1} onClick={onMore}>{t("board.activity.loadMore")}</button>}
+      {hasMore && <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
+        // The paging button can disappear; keep focus on a run next to the newly loaded page.
+        (event.currentTarget.previousElementSibling as HTMLButtonElement | null)?.focus();
+        onMore();
+      }}>{t("board.activity.loadMore")}</button>}
     </div>}
   </div>;
 }
