@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { closingOf } from "../shared/archive-detail";
 import { lstatSync, mkdirSync } from "node:fs";
-import { readdir, readFile, rename } from "node:fs/promises";
+import { readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
@@ -64,6 +64,7 @@ export interface LeadSession {
   factoryKickoff?: { effectId: string; run: Run };
   /** Worker-held display snapshot carried through PendingLaunch.lead to kickoff. */
   runLink?: FactoryRunLink;
+  followUpOf?: string;
   agentSessionId: string | null;
   createdAt: string;
   endedAt: string | null;
@@ -149,6 +150,7 @@ const archiveRowSchema = z.object({
     itemId: z.string().nullable(), projectId: z.string().nullable(), workstream: z.string().nullable(),
     block: z.string().nullable(), workstreamName: z.string().nullable(), blockTitle: z.string().nullable(),
     notes: z.string(), round: z.number(), rounds: z.number(),
+    followUpOf: z.string().nullable().optional(),
   }).optional(),
 });
 const archiveRetryReceiptSchema = z.object({
@@ -170,6 +172,7 @@ export function archiveSummary(run: Run) {
     workstream: run.workstream ?? null, block: run.block ?? null,
     workstreamName: run.workstreamName ?? null, blockTitle: run.blockTitle ?? null,
     notes: closingOf(run).text, round: run.round, rounds: run.rounds,
+    followUpOf: run.followUpOf ?? null,
   };
 }
 
@@ -406,6 +409,63 @@ export class Store {
       await this.saveArchiveIndex();
       this.onChange(id);
     });
+  }
+
+  /** Only retention removes archive files; archiveRun and archiveEnded only move them. */
+  removeArchived(id: string): Promise<void> {
+    if (!ARCHIVED_RUN_ID.test(id)) return Promise.reject(new Error(`Invalid run id: ${id}`));
+    return this.queueRun(id, async () => {
+      if (this.runs.has(id) || validateStateFile(join(this.dir, "runs", `${id}.json`))) {
+        throw new Error(`Run ${id} is still in runs.`);
+      }
+      const path = join(this.archiveDir, `${id}.json`);
+      if (!validateStateFile(path) || !this.archiveIndex.get(id)) throw new Error(`Archived run ${id} was not found.`);
+      await unlink(path);
+      this.archiveIndex.delete(id);
+      for (let i = this.archivedRetryReceipts.length - 1; i >= 0; i--) {
+        if (this.archivedRetryReceipts[i].runId === id) this.archivedRetryReceipts.splice(i, 1);
+      }
+      await this.saveArchiveIndex();
+      this.onChange(id);
+    });
+  }
+
+  /** Refuse retention if load skipped or could not account for any run file. */
+  async retentionRuns(): Promise<{ archived: ArchivedRunRow[]; runs: Run[] }> {
+    const archived = this.archivedRuns();
+    const archivedNames = (await readdir(this.archiveDir)).filter((name) => name !== "index.json" && name.endsWith(".json"));
+    if (archivedNames.length !== archived.length || archivedNames.some((name) =>
+      !ARCHIVED_RUN_ID.test(name.slice(0, -5)) || !this.archiveIndex.get(name.slice(0, -5)))) {
+      throw new Error("Archive contains unreadable or unindexed runs.");
+    }
+    for (const row of archived) {
+      const path = join(this.archiveDir, `${row.id}.json`);
+      if (!validateStateFile(path)) throw new Error(`Archived run ${row.id} is missing.`);
+      const raw: unknown = JSON.parse(await readFile(path, "utf8"));
+      if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== row.id
+        || !("status" in raw) || raw.status !== "closed"
+        || !("updatedAt" in raw) || typeof raw.updatedAt !== "string"
+        || ("supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string")) {
+        throw new Error(`Invalid archived run ${row.id}.`);
+      }
+    }
+    const names = (await readdir(join(this.dir, "runs"))).filter((name) => name.endsWith(".json"));
+    if (names.length !== this.runs.size || names.some((name) =>
+      !ARCHIVED_RUN_ID.test(name.slice(0, -5)) || !this.runs.has(name.slice(0, -5)))) {
+      throw new Error("Runs contain unreadable or unindexed records.");
+    }
+    for (const name of names) {
+      const id = name.slice(0, -5);
+      if (!validateStateFile(join(this.dir, "runs", name))) throw new Error(`Run ${id} is missing.`);
+      const raw: unknown = JSON.parse(await readFile(join(this.dir, "runs", name), "utf8"));
+      if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== id
+        || !("status" in raw) || (raw.status !== "active" && raw.status !== "closed")
+        || !("updatedAt" in raw) || typeof raw.updatedAt !== "string"
+        || ("supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string")) {
+        throw new Error(`Invalid run ${id}.`);
+      }
+    }
+    return { archived, runs: this.allRuns() };
   }
 
   hasFactoryRetry(itemId: string, authorizationId: string): boolean {

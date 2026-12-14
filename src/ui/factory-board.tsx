@@ -65,9 +65,11 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     : projects ? <Empty icon="alert">{t("board.projectGone")} <Button onClick={() => selectScope("all")}>{t("board.scope.allProjects")}</Button></Empty>
     : <div role="status"><Spinner /> {t("board.loading")}</div>}</div>;
   return <BoardShell registry={registry} subscribeNavigation={subscribeNavigation} scope={scope} refreshKey={refreshKey}
-    renderHeader={({ go }) => <>
+    renderHeader={({ go, changeScope }) => <>
       <BoardHeader projectName={project?.name} projectMissing={!project && selection === "project"}
-        scope={selection ?? "project"} selectScope={selectScope}
+        scope={selection ?? "project"} selectScope={(choice) => {
+          if (choice !== selection) changeScope(() => selectScope(choice), choice === "project" ? projectId : undefined);
+        }}
         data={data} now={now} loading={loading} refresh={refresh}
         openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })} />
       {error && <p role="alert">{error}</p>}

@@ -120,19 +120,19 @@ function MemberPlans({ runs, picked, onPick, now }: { runs: MemberPlanRun[]; pic
   const statuses = ["pending", "rejected", "approved"] as const;
   const counts = [picked.counts.waiting, picked.counts.sentBack, picked.counts.approved];
   return <>
-    <label className="stack small">{t("board.approvals.pickRun")}<select className="select" value={picked.runId} onChange={(event) => onPick(event.target.value)}>
+    <label className="stack small board-plan-pick">{t("board.approvals.pickRun")}<select className="select" value={picked.runId} onChange={(event) => onPick(event.target.value)}>
       {sortPlanRuns(runs).map((run) => <option key={run.runId} value={run.runId}>{planRunLabel(run)}{run.counts.waiting ? ` · ${run.counts.waiting}` : ""}</option>)}
     </select></label>
     <Button size="sm" onClick={() => { setError(null); void call("openReport", { runId: picked.runId }).then((result) => { if (!result.ok) setError(result.error ?? ""); }, (reason: unknown) => setError(String(reason))); }}>{picked.title} →</Button>
     {error && <Banner tone="error">{error}</Banner>}
     <p className="small muted">{t("board.approvals.plansAbout")}</p>
-    <div className="board-plan-stats">{statuses.map((status, i) => <div className="card" key={status}><strong>{counts[i]}</strong><p className="small muted">{t(`flow.plans.${status}`)}</p></div>)}</div>
+    <div className="board-plan-stats">{statuses.map((status, i) => <div className={`card board-plan-stat plan-${status}`} key={status}><strong>{counts[i]}</strong><p className="small muted">{t(`flow.plans.${status}`)}</p></div>)}</div>
     {!picked.plans.length && <Empty icon="clipboard"><strong>{t("board.approvals.noPlans")}</strong><p>{t("board.approvals.noPlansHint")}</p></Empty>}
-    {sortPlans(picked.plans).map((plan) => <article className="card stack" key={plan.taskId}>
-      <div className="row wrap"><strong>{plan.taskId} · {plan.title}</strong><span className="muted">{t(`flow.plans.${plan.status}`)}</span></div>
+    {sortPlans(picked.plans).map((plan) => <article className="card stack board-plan" key={plan.taskId}>
+      <div className="row wrap board-plan-head"><strong>{plan.taskId} · {plan.title}</strong><span className={`board-plan-status plan-${plan.status}`}>{t(`flow.plans.${plan.status}`)}</span></div>
       <p className="tiny muted">{[plan.member ?? plan.role, plan.status !== "pending" ? t(plan.delivered ? "flow.plans.delivered" : "flow.plans.notDelivered") : null, t("flow.tasks.updated", { ago: agoText(plan.updatedAt, now) })].filter(Boolean).join(" · ")}</p>
-      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{plan.text}</p>
-      {plan.verdict && <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{plan.verdict}</p>}
+      <p className="board-plan-text">{plan.text}</p>
+      {plan.verdict && <p className="board-plan-verdict">{plan.verdict}</p>}
     </article>)}
   </>;
 }

@@ -42,11 +42,14 @@ export function WorkstreamsTab(props: Props) {
   if (!projectId) return <p>{t("app.noFocusedProject")}</p>;
   if (loading) return <p role="status">{text("loading")}</p>;
   return <section className="wf-host">
-    {error && <div role="alert">{text("error", { message: error })} <button type="button" onClick={retry}>Retry</button></div>}
+    {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
     {value && <>
       <header className="wf-header">
-        {"allProjects" in props.scope && props.projects.length > 1 && <label>{text("project")} <select value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>}
-        <nav aria-label="Workstreams">{value.flows.flows.map((flow) => <button type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}{value.flows.bad.map((flow) => <button type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}</nav>
+        {"allProjects" in props.scope && props.projects.length > 1 && <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>}
+        <nav aria-label="Workstreams">
+          {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
+          {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
+        </nav>
         {entry && <span className="muted">{text("savedPath", { path: entry.path })}</span>}{props.headerActions}
       </header>
       {!entry && !bad && (chosen ? <p role="status">Workstream not found in this project.</p> : <p>{text("noFiles")} <code>orca-conductor workstreams install development</code></p>)}
@@ -58,12 +61,12 @@ export function WorkstreamsTab(props: Props) {
           {state.showRuns === false ? <p>{text("runsHidden")}</p> : model.running.length ? model.running.map((row) => <button className="wf-running" type="button" key={row.id} onClick={() => update({ block: row.id })}>{row.stage && <small>{text("stage", { stage: row.stage })}</small>}<strong>{row.title}</strong><span>{row.text}</span></button>) : <p>{text("nothingRunning", { name: entry.flow.name })}</p>}
           <p>{model.summaryLine}</p></aside>
           <div className="wf-content"><FlowCanvas model={model} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
-          {block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
-            {block.kind === "team" && <button ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
-            {block.kind === "start" && <label>Where items come from<input readOnly value={block.sub} /></label>}
-            {block.kind === "team" && <><label>Team<input readOnly value={block.team} /></label><label>{text("doneWhen")}<input readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
-            {block.kind === "decision" && <><label>Question<input readOnly value={block.question} /></label><label>Decision point<input readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
-            {block.kind === "command" && <label>{text("command")}<input readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
+          {block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
+            {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
+            {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
+            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label><label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
+            {block.kind === "decision" && <><label>Question<input className="input" readOnly value={block.question} /></label><label>Decision point<input className="input" readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
+            {block.kind === "command" && <label>{text("command")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
             {block.kind === "end" && <p>{block.sub}</p>}
             {block.kind === "gate" && <p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p>}
             {block.kind === "command" && <p>{text("whatItDoes")}: {text(block.mode === "run" ? "runThenContinue" : "checkYesNo")}</p>}

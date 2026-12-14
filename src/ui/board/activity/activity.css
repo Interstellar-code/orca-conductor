@@ -28,3 +28,6 @@ button.activity-row-main { cursor: pointer; } button.activity-row-main:hover str
 .activity-run-menu button:hover, .activity-run-menu button:focus, .activity-run-menu button.selected { background: var(--secondary); }
 .activity-handoffs .r-page { min-width: 0; }
 @media (max-width: 850px) { .activity-columns { flex-wrap: wrap; } .activity-feed, .activity-handoffs { flex: 1 1 100%; } }
+.activity-row { background: var(--card); }
+.activity-row + .activity-row { margin-top: 4px; }
+.activity-tab > header p { margin: 2px 0 14px; font-size: 12px; }

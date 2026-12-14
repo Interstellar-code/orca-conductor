@@ -1444,7 +1444,16 @@ export const STRINGS = {
     "waitingOnLead": "Waiting on a team lead",
     "escalated": "Escalated",
     "escalatedPart": "Escalated, part of the {{count}} above",
-    "approvedToday": "Approved today: {{byYou}} by you, {{byLeads}} by team leads"
+    "approvedToday": "Approved today: {{byYou}} by you, {{byLeads}} by team leads",
+    "plansHeading": "Member plans",
+    "noRuns": "No active team runs",
+    "noRunsHint": "Member plans appear here when a team run is active.",
+    "pickRun": "Team run",
+    "plansAbout": "Team leads approve member plans.",
+    "noPlans": "No member plans",
+    "noPlansHint": "Submitted plans will appear here.",
+    "runEnded": "{{title}} ended.",
+    "unavailable": "Undo is available in sidebar Approvals."
    }
   }
  }

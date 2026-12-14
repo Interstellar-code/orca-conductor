@@ -123,6 +123,13 @@
               ? [{ name: "GitHub label trigger", status: "unconfigured" }] : [] };
           case "api.routing": return { ok: true, rules: [], projectId: input.projectId };
           case "api.factoryStatus": return fixture.status(input.projectId);
+          case "api.archiveRetention": {
+            const limited = scenario !== "settings-defaults";
+            return { ok: true, keepDays: limited ? 45 : null, keepAtLeast: limited ? 150 : 200,
+              ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
+              keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
+              last: null, storePath: "/archive" };
+          }
           case "api.factorySettings":
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
             return fixture.settings(input.projectId);

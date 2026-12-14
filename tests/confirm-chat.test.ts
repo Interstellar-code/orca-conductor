@@ -222,6 +222,16 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+it("requires a fresh reply after a revised follow-up brief appears in chat", async () => {
+  await store.setLead({ ...lead(), followUpOf: "R00000001" });
+  fake.conversation = [user("Please correct the list")];
+  expect((await recordBrief()).isError).toBe(false);
+  fake.conversation = [user("Please correct the list"), user("Go ahead"), assistant("Goal: A todo list")];
+  expect((await shim("kickoff", { userConfirmation: "Go ahead" })).isError).toBe(true);
+  fake.conversation.push(user("Go ahead"));
+  expect((await shim("kickoff", { userConfirmation: "Go ahead" })).isError).toBe(false);
+});
+
 describe("a terminal lead without reply markers confirms a start --plan brief", () => {
   const goal = "Build the notes importer";
   // The launch prompt as the terminal shows it: typed input over several paragraphs, the brief inside it.

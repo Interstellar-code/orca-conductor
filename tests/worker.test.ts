@@ -202,6 +202,69 @@ function factoryApi(runStore = store, adapter: OrcaAdapter = fake) {
   return { api, workItems, eventLog };
 }
 
+it("starts an Archive follow-up with a linked but unconfirmed brief and no copied approval", async () => {
+  const projectId = "follow-up-project";
+  const original = createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Original",
+    brief: { title: "Original", goal: "Keep the goal", requirements: ["Accessible"], acceptance: ["Works"], constraints: [], outOfScope: [], userConfirmation: "Old approval" },
+    approvalId: "old-approval", now: "2026-12-01T10:00:00Z" });
+  await store.setLead({ ...lead("team"), projectId });
+  await store.create({ ...addTasks(original, [{ title: "Remaining work", role: "writer" }], "lead", original.createdAt).run,
+    projectId, status: "closed", endedAt: "2026-12-02T10:00:00Z" });
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", kind: "worktree", name: "test", projectId, path: root, branch: "main", hostId: "local" }]);
+  const { api, eventLog } = factoryApi();
+  const result = await api.archiveFollowUp({ runId: original.id, allProjects: true });
+  expect(result).toMatchObject({ ok: true, terminalId: "term_m1" });
+  const session = store.lead("term_m1");
+  expect(session).toMatchObject({ projectId, followUpOf: original.id, brief: { brief: { goal: "Keep the goal" }, tasks: [{ title: "Remaining work", role: "writer" }] } });
+  expect(session?.brief?.brief).not.toHaveProperty("userConfirmation");
+  expect(session?.brief).not.toHaveProperty("confirmedBy");
+  expect(session?.brief).not.toHaveProperty("plan");
+  expect(store.leadRun("term_m1", false)).toBeUndefined();
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Old approval" })).isError).toBe(true);
+  expect(fake.launched).toHaveLength(1);
+  expect((await eventLog.list()).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "follow-up-started", runId: original.id })]));
+  const screen = ["⏺ Original brief.", "❯ Go ahead with the original.", "⏺ Recording the correction."];
+  const terminal = vi.spyOn(fake, "readTerminal").mockResolvedValue(screen);
+  expect((await shim("term_m1", "brief", {
+    brief: { title: "Revised", goal: "Use the corrected goal", requirements: ["Corrected goal"], acceptance: ["Checked"] }, roles: ["writer"],
+  })).isError).toBe(false);
+  terminal.mockResolvedValue(["❯ Go ahead with the original.", "⏺ Revised brief: Use the corrected goal."]);
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Go ahead with the original." })).isError).toBe(true);
+  terminal.mockResolvedValue([...screen, "❯ Go ahead with the revised brief.", "⏺ Revised brief: Use the corrected goal."]);
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Go ahead with the revised brief." })).isError).toBe(true);
+  terminal.mockResolvedValue([...screen, "⏺ Revised brief: Use the corrected goal.", "❯ Go ahead with the revised brief."]);
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Go ahead with the revised brief." })).isError).toBe(false);
+  const followUp = store.leadRun("term_m1", true);
+  expect(followUp).toMatchObject({ followUpOf: original.id, itemId: null, title: "Revised" });
+  expect(followUp?.approvalId ?? null).toBeNull();
+});
+
+it("preserves a formed role for follow-ups to runs on a candidate-only team", async () => {
+  const projectId = "follow-up-project";
+  const original = createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Original", now: "2026-12-01T10:00:00Z" });
+  const session = lead("team");
+  const runtime = { agent: "claude", model: undefined, effort: undefined, notes: "Writes documentation" };
+  await store.setLead({ ...session, projectId, team: { ...session.team, roles: [], candidates: [{ name: "scribe", ...runtime }] },
+    roles: [{ name: "writer", candidate: "scribe", agent: runtime.agent, instructions: runtime.notes, folders: ["docs"], createdAt: original.createdAt }] });
+  await store.create({ ...addTasks(original, [{ title: "Remaining work", role: "writer" }], "lead", original.createdAt).run,
+    projectId, status: "closed", endedAt: "2026-12-02T10:00:00Z" });
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", kind: "worktree", name: "test", projectId, path: root, branch: "main", hostId: "local" }]);
+  const { api } = factoryApi();
+  expect(await api.archiveFollowUp({ runId: original.id, allProjects: true })).toMatchObject({ ok: true, terminalId: "term_m1" });
+  expect(store.lead("term_m1")).toMatchObject({
+    roles: [{ name: "writer", candidate: "scribe", folders: ["docs"] }],
+    brief: { roles: ["writer"], tasks: [{ title: "Remaining work", role: "writer" }] },
+  });
+});
+
+it("refuses legacy confirmation for an Archive follow-up", async () => {
+  const brief = { title: "Original", goal: "Keep the goal", requirements: [], acceptance: [], constraints: [], outOfScope: [] };
+  await store.setLead({ ...lead("team"), followUpOf: "R00000001", brief: { brief, roles: ["writer"], rounds: 1, reason: "", tasks: [], planApproval: false, seq: 0, at: new Date().toISOString() } });
+  const { api } = factoryApi();
+  expect(await api.confirmBrief({ terminalId: "lead1" })).toEqual({ ok: false, notified: false });
+  expect(store.pendingBrief("lead1")?.confirmedBy).toBeUndefined();
+});
+
 describe("approval reads and owner confirmation", () => {
   const projectId = "queue-project";
   const at = "2026-12-08T15:00:00.000Z";
@@ -253,6 +316,7 @@ describe("approval reads and owner confirmation", () => {
     const { registry, approvals, confirm, notify, handlers } = ownerRegistry(source);
     try {
       await pendingBrief();
+      await store.setLead({ ...store.lead("lead1")!, followUpOf: "R00000001" });
       const [card] = (await source.api.approvals({ projectId })).cards;
       const input = { projectId, cardId: card.id, revision: card.revision };
       for (const action of OWNER_ACTION_NAMES) expect(source.api).not.toHaveProperty(action);
@@ -1006,11 +1070,11 @@ describe("tabs of a team run", () => {
     if (!checked.ok) throw new Error(checked.errors.join("\n"));
     return checked.team;
   };
-  const kickoff = async (team: Team) => {
+  const kickoff = async (team: Team, reviewerAfter = [2]) => {
     await store.setLead({ ...lead("team"), team });
     const recorded = await shim("lead1", "brief", {
       brief: { title: "Tabs", goal: "g", requirements: ["r"], acceptance: ["a"] },
-      tasks: [{ title: "Build it", role: "builder" }, { title: "Document it", role: "docs", after: [1] }, { title: "Review it", role: "reviewer", after: [2] }],
+      tasks: [{ title: "Build it", role: "builder" }, { title: "Document it", role: "docs", after: [1] }, { title: "Review it", role: "reviewer", after: reviewerAfter }],
     });
     expect(recorded.isError).toBe(false);
     await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
@@ -1036,6 +1100,34 @@ describe("tabs of a team run", () => {
     // The reviewer opens once its task is ready.
     await vi.waitFor(() => expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(true));
     expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]);
+  });
+
+  it("starts a role with ready work only after its configured prerequisite reports done", async () => {
+    const team = tabTeam({ shareTabs: false });
+    const run = await kickoff({
+      ...team, version: 2,
+      roles: team.roles.map((role) => role.name === "reviewer"
+        ? { ...role, start: { kind: "after", roles: ["builder"], result: "done" } }
+        : role),
+    }, []);
+    const builder = fake.launched.find((entry) => entry.prompt.includes('You are "builder"'))!;
+    expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(false);
+
+    expect((await shim(builder.terminalId, "task", { action: "claim" })).text).toContain("T1 is yours");
+    expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(false);
+    expect((await shim(builder.terminalId, "task", { action: "done", id: "T1", result: "built" })).isError).toBe(false);
+    expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(false);
+    await onAgentStatus({ terminalId: builder.terminalId, state: "working" });
+    fake.idle(builder.terminalId);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+    try {
+      await onAgentStatus({ terminalId: builder.terminalId, state: "done" });
+    } finally {
+      clock.mockRestore();
+    }
+
+    await vi.waitFor(() => expect(store.get(run.id)?.members.map((member) => member.role)).toContain("reviewer"));
+    expect(fake.launched.filter((entry) => entry.agent === "antigravity")).toHaveLength(1);
   });
 
   it("gives the member the notes and folders of the roles it covers", async () => {
@@ -2102,7 +2194,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       ...worker.host,
       call: async <T,>(method: string) => (method === "project.list"
         ? { projects: [{ id: projectId, name: "Intake fixture", hostId: "local", path: projectPath }] }
-        : {}) as T,
+        : method === "workspace.list" ? { workspaces: [] } : {}) as T,
     },
     panels: {
       ...worker.panels,
@@ -2141,6 +2233,16 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(commands.has("api.installFlowPreset")).toBe(false);
     const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    const file = ".conductor/teams/copied-team.team.json";
+    const text = JSON.stringify({ ...team("team"), futureField: { keep: true } });
+    const create = { projectId, file, text, create: true };
+    await expect(commands.get("api.boardTeamSave")!(create)).rejects.toThrow("only available in the Factory Board");
+    expect(existsSync(join(projectPath, file))).toBe(false);
+    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file });
+    await expect(commands.get("api.boardTeamSave")!({ ...create, text: JSON.stringify(team("team")) }, board)).resolves.toMatchObject({ ok: false, error: "exists" });
+    expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     const persisted = new WorkItems(namespace);

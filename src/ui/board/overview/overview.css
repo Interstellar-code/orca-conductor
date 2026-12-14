@@ -1,7 +1,7 @@
 .overview-diagram-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
 .overview-diagram-scaled { overflow: clip; }
-.overview-legend { flex-wrap: wrap; gap: 12px; }
-.overview-legend-item { gap: 5px; }
+.overview-legend { flex-wrap: wrap; gap: 6px; }
+.overview-legend-item { gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 11px; font-weight: 600; }
 .overview-legend-item .overview-swatch { background: currentColor; }
 .overview-skeleton { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .overview-skeleton span { height: 54px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--pop); }
@@ -51,3 +51,15 @@ button.overview-node { cursor: pointer; }
 .overview-team-item { margin-top: 3px; color: var(--muted-fg, var(--flow-shared)); }
 .overview-empty-teams { position: absolute; width: 394px; color: var(--muted-fg, var(--flow-shared)); }
 .overview-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+.ov-tip { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--info) 45%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--info) 10%, transparent); font-size: 12.5px; }
+.ov-tip > svg { margin-top: 2px; color: var(--info); }
+.ov-tip-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ov-tip > .btn { flex: none; height: 22px; margin: -2px -4px -2px 0; color: var(--muted-fg); font-size: 12px; }
+.ov-flow { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 2px); background: var(--bg); }
+.ov-flow-head { display: flex; flex-direction: column; gap: 2px; }
+.ov-flow-head > h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.ov-flow-head > p { margin: 0; font-size: 11.5px; }
+.ov-project { --gap: 8px; font-size: 12px; color: var(--muted-fg); }
+.ov-project .select { width: auto; min-width: 140px; height: 28px; padding-block: 0; font-size: 12px; color: var(--fg); }
+.overview-legend { margin-bottom: 8px; }

@@ -161,17 +161,46 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
-  const atLaunch = pending.plan?.source === "start-plan";
+  // A lead keeps its follow-up link after a revision, but recording a brief replaces the launch anchor with a screen snapshot.
+  const atLaunch = pending.plan?.source === "start-plan" || (!!lead?.followUpOf && pending.transcript === undefined);
+  const revisedFollowUp = !!lead?.followUpOf && !atLaunch;
+  const goal = pending.brief.goal.toLowerCase().replace(/\s+/g, "").slice(0, 40);
+  const showsRevision = (text: string) => goal.length >= 8 && text.toLowerCase().replace(/\s+/g, "").includes(goal);
   if (transcript) {
-    const shown = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
-    const later = atLaunch ? (shown < 0 ? [] : transcript.slice(shown + 1)) : transcript;
+    let shown = -1;
+    if (atLaunch || revisedFollowUp) {
+      for (let index = 0; index < transcript.length; index += 1) {
+        const message = transcript[index]!;
+        if (message.role === "assistant" && message.at > after && (!revisedFollowUp || showsRevision(message.text))) {
+          shown = index;
+          if (!revisedFollowUp) break;
+        }
+      }
+    }
+    const later = atLaunch || revisedFollowUp ? (shown < 0 ? [] : transcript.slice(shown + 1)) : transcript;
     const messages = later.filter((message) => message.role === "user" && !isOrcaMail(message.text)).map((message) => ({ role: "user" as const, text: ownerWords(message.text), seq: message.at }));
     if (confirmsBrief(messages, after, quote)) return true;
   }
   // A chat has no screen: what the user said after the messages it had when the brief was recorded.
   if (pending.chat) {
     const conversation = await chatConversation(leadId);
-    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
+    if (conversation && revisedFollowUp) {
+      const users = conversation.flatMap((message, index) => message.role === "user" ? [{ text: message.text, index }] : []);
+      const anchor = pending.chat.slice(-3);
+      let end = -1;
+      for (let index = users.length - anchor.length; anchor.length && index >= 0; index -= 1) {
+        if (anchor.every((text, offset) => users[index + offset]?.text === text)) {
+          end = users[index + anchor.length - 1]!.index;
+          break;
+        }
+      }
+      let shown = -1;
+      for (let index = end + 1; end >= 0 && index < conversation.length; index += 1) {
+        const message = conversation[index]!;
+        if (message.role === "assistant" && showsRevision(message.text)) shown = index;
+      }
+      if (shown >= 0 && confirmsBrief(userMessagesAfter(conversation.slice(shown + 1), []), 0, quote)) return true;
+    } else if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote)) return true;
   }
   // A preloaded launch has no old conversation snapshot. The opening request is not confirmation.
   if (atLaunch && isChatHandle(leadId)) {
@@ -179,7 +208,17 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
     const shown = conversation?.findIndex((message) => message.role === "assistant") ?? -1;
     return shown >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown + 1), []), 0, quote);
   }
+  if (revisedFollowUp && isChatHandle(leadId)) return false;
   const screen = await orca().readTerminal(leadId, 400);
+  if (revisedFollowUp) {
+    const anchor = (pending.transcript ?? []).filter((line) => line.trim() && !/^[\s─━│┃╭╮╰╯┌┐└┘├┤┬┴┼═║]*$/.test(line)).slice(-3);
+    for (let index = screen.length - anchor.length; anchor.length && index >= 0; index -= 1) {
+      if (anchor.every((line, offset) => screen[index + offset] === line)) {
+        return confirmsBrief(typedAfterBriefShown(screen.slice(index + anchor.length), pending.brief.goal, false), 0, quote);
+      }
+    }
+    return false;
+  }
   if (atLaunch) {
     const shown = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
     // Replies without a marker (OMP and other TUIs): the brief counts as shown where its goal appears in agent output.
@@ -1959,6 +1998,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         Object.assign(run, reservation ? { roleStart: reservation.run.roleStart } : snapshotRoleStarts(ctx.team));
         if (reservation && run.roleStart === undefined) delete run.roleStart;
         if (repo && !visit) run.projectId = repo;
+        if (ctx.lead.followUpOf && !visit) run.followUpOf = ctx.lead.followUpOf;
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
