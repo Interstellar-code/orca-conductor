@@ -25,6 +25,30 @@ test("switching to this project asks before discarding another project's team dr
   await expect(page.getByLabel("Team name")).toHaveCount(0);
 });
 
+test("a sidebar scope change cannot discard an unsaved team draft without consent", async ({ page }) => {
+  await openBoardPage(page, { scenario: "all-projects", tab: "teams", production: true });
+  await page.getByRole("combobox", { name: "Project" }).selectOption("api");
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await page.getByLabel("Team name").fill("Unsaved team");
+
+  const switchSidebarScope = () => page.evaluate(() => (window as unknown as {
+    __boardFixture: { setScope(all: boolean): void };
+  }).__boardFixture.setScope(false));
+  const dialog = page.getByRole("dialog");
+  await switchSidebarScope();
+  await expect(dialog).toContainText("Discard your changes");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByRole("tab", { name: "All projects" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("api");
+  await expect(page.getByLabel("Team name")).toHaveValue("Unsaved team");
+
+  await switchSidebarScope();
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByRole("tab", { name: "This project" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "+ New team" })).toBeVisible();
+  await expect(page.getByLabel("Team name")).toHaveCount(0);
+});
+
 test("a blank team is written only on Create and a refusal preserves the draft", async ({ page }) => {
   await page.addInitScript(() => {
     let bridge: typeof window.orca;
