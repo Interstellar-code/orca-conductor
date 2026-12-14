@@ -22,7 +22,7 @@ function LeaveDialog({ message, choose }: { message: string; choose(choice: Leav
   </dialog>;
 }
 
-type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean };
+type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean; changeScope(change: () => void, projectId?: string): void };
 
 export function BoardShell({ registry, initialRoute, subscribeNavigation, scope, refreshKey = 0, renderHeader, overview }: {
   registry: BoardTabs;
@@ -55,13 +55,24 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, scope,
   useEffect(() => () => { resolveChoice.current?.("keep-editing"); }, []);
 
   const { route, back } = navigation;
-  const move = (action: BoardAction) => {
-    const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
-    if (!destination || !registry[destination] || resolveChoice.current) return;
+  const guarded = (action: () => void) => {
+    if (resolveChoice.current) return;
     void requestMove(guard.current, (message) => new Promise<LeaveChoice>((resolve) => {
       resolveChoice.current = resolve;
       setPrompt(message);
-    }), () => {
+    }), action);
+  };
+  const changeScope = (change: () => void, projectId?: string) => guarded(() => {
+    if (projectId && "projectId" in route && route.projectId && route.projectId !== projectId) {
+      setNavigation({ route: { tab: route.tab }, back: null });
+      setViews((previous) => ({ ...previous, [route.tab]: undefined }));
+    }
+    change();
+  });
+  const move = (action: BoardAction) => {
+    const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
+    if (!destination || !registry[destination]) return;
+    guarded(() => {
       const { state, restore } = reduce(navigation, action);
       setNavigation(state);
       if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
@@ -84,7 +95,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, scope,
   const active = tabs.find(({ id }) => id === route.tab);
   const Component = registry[route.tab]?.Component;
   return <main className="fb-shell">
-    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]) })}
+    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]), changeScope })}
     {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
     {active && route.tab === "overview" && overview}
     {active && Component ? <section key={active.id} aria-label={active.label}>

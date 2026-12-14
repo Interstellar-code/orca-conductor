@@ -701,7 +701,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Starts a lead in a workspace (existing, or a new worktree of a project) on a team, with the user's request. */
-  async function start(input: StartInput, followUpOf?: string): Promise<{ terminalId: string; workspaceId: string | null; path: string }> {
+  async function start(input: StartInput, followUp?: { runId: string; roles: LeadSession["roles"] }): Promise<{ terminalId: string; workspaceId: string | null; path: string }> {
     // Where the lead will run: a new worktree of the project, else the workspace (or the project) named.
     notInWsl(input.newWorkspace && input.projectPath ? input.projectPath : (input.workspacePath ?? input.projectPath));
     const picked = await resolveTeam(input.team);
@@ -720,7 +720,7 @@ export function createApi(deps: ApiDeps) {
       const projects = await orca.host.call<{ projects: { id: string; path: string; hostId: string }[] }>("project.list", {}).catch(() => ({ projects: [] }));
       projectId = projects.projects?.find((project) => project.hostId === "local" && project.path === input.projectPath)?.id ?? null;
     }
-    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null, ...(followUpOf && { followUpOf }) };
+    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: followUp?.roles ?? [], brief: input.brief ?? null, ...(followUp && { followUpOf: followUp.runId }) };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
@@ -794,11 +794,11 @@ export function createApi(deps: ApiDeps) {
 
   async function confirmBrief(input: { terminalId: string }): Promise<{ ok: boolean; notified: boolean }> {
     const lead = store.lead(input.terminalId);
-    if (!lead?.brief || lead.factory) return { ok: false, notified: false };
+    if (!lead?.brief || lead.factory || lead.followUpOf) return { ok: false, notified: false };
     let confirmed = false;
     await store.updateIndex((index) => {
       const current = index.leads[input.terminalId];
-      if (!current?.brief || current.factory) return;
+      if (!current?.brief || current.factory || current.followUpOf) return;
       index.leads[input.terminalId] = { ...current, brief: { ...current.brief, confirmedBy: "panel" } };
       confirmed = true;
     });
@@ -1394,7 +1394,7 @@ export function createApi(deps: ApiDeps) {
       resolveProject: (projectId) => resolveProject({ projectId }),
       async followUp(run, projectId) {
         const original = store.lead(run.leadAgentId);
-        if (!original?.team.roles.length) return { ok: false, reason: "team-gone" };
+        if (!original) return { ok: false, reason: "team-gone" };
         const workspace = (await adapter.listWorkspaces()).find(({ path, projectId: owner, hostId }) =>
           path === original.path && owner === projectId && (hostId === "local" || hostId === null));
         if (!workspace || !existsSync(workspace.path)) return { ok: false, reason: "workspace-gone" };
@@ -1402,16 +1402,23 @@ export function createApi(deps: ApiDeps) {
         const { userConfirmation: _oldConfirmation, ...brief } = run.brief ?? {
           title: run.title, goal: run.reason || run.title, requirements: [], acceptance: [], constraints: [], outOfScope: [],
         };
-        const roles = original.team.roles.map(({ name }) => name);
+        const fixed = original.team.roles.map(({ name }) => name);
+        const available = new Map([...fixed, ...original.roles.map(({ name }) => name), ...original.team.candidates.map(({ name }) => name)]
+          .map(name => [name.toLowerCase(), name]));
         const remaining = run.tasks.filter(({ state }) => state !== "done" && state !== "dropped");
         const positions = new Map(remaining.map(({ id }, index) => [id, index + 1]));
         const tasks = remaining.map(({ title, detail, role, files, deps }) => ({
-          title, detail, files, role: role && roles.includes(role) ? role : null,
+          title, detail, files, role: role ? available.get(role.toLowerCase()) ?? null : null,
           after: deps.flatMap((id) => positions.get(id) ?? []),
         }));
+        const roles = [...new Set([...fixed, ...tasks.flatMap(({ role }) => role ?? [])])];
+        if (!roles.length) {
+          const previous = run.members.flatMap(({ role }) => available.get(role.toLowerCase()) ?? []);
+          roles.push(...new Set(previous.length ? previous : original.roles.length ? original.roles.map(({ name }) => name) : original.team.candidates.slice(0, 1).map(({ name }) => name)));
+        }
         const request = `Follow up on ${run.id}: ${run.title}`;
         const pending: PendingBrief = { brief, roles, tasks, rounds: run.rounds, reason: request, planApproval: run.planApproval, seq: 0, at };
-        const launched = await start({ workspacePath: workspace.path, team: { kind: "inline", team: original.team }, mode: "team", request, brief: pending }, run.id);
+        const launched = await start({ workspacePath: workspace.path, team: { kind: "inline", team: original.team }, mode: "team", request, brief: pending }, { runId: run.id, roles: original.roles });
         await eventLog.append({ kind: "you", action: "follow-up-started", actor: "user", projectId, runId: run.id,
           itemId: run.itemId ?? undefined, text: `Started a follow-up to ${run.id}`, data: { terminalId: launched.terminalId } }, at)
           .catch((error) => orca.log(`Follow-up to ${run.id} started, but its event could not be recorded: ${String(error)}`));

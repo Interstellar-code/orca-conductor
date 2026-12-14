@@ -28,7 +28,7 @@ export function RunWorktreeAction({ runId, scope }: { runId: string; scope: Boar
   }
   return <>
     <Button size="sm" disabled={opening} onClick={() => void openWorktree()}>{t("board.runs.openWorktree")}</Button>
-    {notice && <p role={notice.ok ? "status" : "alert"}>{notice.message}</p>}
+    {notice && <p className={`board-runs-notice${notice.ok ? "" : " bad"}`} role={notice.ok ? "status" : "alert"}>{notice.message}</p>}
   </>;
 }
 
@@ -37,7 +37,7 @@ export function RunDetail({ row, scope, go, hasTab, refreshKey }: {
 }) {
   const factory = row.factory;
   return <>
-    <div role="toolbar" aria-label={t("board.runs.runActions")}>
+    <div className="board-runs-toolbar" role="toolbar" aria-label={t("board.runs.runActions")}>
       <RunWorktreeAction runId={row.id} scope={scope} />
       {factory?.itemId && hasTab("activity") && <RunActivity itemId={factory.itemId} runId={row.id} scope={scope} go={go} refreshKey={refreshKey} />}
     </div>

@@ -24,7 +24,7 @@ export function FlowCanvas({ model, selectedId, onSelect, onCross }: {
   const nodes = new Map(model.nodes.map((node) => [node.id, node]));
   const word = (state: string) => t(`board.workstreams.${state === "needs" ? "needsYou" : state}`);
   return <div className="wf-canvas-wrap">
-    <div className="wf-canvas-tools"><button type="button" onClick={() => setBox(fit())}>Fit</button></div>
+    <div className="wf-canvas-tools"><button className="btn sm" type="button" onClick={() => setBox(fit())}>Fit</button></div>
     <svg className="wf-canvas" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} role="group" aria-label="Workstream flow"
       onWheel={(event) => { event.preventDefault(); const factor = event.deltaY > 0 ? 1.15 : 1 / 1.15; setBox((b) => ({ x: b.x - b.width * (factor - 1) / 2, y: b.y - b.height * (factor - 1) / 2, width: Math.max(200, Math.min(10000, b.width * factor)), height: Math.max(120, Math.min(6000, b.height * factor)) })); }}
       onPointerDown={(event) => { if (event.target !== event.currentTarget) return; drag.current = { x: event.clientX, y: event.clientY, box }; event.currentTarget.setPointerCapture(event.pointerId); onSelect(null); }}

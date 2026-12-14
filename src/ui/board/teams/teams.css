@@ -18,3 +18,19 @@
 .tm-member + .tm-member { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
 .tm-pre { white-space: pre-wrap; }
 .tm-link { border: 0; padding: 0; background: none; color: var(--primary); cursor: pointer; text-align: left; }
+.tm-root { display: flex; flex-direction: column; gap: 12px; }
+.tm-root h2 { font-size: 15px; font-weight: 700; }
+.tm-root > h3 { margin: 8px 0 0; font-size: 13px; font-weight: 650; }
+.tm-root > h3 + p { margin: -8px 0 0; font-size: 12px; }
+.tm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.tm-head > h2 { flex: 1 0 100%; }
+.tm-head > p { flex: 1 1 320px; margin: 0; font-size: 12px; }
+.tm-head code, .tm-root > p code { padding: 1px 6px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 3px); background: var(--bg); font-size: 11px; }
+.tm-grid, .tm-presets { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.tm-presets { display: grid; gap: 10px; }
+.tm-card { gap: 6px; padding: 12px 14px; }
+.tm-card-top strong { font-size: 13px; }
+.tm-preset { gap: 6px; align-content: start; padding: 12px 14px; }
+.tm-preset > .btn { justify-self: start; margin-top: 4px; }
+.tm-project { --gap: 8px; font-size: 12px; color: var(--muted-fg); }
+.tm-project .select { width: auto; min-width: 140px; height: 28px; padding-block: 0; font-size: 12px; color: var(--fg); }

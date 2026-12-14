@@ -24,6 +24,15 @@ test("explicit workstream targets beat saved selection and open the scoped team 
   }, { development, support, teams: fixtureTeamFiles });
   const triage = page.getByRole("complementary", { name: "Triage" });
   await expect(triage).toBeVisible();
+  await expect(triage.getByText("Investigate bug")).toBeVisible();
+  const canvas = page.getByRole("group", { name: "Workstream flow" });
+  const triageNode = canvas.getByRole("button", { name: /Triage/ });
+  await expect(triageNode).toContainText(/1 item.*Working/i);
+  const showRuns = page.getByRole("checkbox", { name: "Show runs" });
+  await showRuns.uncheck();
+  await expect(triageNode).not.toContainText(/1 item.*Working/i);
+  await showRuns.check();
+  await expect(triageNode).toContainText(/1 item.*Working/i);
   await triage.getByRole("button", { name: /close/i }).click();
   await page.evaluate(() => {
     const host = window as unknown as { __boardFixture: { routeTo(route: Record<string, string>): void } };

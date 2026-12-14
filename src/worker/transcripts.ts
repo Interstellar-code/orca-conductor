@@ -114,9 +114,10 @@ const squeeze = (text: string) => text.toLowerCase().replace(/\s+/g, "");
  * other TUIs). The launch prompt holds the whole brief as typed input over several paragraphs: it is found by its
  * closing words and skipped. After it, the brief counts as shown at the LAST place agent output (not a typed prompt
  * line) holds the start of its goal; only owner typing below that place counts. Whitespace is ignored so terminal
- * wrapping doesn't hide the goal. Nothing when the launch prompt, the goal or any agent output isn't found (fails closed).
+ * wrapping doesn't hide the goal. Nothing when the required launch prompt, the goal or any agent output isn't found.
+ * A caller with a separately verified screen anchor can omit the launch prompt requirement.
  */
-export function typedAfterBriefShown(lines: readonly string[], goal: string): ChatMessage[] {
+export function typedAfterBriefShown(lines: readonly string[], goal: string, requireLaunch = true): ChatMessage[] {
   const needle = squeeze(goal).slice(0, 40);
   if (needle.length < 8) return [];
   const marker = squeeze(LAUNCH_PROMPT_END);
@@ -126,11 +127,11 @@ export function typedAfterBriefShown(lines: readonly string[], goal: string): Ch
     if (!CHROME.test(line)) all += squeeze(line);
     ends[index] = all.length;
   });
-  const at = all.lastIndexOf(marker);
-  if (at < 0) return [];
-  const launchEnd = ends.findIndex((end) => end >= at + marker.length);
-  if (launchEnd < 0) return [];
-  // Agent output after the launch prompt: not a typed prompt line, nor the lines wrapped under one.
+  const at = requireLaunch ? all.lastIndexOf(marker) : -1;
+  if (requireLaunch && at < 0) return [];
+  const launchEnd = requireLaunch ? ends.findIndex((end) => end >= at + marker.length) : -1;
+  if (requireLaunch && launchEnd < 0) return [];
+  // Agent output after the anchor: not a typed prompt line, nor the lines wrapped under one.
   let output = "";
   const spans: { end: number; line: number }[] = [];
   let inPrompt = false;

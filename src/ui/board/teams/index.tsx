@@ -151,7 +151,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason)));
   };
   return <div className="tm-root">
-    {"allProjects" in scope && projects.length > 0 && <label>Project <select value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
+    {"allProjects" in scope && projects.length > 0 && <label className="row tm-project">Project <select className="select" value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
       {!projectId && <option value="" disabled>Select a project</option>}
       {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
     </select></label>}
@@ -160,7 +160,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
       {openError && <p role="alert" className="fb-error">{openError}</p>}
       {!value && !error && <div role="status" className="row"><Spinner /> Loading teams…</div>}
       {value && (wizard && wizard.projectId === projectId ? <Wizard initial={wizard.initial} fileName={wizard.fileName} presets={value.presets} copy={wizard.copy} taken={value.files.map((file) => stem(file.file))} facts={facts} onCancel={() => setWizard(null)} onSave={save} /> : selected ? entry ? <TeamDetail entry={entry} usage={value.usage === null ? null : value.usage[entry.file] ?? []} onBack={() => go({ tab: "teams", projectId })} onOpen={() => open(entry.file)} onCopy={() => void startCopy(entry.file)} onStage={hasWorkstreams ? (ref) => go({ tab: "workstreams", projectId, workstream: ref.workstreamId, block: ref.blockId }, { from: "teams" }) : undefined} /> : <p>Team not found. <button className="tm-link" onClick={() => go({ tab: "teams", projectId })}>Back to Teams</button></p> : <>
-        <header><h2>Teams</h2><p className="muted">The Conductor teams in <code>.conductor/teams/</code>. Workstream stages pick from these.</p><Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>+ New team</Button></header>
+        <header className="tm-head"><h2>Teams</h2><p className="muted">The Conductor teams in <code>.conductor/teams/</code>. Workstream stages pick from these.</p><Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>+ New team</Button></header>
         {value.files.length ? <div className="tm-grid">{value.files.map((file) => {
           const usage = value.usage === null ? null : value.usage[file.file] ?? [];
           return <button className="tm-card" key={file.file} onClick={() => go({ tab: "teams", projectId, team: file.file })}>

@@ -81,8 +81,8 @@ function Inbox({ scope, selector }: { scope: PanelScope; selector: BoardTabProps
           </li>)}</ul>
           <p className="tiny muted">{t("inbox.selected", { count: eligible.length })}</p>
           {!issues.value.issues.length && <Empty>{t("inbox.emptyNotIn")}</Empty>}</>}
-        {github.value?.url && <div className="stack">
-          <code style={{ overflowWrap: "anywhere" }}>{github.value.url}</code>
+        {github.value?.url && <div className="stack board-inbox-link">
+          <code>{github.value.url}</code>
           <Button size="sm" onClick={() => {
             setCopyError(null);
             const url = github.value?.url;

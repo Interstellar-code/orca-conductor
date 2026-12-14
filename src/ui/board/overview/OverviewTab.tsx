@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
-import { Button, Spinner } from "../../kit";
+import { Button, Icon, Spinner } from "../../kit";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
@@ -22,24 +22,27 @@ export function OverviewTab(props: OverviewProps) {
   const all = "allProjects" in scope;
   const projectId = all ? projects.find((project) => project.projectId === state.picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
   return <section className="stack">
-    {!state.tipDismissed && <aside className="row wrap">
-      <span>{t("board.overview.intro")} {props.hasTab("workstreams") && t("board.overview.introWorkstreams")}</span>
+    {!state.tipDismissed && <aside className="ov-tip">
+      <Icon name="info" />
+      <span className="ov-tip-text">{t("board.overview.intro")} {props.hasTab("workstreams") && t("board.overview.introWorkstreams")}</span>
       <Button size="sm" variant="ghost" onClick={() => {
         props.setViewState({ ...state, tipDismissed: true });
         flowHeading.current?.focus();
       }}>{t("board.overview.hideTip")}</Button>
     </aside>}
-    <header>
+    <div className="ov-flow">
+    <header className="ov-flow-head">
       <h2 ref={flowHeading} tabIndex={-1}>{t("board.overview.flow")}</h2>
       <p className="muted">{t("board.overview.description")}</p>
     </header>
-    {all && projectId && <label className="row">
+    {all && projectId && <label className="row ov-project">
       {t("board.overview.project")}
-      <select value={projectId} onChange={(event) => props.setViewState({ ...state, picked: event.target.value })}>
+      <select className="select" value={projectId} onChange={(event) => props.setViewState({ ...state, picked: event.target.value })}>
         {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
       </select>
     </label>}
     <ProjectFlow key={projectId} projectId={projectId} {...props} />
+    </div>
   </section>;
 }
 

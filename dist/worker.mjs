@@ -30623,7 +30623,7 @@ function lastReplyFromScreen(lines) {
 }
 var PROMPT_LINE = /^\s*(?:❯|›)\s/;
 var squeeze = (text2) => text2.toLowerCase().replace(/\s+/g, "");
-function typedAfterBriefShown(lines, goal) {
+function typedAfterBriefShown(lines, goal, requireLaunch = true) {
   const needle = squeeze(goal).slice(0, 40);
   if (needle.length < 8) return [];
   const marker = squeeze(LAUNCH_PROMPT_END);
@@ -30633,10 +30633,10 @@ function typedAfterBriefShown(lines, goal) {
     if (!CHROME.test(line)) all += squeeze(line);
     ends[index] = all.length;
   });
-  const at3 = all.lastIndexOf(marker);
-  if (at3 < 0) return [];
-  const launchEnd = ends.findIndex((end) => end >= at3 + marker.length);
-  if (launchEnd < 0) return [];
+  const at3 = requireLaunch ? all.lastIndexOf(marker) : -1;
+  if (requireLaunch && at3 < 0) return [];
+  const launchEnd = requireLaunch ? ends.findIndex((end) => end >= at3 + marker.length) : -1;
+  if (requireLaunch && launchEnd < 0) return [];
   let output2 = "";
   const spans = [];
   let inPrompt = false;
@@ -30800,22 +30800,60 @@ async function userConfirmed(leadId, pending, quote2) {
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
   const atLaunch = pending.plan?.source === "start-plan" || !!lead?.followUpOf && pending.transcript === void 0;
+  const revisedFollowUp = !!lead?.followUpOf && !atLaunch;
+  const goal = pending.brief.goal.toLowerCase().replace(/\s+/g, "").slice(0, 40);
+  const showsRevision = (text2) => goal.length >= 8 && text2.toLowerCase().replace(/\s+/g, "").includes(goal);
   if (transcript) {
-    const shown2 = atLaunch ? transcript.findIndex((message2) => message2.role === "assistant" && message2.at > after) : -1;
-    const later = atLaunch ? shown2 < 0 ? [] : transcript.slice(shown2 + 1) : transcript;
+    let shown2 = -1;
+    if (atLaunch || revisedFollowUp) {
+      for (let index = 0; index < transcript.length; index += 1) {
+        const message2 = transcript[index];
+        if (message2.role === "assistant" && message2.at > after && (!revisedFollowUp || showsRevision(message2.text))) {
+          shown2 = index;
+          if (!revisedFollowUp) break;
+        }
+      }
+    }
+    const later = atLaunch || revisedFollowUp ? shown2 < 0 ? [] : transcript.slice(shown2 + 1) : transcript;
     const messages4 = later.filter((message2) => message2.role === "user" && !isOrcaMail(message2.text)).map((message2) => ({ role: "user", text: ownerWords(message2.text), seq: message2.at }));
     if (confirmsBrief(messages4, after, quote2)) return true;
   }
   if (pending.chat) {
     const conversation = await chatConversation(leadId);
-    if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote2)) return true;
+    if (conversation && revisedFollowUp) {
+      const users = conversation.flatMap((message2, index) => message2.role === "user" ? [{ text: message2.text, index }] : []);
+      const anchor2 = pending.chat.slice(-3);
+      let end = -1;
+      for (let index = users.length - anchor2.length; anchor2.length && index >= 0; index -= 1) {
+        if (anchor2.every((text2, offset) => users[index + offset]?.text === text2)) {
+          end = users[index + anchor2.length - 1].index;
+          break;
+        }
+      }
+      let shown2 = -1;
+      for (let index = end + 1; end >= 0 && index < conversation.length; index += 1) {
+        const message2 = conversation[index];
+        if (message2.role === "assistant" && showsRevision(message2.text)) shown2 = index;
+      }
+      if (shown2 >= 0 && confirmsBrief(userMessagesAfter(conversation.slice(shown2 + 1), []), 0, quote2)) return true;
+    } else if (conversation && confirmsBrief(userMessagesAfter(conversation, pending.chat), 0, quote2)) return true;
   }
   if (atLaunch && isChatHandle(leadId)) {
     const conversation = await chatConversation(leadId);
     const shown2 = conversation?.findIndex((message2) => message2.role === "assistant") ?? -1;
     return shown2 >= 0 && !!conversation && confirmsBrief(userMessagesAfter(conversation.slice(shown2 + 1), []), 0, quote2);
   }
+  if (revisedFollowUp && isChatHandle(leadId)) return false;
   const screen = await orca().readTerminal(leadId, 400);
+  if (revisedFollowUp) {
+    const anchor2 = (pending.transcript ?? []).filter((line) => line.trim() && !/^[\s─━│┃╭╮╰╯┌┐└┘├┤┬┴┼═║]*$/.test(line)).slice(-3);
+    for (let index = screen.length - anchor2.length; anchor2.length && index >= 0; index -= 1) {
+      if (anchor2.every((line, offset) => screen[index + offset] === line)) {
+        return confirmsBrief(typedAfterBriefShown(screen.slice(index + anchor2.length), pending.brief.goal, false), 0, quote2);
+      }
+    }
+    return false;
+  }
   if (atLaunch) {
     const shown2 = screen.findIndex((line) => /^\s*[⏺●•]\s/.test(line));
     return confirmsBrief(shown2 >= 0 ? typedAfter(screen.slice(shown2 + 1), []) : typedAfterBriefShown(screen, pending.brief.goal), 0, quote2);
@@ -37843,7 +37881,7 @@ function createApi(deps) {
   function notInWsl(path) {
     if ((deps.platform ?? process.platform) === "win32" && isWslPath(path)) throw new Error("Agent teams can't run in a WSL workspace yet: its agents can't reach the plugin. Pick a Windows workspace.");
   }
-  async function start(input2, followUpOf) {
+  async function start(input2, followUp) {
     notInWsl(input2.newWorkspace && input2.projectPath ? input2.projectPath : input2.workspacePath ?? input2.projectPath);
     const picked = await resolveTeam(input2.team);
     const team = picked.team;
@@ -37863,7 +37901,7 @@ ${prompt}`;
       const projects2 = await orca2.host.call("project.list", {}).catch(() => ({ projects: [] }));
       projectId = projects2.projects?.find((project3) => project3.hostId === "local" && project3.path === input2.projectPath)?.id ?? null;
     }
-    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input2.brief ?? null, ...followUpOf && { followUpOf } };
+    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: followUp?.roles ?? [], brief: input2.brief ?? null, ...followUp && { followUpOf: followUp.runId } };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const terminalPrompt = `[conductor:${launchId}]
@@ -37941,11 +37979,11 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
   }
   async function confirmBrief(input2) {
     const lead = store2.lead(input2.terminalId);
-    if (!lead?.brief || lead.factory) return { ok: false, notified: false };
+    if (!lead?.brief || lead.factory || lead.followUpOf) return { ok: false, notified: false };
     let confirmed = false;
     await store2.updateIndex((index) => {
       const current = index.leads[input2.terminalId];
-      if (!current?.brief || current.factory) return;
+      if (!current?.brief || current.factory || current.followUpOf) return;
       index.leads[input2.terminalId] = { ...current, brief: { ...current.brief, confirmedBy: "panel" } };
       confirmed = true;
     });
@@ -38556,7 +38594,7 @@ ${prompt}`, focus: false });
       resolveProject: (projectId) => resolveProject({ projectId }),
       async followUp(run, projectId) {
         const original = store2.lead(run.leadAgentId);
-        if (!original?.team.roles.length) return { ok: false, reason: "team-gone" };
+        if (!original) return { ok: false, reason: "team-gone" };
         const workspace = (await adapter.listWorkspaces()).find(({ path, projectId: owner, hostId }) => path === original.path && owner === projectId && (hostId === "local" || hostId === null));
         if (!workspace || !existsSync3(workspace.path)) return { ok: false, reason: "workspace-gone" };
         const at3 = (/* @__PURE__ */ new Date()).toISOString();
@@ -38568,19 +38606,25 @@ ${prompt}`, focus: false });
           constraints: [],
           outOfScope: []
         };
-        const roles = original.team.roles.map(({ name: name2 }) => name2);
+        const fixed = original.team.roles.map(({ name: name2 }) => name2);
+        const available = new Map([...fixed, ...original.roles.map(({ name: name2 }) => name2), ...original.team.candidates.map(({ name: name2 }) => name2)].map((name2) => [name2.toLowerCase(), name2]));
         const remaining = run.tasks.filter(({ state: state2 }) => state2 !== "done" && state2 !== "dropped");
         const positions = new Map(remaining.map(({ id: id9 }, index) => [id9, index + 1]));
         const tasks = remaining.map(({ title: title2, detail, role: role2, files, deps: deps2 }) => ({
           title: title2,
           detail,
           files,
-          role: role2 && roles.includes(role2) ? role2 : null,
+          role: role2 ? available.get(role2.toLowerCase()) ?? null : null,
           after: deps2.flatMap((id9) => positions.get(id9) ?? [])
         }));
+        const roles = [.../* @__PURE__ */ new Set([...fixed, ...tasks.flatMap(({ role: role2 }) => role2 ?? [])])];
+        if (!roles.length) {
+          const previous = run.members.flatMap(({ role: role2 }) => available.get(role2.toLowerCase()) ?? []);
+          roles.push(...new Set(previous.length ? previous : original.roles.length ? original.roles.map(({ name: name2 }) => name2) : original.team.candidates.slice(0, 1).map(({ name: name2 }) => name2)));
+        }
         const request2 = `Follow up on ${run.id}: ${run.title}`;
         const pending = { brief, roles, tasks, rounds: run.rounds, reason: request2, planApproval: run.planApproval, seq: 0, at: at3 };
-        const launched = await start({ workspacePath: workspace.path, team: { kind: "inline", team: original.team }, mode: "team", request: request2, brief: pending }, run.id);
+        const launched = await start({ workspacePath: workspace.path, team: { kind: "inline", team: original.team }, mode: "team", request: request2, brief: pending }, { runId: run.id, roles: original.roles });
         await eventLog.append({
           kind: "you",
           action: "follow-up-started",

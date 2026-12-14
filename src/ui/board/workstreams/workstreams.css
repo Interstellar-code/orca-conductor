@@ -1,7 +1,7 @@
 .wf-host { --wf-command: #fb923c; --wf-info: #60a5fa; min-width: 0; }
 .wf-header, .wf-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wf-header { margin-bottom: 12px; }
-.wf-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.wf-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .wf-main { display: flex; gap: 12px; min-width: 0; }
 .wf-rail { flex: 0 0 190px; min-width: 0; }
 .wf-running { display: flex; width: 100%; flex-direction: column; align-items: flex-start; text-align: left; margin-bottom: 8px; }
