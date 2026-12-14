@@ -1,3 +1,4 @@
+import { activityFilterOf } from "../../shared/board-activity";
 import type { WorkstreamRunningItem, WorkstreamsView } from "../../shared/views";
 import { compareTimestamps, type FactoryEvent } from "../../shared/work-items";
 
@@ -88,16 +89,11 @@ export function groupLiveByTeam(view: WorkstreamsView): LiveTeamGroup[] {
   return groups;
 }
 
-const excludedActions = {
-  "approval-requested": true, "approval-granted": true, "approval-undone": true, "approval-revoked": true,
-  "approval-used": true, "approval-refused": true, "approval-expired": true, held: true,
-};
-
 export function pickActivity(events: readonly FactoryEvent[], limit: number): FactoryEvent[] {
   const rows: FactoryEvent[] = [];
   for (const event of events) {
     if (rows.length >= limit) break;
-    if (event.actor !== "jev" && !Object.hasOwn(excludedActions, event.action)) rows.push(event);
+    if (activityFilterOf(event) !== null) rows.push(event);
   }
   return rows;
 }
