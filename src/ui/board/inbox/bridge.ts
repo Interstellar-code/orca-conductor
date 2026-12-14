@@ -12,6 +12,8 @@ export const boardInboxActions: InboxActions = {
   // The worker verifies its durable storage before dispatch; no frame storage is required.
   storageReady: () => true,
   add: ({ projectId }, fields, target) => request({ action: "add", projectId, fields, target }),
+  discardAdd: ({ projectId }, attemptId) => request({ action: "discardAdd", projectId, attemptId }),
+  setAsideSend: ({ projectId }, batchId) => request({ action: "setAsideSend", projectId, batchId }),
   checkAdd: ({ projectId }) => request({ action: "checkAdd", projectId }),
   resume: ({ projectId }, requestId) => request({ action: "resume", projectId, requestId }),
   send: ({ projectId }, target, numbers) => request({ action: "send", projectId, target, numbers: [...numbers] }),

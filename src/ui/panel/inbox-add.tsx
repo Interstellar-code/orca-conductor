@@ -30,7 +30,8 @@ function addSession(actions: InboxActions, projectId: string) {
     set({ busy: true, error: null, storage });
     try {
       const result = await write();
-      if (result?.state === "abandoned") set({ result: null, draft: emptyDraft });
+      if (!result) set({ result: null });
+      else if (result.state === "abandoned") set({ result: null, draft: emptyDraft });
       else if (result?.state === "committed") set({ result, draft: { ...emptyDraft, target: actions.resetIssueChoice ? null : result.target } });
       else if (result) {
         const { title, details, kind, goesTo } = result.fields;
@@ -53,6 +54,13 @@ function addSession(actions: InboxActions, projectId: string) {
       }
     },
     submit(fields: IntakeAddFields, target: InboxTarget | null) { return run(() => actions.add(selector, fields, target)); },
+    discard(attemptId: string) {
+      return run(async () => {
+        if (!actions.discardAdd) throw new Error(t("inbox.liveDenied"));
+        await actions.discardAdd(selector, attemptId);
+        return null;
+      });
+    },
     resume(requestId: string) { return run(() => actions.resume(selector, requestId)); },
     check() { return run(() => actions.checkAdd(selector), true); },
   };
@@ -118,7 +126,7 @@ export function InboxAdd({ projectId, status, target, titleRef, submitLabel, ref
   const routeError = targets?.lease === lease ? targets.error : null;
   const canAdd = editable && !reason && !requestError && title.length > 0;
   const recoveryText = recovery?.state === "incomplete" ? t("inbox.addIncomplete", { error: recovery.message })
-    : recovery?.state === "not-seen" ? t("inbox.addNotSeen")
+    : recovery?.state === "not-seen" ? t(recovery.attemptId ? "board.inbox.unrecorded" : "inbox.addNotSeen")
     : recovery?.state === "unknown" ? t("inbox.addUnknown", { error: recovery.error }) : null;
   return (
     <section className="card stack inbox-card" aria-label={t("inbox.addTitle")}>
@@ -160,6 +168,8 @@ export function InboxAdd({ projectId, status, target, titleRef, submitLabel, ref
       {recoveryText ? <Banner tone="error">{recovery?.replyError ? `${recovery.replyError} ` : ""}{recoveryText}</Banner> : null}
       {recovery ? <div className="row wrap">
         <Button disabled={busy} onClick={() => void session.check()}>{t("inbox.checkStatus")}</Button>
+        {recovery.state === "not-seen" && recovery.attemptId && actions.discardAdd
+          ? <Button disabled={busy} onClick={() => void session.discard(recovery.attemptId!)}>{t("board.inbox.releaseAdd")}</Button> : null}
         {recovery.state === "incomplete" ? <Button disabled={busy || !!reason} onClick={() => void session.resume(recovery.requestId).then(refresh)}>{t("inbox.resume")}</Button> : null}
       </div> : null}
       {result?.state === "committed" ? <p role="status">{t("inbox.added")}</p> : null}

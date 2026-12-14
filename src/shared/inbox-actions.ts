@@ -7,9 +7,9 @@ export type InboxSelector = InboxProject | { allProjects: true };
 export interface InboxTarget { repository: string; label: string }
 export type InboxWriteApi = Pick<IntakeApi, "intakeAddOutcome" | "intakeSendOutcome" | "intakeSweep" | "intakeStatus">
   & { factorySettings(selector: InboxProject): Promise<FactorySettingsView>;
-    intakeAdd(input: Parameters<IntakeApi["intakeAdd"]>[0], expectedTarget?: InboxTarget | null): ReturnType<IntakeApi["intakeAdd"]>;
+    intakeAdd(input: Parameters<IntakeApi["intakeAdd"]>[0], expectedTarget?: InboxTarget | null, guard?: () => void): ReturnType<IntakeApi["intakeAdd"]>;
     intakeResume(input: Parameters<IntakeApi["intakeResume"]>[0], expectedTarget?: InboxTarget | null): ReturnType<IntakeApi["intakeResume"]>;
-    intakeSend(input: Parameters<IntakeApi["intakeSend"]>[0], expectedTarget?: InboxTarget | null): ReturnType<IntakeApi["intakeSend"]>;
+    intakeSend(input: Parameters<IntakeApi["intakeSend"]>[0], expectedTarget?: InboxTarget | null, guard?: () => void): ReturnType<IntakeApi["intakeSend"]>;
   };
 export function sameInboxTarget(a: InboxTarget | null, b: InboxTarget | null): boolean {
   return a === b || (a !== null && b !== null && a.repository === b.repository && a.label === b.label);
@@ -59,6 +59,7 @@ export type InboxAddState = (IntakeAddOutcome | { state: "unknown"; error: strin
   fields: IntakeAddFields;
   target: InboxTarget | null;
   replyError?: string;
+  attemptId?: string;
 };
 export interface InboxSendSummary {
   target: InboxTarget;
@@ -74,10 +75,12 @@ export interface InboxActions {
   readonly resetIssueChoice?: boolean;
   storageReady(): boolean;
   add(selector: InboxProject, input: IntakeAddFields, target: InboxTarget | null): Promise<InboxAddState>;
+  discardAdd?(selector: InboxProject, attemptId: string): Promise<void>;
   checkAdd(selector: InboxProject): Promise<InboxAddState | null>;
   resume(selector: InboxProject, requestId: string): Promise<InboxAddState>;
   send(selector: InboxProject, target: InboxTarget, numbers: readonly number[]): Promise<InboxSendSummary>;
   checkSend(selector: InboxProject): Promise<InboxSendSummary | null>;
+  setAsideSend?(selector: InboxProject, batchId: string): Promise<void>;
   acknowledgeSend(selector: InboxProject, expectedBatchId?: string): Promise<InboxSendSummary>;
   sweep(selector: InboxProject): Promise<IntakeSweepResult>;
 }
@@ -104,7 +107,11 @@ function terminalSendRow(row: IntakeSendOutcomeRow | undefined): row is IntakeSe
   return row !== undefined && row.result !== "uncertain" && row.result !== "unattempted";
 }
 
-export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, options?: { retainCommitted?: boolean; withJournalLock?: (change: () => void) => Promise<void> }): InboxActions {
+export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, options?: {
+  retainCommitted?: boolean;
+  withJournalLock?: (change: () => void) => Promise<void>;
+  releaseMissing?: (projectId: string, attemptId: string, clear: () => void) => Promise<void>;
+}): InboxActions {
   const known = new Map<string, string>();
   const active = new Set<string>();
   const addStates = new Map<string, InboxAddState>();
@@ -114,7 +121,14 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
     const key = journalKey(selector, kind);
     try {
       const raw = storage.getItem(key);
-      if (known.has(key) && raw !== known.get(key)) throw storageError();
+      // Only a new operation may adopt another worker's snapshot. In-flight writes
+      // still compare with the exact bytes they read before dispatch.
+      if (known.has(key) && raw !== known.get(key)) {
+        if (!options?.withJournalLock) throw storageError();
+        known.delete(key);
+        if (kind === "add") addStates.delete(selector.projectId);
+        else sendStates.delete(selector.projectId);
+      }
       if (raw === null) return null;
       const record = recordSchema[kind].parse(JSON.parse(raw)) as z.output<(typeof recordSchema)[K]>;
       if (record.selector.projectId !== selector.projectId || JSON.stringify(record) !== JSON.stringify(JSON.parse(raw))) throw storageError();
@@ -135,7 +149,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       if (storage.getItem(key) !== raw) throw storageError();
     } catch { throw storageError(); }
   });
-  const clear = (record: Journal) => changeJournal(() => {
+  function clearLocked(record: Journal) {
     const key = journalKey(record.selector, record.kind);
     try {
       if (storage.getItem(key) !== known.get(key)) throw storageError();
@@ -143,7 +157,16 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       if (storage.getItem(key) !== null) throw storageError();
       known.delete(key);
     } catch { throw storageError(); }
-  });
+  }
+  const clear = (record: Journal) => changeJournal(() => clearLocked(record));
+  // The intake store calls this under its existing lock, immediately before
+  // binding an Add or reserving a label write. A released intent cannot run late.
+  function admission(record: Journal): [] | [() => void] {
+    if (!options?.withJournalLock) return [];
+    const key = journalKey(record.selector, record.kind);
+    const expected = JSON.stringify(record);
+    return [() => { if (storage.getItem(key) !== expected) throw storageError(); }];
+  }
   async function exclusive<T>(selector: InboxProject, kind: Journal["kind"] | "sweep", run: () => Promise<T>): Promise<T> {
     const key = `${kind}:${selector.projectId}`;
     if (active.has(key)) throw new Error("An Inbox action is already running for this project.");
@@ -164,7 +187,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
     }
   }
   async function finishAdd(record: AddRecord, outcome: IntakeAddOutcome | { state: "unknown"; error: string }, replyError?: string): Promise<InboxAddState> {
-    const result = { ...outcome, fields: record.fields, target: record.target, replyError };
+    const result = { ...outcome, ...(options?.releaseMissing && outcome.state === "not-seen" && { attemptId: record.attemptId }), fields: record.fields, target: record.target, replyError };
     if (outcome.state === "committed" && options?.retainCommitted && !record.committed) {
       record.committed = outcome.request;
       await persist(record);
@@ -232,7 +255,13 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       await preflight(selector, true, target);
       const record = addSchema.parse({ version: 1, kind: "add", selector, attemptId: crypto.randomUUID(), fields, target });
       await persist(record);
-      return writeAdd(record, () => api.intakeAdd({ ...record.selector, ...record.fields, attemptId: record.attemptId }, record.target));
+      return writeAdd(record, () => api.intakeAdd({ ...record.selector, ...record.fields, attemptId: record.attemptId }, record.target, ...admission(record)));
+    }),
+    discardAdd: (selector, attemptId) => exclusive(selector, "add", async () => {
+      const record = load(selector, "add");
+      if (!options?.releaseMissing || !record || record.committed || record.attemptId !== attemptId) throw storageError();
+      await options.releaseMissing(selector.projectId, attemptId, () => clearLocked(record));
+      addStates.delete(selector.projectId);
     }),
     checkAdd: (selector) => exclusive(selector, "add", async () => {
       const record = load(selector, "add");
@@ -259,12 +288,13 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       for (const chunk of record.chunks) {
         try {
           if (chunk !== record.chunks[0]) await preflight(record.selector, false, record.target);
+          const chunks = record.chunks.map((part) => part === chunk ? { ...part, dispatchIntent: true } : part);
+          await persist({ ...record, chunks });
           chunk.dispatchIntent = true;
-          await persist(record);
         } catch (reason) { error = inboxError(reason); break; }
         let lost = false;
         try {
-          const reply = await api.intakeSend({ ...record.selector, sendId: chunk.sendId, numbers: chunk.numbers }, record.target);
+          const reply = await api.intakeSend({ ...record.selector, sendId: chunk.sendId, numbers: chunk.numbers }, record.target, ...admission(record));
           if (reply.results.length === chunk.numbers.length && chunk.numbers.every((number) =>
             reply.results.some((row) => row.number === number && row.result !== "error"))) {
             for (const row of reply.results) rows.set(row.number, row);
@@ -286,6 +316,16 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
         catch (reason) { error ??= inboxError(reason); }
       }
       return sendSummary(record, rows, error);
+    }),
+    setAsideSend: (selector, batchId) => exclusive(selector, "send", async () => {
+      const record = load(selector, "send");
+      const report = sendStates.get(selector.projectId);
+      if (!options?.withJournalLock || !record || report?.batchId !== batchId || !report.unresolved.length
+        || record.chunks[0].sendId !== batchId) throw new Error("Check the current Send before setting it aside.");
+      // Clear only the Board slot. Uncertain reservations in IntakeStore still
+      // prevent any worker or CLI caller from re-labelling these issues.
+      await clear(record);
+      sendStates.delete(selector.projectId);
     }),
     acknowledgeSend: (selector, expectedBatchId) => exclusive(selector, "send", async () => {
       const record = load(selector, "send");

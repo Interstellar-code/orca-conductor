@@ -844,6 +844,11 @@ Acceptance:
 <div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Goes to</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
 </div>
 <div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Also open a GitHub issue</span><span style="font-size:11px;color:#9aa3ad">{{ issueHelp }}</span></span><button type="button" role="switch" aria-checked="{{ tgFileIssueOn }}" aria-label="Also open a GitHub issue" onClick="{{ tgFileIssueFlip }}" style="{{ tgFileIssueTrack }}"><span style="{{ tgFileIssueKnob }}"></span></button></div>
+<sc-if value="{{ addUnrecorded }}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid #843f48;border-radius:8px;font-size:12px">
+<span>No request was recorded. Return to the draft to edit it before submitting.</span>
+<button type="button" class="btn" onClick="{{ releaseDraft }}">Return to draft</button>
+</div></sc-if>
 <button type="button" onClick="{{ reqAdd }}" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:13px;font-weight:600;cursor:pointer"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 5v14M5 12h14"/></svg>Send to factory</button>
 </section>
 <section aria-label="Waiting for the sweep" style="flex:1;min-height:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:12px 16px;display:flex;flex-direction:column;gap:8px">
@@ -879,6 +884,12 @@ Acceptance:
 </sc-for>
 <sc-if value="{{ issuesEmpty }}" hint-placeholder-val="{{ false }}"><span style="padding:18px 12px;border:1px dashed #2a2f37;border-radius:8px;font-size:12px;color:#9aa3ad;text-align:center">{{ issuesEmptyText }}</span></sc-if>
 </div>
+<sc-if value="{{ sendUnresolved }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display:flex;flex-direction:column;gap:6px;font-size:12px">
+<strong>Send results · Unresolved #48</strong>
+<span>Check GitHub before sending these issues again. Setting this batch aside keeps the recorded outcomes and does not retry any issues.</span>
+<button type="button" class="btn" onClick="{{ setAside }}">Set batch aside</button>
+</div></sc-if>
 <sc-if value="{{ showSendResults }}" hint-placeholder-val="{{ false }}"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><strong>Send results</strong><button type="button" class="btn" onClick="{{ acknowledgeResults }}">Acknowledge results</button></div></sc-if>
 <div style="display:flex;align-items:center;gap:10px;padding-top:10px;border-top:1px solid #22272f"><span role="status" style="font-size:12px;color:#9aa3ad;flex:1">{{ selNote }}</span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open on GitHub</button><button type="button" onClick="{{ sendGo }}" style="{{ sendStyle }}"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg>{{ sendLabel }}</button></div>
 </section>
@@ -1214,6 +1225,10 @@ fOpen: () => this.setState({ filter: "open", hl: 0 }), fIn: () => this.setState(
 fOpenStyle: chipStyle(filter === "open"), fInStyle: chipStyle(filter === "in"), fAllStyle: chipStyle(filter === "all"),
 fOpenPressed: filter === "open" ? "true" : "false", fInPressed: filter === "in" ? "true" : "false", fAllPressed: filter === "all" ? "true" : "false",
 fOpenLabel: "Not in factory " + openList.length, fInLabel: "In factory " + inList.length, fAllLabel: "All open " + (openList.length + inList.length),
+addUnrecorded: !!this.props?.inboxRecovery && !st.returnedToDraft,
+releaseDraft: () => this.setState({ returnedToDraft: true }),
+sendUnresolved: !!this.props?.inboxRecovery && !st.setAside,
+setAside: () => this.setState({ setAside: true }),
 showSendResults: !!st.sentNote, acknowledgeResults: () => this.setState({ sentNote: "" }),
 issues: issues, issuesEmpty: !issues.length, issuesEmptyText: emptyText,
 sweepRows: sweepRows, sweepN: String(sweepRows.length), sweepEmpty: !sweepRows.length,

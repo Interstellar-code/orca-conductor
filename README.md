@@ -132,7 +132,9 @@ Actions require an interactive owner terminal outside an Orca agent session: req
 
 Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. In **Factory Board → Inbox**, choose **This project**. Enter a title and details, choose a kind and optionally a destination, then submit. **Also open a GitHub issue** publishes the request to the displayed repository. To bring in existing issues, select them and send them to the factory. This adds the configured label. **Run sweep now** processes eligible intake without waiting for the next scheduled sweep.
 
-If you close the Board during a submission, reopen Inbox for the same project and check the result before submitting again. Use **Resume** to complete an existing request. Review and acknowledge a batch before sending another one. The sidebar and **All projects** remain read-only.
+If you close the Board during a submission, reopen Inbox for the same project and check the result before submitting again. Use **Resume** to complete an existing request. If the worker never recorded it, **Return to draft** lets you edit it. The worker checks again before releasing the draft.
+
+Review and acknowledge a completed batch. **Set batch aside** frees the Inbox for other issues when a label write is unresolved. It never retries the batch or clears the label reservations. Check GitHub before selecting the affected issues again. The sidebar and **All projects** remain read-only.
 
 Inbox flags similar open issue titles for review. **Not a duplicate** dismisses a suggestion. **Close as duplicate** asks you to confirm the issue numbers before closing anything on GitHub. **Open on GitHub** opens the repository’s issue list. Use **Copy GitHub link** if Orca cannot open it.
 

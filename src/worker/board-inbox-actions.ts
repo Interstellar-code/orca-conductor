@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInboxActions, type InboxActions, type InboxProject, type InboxWriteApi } from "../shared/inbox-actions";
 import { validateFactoryPaths } from "../shared/paths";
+import type { IntakeStore } from "./intake-store";
 import { acquireWorkLock } from "./work-lock";
 
 const queues = new Map<string, Promise<void>>();
@@ -20,11 +21,11 @@ function syncDirectory(dir: string) {
   }
 }
 
-export function createBoardInboxActions(dir: string, api: InboxWriteApi): InboxActions {
+export function createBoardInboxActions(dir: string, api: InboxWriteApi, stateRoot: string, store: Pick<IntakeStore, "addOutcome">) {
   const root = resolve(dir, "board-inbox-journal");
   const file = (key: string) => {
     const name = createHash("sha256").update(key).digest("hex") + ".json";
-    validateFactoryPaths(undefined, dir, "board-inbox-journal", name);
+    validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name);
     return join(root, name);
   };
   const storage = {
@@ -33,8 +34,11 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi): InboxA
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
     },
     setItem(key: string, value: string) {
-      const created = mkdirSync(root, { recursive: true, mode: 0o700 });
-      if (created) syncDirectory(dirname(created));
+      if (!validateFactoryPaths(stateRoot, dir, "board-inbox-journal")) {
+        mkdirSync(root, { mode: 0o700 });
+        validateFactoryPaths(stateRoot, dir, "board-inbox-journal");
+        syncDirectory(dir);
+      }
       const target = file(key);
       const temp = `${target}.${randomUUID()}.tmp`;
       try {
@@ -54,8 +58,13 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi): InboxA
   };
   const actions = createInboxActions(api, storage, {
     retainCommitted: true,
+    async releaseMissing(projectId, attemptId, clear) {
+      // The absence check and release share bindRequest's namespace lock.
+      const outcome = await store.addOutcome(projectId, attemptId, clear);
+      if (outcome.state !== "not-seen") throw new Error("The request is recorded. Check its current status.");
+    },
     async withJournalLock(change) {
-      const lock = await acquireWorkLock(dir);
+      const lock = await acquireWorkLock(dir, { stateRoot });
       try { change(); } finally { await lock.release(); }
     },
   });
@@ -68,7 +77,7 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi): InboxA
     void tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
     return result;
   }
-  const result: InboxActions = {
+  const result: Required<Omit<InboxActions, "resetIssueChoice">> = {
     enabled: true,
     storageReady: () => actions.storageReady(),
     async add(selector, fields, target) {
@@ -79,6 +88,8 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi): InboxA
       try { return await serial(selector, () => actions.add(selector, fields, target)); }
       finally { adding.delete(key); }
     },
+    discardAdd: (selector, attemptId) => serial(selector, () => actions.discardAdd!(selector, attemptId)),
+    setAsideSend: (selector, batchId) => serial(selector, () => actions.setAsideSend!(selector, batchId)),
     checkAdd: (selector) => serial(selector, () => actions.checkAdd(selector)),
     resume: (selector, requestId) => serial(selector, () => actions.resume(selector, requestId)),
     send: (selector, target, numbers) => serial(selector, () => actions.send(selector, target, numbers)),

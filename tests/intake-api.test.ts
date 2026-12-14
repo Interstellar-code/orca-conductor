@@ -422,3 +422,68 @@ it("reports source enablement, readiness and sweep fields independently; reads a
   expect(await call("intakeStatus", scope)).toMatchObject({ paused: true, pausedReason: "paused", sweepResult: "skipped", sweepReason: "paused", sweepMinutes: 7, lastSweepAt: expect.any(String), nextSweepAt: expect.any(String) });
   await vi.waitFor(() => expect(post).toHaveBeenCalledWith("changed", { runs: [] }), { timeout: 1_500 });
 });
+
+it("returns an invalid pre-bind Add to the draft without admitting a delayed discard", async () => {
+  await start();
+  const handler = calls.get("api.boardInbox")!;
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const fields = { title: "Keep filters", details: "", openIssue: false, kind: "feature", goesTo: { workstream: "missing", block: "missing" } };
+  const failed = await handler({ ...scope, action: "add", fields, target: null }, board) as { attemptId: string };
+  expect(failed).toMatchObject({ state: "not-seen", attemptId: expect.any(String) });
+  const discard = { ...scope, action: "discardAdd", attemptId: failed.attemptId };
+  await expect(handler(discard, { panel: { surface: "panel", contributionId: "dashboard" } } as never)).rejects.toThrow("Factory Board");
+  await handler(discard, board);
+  const fixed = { ...fields, goesTo: null };
+  expect(await handler({ ...scope, action: "add", fields: fixed, target: null }, board)).toMatchObject({ state: "committed" });
+  await expect(handler(discard, board)).rejects.toThrow();
+  expect(await handler({ ...scope, action: "checkAdd" }, board)).toMatchObject({ state: "committed" });
+});
+
+it("sets aside an uncertain batch after restart, allowing other issues without repeating the label", async () => {
+  remote.set(45, issue(45));
+  remote.set(46, issue(46));
+  const labels: number[] = [];
+  github.addLabel = async (number) => {
+    labels.push(number);
+    if (number === 45) throw new GithubError("network", "reply lost", true);
+  };
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const run = (action: string, extra = {}) => calls.get("api.boardInbox")!({ ...scope, action, ...extra }, board);
+  const send = (number: number) => run("send", { target: { repository, label: "factory" }, numbers: [number] });
+  await start();
+  await call("intakeIssues", scope);
+  expect(await send(45)).toMatchObject({ unresolved: [45] });
+  deactivate();
+  await start();
+  const summary = await run("checkSend") as { batchId: string };
+  expect(summary).toMatchObject({ unresolved: [45] });
+  await expect(run("acknowledgeSend", { batchId: summary.batchId })).rejects.toThrow();
+  await run("setAsideSend", { batchId: summary.batchId });
+  await call("intakeIssues", scope);
+  const safe = await send(46) as { batchId: string };
+  expect(safe).toMatchObject({ confirmed: [{ number: 46, result: "labelled" }] });
+  await run("acknowledgeSend", { batchId: safe.batchId });
+  expect(await send(45)).toMatchObject({ unresolved: [45] });
+  expect(labels).toEqual([45, 46]);
+});
+
+it.each(["rejected", "lost", "stale"])("recovers a %s duplicate comment without blindly posting or closing", async (failure) => {
+  remote.set(1, issue(1, { title: "Export markdown document" }));
+  remote.set(2, issue(2, { title: "Export markdown document" }));
+  github.listComments = async () => [];
+  github.closeDuplicate = vi.fn(async () => {});
+  github.addComment = vi.fn(async () => {
+    if (failure === "rejected") throw new GithubError("rejected", "forbidden");
+    if (failure === "lost") throw new GithubError("network", "connection lost", true);
+    remote.get(2)!.title = "Something else";
+  });
+  await start();
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const review = (decision: string) => calls.get("api.boardInbox")!({ action: "reviewDuplicate", ...scope,
+    target: { repository, label: "factory" }, number: 2, original: 1, decision }, board);
+  await expect(review("close")).rejects.toThrow();
+  if (failure === "lost") await expect(review("close")).rejects.toMatchObject({ code: "duplicate-uncertain" });
+  expect(await review("dismiss")).toEqual({ ok: true });
+  expect(github.addComment).toHaveBeenCalledOnce();
+  expect(github.closeDuplicate).not.toHaveBeenCalled();
+});

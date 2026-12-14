@@ -22122,7 +22122,12 @@ function createInboxActions(api, storage, options) {
     const key4 = journalKey(selector2, kind2);
     try {
       const raw = storage.getItem(key4);
-      if (known.has(key4) && raw !== known.get(key4)) throw storageError();
+      if (known.has(key4) && raw !== known.get(key4)) {
+        if (!options?.withJournalLock) throw storageError();
+        known.delete(key4);
+        if (kind2 === "add") addStates.delete(selector2.projectId);
+        else sendStates.delete(selector2.projectId);
+      }
       if (raw === null) return null;
       const record2 = recordSchema[kind2].parse(JSON.parse(raw));
       if (record2.selector.projectId !== selector2.projectId || JSON.stringify(record2) !== JSON.stringify(JSON.parse(raw))) throw storageError();
@@ -22145,7 +22150,7 @@ function createInboxActions(api, storage, options) {
       throw storageError();
     }
   });
-  const clear = (record2) => changeJournal(() => {
+  function clearLocked(record2) {
     const key4 = journalKey(record2.selector, record2.kind);
     try {
       if (storage.getItem(key4) !== known.get(key4)) throw storageError();
@@ -22155,7 +22160,16 @@ function createInboxActions(api, storage, options) {
     } catch {
       throw storageError();
     }
-  });
+  }
+  const clear = (record2) => changeJournal(() => clearLocked(record2));
+  function admission(record2) {
+    if (!options?.withJournalLock) return [];
+    const key4 = journalKey(record2.selector, record2.kind);
+    const expected = JSON.stringify(record2);
+    return [() => {
+      if (storage.getItem(key4) !== expected) throw storageError();
+    }];
+  }
   async function exclusive(selector2, kind2, run) {
     const key4 = `${kind2}:${selector2.projectId}`;
     if (active.has(key4)) throw new Error("An Inbox action is already running for this project.");
@@ -22179,7 +22193,7 @@ function createInboxActions(api, storage, options) {
     }
   }
   async function finishAdd(record2, outcome, replyError) {
-    const result = { ...outcome, fields: record2.fields, target: record2.target, replyError };
+    const result = { ...outcome, ...options?.releaseMissing && outcome.state === "not-seen" && { attemptId: record2.attemptId }, fields: record2.fields, target: record2.target, replyError };
     if (outcome.state === "committed" && options?.retainCommitted && !record2.committed) {
       record2.committed = outcome.request;
       await persist(record2);
@@ -22260,7 +22274,13 @@ function createInboxActions(api, storage, options) {
       await preflight(selector2, true, target4);
       const record2 = addSchema.parse({ version: 1, kind: "add", selector: selector2, attemptId: crypto.randomUUID(), fields: fields2, target: target4 });
       await persist(record2);
-      return writeAdd(record2, () => api.intakeAdd({ ...record2.selector, ...record2.fields, attemptId: record2.attemptId }, record2.target));
+      return writeAdd(record2, () => api.intakeAdd({ ...record2.selector, ...record2.fields, attemptId: record2.attemptId }, record2.target, ...admission(record2)));
+    }),
+    discardAdd: (selector2, attemptId) => exclusive(selector2, "add", async () => {
+      const record2 = load(selector2, "add");
+      if (!options?.releaseMissing || !record2 || record2.committed || record2.attemptId !== attemptId) throw storageError();
+      await options.releaseMissing(selector2.projectId, attemptId, () => clearLocked(record2));
+      addStates.delete(selector2.projectId);
     }),
     checkAdd: (selector2) => exclusive(selector2, "add", async () => {
       const record2 = load(selector2, "add");
@@ -22291,15 +22311,16 @@ function createInboxActions(api, storage, options) {
       for (const chunk of record2.chunks) {
         try {
           if (chunk !== record2.chunks[0]) await preflight(record2.selector, false, record2.target);
+          const chunks = record2.chunks.map((part) => part === chunk ? { ...part, dispatchIntent: true } : part);
+          await persist({ ...record2, chunks });
           chunk.dispatchIntent = true;
-          await persist(record2);
         } catch (reason2) {
           error62 = inboxError(reason2);
           break;
         }
         let lost = false;
         try {
-          const reply = await api.intakeSend({ ...record2.selector, sendId: chunk.sendId, numbers: chunk.numbers }, record2.target);
+          const reply = await api.intakeSend({ ...record2.selector, sendId: chunk.sendId, numbers: chunk.numbers }, record2.target, ...admission(record2));
           if (reply.results.length === chunk.numbers.length && chunk.numbers.every((number4) => reply.results.some((row3) => row3.number === number4 && row3.result !== "error"))) {
             for (const row3 of reply.results) rows.set(row3.number, row3);
             continue;
@@ -22331,6 +22352,13 @@ function createInboxActions(api, storage, options) {
       }
       return sendSummary(record2, rows, error62);
     }),
+    setAsideSend: (selector2, batchId) => exclusive(selector2, "send", async () => {
+      const record2 = load(selector2, "send");
+      const report = sendStates.get(selector2.projectId);
+      if (!options?.withJournalLock || !record2 || report?.batchId !== batchId || !report.unresolved.length || record2.chunks[0].sendId !== batchId) throw new Error("Check the current Send before setting it aside.");
+      await clear(record2);
+      sendStates.delete(selector2.projectId);
+    }),
     acknowledgeSend: (selector2, expectedBatchId) => exclusive(selector2, "send", async () => {
       const record2 = load(selector2, "send");
       const report = sendStates.get(selector2.projectId);
@@ -22350,6 +22378,8 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
   project.extend({ action: external_exports.literal("resume"), requestId: intakeRequestIdSchema }),
   project.extend({ action: external_exports.literal("send"), target: targetSchema, numbers: external_exports.array(intakeIssueNumberSchema).min(1).max(INTAKE_ISSUES_MAX) }),
   project.extend({ action: external_exports.literal("reviewDuplicate"), target: targetSchema, number: intakeIssueNumberSchema, original: intakeIssueNumberSchema, decision: external_exports.enum(["dismiss", "close"]) }),
+  project.extend({ action: external_exports.literal("discardAdd"), attemptId: external_exports.uuid() }),
+  project.extend({ action: external_exports.literal("setAsideSend"), batchId: external_exports.uuid() }),
   project.extend({ action: external_exports.literal("acknowledgeSend"), batchId: external_exports.uuid() }),
   project.extend({ action: external_exports.enum(["checkAdd", "checkSend", "sweep"]) })
 ]);
@@ -22357,7 +22387,7 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 // src/worker/board-inbox-actions.ts
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync as readFileSync2, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join as join2, resolve } from "node:path";
+import { join as join2, resolve } from "node:path";
 
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -22716,11 +22746,11 @@ function syncDirectory(dir) {
     if (fd !== void 0) closeSync(fd);
   }
 }
-function createBoardInboxActions(dir, api) {
+function createBoardInboxActions(dir, api, stateRoot, store2) {
   const root = resolve(dir, "board-inbox-journal");
   const file2 = (key4) => {
     const name2 = createHash3("sha256").update(key4).digest("hex") + ".json";
-    validateFactoryPaths(void 0, dir, "board-inbox-journal", name2);
+    validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name2);
     return join2(root, name2);
   };
   const storage = {
@@ -22733,8 +22763,11 @@ function createBoardInboxActions(dir, api) {
       }
     },
     setItem(key4, value) {
-      const created = mkdirSync(root, { recursive: true, mode: 448 });
-      if (created) syncDirectory(dirname(created));
+      if (!validateFactoryPaths(stateRoot, dir, "board-inbox-journal")) {
+        mkdirSync(root, { mode: 448 });
+        validateFactoryPaths(stateRoot, dir, "board-inbox-journal");
+        syncDirectory(dir);
+      }
       const target4 = file2(key4);
       const temp = `${target4}.${randomUUID2()}.tmp`;
       try {
@@ -22766,8 +22799,12 @@ function createBoardInboxActions(dir, api) {
   };
   const actions = createInboxActions(api, storage, {
     retainCommitted: true,
+    async releaseMissing(projectId, attemptId, clear) {
+      const outcome = await store2.addOutcome(projectId, attemptId, clear);
+      if (outcome.state !== "not-seen") throw new Error("The request is recorded. Check its current status.");
+    },
     async withJournalLock(change) {
-      const lock = await acquireWorkLock(dir);
+      const lock = await acquireWorkLock(dir, { stateRoot });
       try {
         change();
       } finally {
@@ -22799,6 +22836,8 @@ function createBoardInboxActions(dir, api) {
         adding.delete(key4);
       }
     },
+    discardAdd: (selector2, attemptId) => serial(selector2, () => actions.discardAdd(selector2, attemptId)),
+    setAsideSend: (selector2, batchId) => serial(selector2, () => actions.setAsideSend(selector2, batchId)),
     checkAdd: (selector2) => serial(selector2, () => actions.checkAdd(selector2)),
     resume: (selector2, requestId) => serial(selector2, () => actions.resume(selector2, requestId)),
     send: (selector2, target4, numbers) => serial(selector2, () => actions.send(selector2, target4, numbers)),
@@ -22816,7 +22855,7 @@ function createBoardInboxActions(dir, api) {
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5 } from "node:os";
-import { dirname as dirname9, isAbsolute as isAbsolute11, join as join30 } from "node:path";
+import { dirname as dirname8, isAbsolute as isAbsolute11, join as join30 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -22911,7 +22950,7 @@ function adoptLegacyState(namespace, legacy, log) {
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync as existsSync2 } from "node:fs";
 import { homedir as homedir2, platform } from "node:os";
-import { delimiter, dirname as dirname2, join as join4, posix as posix2, win32 as win322 } from "node:path";
+import { delimiter, dirname, join as join4, posix as posix2, win32 as win322 } from "node:path";
 
 // src/worker/caller.ts
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -22959,7 +22998,7 @@ function defaultProfile() {
 function cliBeside(execPath, os = platform()) {
   const name2 = orcaCliName(os);
   if (os === "win32") {
-    const cli = join4(dirname2(execPath), "resources", "bin", name2);
+    const cli = join4(dirname(execPath), "resources", "bin", name2);
     return existsSync2(cli) ? cli : null;
   }
   const marker = ".app/Contents/";
@@ -22968,7 +23007,7 @@ function cliBeside(execPath, os = platform()) {
     const cli = join4(execPath.slice(0, at3 + marker.length), "Resources", "bin", name2);
     if (existsSync2(cli)) return cli;
   }
-  for (let dir = dirname2(execPath), depth = 0; depth < 5; dir = dirname2(dir), depth += 1) {
+  for (let dir = dirname(execPath), depth = 0; depth < 5; dir = dirname(dir), depth += 1) {
     for (const candidate of [join4(dir, "resources", "bin", name2), join4(dir, "bin", name2)]) if (existsSync2(candidate)) return candidate;
   }
   return null;
@@ -23448,7 +23487,7 @@ exec tail -f /dev/null`],
 import { randomUUID as randomUUID10 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute9, join as join22 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute9, join as join22 } from "node:path";
 
 // src/shared/gates.ts
 function gatePurpose(block2) {
@@ -25233,12 +25272,12 @@ function compareAdmissions(a, b) {
 // src/worker/factory-settings.ts
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { lstat as lstat2, mkdir as mkdir2, readFile as readFile2, realpath, stat, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname4, join as join5 } from "node:path";
+import { dirname as dirname3, join as join5 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // src/worker/atomic-write.ts
 import { open as open3, rename, unlink as unlink2 } from "node:fs/promises";
-import { dirname as dirname3 } from "node:path";
+import { dirname as dirname2 } from "node:path";
 async function syncDirectory2(dir) {
   let handle;
   try {
@@ -25262,7 +25301,7 @@ async function writeAtomic(file2, text2, beforeReplace, durable = false) {
     }
     if (beforeReplace) await beforeReplace(temp);
     await rename(temp, file2);
-    if (durable) await syncDirectory2(dirname3(file2));
+    if (durable) await syncDirectory2(dirname2(file2));
   } catch (error62) {
     await unlink2(temp).catch(() => void 0);
     throw error62;
@@ -25327,7 +25366,7 @@ async function inspect(path) {
   let bytes;
   let revision;
   try {
-    const projectDir = await lstatIfPresent(dirname4(path));
+    const projectDir = await lstatIfPresent(dirname3(path));
     if (!projectDir) return { ok: true, projectDirMissing: true };
     if (!projectDir.isDirectory()) return failure2("read_failed", path);
     const file2 = await lstatIfPresent(path);
@@ -25383,7 +25422,7 @@ async function saveAt(path, edit, options, beforeReplace) {
   }
   let writtenRevision = "";
   try {
-    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname4(path));
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname3(path));
     const json2 = JSON.stringify(settings, null, 2) + "\n";
     await writeAtomic(path, json2, async (stagedFile) => {
       writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
@@ -25406,7 +25445,7 @@ async function readIntent(path) {
   if (validateStateFile(path)) return settingsIntentSchema.parse(JSON.parse(await readFile2(path, "utf8")));
 }
 async function withAuditLock(namespace, work) {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname4(namespace) });
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace) });
   try {
     return await work();
   } finally {
@@ -34908,8 +34947,9 @@ var IntakeStore = class {
         remove: async (name2) => {
           if (!this.exists(name2)) return;
           if (isActiveName(name2)) await reviseInventory();
-          await unlink5(join16(this.folder, name2));
-          await syncDirectory2(this.folder);
+          const folder = join16(this.dir, folderFor(name2));
+          await unlink5(join16(folder, name2));
+          await syncDirectory2(folder);
           changed = true;
         }
       });
@@ -34927,7 +34967,8 @@ var IntakeStore = class {
       const current = await this.read(name2, duplicateSchema);
       if (current === "closed" && next === "closed") return;
       if (current !== expected) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
-      await tx.put(name2, next);
+      if (next === null) await tx.remove(name2);
+      else await tx.put(name2, next);
     });
   }
   async readRequest(name2) {
@@ -35032,20 +35073,24 @@ var IntakeStore = class {
     }
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each Add lookup attempt.");
   }
-  async addOutcome(projectId, attemptId) {
+  async addOutcome(projectId, attemptId, onMissing) {
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(projectId, attempt, async (_tx, legacy) => {
       const entry = await this.requestByAttempt(projectId, attempt, legacy);
-      if (!entry) return { state: "not-seen" };
+      if (!entry) {
+        onMissing?.();
+        return { state: "not-seen" };
+      }
       if (entry.openIssue?.state === "abandoned") return { state: "abandoned", ...incompleteCreate(entry) };
       if (entry.openIssue && entry.openIssue.state !== "committed") return { state: "incomplete", ...incompleteCreate(entry) };
       return { state: "committed", request: requestResult(entry) };
     });
   }
-  async bindRequest(project4, attemptId, fields2, repository, at3) {
+  async bindRequest(project4, attemptId, fields2, repository, at3, guard) {
     const input2 = intakeAddFieldsSchema.parse(fields2);
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(project4.projectId, attempt, async (tx, legacy) => {
+      guard?.();
       const existing = await this.requestByAttempt(project4.projectId, attempt, legacy, tx);
       if (existing) {
         const { title: title3, details: details3, kind: kind3, goesTo: goesTo3, openIssue } = existing;
@@ -35233,8 +35278,9 @@ var IntakeStore = class {
   sendGeneration(chunk, number4) {
     return this.transaction(async () => (await this.sendSourceState(chunk, number4)).generation);
   }
-  reserveSend(chunk, number4, priorLabel, at3, observedGeneration) {
+  reserveSend(chunk, number4, priorLabel, at3, observedGeneration, guard) {
     return this.updateSend(chunk, number4, async (entry, row3) => {
+      guard?.();
       if (row3.outcome.result !== "unattempted") return null;
       const { generation: generation2, uncertain } = await this.sendSourceState(entry, number4);
       if (uncertain) return null;
@@ -35478,7 +35524,7 @@ var IntakeService = class {
     const { projectId: _id, projectName: _name, ...status } = rows[0];
     return status;
   }
-  async add({ projectId, workspacePath, attemptId, ...fields2 }, expectedTarget) {
+  async add({ projectId, workspacePath, attemptId, ...fields2 }, expectedTarget, guard) {
     const input2 = intakeAddFieldsSchema.parse(fields2);
     const context = await this.actionContext({ projectId, workspacePath });
     const { project: project4, settings } = context;
@@ -35486,7 +35532,7 @@ var IntakeService = class {
     if (prior.state === "not-seen" && input2.goesTo && this.deps.validateTarget && !await this.deps.validateTarget(project4.projectPath, input2.goesTo)) {
       throw new IntakeStoreError("invalid-routing-target", "The selected workstream or block was not found.");
     }
-    const request2 = await this.store.bindRequest(project4, attemptId, input2, settings.intake.github.repository, this.now());
+    const request2 = await this.store.bindRequest(project4, attemptId, input2, settings.intake.github.repository, this.now(), guard);
     return this.finishAdd(context, request2, expectedTarget);
   }
   async resume({ requestId, ...scope }, expectedTarget) {
@@ -35578,7 +35624,7 @@ ${marker}`, settings.intake.github.label);
     const project4 = await this.deps.resolveProject(selectorSchema3.parse(scope));
     return this.store.sendOutcome(project4.projectId, sendId);
   }
-  async send({ sendId, numbers, ...scope }, expectedTarget) {
+  async send({ sendId, numbers, ...scope }, expectedTarget, guard) {
     const context = await this.actionContext(scope);
     const { projectId } = context.project;
     const { repository, label } = context.settings.intake.github;
@@ -35613,7 +35659,7 @@ ${marker}`, settings.intake.github.label);
             break;
           }
           try {
-            reservation = await this.store.reserveSend(chunk, number4, labelMatches(issue3.labels, chunk.label), this.now(), generation2);
+            reservation = await this.store.reserveSend(chunk, number4, labelMatches(issue3.labels, chunk.label), this.now(), generation2, guard);
             break;
           } catch (error62) {
             if (observation !== 0 || !(error62 instanceof IntakeStoreError) || error62.code !== "send-observation-stale") throw error62;
@@ -35750,6 +35796,10 @@ ${marker}`, settings.intake.github.label);
       if (decision === "close") return { ok: true };
       throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
     }
+    if (state === "closing" && decision === "dismiss") {
+      await this.store.transitionDuplicate(projectId, target4.repository, number4, original, "closing", "dismissed");
+      return { ok: true };
+    }
     const gh = this.github(context);
     if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
     const marker = `<!-- conductor-duplicate:${number4}:${original} -->`;
@@ -35770,21 +35820,30 @@ ${marker}`, settings.intake.github.label);
       }
       await this.validateWriteTarget(context, target4, target4.repository, target4.label);
       await save("closing");
-      await gh.addComment(number4, `Duplicate of #${original}
+      try {
+        await gh.addComment(number4, `Duplicate of #${original}
 
 ${marker}`);
+      } catch (error62) {
+        if (error62 instanceof GithubError && !error62.uncertain) {
+          await this.store.transitionDuplicate(projectId, target4.repository, number4, original, "closing", null);
+        }
+        throw error62;
+      }
     } else {
-      if (decision !== "close") throw new IntakeStoreError("duplicate-pending", "A close is already pending for this suggestion.");
       const comments = await gh.listComments(number4);
       if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker))) {
-        throw new IntakeStoreError("duplicate-uncertain", "The duplicate comment could not be confirmed; check GitHub before retrying.");
+        throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
       }
     }
     const [issue3, reference] = await Promise.all([gh.getIssue(number4), gh.getIssue(original)]);
-    if (!issue3 || !reference || reference.state !== "open") throw new IntakeStoreError("duplicate-stale", "The duplicate or its original is no longer available.");
+    if (!issue3 || issue3.state === "open" && (!reference || reference.state !== "open" || !duplicateCandidates([issue3, reference])(number4).some((candidate) => candidate.number === original))) {
+      await this.store.transitionDuplicate(projectId, target4.repository, number4, original, "closing", "dismissed");
+      throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
+    }
     if (issue3.state === "open") {
-      if (!duplicateCandidates([issue3, reference])(number4).some((candidate) => candidate.number === original)) {
-        throw new IntakeStoreError("duplicate-stale", "The issue titles changed. Review them on GitHub.");
+      if (await this.store.duplicateState(projectId, target4.repository, number4, original) !== "closing") {
+        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
       }
       await this.validateWriteTarget(context, target4, target4.repository, target4.label);
       await gh.closeDuplicate(number4);
@@ -38210,7 +38269,7 @@ function createApi(deps) {
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString());
-  const factoryState = deps.factoryState ?? new FactoryState(dirname5(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
+  const factoryState = deps.factoryState ?? new FactoryState(dirname4(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
   async function teamSettingsRoot(root, team) {
     if (team.mode === "none" || !team.roles.some((role2) => role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command)) return root;
     const project4 = await factoryRoot(adapter, { workspacePath: root });
@@ -41618,9 +41677,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync as closeSync2, fchmodSync, mkdirSync as mkdirSync4, openSync as openSync2, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname6, join as join26, resolve as resolve4 } from "node:path";
+import { dirname as dirname5, join as join26, resolve as resolve4 } from "node:path";
 function clientPathsFile(home2) {
-  return join26(dirname6(currentFile(home2)), "client-paths");
+  return join26(dirname5(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text2, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -41778,7 +41837,7 @@ function installClientCommand(home2) {
 // src/worker/decisions.ts
 import { execFile as execFile5 } from "node:child_process";
 import { access, mkdir as mkdir13, readFile as readFile14 } from "node:fs/promises";
-import { dirname as dirname7, join as join27 } from "node:path";
+import { dirname as dirname6, join as join27 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -41864,10 +41923,10 @@ var Decider = class {
       this.memory.set(key4, record2);
       return;
     }
-    const dir = dirname7(file2);
+    const dir = dirname6(file2);
     try {
       await mkdir13(dir, { recursive: true, mode: 448 });
-      const lock = await acquireWorkLock(dir, { stateRoot: dirname7(dir) });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname6(dir) });
       try {
         const all = await this.loadSelections();
         all[key4] = record2;
@@ -43302,10 +43361,10 @@ var IntakeSweep = class {
 import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync5, statSync, unlinkSync as unlinkSync4 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname8, sep as sep5 } from "node:path";
+import { dirname as dirname7, sep as sep5 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
-  const dir = dirname8(path);
+  const dir = dirname7(path);
   try {
     mkdirSync5(dir, { recursive: true, mode: 448 });
     const stat4 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
@@ -43758,7 +43817,7 @@ function createRetention(deps) {
 
 // src/worker/main.ts
 var pluginRoot = (() => {
-  const here = dirname9(fileURLToPath(import.meta.url));
+  const here = dirname8(fileURLToPath(import.meta.url));
   try {
     return realpathSync2(join30(here, ".."));
   } catch {
@@ -44353,10 +44412,10 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   const inbox = createBoardInboxActions(store2.dir, {
     ...intakeApi,
     factorySettings: api.factorySettings,
-    intakeAdd: (input2, target4) => intake.add(input2, target4),
+    intakeAdd: (input2, target4, guard) => intake.add(input2, target4, guard),
     intakeResume: (input2, target4) => intake.resume(input2, target4),
-    intakeSend: (input2, target4) => intake.send(input2, target4)
-  });
+    intakeSend: (input2, target4, guard) => intake.send(input2, target4, guard)
+  }, stateRoot, intakeStore);
   orca2.panels.handle("api.boardInbox", async (input2, context) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
     const command = boardInboxCommand.parse(input2);
@@ -44373,6 +44432,12 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
         return toJson(await intake.reviewDuplicate(command));
       case "acknowledgeSend":
         return toJson(await inbox.acknowledgeSend(selector2, command.batchId));
+      case "discardAdd":
+        await inbox.discardAdd(selector2, command.attemptId);
+        return null;
+      case "setAsideSend":
+        await inbox.setAsideSend(selector2, command.batchId);
+        return null;
       case "checkAdd":
         return toJson(await inbox.checkAdd(selector2));
       case "checkSend":

@@ -211,7 +211,7 @@ export class IntakeService {
     return status;
   }
 
-  async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput, expectedTarget?: ExpectedTarget): Promise<IntakeAddResult> {
+  async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput, expectedTarget?: ExpectedTarget, guard?: () => void): Promise<IntakeAddResult> {
     const input = intakeAddFieldsSchema.parse(fields);
     const context = await this.actionContext({ projectId, workspacePath });
     const { project, settings } = context;
@@ -220,7 +220,7 @@ export class IntakeService {
     if (prior.state === "not-seen" && input.goesTo && this.deps.validateTarget && !await this.deps.validateTarget(project.projectPath, input.goesTo)) {
       throw new IntakeStoreError("invalid-routing-target", "The selected workstream or block was not found.");
     }
-    const request = await this.store.bindRequest(project, attemptId, input, settings.intake.github.repository, this.now());
+    const request = await this.store.bindRequest(project, attemptId, input, settings.intake.github.repository, this.now(), guard);
     return this.finishAdd(context, request, expectedTarget);
   }
 
@@ -314,7 +314,7 @@ export class IntakeService {
     return this.store.sendOutcome(project.projectId, sendId);
   }
 
-  async send({ sendId, numbers, ...scope }: IntakeSendInput, expectedTarget?: ExpectedTarget): Promise<IntakeSendResult> {
+  async send({ sendId, numbers, ...scope }: IntakeSendInput, expectedTarget?: ExpectedTarget, guard?: () => void): Promise<IntakeSendResult> {
     const context = await this.actionContext(scope);
     const { projectId } = context.project;
     const { repository, label } = context.settings.intake.github;
@@ -349,7 +349,7 @@ export class IntakeService {
             break;
           }
           try {
-            reservation = await this.store.reserveSend(chunk, number, labelMatches(issue.labels, chunk.label), this.now(), generation);
+            reservation = await this.store.reserveSend(chunk, number, labelMatches(issue.labels, chunk.label), this.now(), generation, guard);
             break;
           } catch (error) {
             // Repeat only the GET, once. A second race leaves this issue unattempted.
@@ -485,6 +485,12 @@ export class IntakeService {
       if (decision === "close") return { ok: true };
       throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
     }
+    if (state === "closing" && decision === "dismiss") {
+      // A lost comment reply is not permission to post again. Let the owner
+      // retire the suggestion without another GitHub mutation.
+      await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", "dismissed");
+      return { ok: true };
+    }
     const gh = this.github(context);
     if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
     const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
@@ -499,19 +505,29 @@ export class IntakeService {
       if (decision === "dismiss") { await save("dismissed"); return { ok: true }; }
       await this.validateWriteTarget(context, target, target.repository, target.label);
       await save("closing");
-      await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
+      try {
+        await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
+      } catch (error) {
+        if (error instanceof GithubError && !error.uncertain) {
+          await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", null);
+        }
+        throw error;
+      }
     } else {
-      if (decision !== "close") throw new IntakeStoreError("duplicate-pending", "A close is already pending for this suggestion.");
       const comments = await gh.listComments(number);
       if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker))) {
-        throw new IntakeStoreError("duplicate-uncertain", "The duplicate comment could not be confirmed; check GitHub before retrying.");
+        throw new IntakeStoreError("duplicate-uncertain", "Check GitHub for the duplicate comment. You can dismiss this suggestion without closing the issue.");
       }
     }
     const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
-    if (!issue || !reference || reference.state !== "open") throw new IntakeStoreError("duplicate-stale", "The duplicate or its original is no longer available.");
+    if (!issue || (issue.state === "open" && (!reference || reference.state !== "open"
+      || !duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)))) {
+      await this.store.transitionDuplicate(projectId, target.repository, number, original, "closing", "dismissed");
+      throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
+    }
     if (issue.state === "open") {
-      if (!duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)) {
-        throw new IntakeStoreError("duplicate-stale", "The issue titles changed. Review them on GitHub.");
+      if (await this.store.duplicateState(projectId, target.repository, number, original) !== "closing") {
+        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
       }
       await this.validateWriteTarget(context, target, target.repository, target.label);
       await gh.closeDuplicate(number);

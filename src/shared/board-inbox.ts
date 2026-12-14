@@ -8,6 +8,8 @@ export const boardInboxCommand = z.discriminatedUnion("action", [
   project.extend({ action: z.literal("resume"), requestId: intakeRequestIdSchema }),
   project.extend({ action: z.literal("send"), target: targetSchema, numbers: z.array(intakeIssueNumberSchema).min(1).max(INTAKE_ISSUES_MAX) }),
   project.extend({ action: z.literal("reviewDuplicate"), target: targetSchema, number: intakeIssueNumberSchema, original: intakeIssueNumberSchema, decision: z.enum(["dismiss", "close"]) }),
+  project.extend({ action: z.literal("discardAdd"), attemptId: z.uuid() }),
+  project.extend({ action: z.literal("setAsideSend"), batchId: z.uuid() }),
   project.extend({ action: z.literal("acknowledgeSend"), batchId: z.uuid() }),
   project.extend({ action: z.enum(["checkAdd", "checkSend", "sweep"]) }),
 ]);

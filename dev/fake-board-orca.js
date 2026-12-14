@@ -84,6 +84,12 @@ function projectWorkstreams({ projectId, name: projectName }) {
     fields: { title: "Improve filtering", details: "Keep my filters", kind: "feature", openIssue: true, goesTo: null },
     target: { repository: inboxRepository, label: "factory" },
   } : null);
+  if (!saved && requested === "inbox-recovery") {
+    added = { state: "not-seen", attemptId: crypto.randomUUID(), target: null,
+      fields: { title: "Recover my draft", details: "Keep my filters", kind: "feature", openIssue: false, goesTo: null } };
+    batch = { batchId: crypto.randomUUID(), target: { repository: inboxRepository, label: "factory" },
+      confirmed: [], unresolved: [48], unsent: [], failed: [], error: "GitHub did not confirm the label." };
+  }
   function saveInbox() {
     sessionStorage.setItem(inboxStateKey, JSON.stringify({ rows: inboxRows, manual, batch, added }));
   }
@@ -99,6 +105,16 @@ function projectWorkstreams({ projectId, name: projectName }) {
         saveInbox();
         return { ok: true };
       }
+      case "discardAdd":
+        if (added?.state !== "not-seen" || added.attemptId !== input.attemptId) throw new Error("Request changed.");
+        added = null;
+        saveInbox();
+        return null;
+      case "setAsideSend":
+        if (!batch?.unresolved.length || input.batchId !== batch.batchId) throw new Error("Send changed.");
+        batch = null;
+        saveInbox();
+        return null;
       case "checkSend": return batch;
       case "checkAdd": return added;
       case "resume":

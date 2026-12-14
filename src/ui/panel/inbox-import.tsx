@@ -89,6 +89,11 @@ function importSession(projectId: string, actions: InboxActions) {
     },
     hydrate() { if (!view.hydrated && !view.busy) void run(check); },
     check: () => run(check),
+    setAside: () => run(async () => {
+      if (!actions.setAsideSend || !view.summary?.batchId) throw new Error(t("inbox.liveDenied"));
+      await actions.setAsideSend(selector, view.summary.batchId);
+      set({ summary: null, selected: null });
+    }),
     acknowledge: () => run(async () => {
       const result = await actions.acknowledgeSend(selector, view.summary?.batchId);
       set({ summary: null, unsent: mergeRetry(view.unsent, result.target, result.unsent),

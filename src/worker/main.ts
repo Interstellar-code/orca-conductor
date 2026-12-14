@@ -582,10 +582,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     && "contributionId" in caller && caller.contributionId === "factory-board";
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
-    intakeAdd: (input, target) => intake.add(input, target),
+    intakeAdd: (input, target, guard) => intake.add(input, target, guard),
     intakeResume: (input, target) => intake.resume(input, target),
-    intakeSend: (input, target) => intake.send(input, target),
-  });
+    intakeSend: (input, target, guard) => intake.send(input, target, guard),
+  }, stateRoot, intakeStore);
   orca.panels.handle("api.boardInbox", async (input, context) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
     const command = boardInboxCommand.parse(input);
@@ -598,6 +598,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       case "send": return toJson(await inbox.send(selector, command.target, command.numbers));
       case "reviewDuplicate": return toJson(await intake.reviewDuplicate(command));
       case "acknowledgeSend": return toJson(await inbox.acknowledgeSend(selector, command.batchId));
+      case "discardAdd": await inbox.discardAdd(selector, command.attemptId); return null;
+      case "setAsideSend": await inbox.setAsideSend(selector, command.batchId); return null;
       case "checkAdd": return toJson(await inbox.checkAdd(selector));
       case "checkSend": return toJson(await inbox.checkSend(selector));
       case "sweep": return toJson(await inbox.sweep(selector));

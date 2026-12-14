@@ -201,8 +201,9 @@ export class IntakeStore {
         remove: async (name) => {
           if (!this.exists(name)) return;
           if (isActiveName(name)) await reviseInventory();
-          await unlink(join(this.folder, name));
-          await syncDirectory(this.folder);
+          const folder = join(this.dir, folderFor(name));
+          await unlink(join(folder, name));
+          await syncDirectory(folder);
           changed = true;
         },
       });
@@ -217,13 +218,14 @@ export class IntakeStore {
   }
 
   async transitionDuplicate(projectId: string, repository: string, number: number, original: number,
-    expected: "closing" | null, next: z.output<typeof duplicateSchema>): Promise<void> {
+    expected: "closing" | null, next: z.output<typeof duplicateSchema> | null): Promise<void> {
     const name = duplicateFile(projectId, repository, number, original);
     await this.transaction(async (tx) => {
       const current = await this.read(name, duplicateSchema);
       if (current === "closed" && next === "closed") return;
       if (current !== expected) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
-      await tx.put(name, next);
+      if (next === null) await tx.remove(name);
+      else await tx.put(name, next);
     });
   }
 
@@ -345,21 +347,25 @@ export class IntakeStore {
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each Add lookup attempt.");
   }
 
-  async addOutcome(projectId: string, attemptId: string): Promise<IntakeAddOutcome> {
+  async addOutcome(projectId: string, attemptId: string, onMissing?: () => void): Promise<IntakeAddOutcome> {
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(projectId, attempt, async (_tx, legacy) => {
       const entry = await this.requestByAttempt(projectId, attempt, legacy);
-      if (!entry) return { state: "not-seen" };
+      if (!entry) {
+        onMissing?.();
+        return { state: "not-seen" };
+      }
       if (entry.openIssue?.state === "abandoned") return { state: "abandoned", ...incompleteCreate(entry) };
       if (entry.openIssue && entry.openIssue.state !== "committed") return { state: "incomplete", ...incompleteCreate(entry) };
       return { state: "committed", request: requestResult(entry) };
     });
   }
 
-  async bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string): Promise<IntakeRequest> {
+  async bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string, guard?: () => void): Promise<IntakeRequest> {
     const input = intakeAddFieldsSchema.parse(fields);
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(project.projectId, attempt, async (tx, legacy) => {
+      guard?.();
       const existing = await this.requestByAttempt(project.projectId, attempt, legacy, tx);
       if (existing) {
         const { title, details, kind, goesTo, openIssue } = existing;
@@ -538,8 +544,9 @@ export class IntakeStore {
     return this.transaction(async () => (await this.sendSourceState(chunk, number)).generation);
   }
 
-  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration: number): Promise<IntakeSendIntent | null> {
+  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration: number, guard?: () => void): Promise<IntakeSendIntent | null> {
     return this.updateSend(chunk, number, async (entry, row) => {
+      guard?.();
       if (row.outcome.result !== "unattempted") return null;
       const { generation, uncertain } = await this.sendSourceState(entry, number);
       if (uncertain) return null;

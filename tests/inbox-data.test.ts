@@ -152,3 +152,16 @@ describe("Inbox write boundary", () => {
     expect(api.intakeSend).toHaveBeenCalledTimes(2);
   });
 });
+
+it("shows a failed dispatch-intent write as unsent immediately and after reload", async () => {
+  const { api, storage, create } = setup();
+  const set = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (JSON.parse(value).chunks[0].dispatchIntent) throw new Error("disk full");
+    set(key, value);
+  };
+  expect(await create().send(project, target, [7, 9])).toMatchObject({ unsent: [7, 9], unresolved: [] });
+  expect(await create().checkSend(project)).toMatchObject({ unsent: [7, 9], unresolved: [] });
+  expect(api.intakeSend).not.toHaveBeenCalled();
+  expect(api.intakeSendOutcome).not.toHaveBeenCalled();
+});

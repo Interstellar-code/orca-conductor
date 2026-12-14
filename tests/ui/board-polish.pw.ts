@@ -60,6 +60,33 @@ test("Board Inbox resumes the recorded request and resets issue publication afte
   expect(errors).toEqual([]);
 });
 
+test("Board Inbox releases an unrecorded draft and sets aside uncertain labels without retrying", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "inbox-recovery", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const title = inbox.getByRole("textbox", { name: "Title" });
+  await expect(title).toHaveValue("Recover my draft");
+  await expect(title).not.toBeEditable();
+  await expect(inbox.getByText("Unresolved: #48")).toBeVisible();
+  await expect(inbox.getByText("Pin an agent per role")).toBeVisible();
+  await expectLook(page, inbox, "board-inbox-recovery.png");
+  await expect(inbox.getByRole("button", { name: "Acknowledge results" })).toBeDisabled();
+  await inbox.getByRole("button", { name: "Return to draft" }).click();
+  await expect(title).toBeEditable();
+  await expect(title).toHaveValue("Recover my draft");
+  await title.fill("Corrected draft");
+  await inbox.getByRole("button", { name: "Add to factory" }).click();
+  await expect(inbox.getByText("Corrected draft", { exact: true })).toBeVisible();
+  await inbox.getByRole("button", { name: "Set batch aside" }).click();
+  await expect(inbox.getByText("Send results")).toHaveCount(0);
+  await page.reload();
+  await inbox.getByRole("checkbox", { name: /Pin an agent/ }).check();
+  await inbox.getByRole("button", { name: "Send 1 to factory" }).click();
+  await expect(inbox.getByText("#45 · Labelled")).toBeVisible();
+  await expect(inbox.getByRole("checkbox", { name: /Keep report filters/ })).not.toBeChecked();
+  await expect(inbox.getByText("#48 · Labelled")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("Board Inbox never offers project writes in All projects", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
   const inbox = page.getByRole("region", { name: "Inbox", exact: true });

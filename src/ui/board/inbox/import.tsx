@@ -65,6 +65,8 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
       setConfirmClose(null);
       refresh();
     } catch (error) {
+      setConfirmClose(null);
+      refresh();
       setReviewError(t("board.inbox.duplicateError", { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       setReviewing(false);
@@ -135,7 +137,9 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
         <ul className="inbox-issues">{summary.confirmed.map((row) => <li key={row.number}>#{row.number} · {t(`inbox.sendResult.${row.result}`, row.result === "error" ? { error: row.error } : {})}</li>)}</ul>
         {summary.unresolved.length ? <p>{t("inbox.sendUnresolved")}: {formatNumbers(summary.unresolved)}</p> : null}
         {summary.unsent.length ? <p>{t("inbox.sendUnsent")}: {formatNumbers(summary.unsent)}</p> : null}
+        {summary.unresolved.length > 0 && <p className="small muted">{t("board.inbox.setAsideHelp")}</p>}
         <div className="row wrap">
+          {summary.unresolved.length && summary.batchId ? <Button disabled={view.busy} onClick={() => void session.setAside().then(refresh)}>{t("board.inbox.setAside")}</Button> : null}
           {summary.unresolved.length ? <Button disabled={view.busy} onClick={() => void session.check()}>{t("inbox.checkStatus")}</Button> : null}
           <Button disabled={view.busy || summary.unresolved.length > 0} onClick={() => void session.acknowledge()}>{t("inbox.acknowledge")}</Button>
         </div>
