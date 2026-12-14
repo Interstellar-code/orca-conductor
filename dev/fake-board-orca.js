@@ -72,11 +72,102 @@ function projectWorkstreams({ projectId, name: projectName }) {
     number, title, labels, state, author: "robin", createdAt: new Date(openedAt - 86_400_000).toISOString(),
     url: `https://github.com/${inboxRepository}/issues/${number}`, labeledAt: null, item: null,
   });
-  const inboxRows = [
+  const inboxStateKey = `board-inbox:${location.href}`;
+  const saved = params.get("feature") === "inbox" ? JSON.parse(sessionStorage.getItem(inboxStateKey)) : null;
+  const inboxRows = saved?.rows ?? [
     inboxIssue(48, "Keep report filters after a refresh", ["bug"], "not-in-factory"),
     inboxIssue(45, "Pin an agent per role", ["enhancement"], "not-in-factory"),
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
+  if (!saved && requested === "inbox-duplicate") {
+    inboxRows[2].title = "Keep report filters after refresh";
+    inboxRows[0].duplicate = { number: 44, title: inboxRows[2].title, score: 88 };
+  }
+  const manual = saved?.manual ?? [{ source: "manual", requestId: "I00000004", title: "Export the run report as Markdown", kind: "feature",
+    issue: null, goesTo: null, createdAt: new Date(openedAt - 60_000).toISOString(), projectId: "web", projectName: "web" }];
+  let batch = saved?.batch ?? null;
+  let added = saved?.added ?? (requested === "inbox-resume" ? {
+    state: "incomplete", requestId: "I00000008", code: "network", message: "GitHub was unavailable.",
+    fields: { title: "Improve filtering", details: "Keep my filters", kind: "feature", openIssue: true, goesTo: null },
+    target: { repository: inboxRepository, label: "factory" },
+  } : null);
+  if (!saved && requested === "inbox-recovery") {
+    added = { state: "not-seen", attemptId: crypto.randomUUID(), target: null,
+      fields: { title: "Recover my draft", details: "Keep my filters", kind: "feature", openIssue: false, goesTo: null } };
+    batch = { batchId: crypto.randomUUID(), target: { repository: inboxRepository, label: "factory" },
+      confirmed: [], unresolved: [48], unsent: [], failed: [], error: "GitHub did not confirm the label." };
+  }
+  function saveInbox() {
+    sessionStorage.setItem(inboxStateKey, JSON.stringify({ rows: inboxRows, manual, batch, added }));
+  }
+  function boardInbox(input) {
+    if (input.projectId !== "web") throw new Error("Select the fixture project.");
+    const at = new Date().toISOString();
+    switch (input.action) {
+      case "reviewDuplicate": {
+        const index = inboxRows.findIndex((issue) => issue.number === input.number);
+        if (inboxRows[index]?.duplicate?.number !== input.original) throw new Error("The pair changed.");
+        if (input.decision === "close") inboxRows.splice(index, 1);
+        else delete inboxRows[index].duplicate;
+        saveInbox();
+        return { ok: true };
+      }
+      case "discardAdd":
+        if (added?.state !== "not-seen" || added.attemptId !== input.attemptId) throw new Error("Request changed.");
+        added = null;
+        saveInbox();
+        return null;
+      case "setAsideSend":
+        if (!batch?.unresolved.length || input.batchId !== batch.batchId) throw new Error("Send changed.");
+        batch = null;
+        saveInbox();
+        return null;
+      case "checkSend": return batch;
+      case "checkAdd": return added;
+      case "resume":
+      case "add": {
+        const resume = input.action === "resume";
+        if (resume && (added?.state !== "incomplete" || input.requestId !== added.requestId)) throw new Error("Request changed.");
+        const { fields, target } = resume ? added : input;
+        const id = resume ? added.requestId : `I${String(manual.length + 5).padStart(8, "0")}`;
+        const issue = fields.openIssue ? { number: 62, url: `https://github.com/${target.repository}/issues/62` } : null;
+        const request = { id, title: fields.title, goesTo: fields.goesTo, kind: fields.kind, createdAt: at, issue };
+        manual.push({ ...request, source: "manual", requestId: id, projectId: input.projectId, projectName: "web" });
+        added = { state: "committed", request, fields, target };
+        saveInbox();
+        return added;
+      }
+      case "send": {
+        const confirmed = input.numbers.map((number) => {
+          const row = inboxRows.find((issue) => issue.number === number);
+          row.state = "next-sweep";
+          row.labels.push(input.target.label);
+          row.labeledAt = at;
+          return { number, result: "labelled" };
+        });
+        batch = { batchId: crypto.randomUUID(), target: input.target, confirmed, unsent: [], unresolved: [], failed: [], error: null };
+        saveInbox();
+        return batch;
+      }
+      case "acknowledgeSend": {
+        if (!batch || input.batchId !== batch.batchId) throw new Error("Review the current batch.");
+        const result = batch;
+        batch = null;
+        saveInbox();
+        return result;
+      }
+      case "sweep": {
+        const claimed = manual.splice(0);
+        for (const row of inboxRows) if (row.state === "next-sweep") {
+          row.state = "in-factory";
+          claimed.push({ ...row, source: "github" });
+        }
+        saveInbox();
+        return { ran: true, skipped: null, claimed, routed: claimed.length, errors: [], at, nextAt: null };
+      }
+      default: throw new Error(`Unknown Inbox action: ${input.action}`);
+    }
+  }
   let releaseRefresh;
   let archive;
   let releaseArchiveSearch;
@@ -104,6 +195,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
   };
   window.orca = {
     locale: "en",
+    shell: { async openExternal(url) { window.__openedGithub = url; return { opened: false, reason: "cancelled" }; } },
     on(event, handler) { return window.orca.plugin.on(event, handler); },
     document: scenario === "missing-file" ? undefined : {
       get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
@@ -131,6 +223,14 @@ function projectWorkstreams({ projectId, name: projectName }) {
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
             return null;
           case "api.boardProjects": return fixture.projects;
+          case "api.boardInbox": {
+            if (requested === "inbox-review" && !["checkAdd", "checkSend"].includes(input.action)) {
+              if (!await window.__requestInboxReview(input)) throw new Error("Inbox action declined in the sidebar.");
+            }
+            return boardInbox(input);
+          }
+          case "api.routeTargets": return { ok: true, projectId: input.projectId,
+            options: [{ workstream: "development", block: "planning", title: "Development · Planning" }] };
           case "api.intakeStatus": {
             const status = {
               manual: { enabled: true },
@@ -145,15 +245,18 @@ function projectWorkstreams({ projectId, name: projectName }) {
               inboxLocked = false;
               throw new Error("The Conductor state lock /private/example/work.lock is held by another worker (pid 42).");
             }
-            return { work: true, count: 1, paused: false, pausedReason: null, githubError: null, blocked: [], github: [],
-              manual: [{ source: "manual", requestId: "I00000004", title: "Export the run report as Markdown", kind: "feature",
-                issue: null, goesTo: null, createdAt: new Date(openedAt - 60_000).toISOString(), projectId: "web", projectName: "web" }] };
+            const github = inboxRows.filter((row) => row.state === "next-sweep").map((row) => ({
+              ...row, source: "github", projectId: "web", projectName: "web", labeledAt: row.labeledAt ?? row.createdAt,
+            }));
+            const count = manual.length + github.length;
+            return { work: count > 0, count, paused: false, pausedReason: null, githubError: null, blocked: [], github, manual: [...manual] };
           }
           case "api.intakeIssues": {
             const rows = inboxRows.filter((row) => (input.filter === "all" ||
               (input.filter === "in") === (row.state !== "not-in-factory")) &&
               row.title.toLowerCase().includes((input.search ?? "").toLowerCase()));
-            return { repository: inboxRepository, label: "factory", counts: { notIn: 2, in: 1, all: 3 }, issues: rows };
+            const notIn = inboxRows.filter((row) => row.state === "not-in-factory").length;
+            return { repository: inboxRepository, label: "factory", counts: { notIn, in: inboxRows.length - notIn, all: inboxRows.length }, issues: rows };
           }
           case "api.boardGithubUrl":
             return { url: `https://github.com/${inboxRepository}/issues${input.issue ? `/${input.issue}` : "?q=is%3Aissue"}` };
@@ -337,9 +440,12 @@ function projectWorkstreams({ projectId, name: projectName }) {
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };
           }
-          case "api.factorySettings":
+          case "api.factorySettings": {
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
-            return fixture.settings(input.projectId);
+            const view = fixture.settings(input.projectId);
+            if (view.ok && params.get("feature") === "inbox") view.settings.intake.github.repository = inboxRepository;
+            return view;
+          }
         }
         throw new Error(`fake orca: no handler for ${name}`);
       },

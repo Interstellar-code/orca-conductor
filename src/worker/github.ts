@@ -50,6 +50,8 @@ export interface GithubClient {
   createLabel(name: string): Promise<void>;
   ensureLabel(name: string): Promise<void>;
   createIssue(title: string, body: string, label: string): Promise<GithubIssue>;
+  addComment(number: number, body: string): Promise<void>;
+  closeDuplicate(number: number): Promise<void>;
 }
 
 
@@ -140,8 +142,8 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     catch { throw new GithubError("invalid-response", "Invalid JSON from GitHub", write); }
   }
 
-  function request<T>(path: string, method: "GET" | "POST", fields: string[] = []) {
-    return json<T>([path, "--method", method, ...fields.flatMap((field) => ["-f", field])], method === "POST");
+  function request<T>(path: string, method: "GET" | "POST" | "PATCH", fields: string[] = []) {
+    return json<T>([path, "--method", method, ...fields.flatMap((field) => ["-f", field])], method !== "GET");
   }
 
   async function graph<T>(query: string, fields: string[], cursor?: string): Promise<T> {
@@ -278,6 +280,16 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
         comments.push({ id, body: row.body, author: row.author?.login ?? null, createdAt: row.createdAt });
       }
       return comments;
+    },
+    async addComment(number: number, body: string): Promise<void> {
+      const comment = await request<{ id: number; body: string }>(`${base}/issues/${number}/comments`, "POST", [`body=${body}`]);
+      if (!comment?.id || comment.body !== body) throw new GithubError("invalid-response", "GitHub did not confirm the duplicate comment.", true);
+    },
+    async closeDuplicate(number: number): Promise<void> {
+      const closed = await request<RawIssue>(`${base}/issues/${number}`, "PATCH", ["state=closed"]);
+      if (closed?.number !== number || closed.state !== "closed" || closed.pull_request) {
+        throw new GithubError("invalid-response", "GitHub did not confirm the issue was closed.", true);
+      }
     },
     async addLabel(number: number, label: string): Promise<void> {
       await request<unknown>(`${base}/issues/${number}/labels`, "POST", [`labels[]=${label}`]);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { InboxSweepBinding } from "../shared/inbox-actions";
 import type { IntakeSweepResult } from "../shared/intake";
 import { sourceKeyOf } from "../shared/intake";
 import type { ProjectSelector } from "../shared/views";
@@ -44,6 +45,21 @@ function itemMatchesClaim(item: WorkItem, claim: IntakeClaim): boolean {
   return item.sourceRef?.kind === "manual" && item.sourceRef.id === claim.requestId;
 }
 
+function matchesSweepBinding(context: IntakeContext, binding?: InboxSweepBinding, checkPaused = false): boolean {
+  if (!binding) return true;
+  const { github } = context.settings.intake;
+  const repository = github.enabled ? github.repository : null;
+  return context.project.projectPath === binding.root
+    && context.revision === binding.revision
+    && (checkPaused && binding.paused !== undefined ? context.paused === binding.paused : true)
+    && (repository?.toLowerCase() ?? null) === (binding.repository?.toLowerCase() ?? null)
+    && github.label === binding.label;
+}
+
+function staleSweepTarget(): IntakeStoreError {
+  return new IntakeStoreError("stale-target", "The GitHub target or factory settings changed. Refresh the Inbox and try again.");
+}
+
 export class IntakeSweep {
   private readonly active = new Set<string>();
 
@@ -53,8 +69,10 @@ export class IntakeSweep {
     return this.active.has(projectId);
   }
 
-  async run(selector: ProjectSelector = {}): Promise<IntakeSweepResult> {
-    return this.runProject(await this.deps.intake.resolveProject(selector));
+  async run(selector: ProjectSelector = {}, binding?: InboxSweepBinding): Promise<IntakeSweepResult> {
+    const project = await this.deps.intake.resolveProject(selector);
+    if (binding && project.projectPath !== binding.root) throw staleSweepTarget();
+    return this.runProject(project, false, binding);
   }
 
   startScheduled(listProjects: () => Promise<IntakeProject[]>, log: (message: string) => void,
@@ -78,7 +96,7 @@ export class IntakeSweep {
     return () => { stopped = true; clearInterval(timer); };
   }
 
-  private async runProject(project: IntakeProject, scheduled = false): Promise<IntakeSweepResult> {
+  private async runProject(project: IntakeProject, scheduled = false, binding?: InboxSweepBinding): Promise<IntakeSweepResult> {
     const { intake } = this.deps;
     const { projectId } = project;
     const result: IntakeSweepResult = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
@@ -91,6 +109,10 @@ export class IntakeSweep {
     let record = true;
     try {
       const context = await intake.contextFor(project);
+      if (binding && !matchesSweepBinding(context, binding, true)) {
+        record = false;
+        throw staleSweepTarget();
+      }
       // Check durable progress even when a scheduled run is not yet due.
       const previous = await intake.store.sweepState(projectId);
       if (scheduled && (context.paused
@@ -101,8 +123,12 @@ export class IntakeSweep {
       if (!context.paused) await intake.recoverProject(project);
       result.nextAt = nextSweepAt(result.at, context.settings);
       if (context.paused) result.skipped = "paused";
-      else await this.process(context, result);
+      else await this.process(context, result, binding);
     } catch (error) {
+      if (error instanceof IntakeStoreError && error.code === "stale-target") {
+        if (record) result.errors.push({ source: "sweep", ...intakeError(error) });
+        throw error;
+      }
       result.errors.push({ source: "sweep", ...intakeError(error) });
       if (scheduled && result.nextAt === null) {
         record = false;
@@ -118,7 +144,7 @@ export class IntakeSweep {
     return result;
   }
 
-  private async process(context: IntakeContext, result: IntakeSweepResult): Promise<void> {
+  private async process(context: IntakeContext, result: IntakeSweepResult, binding?: InboxSweepBinding): Promise<void> {
     const { intake, items, receipt } = this.deps;
     const { projectId } = context.project;
     const local = await intake.inspect(context, { discover: false });
@@ -161,6 +187,7 @@ export class IntakeSweep {
       return;
     }
     const fresh = await intake.contextFor(context.project);
+    if (binding && !matchesSweepBinding(fresh, binding)) throw staleSweepTarget();
     if (fresh.paused) {
       result.skipped = "paused";
       return;
@@ -170,18 +197,20 @@ export class IntakeSweep {
     if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
     for (const candidate of inspection.candidates) {
       if (failedKeys.has(candidate.key) || (candidate.requestId && failedRequests.has(candidate.requestId))) continue;
+      const current = await intake.contextFor(context.project);
+      if (binding && !matchesSweepBinding(current, binding)) throw staleSweepTarget();
       try {
-        const current = await intake.contextFor(context.project);
         if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt);
+        await this.advance(current, candidate, result, receipt, binding);
       } catch (error) {
+        if (error instanceof IntakeStoreError && error.code === "stale-target") throw error;
         result.errors.push({ source: candidate.source, ...intakeError(error) });
       }
     }
   }
 
   private async advance(context: IntakeContext, { confirmCreate, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
-    receipt: IntakeReceiptPort): Promise<void> {
+    receipt: IntakeReceiptPort, binding?: InboxSweepBinding): Promise<void> {
     const { intake, items, writer, beforeRoute } = this.deps;
     if (candidate.requestId) {
       const request = confirmCreate && candidate.issue
@@ -191,6 +220,7 @@ export class IntakeSweep {
       if (request.issueLabels) candidate.labels = request.issueLabels;
       await intake.auditRequest(request);
     }
+    if (binding && !matchesSweepBinding(await intake.contextFor(context.project), binding)) throw staleSweepTarget();
     const claim = await intake.store.bindClaim({ ...candidate, at: result.at });
     let item: WorkItem;
     if (claim.itemId) {
@@ -211,6 +241,7 @@ export class IntakeSweep {
       await intake.store.recordClaimItem(claim.key, item.id);
     }
     const latest = await intake.contextFor(context.project);
+    if (binding && !matchesSweepBinding(latest, binding)) throw staleSweepTarget();
     if (!intakeEligibility(latest, claim.source, "committed-audit")) return;
     await this.auditClaim(latest, claim, item);
     if (!intakeEligibility(latest, claim.source, "admission")) return;

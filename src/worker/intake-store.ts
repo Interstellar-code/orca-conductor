@@ -22,13 +22,13 @@ const createRegistry = Symbol.for("orca-conductor.active-intake-creates");
 const processScope = globalThis as typeof globalThis & { [createRegistry]?: Set<string> };
 const localCreateTokens = processScope[createRegistry] ??= new Set<string>();
 
-export function trackIntakeCreate() {
+export function trackIntakeOperation() {
   const owner = { pid: process.pid, token: randomUUID() };
   localCreateTokens.add(owner.token);
   return { owner, release: () => { localCreateTokens.delete(owner.token); } };
 }
 
-function isActiveCreate(owner: CreateOwner): boolean {
+function isActiveOperation(owner: CreateOwner): boolean {
   if (owner.pid === process.pid) return localCreateTokens.has(owner.token);
   try {
     process.kill(owner.pid, 0);
@@ -106,7 +106,22 @@ const attemptName = /^attempt-[\da-f]{64}\.json$/;
 const inventoryFile = "active-revision.json";
 const revisionSchema = z.uuid();
 const isActiveName = (name: string) => queueName.test(name) || sendName.test(name) || claimName.test(name);
-const folderFor = (name?: string) => name && attemptName.test(name) ? "intake-attempts" : "intake";
+const folderFor = (name?: string) => name && (attemptName.test(name) || name.startsWith("duplicate-")) ? "intake-attempts" : "intake";
+const duplicateFile = (projectId: string, repository: string, number: number, original: number) =>
+  `duplicate-${digest(JSON.stringify([projectId, repository.toLowerCase(), number, original]))}.json`;
+const duplicateCloseFile = (repository: string, number: number) =>
+  `duplicate-close-${digest(JSON.stringify([repository.toLowerCase(), number]))}.json`;
+const duplicateCloseName = /^duplicate-close-[\da-f]{64}\.json$/;
+const duplicateSchema = z.enum(["dismissed", "closing", "dispatching", "closed"]);
+const duplicateCloseSchema = z.strictObject({
+  version: z.literal(1),
+  repository: z.string().min(1),
+  number: z.number().int().positive(),
+  original: z.number().int().positive(),
+  projectId: z.string().min(1),
+  phase: z.enum(["closing", "dispatching", "closed"]),
+});
+export type DuplicateCloseRecord = z.output<typeof duplicateCloseSchema>;
 
 interface Transaction {
   put(name: string, data: unknown): Promise<void>;
@@ -198,8 +213,9 @@ export class IntakeStore {
         remove: async (name) => {
           if (!this.exists(name)) return;
           if (isActiveName(name)) await reviseInventory();
-          await unlink(join(this.folder, name));
-          await syncDirectory(this.folder);
+          const folder = join(this.dir, folderFor(name));
+          await unlink(join(folder, name));
+          await syncDirectory(folder);
           changed = true;
         },
       });
@@ -207,6 +223,104 @@ export class IntakeStore {
       await lock.release();
       if (changed) this.onChange?.();
     }
+  }
+
+  // One owner per GitHub issue, even if another project or candidate names
+  // the same issue. Keep only the claim on disk while the owner contacts GitHub.
+  async withDuplicateClaim<T>(repository: string, number: number, run: () => Promise<T>): Promise<T> {
+    const name = `duplicate-claim-${digest(JSON.stringify([repository.toLowerCase(), number]))}.json`;
+    const claim = trackIntakeOperation();
+    try {
+      await this.transaction(async (tx) => {
+        const owner = await this.read(name, createOwnerSchema);
+        if (owner && isActiveOperation(owner)) {
+          throw new IntakeStoreError("duplicate-busy", "Another review of this issue is in progress. Refresh the Inbox.");
+        }
+        // A dead worker leaves its review phase intact for reconciliation.
+        await tx.put(name, claim.owner);
+      });
+      try {
+        return await run();
+      } finally {
+        await this.transaction(async (tx) => {
+          const owner = await this.read(name, createOwnerSchema);
+          if (owner?.token === claim.owner.token && owner.pid === claim.owner.pid) await tx.remove(name);
+        });
+      }
+    } finally {
+      claim.release();
+    }
+  }
+
+  async duplicateCloseState(repository: string, number: number): Promise<DuplicateCloseRecord | null> {
+    return this.read(duplicateCloseFile(repository, number), duplicateCloseSchema);
+  }
+
+  async listUnresolvedDuplicateCloses(repository: string): Promise<DuplicateCloseRecord[]> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "intake-attempts")) return [];
+    const repo = repository.toLowerCase();
+    let names: string[];
+    try {
+      names = await readdir(join(this.dir, "intake-attempts"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const records: DuplicateCloseRecord[] = [];
+    for (const name of names) {
+      if (!duplicateCloseName.test(name)) continue;
+      const record = await this.read(name, duplicateCloseSchema);
+      if (record && record.repository === repo && record.phase !== "closed") records.push(record);
+    }
+    return records;
+  }
+
+  async duplicateState(projectId: string, repository: string, number: number, original: number) {
+    const close = await this.duplicateCloseState(repository, number);
+    if (close && close.original === original) return close.phase;
+    return this.read(duplicateFile(projectId, repository, number, original), duplicateSchema);
+  }
+
+  async transitionDuplicateClose(
+    repository: string,
+    number: number,
+    expected: { phase: "closing" | "dispatching"; original: number } | null,
+    next: Omit<DuplicateCloseRecord, "version" | "repository" | "number"> | null,
+  ): Promise<void> {
+    const repo = repository.toLowerCase();
+    const name = duplicateCloseFile(repo, number);
+    await this.transaction(async (tx) => {
+      const current = await this.read(name, duplicateCloseSchema);
+      if (current?.phase === "closed" && next?.phase === "closed" && current.original === next.original) return;
+      const matches = expected === null
+        ? current === null
+        : current !== null && current.phase === expected.phase && current.original === expected.original;
+      if (!matches) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      if (next === null) await tx.remove(name);
+      else await tx.put(name, { version: 1, repository: repo, number, ...next });
+    });
+  }
+
+  async dismissDuplicate(
+    projectId: string,
+    repository: string,
+    number: number,
+    original: number,
+    expectedClose: { phase: "closing" | "dispatching"; original: number } | null = null,
+  ): Promise<void> {
+    const repo = repository.toLowerCase();
+    const closeName = duplicateCloseFile(repo, number);
+    const pairName = duplicateFile(projectId, repo, number, original);
+    await this.transaction(async (tx) => {
+      const currentClose = await this.read(closeName, duplicateCloseSchema);
+      if (expectedClose === null) {
+        if (currentClose !== null) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      } else if (!currentClose || currentClose.phase !== expectedClose.phase || currentClose.original !== expectedClose.original) {
+        throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      }
+      if (currentClose) await tx.remove(closeName);
+      await tx.put(pairName, "dismissed");
+    });
   }
 
   private async readRequest(name: string): Promise<RequestEntry | null> {
@@ -327,21 +441,25 @@ export class IntakeStore {
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each Add lookup attempt.");
   }
 
-  async addOutcome(projectId: string, attemptId: string): Promise<IntakeAddOutcome> {
+  async addOutcome(projectId: string, attemptId: string, onMissing?: () => void): Promise<IntakeAddOutcome> {
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(projectId, attempt, async (_tx, legacy) => {
       const entry = await this.requestByAttempt(projectId, attempt, legacy);
-      if (!entry) return { state: "not-seen" };
+      if (!entry) {
+        onMissing?.();
+        return { state: "not-seen" };
+      }
       if (entry.openIssue?.state === "abandoned") return { state: "abandoned", ...incompleteCreate(entry) };
       if (entry.openIssue && entry.openIssue.state !== "committed") return { state: "incomplete", ...incompleteCreate(entry) };
       return { state: "committed", request: requestResult(entry) };
     });
   }
 
-  async bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string): Promise<IntakeRequest> {
+  async bindRequest(project: IntakeProject, attemptId: string, fields: IntakeAddFields, repository: string | null, at: string, guard?: () => void): Promise<IntakeRequest> {
     const input = intakeAddFieldsSchema.parse(fields);
     const attempt = intakeAttemptIdSchema.parse(attemptId);
     return this.withAttempt(project.projectId, attempt, async (tx, legacy) => {
+      guard?.();
       const existing = await this.requestByAttempt(project.projectId, attempt, legacy, tx);
       if (existing) {
         const { title, details, kind, goesTo, openIssue } = existing;
@@ -390,7 +508,7 @@ export class IntakeStore {
     return this.updateRequest<IntakeAbandonedOutcome>(projectId, id, (entry) => {
       const value = { state: "abandoned" as const, ...incompleteCreate(entry) };
       if (entry.openIssue?.state === "abandoned") return { value };
-      if (entry.createOwner && isActiveCreate(entry.createOwner)) {
+      if (entry.createOwner && isActiveOperation(entry.createOwner)) {
         throw new IntakeStoreError("create-active", `A create for ${id} is still active.`);
       }
       if (entry.openIssue?.state !== "in-flight") {
@@ -520,8 +638,9 @@ export class IntakeStore {
     return this.transaction(async () => (await this.sendSourceState(chunk, number)).generation);
   }
 
-  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration: number): Promise<IntakeSendIntent | null> {
+  reserveSend(chunk: IntakeSendChunk, number: number, priorLabel: boolean, at: string, observedGeneration: number, guard?: () => void): Promise<IntakeSendIntent | null> {
     return this.updateSend(chunk, number, async (entry, row) => {
+      guard?.();
       if (row.outcome.result !== "unattempted") return null;
       const { generation, uncertain } = await this.sendSourceState(entry, number);
       if (uncertain) return null;
