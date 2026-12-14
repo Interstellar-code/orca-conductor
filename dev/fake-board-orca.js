@@ -1,5 +1,6 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { archiveFixture } from "./board-archive-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
@@ -71,6 +72,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
   let releaseRefresh;
+  let archive;
+  let releaseArchiveSearch;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -86,6 +89,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    releaseArchiveSearch: () => releaseArchiveSearch?.(),
     failTeamOperation: () => failTeamOperation?.(),
     restoreTeamUsage: () => { teamUsageUnavailable = false; },
   };
@@ -206,7 +210,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
               : input.runId === "ended" && input.projectId === "web"
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
-          case "api.runDetail": return boardRunDetail(input.runId);
+          case "api.runDetail":
+            if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
+            return boardRunDetail(input.runId);
           case "api.boardTeams": {
             if (input.projectId !== "web") return emptyBoardTeams;
             if (scenario === "teams-loading") {
@@ -215,6 +221,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
               failTeamOperation = () => { teamsLoading = false; reject(new Error("Connection lost")); };
               return promise;
             }
+            if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
             return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
           }
           case "api.openBoardTeam": {
