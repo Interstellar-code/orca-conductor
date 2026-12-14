@@ -14,6 +14,7 @@ import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, t
 import { useHistory } from "./history";
 import { agentChangeNote, RoleCapabilities, StartsWhenField } from "./RoleFields";
 import { StartModal } from "./StartModal";
+import { Wizard } from "./Wizard";
 import { checkDraft, issuePlace, type Check, type Issue } from "./validate";
 
 type BrokenDraft = Extract<Draft, { kind: "broken" }>;
@@ -308,6 +309,10 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   const [starting, setStarting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [active, setActive] = useState<SectionId>("overview");
+  const [wizard, setWizard] = useState(false);
+  const [outside, setOutside] = useState(false);
+  const wizardOpen = useRef(false);
+  const outsideRef = useRef(false);
 
   const issuesByField = useMemo(() => {
     const map = new Map<string, Issue[]>();
@@ -340,6 +345,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   // The file changed outside the editor (or a conflict was merged): show what the session holds now.
   useEffect(() => {
     const subscription = session.onReplace((next) => {
+      if (wizardOpen.current) { outsideRef.current = true; setOutside(true); }
       setReadOnly(session.readOnly);
       if (next.kind === "broken") {
         setBroken(next);
@@ -362,7 +368,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (wizardOpen.current || event.isComposing || !(event.metaKey || event.ctrlKey) || event.altKey) return;
       // The start dialog's request box keeps its own native undo.
       if ((event.target as Element | null)?.closest?.(".te-modal")) return;
       const key = event.key.toLowerCase();
@@ -403,6 +409,21 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
     jumpTo(field);
     if (select) (document.activeElement as HTMLInputElement | null)?.select?.();
   }, 30);
+
+  if (wizard && !isPreset) {
+    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} outside={outside}
+      onReload={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
+      onCancel={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
+      onSave={async (next) => {
+        if (outsideRef.current || session.readOnly) throw new Error("The document changed or is read-only.");
+        session.change({ kind: "team", team: next });
+        await session.flush();
+        if (outsideRef.current) throw new Error("The document changed outside the editor.");
+        edit(next);
+        wizardOpen.current = false;
+        setWizard(false);
+      }} />;
+  }
 
   if (broken) {
     return (
@@ -518,6 +539,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
               {readOnly ? <span className="te-ro"><Icon name="lock" size={11} />{t("editor.readOnlyBadge")}</span> : null}
             </div>
             <div className="te-bar-actions">
+              {!isPreset && <Button disabled={readOnly} onClick={() => { wizardOpen.current = true; outsideRef.current = false; setOutside(false); setWizard(true); }}>Edit team</Button>}
               <div className="te-undo">
                 <button type="button" className="te-tool" disabled={!history.canUndo || readOnly} title={t("editor.undoKey")} aria-label={t("editor.undo")} onClick={undo}><Icon name="undo" size={14} /></button>
                 <button type="button" className="te-tool" disabled={!history.canRedo || readOnly} title={t("editor.redoKey")} aria-label={t("editor.redo")} onClick={redo}><Icon name="redo" size={14} /></button>
@@ -559,7 +581,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
           </nav>
 
           <main className="te-main">
-            <fieldset className="te-fieldset" disabled={readOnly}>
+            <fieldset className="te-fieldset" disabled={readOnly || !isPreset}>
               <section className="te-hero" id="te-overview">
                 <div data-field="name">
                   <input className="te-name" value={team.name} placeholder={t("editor.namePlaceholder")} aria-label={t("editor.namePlaceholder")} spellCheck={false} onChange={(event) => apply((draft) => ({ ...draft, name: event.target.value }), "name")} />

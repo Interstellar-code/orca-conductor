@@ -270,3 +270,13 @@
 /* The tone colors are made for dark surfaces; on light ones their text and icons need more depth. */
 html.light .te-avatar, html.light .te-facet.pattern, html.light .te-section-icon, html.light .te-mode-icon, html.light .te-chip > svg { color: color-mix(in srgb, var(--tone, var(--primary)) 62%, #000); }
 html.light .te-avatar, html.light .te-section-icon, html.light .te-mode-icon { background: color-mix(in srgb, var(--tone) 20%, transparent); }
+
+.tz-wizard { max-width: 1000px; margin: auto; padding: 24px; }
+.tz-wizard-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.tz-wizard header, .tz-wizard footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.tz-wizard nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
+.tz-wizard section { min-width: 0; padding: 20px; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.tz-wizard label { display: block; margin: 12px 0; }
+.tz-wizard input, .tz-wizard textarea, .tz-wizard select { max-width: 100%; }
+.tz-wizard textarea { display: block; width: 100%; min-height: 100px; }
+.tz-wizard [role="dialog"] { position: fixed; z-index: 20; right: 0; top: 0; bottom: 0; width: min(420px, 100%); overflow: auto; margin: 0; box-shadow: 0 0 0 100vmax #0008; }

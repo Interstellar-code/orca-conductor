@@ -51,9 +51,15 @@
   function applyEdit(edit) {
     if (doc.readOnly) return Promise.reject(Object.assign(new Error("read only"), { code: "read_only" }));
     if (edit.baseVersion !== doc.version) return Promise.reject(Object.assign(new Error("conflict"), { code: "conflict" }));
-    window.__edits.push(edit.content.text);
-    doc = { ...doc, content: edit.content };
-    return Promise.resolve({ ok: true });
+    const finish = () => {
+      window.__edits.push(edit.content.text);
+      doc = { ...doc, content: edit.content };
+      return { ok: true };
+    };
+    if (params.get("holdsave") === "1") return new Promise((resolve) => {
+      window.__finishSave = () => resolve(finish());
+    });
+    return Promise.resolve(finish());
   }
 
   // Orca's document session, reduced: debounced edits, outside changes replace an idle draft.

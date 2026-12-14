@@ -1,228 +1,209 @@
 - main:
   - group:
-    - textbox "Name this team": Web app
-    - 'textbox "Goal (optional): what this team is for. The lead reads it before anything else."': "Ship features in the web app end to end: API, UI and tests, with a reviewer checking every change."
+    - textbox "Name this team" [disabled]: Web app
+    - 'textbox "Goal (optional): what this team is for. The lead reads it before anything else." [disabled]': "Ship features in the web app end to end: API, UI and tests, with a reviewer checking every change."
     - text: Auto claude/opus · high 3 roles 2 candidates
     - heading "Collaboration" [level=2]
     - paragraph: How the lead runs a request. A session can pick another mode when it starts.
     - radiogroup "Collaboration mode":
-      - radio /Auto The orchestrator picks team or delegation mode for each request\. MA-\d+ · MA-\d+ Picked per request Then kept for the session/ [checked]
-      - radio /Team The orchestrator first works out the requirement with you as the liaison\. Once you confirm the brief, members share a board, claim files and review each other's work\. MA-\d+ Brief agreed first Shared board/
-      - radio /Delegation The orchestrator splits each request; members work alone and report only to it\. MA-\d+ Members work alone Report to the lead/
-      - radio "None No collaboration. The orchestrator works alone and starts no members. No members"
+      - radio /Auto The orchestrator picks team or delegation mode for each request\. MA-\d+ · MA-\d+ Picked per request Then kept for the session/ [checked] [disabled]
+      - radio /Team The orchestrator first works out the requirement with you as the liaison\. Once you confirm the brief, members share a board, claim files and review each other's work\. MA-\d+ Brief agreed first Shared board/ [disabled]
+      - radio /Delegation The orchestrator splits each request; members work alone and report only to it\. MA-\d+ Members work alone Report to the lead/ [disabled]
+      - radio "None No collaboration. The orchestrator works alone and starts no members. No members" [disabled]
     - heading "The lead" [level=2]
     - paragraph: "The orchestrator: the agent you talk to. It works out the request, hands out the work and brings the results together."
     - text: Agent
-    - combobox "Agent": claude
-    - button "Agent"
+    - combobox "Agent" [disabled]: claude
+    - button "Agent" [disabled]
     - text: Model
-    - combobox "Model": opus
-    - button "Model"
+    - combobox "Model" [disabled]: opus
+    - button "Model" [disabled]
     - text: Effort
-    - combobox "Effort":
-      - option "Default"
-      - option "low"
-      - option "medium"
-      - option "high" [selected]
-      - option "xhigh"
-      - option "max"
+    - combobox "Effort" [disabled]:
+      - option "Default" [disabled]
+      - option "low" [disabled]
+      - option "medium" [disabled]
+      - option "high" [disabled] [selected]
+      - option "xhigh" [disabled]
+      - option "max" [disabled]
     - text: Opens as
     - tablist:
-      - tab "Chat (GUI)" [selected]
-      - tab "Terminal (CLI)"
+      - tab "Chat (GUI)" [disabled] [selected]
+      - tab "Terminal (CLI)" [disabled]
     - heading "Fixed roles 3" [level=2]
     - paragraph: Members with a set job and set folders. The lead starts them when a request needs them.
-    - button "Add role"
     - article:
       - img
-      - textbox "Role name":
+      - textbox "Role name" [disabled]:
         - /placeholder: Role name, e.g. frontend
         - text: frontend
-      - button "Duplicate role"
-      - button "Remove role"
       - text: Agent
-      - combobox "Agent": claude
-      - button "Agent"
+      - combobox "Agent" [disabled]: claude
+      - button "Agent" [disabled]
       - text: Model
-      - combobox "Model": sonnet
-      - button "Model"
+      - combobox "Model" [disabled]: sonnet
+      - button "Model" [disabled]
       - text: Effort
-      - combobox "Effort":
-        - option "Default" [selected]
-        - option "low"
-        - option "medium"
-        - option "high"
-        - option "xhigh"
-        - option "max"
+      - combobox "Effort" [disabled]:
+        - option "Default" [disabled] [selected]
+        - option "low" [disabled]
+        - option "medium" [disabled]
+        - option "high" [disabled]
+        - option "xhigh" [disabled]
+        - option "max" [disabled]
       - text: Opens as
       - tablist:
-        - tab "Chat (GUI)" [selected]
-        - tab "Terminal (CLI)"
+        - tab "Chat (GUI)" [disabled] [selected]
+        - tab "Terminal (CLI)" [disabled]
       - text: Skills
-      - switch "Assign skills": Own setup
+      - switch "Assign skills" [disabled]: Own setup
       - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list skills; names are not checked.
       - text: MCP servers
-      - switch "Assign MCP servers": Own setup
+      - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
-      - text: Folders web/src
-      - button "Remove web/src"
-      - text: web/public
-      - button "Remove web/public"
-      - textbox "Folders":
+      - text: Folders web/src web/public
+      - textbox "Folders" [disabled]:
         - /placeholder: Add another…
       - text: "Where it works. Empty: the whole project. Starts when"
-      - combobox "Starts when":
-        - option "The lead needs it" [selected]
-        - option "After another role"
-        - option "A condition holds"
+      - combobox "Starts when" [disabled]:
+        - option "The lead needs it" [disabled] [selected]
+        - option "After another role" [disabled]
+        - option "A condition holds" [disabled]
       - text: Instructions
-      - textbox "What this role does, how it should work, and what it must not touch.": Builds the React UI. Uses the design system in web/src/ui; no new dependencies without asking the lead.
+      - textbox "What this role does, how it should work, and what it must not touch." [disabled]: Builds the React UI. Uses the design system in web/src/ui; no new dependencies without asking the lead.
     - article:
       - img
-      - textbox "Role name":
+      - textbox "Role name" [disabled]:
         - /placeholder: Role name, e.g. frontend
         - text: backend
-      - button "Duplicate role"
-      - button "Remove role"
       - text: Agent
-      - combobox "Agent": codex
-      - button "Agent"
+      - combobox "Agent" [disabled]: codex
+      - button "Agent" [disabled]
       - text: Model
-      - combobox "Model": gpt-5.5-codex
-      - button "Model"
+      - combobox "Model" [disabled]: gpt-5.5-codex
+      - button "Model" [disabled]
       - text: Effort
-      - combobox "Effort":
-        - option "Default"
-        - option "low"
-        - option "medium" [selected]
-        - option "high"
-        - option "xhigh"
-        - option "max"
+      - combobox "Effort" [disabled]:
+        - option "Default" [disabled]
+        - option "low" [disabled]
+        - option "medium" [disabled] [selected]
+        - option "high" [disabled]
+        - option "xhigh" [disabled]
+        - option "max" [disabled]
       - text: Opens as
       - tablist:
-        - tab "Chat (GUI)" [selected]
-        - tab "Terminal (CLI)"
+        - tab "Chat (GUI)" [disabled] [selected]
+        - tab "Terminal (CLI)" [disabled]
       - text: Skills
-      - switch "Assign skills": Own setup
+      - switch "Assign skills" [disabled]: Own setup
       - paragraph: "Off: codex loads its own skills. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list skills; names are not checked.
       - text: MCP servers
-      - switch "Assign MCP servers": Own setup
+      - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: codex loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
       - text: Folders api
-      - button "Remove api"
-      - textbox "Folders":
+      - textbox "Folders" [disabled]:
         - /placeholder: Add another…
       - text: "Where it works. Empty: the whole project. Starts when"
-      - combobox "Starts when":
-        - option "The lead needs it" [selected]
-        - option "After another role"
-        - option "A condition holds"
+      - combobox "Starts when" [disabled]:
+        - option "The lead needs it" [disabled] [selected]
+        - option "After another role" [disabled]
+        - option "A condition holds" [disabled]
       - text: Instructions
-      - textbox "What this role does, how it should work, and what it must not touch.": Owns the HTTP API and the database migrations. Every endpoint gets a test.
+      - textbox "What this role does, how it should work, and what it must not touch." [disabled]: Owns the HTTP API and the database migrations. Every endpoint gets a test.
     - article:
       - img
-      - textbox "Role name":
+      - textbox "Role name" [disabled]:
         - /placeholder: Role name, e.g. frontend
         - text: reviewer
-      - button "Duplicate role"
-      - button "Remove role"
       - text: Agent
-      - combobox "Agent": claude
-      - button "Agent"
+      - combobox "Agent" [disabled]: claude
+      - button "Agent" [disabled]
       - text: Model
-      - combobox "Model": opus
-      - button "Model"
+      - combobox "Model" [disabled]: opus
+      - button "Model" [disabled]
       - text: Effort
-      - combobox "Effort":
-        - option "Default" [selected]
-        - option "low"
-        - option "medium"
-        - option "high"
-        - option "xhigh"
-        - option "max"
+      - combobox "Effort" [disabled]:
+        - option "Default" [disabled] [selected]
+        - option "low" [disabled]
+        - option "medium" [disabled]
+        - option "high" [disabled]
+        - option "xhigh" [disabled]
+        - option "max" [disabled]
       - text: Opens as
       - tablist:
-        - tab "Chat (GUI)" [selected]
-        - tab "Terminal (CLI)"
+        - tab "Chat (GUI)" [disabled] [selected]
+        - tab "Terminal (CLI)" [disabled]
       - text: Skills
-      - switch "Assign skills": Own setup
+      - switch "Assign skills" [disabled]: Own setup
       - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list skills; names are not checked.
       - text: MCP servers
-      - switch "Assign MCP servers": Own setup
+      - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
       - text: Folders
-      - textbox "Folders":
+      - textbox "Folders" [disabled]:
         - /placeholder: Add a folder, Enter or comma to add
       - text: "Where it works. Empty: the whole project. Starts when"
-      - combobox "Starts when":
-        - option "The lead needs it" [selected]
-        - option "After another role"
-        - option "A condition holds"
+      - combobox "Starts when" [disabled]:
+        - option "The lead needs it" [disabled] [selected]
+        - option "After another role" [disabled]
+        - option "A condition holds" [disabled]
       - text: Instructions
-      - textbox "What this role does, how it should work, and what it must not touch."
+      - textbox "What this role does, how it should work, and what it must not touch." [disabled]
       - text: "No instructions: the lead knows only the role's name."
-    - button "Add role"
     - heading "Candidate pool 2" [level=2]
     - paragraph: "Not roles: a pool of agents and models. During a session the lead gives each one work by its description, or by its model when it has none."
-    - button "Add candidate"
     - article:
       - img
-      - textbox "Handle":
+      - textbox "Handle" [disabled]:
         - /placeholder: gemini-2.5-flash
-      - button "Duplicate candidate"
-      - button "Remove candidate"
       - text: Agent
-      - combobox "Agent": gemini
-      - button "Agent"
+      - combobox "Agent" [disabled]: gemini
+      - button "Agent" [disabled]
       - text: Model
-      - combobox "Model": gemini-2.5-flash
-      - button "Model"
+      - combobox "Model" [disabled]: gemini-2.5-flash
+      - button "Model" [disabled]
       - text: Effort
-      - combobox "Effort":
-        - option "Default" [selected]
-        - option "low"
-        - option "medium"
-        - option "high"
-        - option "xhigh"
-        - option "max"
+      - combobox "Effort" [disabled]:
+        - option "Default" [disabled] [selected]
+        - option "low" [disabled]
+        - option "medium" [disabled]
+        - option "high" [disabled]
+        - option "xhigh" [disabled]
+        - option "max" [disabled]
       - text: Description (optional)
-      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …"':
+      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …" [disabled]':
         - /placeholder: "Good at / suited for: …\nCost or speed: …\nDo not give it: …"
         - text: "Good at / suited for: quick research and reading large files Cost or speed: cheap and fast Do not give it: changes to the API"
     - article:
       - img
-      - textbox "Handle":
+      - textbox "Handle" [disabled]:
         - /placeholder: haiku
         - text: scout
-      - button "Duplicate candidate"
-      - button "Remove candidate"
       - text: Agent
-      - combobox "Agent": claude
-      - button "Agent"
+      - combobox "Agent" [disabled]: claude
+      - button "Agent" [disabled]
       - text: Model
-      - combobox "Model": haiku
-      - button "Model"
+      - combobox "Model" [disabled]: haiku
+      - button "Model" [disabled]
       - text: Effort
-      - combobox "Effort":
-        - option "Default" [selected]
-        - option "low"
-        - option "medium"
-        - option "high"
-        - option "xhigh"
-        - option "max"
+      - combobox "Effort" [disabled]:
+        - option "Default" [disabled] [selected]
+        - option "low" [disabled]
+        - option "medium" [disabled]
+        - option "high" [disabled]
+        - option "xhigh" [disabled]
+        - option "max" [disabled]
       - text: Opens as
       - tablist:
-        - tab "Chat (GUI)" [selected]
-        - tab "Terminal (CLI)"
+        - tab "Chat (GUI)" [disabled] [selected]
+        - tab "Terminal (CLI)" [disabled]
       - text: Description (optional)
-      - button "Use the template"
-      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …"':
+      - 'textbox "Good at / suited for: … Cost or speed: … Do not give it: …" [disabled]':
         - /placeholder: "Good at / suited for: …\nCost or speed: …\nDo not give it: …"
-    - button "Add candidate"
-  - text: Edits reach Orca as you type. ⌘S saves the file, ⌘Z undoes in this editor. The Source view shows the JSON.
+  - text: Choose Edit team to change the file. ⌘Z undoes the last saved edit in this editor. The Source view shows the JSON.

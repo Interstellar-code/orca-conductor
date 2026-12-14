@@ -3,17 +3,38 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectLook, expectNoSideScroll } from "./harness";
 
-const teamName = (page: Page) => page.getByRole("textbox", { name: "Name this team" });
-const save = (page: Page) => page.getByRole("button", { name: /^Save the file/ });
-
-async function openEditor(page: Page, file: "rich" | "empty" = "rich", readOnly = false) {
+async function openEditor(page: Page, query = "file=rich") {
   const url = pathToFileURL(resolve("dev/team-harness.html"));
-  url.search = new URLSearchParams({ file, ro: readOnly ? "1" : "0" }).toString();
+  url.search = query;
   await page.goto(url.href);
-  await expect(teamName(page)).toHaveValue(file === "rich" ? "Web app" : "");
+  await expect(page.getByRole("textbox", { name: "Name this team" })).toBeVisible();
 }
 
-test("Team editor shows the loaded roles and candidates", async ({ page }) => {
+const lastTeam = (page: Page) => page.evaluate(() => {
+  if ("__lastTeam" in window && typeof window.__lastTeam === "function") return window.__lastTeam();
+  throw new Error("Missing team editor document harness");
+});
+
+test("wizard saves an explicit edit without losing unknown fields", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Release crew");
+  expect(await lastTeam(page)).toBeNull();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => lastTeam(page)).toMatchObject({ name: "Release crew", x_note: "unknown fields are kept" });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Name this team" })).toHaveValue("Web app");
+  await page.getByRole("button", { name: /^Save the file/ }).click();
+  await expect.poll(() => lastTeam(page)).toMatchObject({ name: "Web app", x_note: "unknown fields are kept" });
+});
+
+test("the rich team page retains visual coverage", async ({ page }) => {
   await openEditor(page);
   await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Fixed roles 3" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Candidates 2" })).toBeVisible();
@@ -23,74 +44,119 @@ test("Team editor shows the loaded roles and candidates", async ({ page }) => {
   await expectNoSideScroll(page);
 });
 
-test("Empty team editor offers the first role and candidate", async ({ page }) => {
+test("the empty team page retains visual coverage", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 900 });
-  await openEditor(page, "empty");
-  await expect(page.getByRole("button", { name: "Add role", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add candidate", exact: true })).toBeVisible();
-  await expectNoSideScroll(page);
+  await openEditor(page, "file=empty");
+  await expect(page.getByRole("button", { name: "Edit team" })).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Fixed roles 0" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Candidate pool 0" })).toBeVisible();
   await expect(page.getByRole("main")).toMatchAriaSnapshot({ name: "team-editor-empty.aria.yml" });
   await expectLook(page, page.locator(".te-page"), "team-editor-empty.png");
-});
-
-test("Team editor saves a rename and saves its undo without discarding other fields", async ({ page }) => {
-  await openEditor(page);
-  const savedDocument = () => page.evaluate(() => {
-    if ("__lastTeam" in window && typeof window.__lastTeam === "function") return window.__lastTeam();
-    throw new Error("Missing team editor document harness");
-  });
-  await teamName(page).fill("Release crew");
-  await save(page).click();
-  await expect.poll(savedDocument).toMatchObject({ name: "Release crew", x_note: "unknown fields are kept" });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(teamName(page)).toHaveValue("Web app");
-  await save(page).click();
-  await expect.poll(savedDocument).toMatchObject({ name: "Web app", x_note: "unknown fields are kept" });
-});
-
-test("Fixed roles save advice-only capabilities and start dependencies", async ({ page }) => {
-  await openEditor(page);
-  const card = page.locator(".te-card").filter({ has: page.getByRole("textbox", { name: "Role name" }) }).first();
-  await card.getByRole("switch", { name: "Assign skills" }).click();
-  await card.getByLabel("Skill name").fill("codegraph");
-  await card.getByRole("button", { name: "Add skill", exact: true }).click();
-  await card.getByRole("radio", { name: "Only these" }).first().click();
-  await expect(card.getByText(/not enforced/i).first()).toBeVisible();
-  await card.getByLabel("Starts when").selectOption("after");
-  await card.getByLabel("Wait for role").selectOption({ index: 1 });
-  await save(page).click();
-  await expect.poll(() => page.evaluate(() => {
-    if ("__lastTeam" in window && typeof window.__lastTeam === "function") {
-      const team = window.__lastTeam();
-      return { version: team.version, role: team.roles[0] };
-    }
-    throw new Error("Missing team editor document harness");
-  })).toMatchObject({
-    version: 2,
-    role: { skills: { mode: "only", names: ["codegraph"] }, start: { kind: "after", result: "done" } },
-  });
-});
-
-test("The role editor offers available names from the Orca MCP catalogue", async ({ page }) => {
-  const url = pathToFileURL(resolve("dev/team-harness.html"));
-  url.search = "file=rich&catalogue=mcp";
-  await page.goto(url.href);
-  const card = page.locator(".te-card").filter({ has: page.getByRole("textbox", { name: "Role name" }) }).first();
-  await card.getByRole("switch", { name: "Assign MCP servers" }).click();
-  await card.getByRole("combobox", { name: "+ server", exact: true }).selectOption("codegraph");
-  await expect(card.getByRole("button", { name: "Remove MCP server codegraph" })).toBeVisible();
-  await expect(card.getByLabel("MCP server name", { exact: true })).toHaveCount(0);
-});
-
-test("Read-only team remains inspectable but cannot be edited or saved", async ({ page }) => {
-  await page.setViewportSize({ width: 480, height: 900 });
-  await openEditor(page, "rich", true);
-  await expect(page.getByText(/Orca opened this file read-only/)).toBeVisible();
-  await expect(teamName(page)).toBeDisabled();
-  const runtime = page.getByRole("button", { name: "Agent", exact: true });
-  await expect(runtime.first()).toBeDisabled();
-  await expect(save(page)).toBeDisabled();
   await expectNoSideScroll(page);
+});
+
+test("the read-only team page retains visual coverage", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 900 });
+  await openEditor(page, "file=rich&ro=1");
+  await expect(page.getByText(/Orca opened this file read-only/)).toBeVisible();
   await expect(page.getByRole("banner")).toMatchAriaSnapshot({ name: "team-editor-read-only.aria.yml" });
   await expectLook(page, page.locator(".te-page"), "team-editor-read-only.png");
+  await expectNoSideScroll(page);
+});
+
+test("a pending save disables edits and navigation", async ({ page }) => {
+  await openEditor(page, "file=rich&holdsave=1");
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Release crew");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByLabel("Team name")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Next/ })).toBeDisabled();
+  await page.evaluate(() => {
+    if ("__finishSave" in window && typeof window.__finishSave === "function") window.__finishSave();
+    else throw new Error("Missing held save");
+  });
+  await expect.poll(() => lastTeam(page)).toMatchObject({ name: "Release crew" });
+});
+
+test("candidate guidance and template remain available", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  for (let i = 0; i < 5; i++) await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).nth(1).click();
+  const panel = page.getByRole("dialog", { name: "Edit candidate" });
+  await expect(panel.getByText(/Empty:.*from its model/)).toBeVisible();
+  await panel.getByRole("button", { name: "Use the template" }).click();
+  await expect(panel.getByLabel("Description (optional)")).toHaveValue(/Good at/);
+});
+
+test("wizard discard keeps the document unchanged", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Discard me");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("alert").getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByRole("textbox", { name: "Name this team" })).toHaveValue("Web app");
+  expect(await lastTeam(page)).toBeNull();
+});
+
+test("outside changes cannot be overwritten by a stale wizard", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Local draft");
+  await page.evaluate(() => {
+    if ("__outside" in window && typeof window.__outside === "function") window.__outside(JSON.stringify({ version: 1, name: "Outside", mode: "none", lead: { agent: "claude" }, roles: [], candidates: [] }));
+  });
+  await expect(page.getByText(/changed outside/i)).toBeVisible();
+  await page.getByRole("button", { name: "Load the new file" }).click();
+  await expect(page.getByRole("textbox", { name: "Name this team" })).toHaveValue("Outside");
+  expect(await lastTeam(page)).toBeNull();
+});
+
+test("validation prevents saving a removed goal", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByLabel("Goal").fill("");
+  await expect(page.getByRole("button", { name: /Next/ })).toBeDisabled();
+  await page.keyboard.press("Control+s");
+  expect(await lastTeam(page)).toBeNull();
+});
+
+test("broken files are not rewritten when opened", async ({ page }) => {
+  const url = pathToFileURL(resolve("dev/team-harness.html"));
+  url.search = "file=broken";
+  await page.goto(url.href);
+  await expect(page.getByRole("button", { name: "Edit team" })).toHaveCount(0);
+  expect(await lastTeam(page)).toBeNull();
+});
+
+test("role panel preserves capabilities and start dependencies in the saved document", async ({ page }) => {
+  await openEditor(page, "file=rich&catalogue=mcp");
+  await page.getByRole("button", { name: "Edit team" }).click();
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  const panel = page.getByRole("dialog", { name: "Edit role" });
+  await panel.getByRole("switch", { name: "Assign skills" }).click();
+  await panel.getByLabel("Skill name").fill("codegraph");
+  await panel.getByRole("button", { name: "Add skill", exact: true }).click();
+  await panel.getByRole("switch", { name: "Assign MCP servers" }).click();
+  await panel.getByRole("combobox", { name: "+ server", exact: true }).selectOption("codegraph");
+  await panel.getByLabel("Starts when").selectOption("after");
+  await panel.getByLabel("Wait for role").selectOption({ label: "backend" });
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => lastTeam(page)).toMatchObject({
+    version: 2,
+    roles: expect.arrayContaining([expect.objectContaining({ name: "frontend", skills: { mode: "add", names: ["codegraph"] }, mcp: { mode: "add", names: ["codegraph"] }, start: { kind: "after", roles: ["backend"], result: "done" } })]),
+  });
+});
+
+test("read-only files cannot open the wizard", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 900 });
+  await openEditor(page, "file=rich&ro=1");
+  await expect(page.getByRole("button", { name: "Edit team" })).toBeDisabled();
+  await expectNoSideScroll(page);
 });

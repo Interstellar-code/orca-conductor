@@ -52,7 +52,7 @@ export const STRINGS = {
    "candidateCount_one": "{{count}} candidate",
    "candidateCount_other": "{{count}} candidates",
    "fromPreset": "From preset “{{name}}”",
-   "footer": "Edits reach Orca as you type. ⌘S saves the file, ⌘Z undoes in this editor. The Source view shows the JSON.",
+   "footer": "Choose Edit team to change the file. ⌘Z undoes the last saved edit in this editor. The Source view shows the JSON.",
    "nav": {
     "label": "Sections",
     "overview": "Overview",
