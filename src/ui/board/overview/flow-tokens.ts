@@ -1,0 +1,21 @@
+export const flowColors = {
+  github: "#9aa3ad",
+  manual: "#fb923c",
+  conductor: "#6d8cff",
+  working: "#8da4ff",
+  automation: "#22d3ee",
+  gate: "#f5a524",
+  escalated: "#e5484d",
+  shipped: "#30a46c",
+  development: "#60a5fa",
+  support: "#f472b6",
+  docs: "#34d399",
+  shared: "#9aa3ad",
+  canvas: "#0f1115",
+  border: "#2a2f37",
+  card: "#161a20",
+} as const;
+
+export function mixOn(colour: string, percent: number, base: string): string {
+  return `color-mix(in srgb, ${colour} ${percent}%, ${base})`;
+}

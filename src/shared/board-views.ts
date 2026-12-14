@@ -74,3 +74,44 @@ export const ITEM_STATE_ICONS = {
   escalated: "▲",
   shipped: "✓",
 } as const;
+
+export const HANDOFF_LIVE_MS = 30_000;
+export type OverviewNodeId = "github" | "manual" | "conductor" | "you" | "automation" | `team:${string}`;
+export type OverviewEdgeKind = "issues" | "requests" | "waiting" | "approved" | "start" | "done" | "escalated" | "shipped" | "tick";
+export interface OverviewEdge {
+  id: string;
+  from: OverviewNodeId;
+  to: OverviewNodeId;
+  kind: OverviewEdgeKind;
+  count: number;
+  lastAt: string | null;
+}
+export type OverviewTeamState = "working" | "waiting" | "needs" | "escalated" | "idle";
+export interface OverviewTeam {
+  name: string;
+  state: OverviewTeamState;
+  roles: number;
+  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null; go: { to: "run" | "approvals"; id: string } } | null;
+  extra: number;
+  last: { label: string; title: string; at: string; runId: string | null } | null;
+}
+export interface OverviewGroup {
+  id: string;
+  name: string;
+  color: string | null;
+  shared: boolean;
+  teams: OverviewTeam[];
+}
+export interface BoardOverviewView {
+  at: string;
+  since: string;
+  truncated: boolean;
+  scope: { projectId: string | null; projectName: string | null; allProjects: boolean; reason: "no-focused-project" | null };
+  intake: { github: { enabled: boolean; label: string | null; today: number }; manual: { enabled: boolean; today: number } };
+  conductor: { routedToday: number; handoffsToday: number; reworkLimit: number };
+  you: { waiting: number; approvedToday: number };
+  automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean };
+  groups: OverviewGroup[];
+  edges: OverviewEdge[];
+  errors: { events: string | null; teams: string | null };
+}
