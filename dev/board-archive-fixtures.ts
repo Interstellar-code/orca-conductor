@@ -1,7 +1,7 @@
 import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../src/shared/board-views";
 import { flowFixtures } from "./board-workstreams-fixtures";
 
-export type ArchiveScenario = "empty" | "paged";
+export type ArchiveScenario = "empty" | "paged" | "waiting-checks";
 
 export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
   const development = { id: "development", name: "Development", color: flowFixtures.development.flow.color };
@@ -66,11 +66,15 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
           { index: 1, text: "Paused factory skips the sweep", verdict: { met: null, evidence: "" } },
           { index: 2, text: "Errors reach the Inbox", verdict: { met: false, evidence: "no banner yet" } },
         ],
-        journey: row.itemId === current.itemId ? [original, current] : [], now: row.itemId ? { kind: "live", workstream: "development", stage: "build", runId: "second" } : null,
+        journey: row.itemId === current.itemId ? [original, current] : [],
+        now: !row.itemId ? null : scenario === "waiting-checks"
+          ? { kind: "moved", status: "waiting", workstream: "development", stage: "verify-release", runId: null }
+          : { kind: "live", workstream: "development", stage: "build", runId: "second" },
         members: [{ role: "api", agent: "codex", model: "gpt-5", state: "done", result: "merged" }, { role: "tester", agent: "claude-code", model: "sonnet", state: "done", result: "passed" }],
         tasks: [{ id: "T1", title: "Route intake", state: "done", owner: "api", result: "merged", sentBack: false }],
         decisions: [{ at: row.createdAt, text: "Approve plan", result: "approved", by: "you" }], changes: [], timeline: [], problems: [],
-        followUp: { ok: false, reason: "item-live" }, reopen: { ok: false, reason: row.itemId ? "item-live" : "no-item" },
+        followUp: { ok: false, reason: scenario === "waiting-checks" ? "item-moved" : "item-live" },
+        reopen: { ok: false, reason: !row.itemId ? "no-item" : scenario === "waiting-checks" ? "item-moved" : "item-live" },
       };
     },
   };

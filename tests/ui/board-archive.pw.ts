@@ -82,6 +82,11 @@ test("a narrow Archive deep link opens detail and Back restores the selected row
   await expectNoSideScroll(page);
 });
 
+test("Archive shows waiting and the current stage even before it has an ended run", async ({ page }) => {
+  await openBoardPage(page, { tab: "archive", production: true, archive: "waiting-checks" });
+  await expect(page.getByText("Now: Waiting · verify-release", { exact: true })).toBeVisible();
+});
+
 test("Archive distinguishes no history from a filter with no matches", async ({ page }) => {
   await openBoardPage(page, { tab: "archive", feature: "archive", archive: "empty" });
   await expect(page.getByRole("combobox", { name: "Ended" })).toHaveValue("30");

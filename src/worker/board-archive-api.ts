@@ -3,7 +3,7 @@ import { z } from "zod";
 import { archiveMarkdown, changesOf, closingOf, criteriaOf, decisionsOf, itemNowOf, journeyOf, timelineOf } from "../shared/archive-detail";
 import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../shared/board-views";
 import type { Run } from "../shared/collab";
-import { compareTimestamps, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import { compareTimestamps, timestampOf, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import type { ReopenResult } from "./work-items";
 
 type ReopenTarget = { runId: string; projectId: string; itemId: string };
@@ -54,7 +54,15 @@ type Scope = { projectId?: string; allProjects?: boolean };
 const scopeSchema = z.object({ projectId: z.string().optional(), allProjects: z.boolean().optional() })
   .refine(value => !value.allProjects || !value.projectId, "Select one project or all projects.");
 
-const cursorSchema = z.object({ at: z.string(), id: z.string(), query: z.string() });
+const followUpSchema = scopeSchema.safeExtend({ runId: z.string().min(1) }).strict();
+const cursorSchema = z.object({ at: z.string().nullable(), id: z.string(), query: z.string() });
+
+function archiveTime(value: string | null | undefined): string | null {
+  if (!value) return null;
+  // Older run records can store a date without a time. Interpret it at midnight UTC.
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value;
+  return timestampOf(at) === null ? null : at;
+}
 
 export function createBoardArchiveApi(deps: BoardArchiveDeps) {
   const followingUp = new Set<string>();
@@ -64,6 +72,8 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
   }
   async function list(query: Query = {}): Promise<ArchivePage> {
     const input = querySchema.parse(query);
+    const endedAfter = archiveTime(input.endedAfter);
+    if (input.endedAfter && endedAfter === null) throw new Error("Invalid archive cutoff.");
     const projectId = await projectFor(input);
     const all = await deps.rows(projectId);
     const counts = new Map<string, number>();
@@ -79,31 +89,39 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
     const q = input.q?.trim().toLocaleLowerCase() || undefined;
     const direction = input.sort === "oldest" ? 1 : -1;
     const queryKey = createHash("sha256").update(JSON.stringify([
-      projectId, q, input.workstream, input.team, [...new Set(input.outcome)].sort(), input.endedAfter, direction,
+      projectId, q, input.workstream, input.team, [...new Set(input.outcome)].sort(), endedAfter, direction,
     ])).digest("base64url");
-    const compare = (a: ArchiveRow, at: string, id: string) =>
-      (compareTimestamps(a.endedAt ?? a.createdAt, at) || a.id.localeCompare(id)) * direction;
+    type DatedRow = { row: ArchiveRow; at: string | null };
+    const compare = (entry: DatedRow, at: string | null, id: string) =>
+      ((entry.at === null ? (at === null ? 0 : -1) : at === null ? 1 : compareTimestamps(entry.at, at)) || entry.row.id.localeCompare(id)) * direction;
     let cursor: z.infer<typeof cursorSchema> | undefined;
     if (input.cursor !== undefined) {
       try {
-        cursor = cursorSchema.parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString("utf8")));
-        if (cursor.query !== queryKey) throw new Error();
+        const parsed = cursorSchema.parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString("utf8")));
+        const at = archiveTime(parsed.at);
+        if (parsed.query !== queryKey || (parsed.at !== null && at === null)) throw new Error();
+        cursor = { ...parsed, at };
       } catch {
         throw new Error("Invalid archive cursor: start from the first page.");
       }
     }
-    const filtered = all.filter(row => (!input.workstream || (input.workstream === "none" ? !row.workstream : row.workstream?.id === input.workstream))
-      && (!input.team || row.team === input.team) && (!input.outcome?.length || input.outcome.includes(row.outcome ?? "unknown"))
-      && (!input.endedAfter || compareTimestamps(row.endedAt ?? row.createdAt, input.endedAfter) >= 0)
-      && (!q || [row.id, row.title, row.itemLabel, row.itemTitle, row.team, row.workstream?.name, row.stage, row.notes].some(value => value?.toLocaleLowerCase().includes(q))));
-    filtered.sort((a, b) => compare(a, b.endedAt ?? b.createdAt, b.id));
+    const filtered: DatedRow[] = [];
+    for (const row of all) {
+      if ((input.workstream && (input.workstream === "none" ? row.workstream : row.workstream?.id !== input.workstream))
+        || (input.team && row.team !== input.team) || (input.outcome?.length && !input.outcome.includes(row.outcome ?? "unknown"))
+        || (q && ![row.id, row.title, row.itemLabel, row.itemTitle, row.team, row.workstream?.name, row.stage, row.notes].some(value => value?.toLocaleLowerCase().includes(q)))) continue;
+      const at = archiveTime(row.endedAt) ?? archiveTime(row.createdAt);
+      if (endedAfter !== null && (at === null || compareTimestamps(at, endedAfter) < 0)) continue;
+      filtered.push({ row, at });
+    }
+    filtered.sort((a, b) => compare(a, b.at, b.row.id));
     const key = cursor;
     const first = key ? filtered.findIndex(row => compare(row, key.at, key.id) > 0) : 0;
-    const page = first < 0 ? [] : filtered.slice(first, first + input.limit)
-      .map(row => ({ ...row, itemRuns: row.itemId ? counts.get(row.itemId) ?? 0 : 0 }));
+    const page = first < 0 ? [] : filtered.slice(first, first + input.limit);
     const last = page.at(-1);
-    return { rows: page, total: filtered.length, nextCursor: last && first + page.length < filtered.length
-      ? Buffer.from(JSON.stringify({ at: last.endedAt ?? last.createdAt, id: last.id, query: queryKey })).toString("base64url") : null,
+    return { rows: page.map(({ row }) => ({ ...row, itemRuns: row.itemId ? counts.get(row.itemId) ?? 0 : 0 })),
+      total: filtered.length, nextCursor: last && first + page.length < filtered.length
+        ? Buffer.from(JSON.stringify({ at: last.at, id: last.row.id, query: queryKey })).toString("base64url") : null,
       facets: { workstreams: [...workstreams.values()], none, teams: [...teams].map(([title, count]) => ({ title, count })), unknown } };
   }
   async function detail(input: { runId: string } & Scope): Promise<ArchiveDetail | null> {
@@ -160,20 +178,20 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
     archiveRuns: list,
     archiveDetail: detail,
     async archiveFollowUp(input: { runId: string } & Scope) {
-      const parsed = z.strictObject({ runId: z.string().min(1), projectId: z.string().optional(), allProjects: z.boolean().optional() }).parse(input);
-      const view = await detail(parsed);
-      if (!view) return cannotReopen("run-gone");
-      if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
-      const run = await deps.rawRun(view.row.id);
-      if (!run || run.status !== "closed") return cannotReopen("run-gone");
-      if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
-      if (followingUp.has(run.id)) return { ok: false as const, reason: "busy" as const, message: "A follow-up is already starting for this run." };
-      followingUp.add(run.id);
+      const parsed = followUpSchema.parse(input);
+      if (followingUp.has(parsed.runId)) return { ok: false as const, reason: "busy" as const, message: "A follow-up is already starting for this run." };
+      followingUp.add(parsed.runId);
       try {
+        const view = await detail(parsed);
+        if (!view) return cannotReopen("run-gone");
+        if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
+        const run = await deps.rawRun(view.row.id);
+        if (!run || run.status !== "closed") return cannotReopen("run-gone");
+        if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
         const result = await deps.followUp(run, view.row.projectId);
         return result.ok ? result : cannotReopen(result.reason);
       } finally {
-        followingUp.delete(run.id);
+        followingUp.delete(parsed.runId);
       }
     },
     async archiveReopen(input: { runId: string } & Scope) {

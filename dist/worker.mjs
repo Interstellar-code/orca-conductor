@@ -36708,7 +36708,13 @@ var querySchema2 = external_exports.strictObject({
   cursor: external_exports.string().optional()
 }).refine((value) => !value.allProjects || !value.projectId, "Select one project or all projects.");
 var scopeSchema = external_exports.object({ projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).refine((value) => !value.allProjects || !value.projectId, "Select one project or all projects.");
-var cursorSchema = external_exports.object({ at: external_exports.string(), id: external_exports.string(), query: external_exports.string() });
+var followUpSchema = scopeSchema.safeExtend({ runId: external_exports.string().min(1) }).strict();
+var cursorSchema = external_exports.object({ at: external_exports.string().nullable(), id: external_exports.string(), query: external_exports.string() });
+function archiveTime(value) {
+  if (!value) return null;
+  const at3 = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value;
+  return timestampOf(at3) === null ? null : at3;
+}
 function createBoardArchiveApi(deps) {
   const followingUp = /* @__PURE__ */ new Set();
   async function projectFor(scope) {
@@ -36717,6 +36723,8 @@ function createBoardArchiveApi(deps) {
   }
   async function list(query = {}) {
     const input2 = querySchema2.parse(query);
+    const endedAfter = archiveTime(input2.endedAfter);
+    if (input2.endedAfter && endedAfter === null) throw new Error("Invalid archive cutoff.");
     const projectId = await projectFor(input2);
     const all = await deps.rows(projectId);
     const counts = /* @__PURE__ */ new Map();
@@ -36740,29 +36748,37 @@ function createBoardArchiveApi(deps) {
       input2.workstream,
       input2.team,
       [...new Set(input2.outcome)].sort(),
-      input2.endedAfter,
+      endedAfter,
       direction
     ])).digest("base64url");
-    const compare = (a, at3, id9) => (compareTimestamps(a.endedAt ?? a.createdAt, at3) || a.id.localeCompare(id9)) * direction;
+    const compare = (entry, at3, id9) => ((entry.at === null ? at3 === null ? 0 : -1 : at3 === null ? 1 : compareTimestamps(entry.at, at3)) || entry.row.id.localeCompare(id9)) * direction;
     let cursor;
     if (input2.cursor !== void 0) {
       try {
-        cursor = cursorSchema.parse(JSON.parse(Buffer.from(input2.cursor, "base64url").toString("utf8")));
-        if (cursor.query !== queryKey) throw new Error();
+        const parsed = cursorSchema.parse(JSON.parse(Buffer.from(input2.cursor, "base64url").toString("utf8")));
+        const at3 = archiveTime(parsed.at);
+        if (parsed.query !== queryKey || parsed.at !== null && at3 === null) throw new Error();
+        cursor = { ...parsed, at: at3 };
       } catch {
         throw new Error("Invalid archive cursor: start from the first page.");
       }
     }
-    const filtered = all.filter((row3) => (!input2.workstream || (input2.workstream === "none" ? !row3.workstream : row3.workstream?.id === input2.workstream)) && (!input2.team || row3.team === input2.team) && (!input2.outcome?.length || input2.outcome.includes(row3.outcome ?? "unknown")) && (!input2.endedAfter || compareTimestamps(row3.endedAt ?? row3.createdAt, input2.endedAfter) >= 0) && (!q || [row3.id, row3.title, row3.itemLabel, row3.itemTitle, row3.team, row3.workstream?.name, row3.stage, row3.notes].some((value) => value?.toLocaleLowerCase().includes(q))));
-    filtered.sort((a, b) => compare(a, b.endedAt ?? b.createdAt, b.id));
+    const filtered = [];
+    for (const row3 of all) {
+      if (input2.workstream && (input2.workstream === "none" ? row3.workstream : row3.workstream?.id !== input2.workstream) || input2.team && row3.team !== input2.team || input2.outcome?.length && !input2.outcome.includes(row3.outcome ?? "unknown") || q && ![row3.id, row3.title, row3.itemLabel, row3.itemTitle, row3.team, row3.workstream?.name, row3.stage, row3.notes].some((value) => value?.toLocaleLowerCase().includes(q))) continue;
+      const at3 = archiveTime(row3.endedAt) ?? archiveTime(row3.createdAt);
+      if (endedAfter !== null && (at3 === null || compareTimestamps(at3, endedAfter) < 0)) continue;
+      filtered.push({ row: row3, at: at3 });
+    }
+    filtered.sort((a, b) => compare(a, b.at, b.row.id));
     const key4 = cursor;
     const first = key4 ? filtered.findIndex((row3) => compare(row3, key4.at, key4.id) > 0) : 0;
-    const page = first < 0 ? [] : filtered.slice(first, first + input2.limit).map((row3) => ({ ...row3, itemRuns: row3.itemId ? counts.get(row3.itemId) ?? 0 : 0 }));
+    const page = first < 0 ? [] : filtered.slice(first, first + input2.limit);
     const last2 = page.at(-1);
     return {
-      rows: page,
+      rows: page.map(({ row: row3 }) => ({ ...row3, itemRuns: row3.itemId ? counts.get(row3.itemId) ?? 0 : 0 })),
       total: filtered.length,
-      nextCursor: last2 && first + page.length < filtered.length ? Buffer.from(JSON.stringify({ at: last2.endedAt ?? last2.createdAt, id: last2.id, query: queryKey })).toString("base64url") : null,
+      nextCursor: last2 && first + page.length < filtered.length ? Buffer.from(JSON.stringify({ at: last2.at, id: last2.row.id, query: queryKey })).toString("base64url") : null,
       facets: { workstreams: [...workstreams.values()], none, teams: [...teams].map(([title2, count2]) => ({ title: title2, count: count2 })), unknown: unknown2 }
     };
   }
@@ -36819,20 +36835,20 @@ function createBoardArchiveApi(deps) {
     archiveRuns: list,
     archiveDetail: detail,
     async archiveFollowUp(input2) {
-      const parsed = external_exports.strictObject({ runId: external_exports.string().min(1), projectId: external_exports.string().optional(), allProjects: external_exports.boolean().optional() }).parse(input2);
-      const view = await detail(parsed);
-      if (!view) return cannotReopen("run-gone");
-      if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
-      const run = await deps.rawRun(view.row.id);
-      if (!run || run.status !== "closed") return cannotReopen("run-gone");
-      if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
-      if (followingUp.has(run.id)) return { ok: false, reason: "busy", message: "A follow-up is already starting for this run." };
-      followingUp.add(run.id);
+      const parsed = followUpSchema.parse(input2);
+      if (followingUp.has(parsed.runId)) return { ok: false, reason: "busy", message: "A follow-up is already starting for this run." };
+      followingUp.add(parsed.runId);
       try {
+        const view = await detail(parsed);
+        if (!view) return cannotReopen("run-gone");
+        if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
+        const run = await deps.rawRun(view.row.id);
+        if (!run || run.status !== "closed") return cannotReopen("run-gone");
+        if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
         const result = await deps.followUp(run, view.row.projectId);
         return result.ok ? result : cannotReopen(result.reason);
       } finally {
-        followingUp.delete(run.id);
+        followingUp.delete(parsed.runId);
       }
     },
     async archiveReopen(input2) {

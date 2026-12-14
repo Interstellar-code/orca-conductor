@@ -350,8 +350,8 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
   ];
   const tabIndex = tabs.findIndex(({ name }) => name === tab);
   const now = detail.now;
-  const nowStage = now?.stage && (row.workstream?.id === now.workstream && row.stageId === now.stage ? row.stage
-    : detail.journey.find(visit => visit.workstream?.id === now.workstream && visit.stageId === now.stage)?.stage);
+  const nowStage = now?.stage && ((row.workstream?.id === now.workstream && row.stageId === now.stage ? row.stage
+    : detail.journey.find(visit => visit.workstream?.id === now.workstream && visit.stageId === now.stage)?.stage) ?? now.stage);
   return <><header className="ba-det-h"><div className="ba-det-top"><Outcome row={row} />{row.itemLabel && <span>{row.itemLabel}</span>}{openStage ? <button className="btn sm ghost ba-link" onClick={openStage}><RunLocation row={row} /> →</button> : <RunLocation row={row} />}<span>{row.id}</span></div>
     <h2>{row.itemTitle || row.title}</h2>
     <div className="ba-det-top">{openTeam ? <button className="btn sm ghost ba-link" onClick={openTeam}>{row.team ?? "Team"} →</button> : row.team}
@@ -401,7 +401,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     {row.itemId && (detail.journey.length > 1 || detail.now || openActivity) && <section><h3>Journey of {row.itemLabel} {row.itemTitle || row.title}</h3>
       {openActivity && <button type="button" className="btn sm ghost ba-link" onClick={openActivity}>Activity for this item →</button>}
       {detail.journey.map(run => <button className="ba-jbtn" key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}><Outcome row={run} /><strong>{run.stage || run.title}</strong><span className="ba-when">{date(run.endedAt ?? run.createdAt)}</span></button>)}
-      {now && <p className="ba-jnext">Now: {now.status === "waiting" ? "Waiting for approval" : now.status === "needs" ? "Needs input" : nowLabel[now.kind]}{nowStage ? ` · ${nowStage}` : ""}</p>}
+      {now && <p className="ba-jnext">Now: {now.status === "waiting" ? "Waiting" : now.status === "needs" ? "Needs input" : nowLabel[now.kind]}{nowStage ? ` · ${nowStage}` : ""}</p>}
     </section>}
     <section><h3>Brief against result</h3>{!detail.hasBrief ? <p className="ba-none">This run had no brief.</p> : <ul className="ba-criteria">{detail.criteria.map(item => <li key={item.index}><span role="img" className={`ba-tick ${item.verdict ? item.verdict.met === null ? "mid" : item.verdict.met ? "ok" : "bad" : ""}`} aria-label={item.verdict ? item.verdict.met === null ? "Not checked" : item.verdict.met ? "Met" : "Not met" : "No verdict recorded"}>{item.verdict ? item.verdict.met === null ? "?" : item.verdict.met ? "✓" : "✕" : "•"}</span> <span>{item.text}{item.verdict?.evidence && <small>{item.verdict.evidence}</small>}</span></li>)}</ul>}</section>
     <div role="tablist" aria-label="Run details" className="ba-tabs" onKeyDown={event => {
