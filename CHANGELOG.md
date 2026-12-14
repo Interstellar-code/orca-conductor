@@ -8,16 +8,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.0] - 2026-12-14
 ### Added
-- Full Factory board navigation and view contracts landed as foundations only; the sidebar remains the live surface ([#189](https://github.com/Interstellar-code/orca-conductor/pull/189)).
+- The Factory Board: a custom editor with nine tabs, opened with the "Conductor: Open Factory Board" command, with scoped reads and deep links; owner-only writes stay on verified surfaces; live acceptance in Orca is still pending ([#189](https://github.com/Interstellar-code/orca-conductor/pull/189), [#195](https://github.com/Interstellar-code/orca-conductor/pull/195), [#199](https://github.com/Interstellar-code/orca-conductor/pull/199), [#202](https://github.com/Interstellar-code/orca-conductor/pull/202), [#204](https://github.com/Interstellar-code/orca-conductor/pull/204), [#206](https://github.com/Interstellar-code/orca-conductor/pull/206)).
+- Board Activity, Settings, Teams wizard and Archive retention models, and the role start conditions and gate model ([#196](https://github.com/Interstellar-code/orca-conductor/pull/196), [#197](https://github.com/Interstellar-code/orca-conductor/pull/197), [#198](https://github.com/Interstellar-code/orca-conductor/pull/198), [#200](https://github.com/Interstellar-code/orca-conductor/pull/200), [#203](https://github.com/Interstellar-code/orca-conductor/pull/203), [#205](https://github.com/Interstellar-code/orca-conductor/pull/205)).
+- Archive keeps run-close evidence, shows validated retention settings and which lead and item actions are allowed, and links archived items and runs to filtered Activity ([#207](https://github.com/Interstellar-code/orca-conductor/pull/207), [#211](https://github.com/Interstellar-code/orca-conductor/pull/211), [#212](https://github.com/Interstellar-code/orca-conductor/pull/212), [#213](https://github.com/Interstellar-code/orca-conductor/pull/213), [#214](https://github.com/Interstellar-code/orca-conductor/pull/214)).
+- Parked work returns through verified sidebar Approvals; a run's worktree opens from the board; the team editor uses the wizard ([#208](https://github.com/Interstellar-code/orca-conductor/pull/208), [#209](https://github.com/Interstellar-code/orca-conductor/pull/209), [#210](https://github.com/Interstellar-code/orca-conductor/pull/210)).
+- `orca-conductor version` and `--version` report the bundle version, also with Orca closed ([#79](https://github.com/Interstellar-code/orca-conductor/issues/79), [#201](https://github.com/Interstellar-code/orca-conductor/pull/201)).
+- `orca-conductor intake abandon <request-id>` clears a request stuck in flight and keeps a durable record ([#192](https://github.com/Interstellar-code/orca-conductor/pull/192)).
 
 ### Fixed
-- Added verified owner attribution for CLI factory pause and hardened factory stage, routing, and approval handling ([#190](https://github.com/Interstellar-code/orca-conductor/pull/190)).
-- Pending Batch A: both launchers show general help offline, `orca-conductor` reports its bundle version offline, and help documents exit 4 under the relevant intake commands ([#83](https://github.com/Interstellar-code/orca-conductor/issues/83), [#79](https://github.com/Interstellar-code/orca-conductor/issues/79), [#159](https://github.com/Interstellar-code/orca-conductor/issues/159)).
+- Factory approvals, routing and stage checks are hardened, and CLI factory pause records a verified owner ([#190](https://github.com/Interstellar-code/orca-conductor/pull/190)).
+- Intake recovers, persists and looks up GitHub issues more reliably, and `agent-team` passes exit codes through ([#192](https://github.com/Interstellar-code/orca-conductor/pull/192)).
+- The preset store handles failures, seeding and ambiguous names ([#191](https://github.com/Interstellar-code/orca-conductor/pull/191)).
+- Factory Pause is honoured before members launch ([#193](https://github.com/Interstellar-code/orca-conductor/pull/193)).
+- Both launchers show general help with Orca closed, and help documents exit 4 under the intake and factory pending commands ([#83](https://github.com/Interstellar-code/orca-conductor/issues/83), [#159](https://github.com/Interstellar-code/orca-conductor/issues/159), [#201](https://github.com/Interstellar-code/orca-conductor/pull/201)).
 
 ### Changed
-- Pending Batch A: centralized sidebar chip and age copy without changing what users see, and refreshed the two existing development typings ([#176](https://github.com/Interstellar-code/orca-conductor/issues/176), [#80](https://github.com/Interstellar-code/orca-conductor/issues/80)).
-- Pending Batch A: documented the live factory and its limits, corrected README formatting and contributor guidance, and recorded what F11.1 staged versus what F11.2 activated ([#85](https://github.com/Interstellar-code/orca-conductor/issues/85), [#114](https://github.com/Interstellar-code/orca-conductor/issues/114), [#87](https://github.com/Interstellar-code/orca-conductor/issues/87), [#177](https://github.com/Interstellar-code/orca-conductor/issues/177), [#86](https://github.com/Interstellar-code/orca-conductor/issues/86)).
+- The Factory canvas uses the waiting-on-checks status token throughout ([#194](https://github.com/Interstellar-code/orca-conductor/pull/194)).
+- README factory section, contributor guidance and plan status were updated; sidebar chip and age copy moved into `strings.ts`; development typings refreshed ([#85](https://github.com/Interstellar-code/orca-conductor/issues/85), [#114](https://github.com/Interstellar-code/orca-conductor/issues/114), [#87](https://github.com/Interstellar-code/orca-conductor/issues/87), [#177](https://github.com/Interstellar-code/orca-conductor/issues/177), [#176](https://github.com/Interstellar-code/orca-conductor/issues/176), [#80](https://github.com/Interstellar-code/orca-conductor/issues/80), [#201](https://github.com/Interstellar-code/orca-conductor/pull/201)).
+
+See the [0.12.0 release notes](docs/releases/0.12.0.md).
 
 ## [0.11.2] - 2026-12-13
 ### Fixed
