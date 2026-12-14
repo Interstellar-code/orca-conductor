@@ -58,6 +58,7 @@ import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
+import { WorkstreamDeletes } from "./workstream-delete";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
 
 const pluginRoot = (() => {
@@ -126,9 +127,19 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    const adapter = new OrcaAdapter(orca, cliPath);
+    const workstreamDeletes = new WorkstreamDeletes(namespace, root, workItems, eventLog);
+    if (workstreamDeletes.hasJournals()) {
+      await workItems.withFlowLock(async (_save, lease) => {
+        if (!lease) throw new Error("Workstream replay needs the live namespace lock.");
+        await workstreamDeletes.replay(lease, async (projectId) => {
+          const project = await factoryRoot(adapter, { projectId });
+          return project.ok ? project.root : null;
+        });
+      }).catch((error: unknown) => log(`Workstream deletion recovery: ${String(error)}`));
+    }
     await store.recoverPlanVotes(eventLog);
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
-    const adapter = new OrcaAdapter(orca, cliPath);
     const routing = createRouting({
       items: workItems, writer: factoryWriter, log,
       clock: () => new Date().toISOString(),

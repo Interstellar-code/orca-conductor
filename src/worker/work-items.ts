@@ -4,12 +4,12 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
 import { itemFlowSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
-import { validateFactoryPaths, workItemFile } from "../shared/paths";
+import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import type { FactoryWriteEvent } from "./factory-writer";
-import { acquireWorkLock, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
+import { acquireWorkLock, assertWorkstreamWriteAdmitted, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
 
 const id = z.string().min(1);
 const ordinal = z.int().nonnegative();
@@ -137,6 +137,7 @@ const itemRecordSchema = z.looseObject({
   gateIntent: gateIntentSchema.optional(),
   gateActions: z.record(id, gateActionSchema).optional(),
   lastGateAction: id.optional(),
+  lastWorkstreamDelete: id.optional(),
 });
 type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
 export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
@@ -331,6 +332,7 @@ export class WorkItems {
       if (existing) return existing;
       if (!isTimestamp(at)) throw new Error("Invalid route timestamp.");
       const { item } = record;
+      await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { itemId: id });
       const previous = visitIdentity(item);
       if (binding.origin === "owner" && (binding.expectedRevision !== record.revision || !isDeepStrictEqual(previous, binding.expectedVisit))) {
         throw new RouteMutationError("stale-item", "The item changed; read its latest revision and visit before routing.");
@@ -341,6 +343,9 @@ export class WorkItems {
       }
       const decision = await decide(item);
       const { outcome } = decision;
+      if (outcome.outcome === "routed") {
+        await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { projectId: item.projectId, projectPath: item.projectPath, workstream: outcome.target.workstream });
+      }
       const expected = binding.origin === "owner" && (binding.request.mode === "force-rules" ? binding.request.expectedTarget
         : binding.request.requireResolved && binding.request.target);
       if (expected && (outcome.outcome !== "routed" || !isDeepStrictEqual(outcome.target, expected))) {
@@ -405,10 +410,10 @@ export class WorkItems {
     return record;
   }
 
-  private write(record: ItemRecord): Promise<void> {
+  private write(record: ItemRecord, durable = false): Promise<void> {
     const { id } = record.item;
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
-    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`);
+    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`, undefined, durable);
   }
 
   /**
@@ -605,6 +610,31 @@ export class WorkItems {
     });
   }
 
+  async applyWorkstreamDelete(lease: FlowLease, input: {
+    operation: string; projectId: string; projectPath: string; workstream: string;
+    itemId: string; effect: "returns-to-inbox" | "goes-to-resets"; now: string; note: string;
+  }): Promise<void> {
+    if (!holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("Workstream deletion needs the live namespace lock.");
+    const result = await this.updateLocked(input.itemId, input.now, (item, record) => {
+      if ((item.projectId != null ? item.projectId !== input.projectId : item.projectPath !== input.projectPath)
+        || item.status === "shipped" || item.status === "ended") throw new FlowRevisionMismatchError();
+      if (record.lastWorkstreamDelete === input.operation) return false;
+      if (record.gateIntent) throw new PendingGateActionError();
+      if (item.flow?.takenOver || (item.flow && item.flow.workstream !== input.workstream)) throw new FlowRevisionMismatchError();
+      if (input.effect === "returns-to-inbox") {
+        closeVisit(item, input.now, input.note);
+        retainWorktree(item);
+        item.flow = null;
+        item.status = "open";
+        delete record.flowLaunch;
+      }
+      if (item.goesTo?.workstream === input.workstream) item.goesTo = null;
+      record.lastWorkstreamDelete = input.operation;
+      return true;
+    }, true);
+    if (result.changed) this.onChange?.();
+  }
+
   setFlowState(id: string, flow: ItemFlow | null, status: WorkItemStatus, now: string, commit?: FlowCommit): Promise<WorkItem> {
     return this.withFlowLock((save) => save(id, flow, status, now, commit));
   }
@@ -760,15 +790,21 @@ export class WorkItems {
     return result.item;
   }
 
-  private async updateLocked(id: string, now: string, patch: (item: WorkItem, record: ItemRecord) => boolean): Promise<{ item: WorkItem; changed: boolean }> {
+  private async updateLocked(id: string, now: string, patch: (item: WorkItem, record: ItemRecord) => boolean, durable = false): Promise<{ item: WorkItem; changed: boolean }> {
     if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const existing = await this.requireRecord(id);
     const { item } = existing;
+    if (!durable) await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { itemId: id });
     if (!patch(item, existing)) return { item, changed: false };
+    if (!durable) {
+      await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, {
+        projectId: item.projectId, projectPath: item.projectPath, workstream: item.flow?.workstream ?? currentVisit(item)?.workstream,
+      });
+    }
     item.updatedAt = now;
     existing.revision++;
-    await this.write(existing);
+    await this.write(existing, durable);
     return { item, changed: true };
   }
 }

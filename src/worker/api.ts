@@ -52,6 +52,7 @@ import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
+import { assertWorkstreamWriteAdmitted } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
@@ -1148,12 +1149,19 @@ export function createApi(deps: ApiDeps) {
       if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFlow", payload: { id, flow } }, ownerContext)) {
         return { ok: false, error: { code: "owner_unverified", path: project.root, message: "Only the verified owner can save a workstream." } };
       }
-      return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
+      return workItems.withFlowLock(async () => {
+        await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream: id });
+        return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
+      });
     },
     installFlowPreset: async (input: ProjectSelector & { preset: string; id?: string }): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
       if (!project.ok) return project;
-      return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
+      return workItems.withFlowLock(async () => {
+        const workstream = input.id ?? (typeof input.preset === "string" ? input.preset.trim().toLowerCase() : undefined);
+        await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream });
+        return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
+      });
     },
     ...(deps.intake ?? unavailableIntake),
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {

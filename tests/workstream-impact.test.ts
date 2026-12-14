@@ -1,4 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import * as atomic from "../src/worker/atomic-write";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems, type FlowLease } from "../src/worker/work-items";
+import { WorkstreamDeletes } from "../src/worker/workstream-delete";
 import type { WorkItem } from "../src/shared/work-items";
 import type { Flow } from "../src/shared/workstream-flow";
 import { planDelete, planSave } from "../src/shared/workstream-impact";
@@ -65,4 +73,61 @@ describe("workstream impact", () => {
     expect(result.crossLinks).toEqual([{ workstream: "development", workstreamName: "Development", blockId: "qa", blockTitle: "QA", linkId: "cross", effect: "left-dangling" }]);
     expect(sibling.links[0].to).toBe("support/qa");
   });
+});
+
+it.each([1, 2, 3, 4, 5])("retries the persisted delete after effect %i but before its checkpoint", async (failure) => {
+  const namespace = await mkdtemp(join(tmpdir(), "workstream-delete-"));
+  try {
+    const projectPath = join(namespace, "project");
+    const dir = join(projectPath, ".conductor", "workstreams");
+    await mkdir(dir, { recursive: true });
+    const target = join(dir, "support.flow.json");
+    const original = JSON.stringify(old, null, 2) + "\n";
+    await writeFile(target, original);
+    const items = new WorkItems(namespace);
+    const at = "2026-12-08T17:00:00Z";
+    const active = await items.create({ title: "Active stage", kind: "bug", source: "manual", projectId: project.projectId, projectPath }, at);
+    const live = await items.setFlowState(active.id, state("qa"), "working", at, {
+      expectedRevision: 0, openVisit: { workstream: "support", stage: "qa", runId: "run", note: "" },
+    });
+    const unrelated = await items.create({ title: "Unrelated stage", kind: "bug", source: "manual", projectId: "other", projectPath }, at);
+    const events = new EventLog(namespace);
+    const write = atomic.writeAtomic;
+    const checkpoint = vi.spyOn(atomic, "writeAtomic").mockImplementation(async (file, body, ...args) => {
+      if (file.endsWith("/journal.json") && JSON.parse(body).step === failure) throw new Error("Interrupted before checkpoint");
+      return write(file, body, ...args);
+    });
+    const request = { ...project, projectPath, id: "support", operationId: randomUUID(), at,
+      original, expect: `sha256:${"1".repeat(64)}`, impact: planDelete({ ...project, projectPath }, "support", old, [live, unrelated], new Map(), [], []) };
+    const run = <T>(task: (lease: FlowLease) => Promise<T>) =>
+      items.withFlowLock(async (_save, lease) => {
+        if (!lease) throw new Error("Expected namespace lease");
+        return task(lease);
+      });
+    const first = new WorkstreamDeletes(namespace, undefined, items, events);
+    try {
+      await expect(run(lease => first.start(lease, request))).rejects.toThrow(`stopped at step ${failure}`);
+    } finally {
+      checkpoint.mockRestore();
+    }
+    if (failure < 5) expect(await readFile(target, "utf8")).toBe(original);
+    await expect(items.setStatus(active.id, "needs", at)).rejects.toThrow("Retry pending workstream deletion");
+    await expect(items.setStatus(unrelated.id, "needs", at)).resolves.toMatchObject({ status: "needs" });
+    await expect(events.append({ kind: "you", action: "settings-changed", actor: "user", projectId: "other", text: "Unrelated write" }, at))
+      .resolves.toMatchObject({ projectId: "other" });
+    const replay = new WorkstreamDeletes(namespace, undefined, items, new EventLog(namespace));
+    if (failure === 3) await run(lease => replay.replay(lease, async () => projectPath));
+    else await run(lease => replay.start(lease, request));
+    await expect(readFile(target, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    const result = await run(lease => replay.retry(lease, request));
+    if (!result) throw new Error("Expected the completed delete receipt");
+    expect(await readFile(result.keptAt, "utf8")).toBe(original);
+    const { events: audit } = await events.scan({ limit: 10, budget: 10, include: () => true });
+    expect(audit.filter(event => event.projectId === project.projectId).map(event => event.action)).toEqual(["returned-to-inbox", "settings-changed"]);
+    expect(await items.get(active.id)).toMatchObject({ status: "open", flow: null, visits: [{ runId: "run", leftAt: at }] });
+    expect(await items.get(unrelated.id)).toEqual({ ...unrelated, status: "needs" });
+    await expect(items.setStatus(active.id, "needs", at)).resolves.toMatchObject({ status: "needs" });
+  } finally {
+    await rm(namespace, { recursive: true, force: true });
+  }
 });

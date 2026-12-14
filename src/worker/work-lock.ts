@@ -1,14 +1,38 @@
 // Cross-process write lock under a Conductor state namespace: atomic mkdir acquisition, owner record,
 // bounded retry with typed busy error, single-use release, and no automatic stale-lock stealing.
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, rmdir, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
+import { join } from "node:path";
+import { digestBrief } from "../shared/approvals";
 import { setTimeout as delay } from "node:timers/promises";
-import { validateFactoryPaths, workLockDir, workLockOwnerFile } from "../shared/paths";
+import { validateFactoryPaths, validateStateFile, workLockDir, workLockOwnerFile } from "../shared/paths";
 import { isTimestamp } from "../shared/work-items";
 
 export const WORK_LOCK_ATTEMPTS = 5;
 export const WORK_LOCK_RETRY_MS = 20;
+export const workstreamDeleteJournalDir = "workstream-deletes";
+
+export const workstreamDeleteKey = (value: unknown) => digestBrief(value).slice("sha256:".length);
+
+/** Call after acquiring work.lock and before committing an affected item or flow. */
+export async function assertWorkstreamWriteAdmitted(dir: string, stateRoot: string | undefined, target: {
+  itemId?: string; projectId?: string | null; projectPath?: string | null; workstream?: string | null;
+}): Promise<void> {
+  const folder = join(dir, workstreamDeleteJournalDir);
+  if (!validateFactoryPaths(stateRoot, dir) || !validateFactoryPaths(undefined, folder)) return;
+  for (const entry of await readdir(folder)) {
+    if (!/^[a-f0-9]{64}$/.test(entry)) continue;
+    const operation = join(folder, entry);
+    const pending = join(operation, "pending");
+    if (!validateFactoryPaths(undefined, operation) || !validateFactoryPaths(undefined, pending)) continue;
+    if ((target.itemId && validateStateFile(join(pending, workstreamDeleteKey(["item", target.itemId]))))
+      || (target.workstream && (
+        (target.projectId && validateStateFile(join(pending, workstreamDeleteKey(["project", target.projectId, target.workstream]))))
+        || (target.projectId == null && target.projectPath && validateStateFile(join(pending, workstreamDeleteKey(["path", target.projectPath, target.workstream]))))
+      ))) throw new Error(`Retry pending workstream deletion ${entry} before making this change.`);
+  }
+}
 
 export interface WorkLockOwner {
   pid: number;
