@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,20 +128,25 @@ describe("routing worker receipts", () => {
   it("records the default needs, configured escalation, and missing project with a single event each", async () => {
     const { items, events, routing } = services();
     const waiting = await create(items, "chore");
+    const heldFallback = await create(items, "chore");
     const escalate = await create(items, "chore");
     const unscoped = await create(items, "bug", null);
     await routing.routeIntake(waiting.id, projectId, "wait");
+    await writeFile(factory, JSON.stringify({ version: 1, decisions: { route: { fallback: "hold" } } }));
+    await routing.routeIntake(heldFallback.id, projectId, "hold");
     await writeFile(factory, JSON.stringify({ version: 1, decisions: { route: { fallback: "escalate" } } }));
     await routing.routeIntake(escalate.id, projectId, "escalate");
     await routing.routeIntake(unscoped.id, null, "unscoped");
     await routing.drain();
     expect(await items.get(waiting.id)).toMatchObject({ status: "needs", flow: { awaiting: { code: "no-rule", reason: "No routing rule matched" } }, visits: [] });
+    expect(await items.get(heldFallback.id)).toMatchObject({ status: "needs", flow: { awaiting: { kind: "route", code: "no-rule" }, held: null }, visits: [] });
     expect(await items.get(escalate.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "no-rule" } }, visits: [] });
     expect(await items.get(unscoped.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "no-project" } }, visits: [] });
     expect(await routing.queuedItems(projectId)).toEqual([]);
     expect((await events.list()).events).toEqual([
       expect.objectContaining({ kind: "conductor", action: "escalated", itemId: unscoped.id, projectId: null, actor: "conductor", data: { code: "no-project" } }),
       expect.objectContaining({ kind: "conductor", action: "escalated", itemId: escalate.id, projectId, actor: "conductor", data: { code: "no-rule" } }),
+      expect.objectContaining({ kind: "conductor", action: "needs-route", itemId: heldFallback.id, projectId, actor: "conductor" }),
       expect.objectContaining({ kind: "conductor", action: "needs-route", itemId: waiting.id, projectId, actor: "conductor" }),
     ]);
   });
@@ -201,8 +206,17 @@ describe("routing API and verified owner actions", () => {
       { id: projectId, path: root, hostId: "local" },
       ...(other ? [{ id: "docs-demo", path: other, hostId: "local" }] : []),
     ];
+    const openFile = vi.fn(async () => {});
+    const otherWorkspaces = [
+      { id: "other-project", projectId: "project-b", path: root, hostId: "local" },
+      { id: "remote-checkout", projectId, path: root, hostId: "remote-host" },
+      { id: "stage", projectId, path: join(root, "stage"), hostId: "local" },
+    ];
+    const listWorkspaces = vi.fn(async () => [...otherWorkspaces, { id: "root-checkout", projectId, path: root, hostId: "local" }]);
     const adapter = {
-      orca: { host: { call: async () => ({ projects: hostProjects }) } }, listWorkspaces: async () => [],
+      orca: { host: { call: async () => ({ projects: hostProjects }) } },
+      listWorkspaces,
+      openFile,
     } as unknown as OrcaAdapter;
     const store = new Store(dir);
     const api = createApi({
@@ -232,8 +246,32 @@ describe("routing API and verified owner actions", () => {
     const wire = (command: string, input: unknown, terminalId: string | null = null) => handleOwnerAction({
       command, input, terminalId, workspaceId: null, userDataPath: null, cwd: root, client: true,
     }, registry);
-    return { items, api, panel, wire, registry };
+    return { items, api, panel, wire, registry, openFile, listWorkspaces, otherWorkspaces };
   }
+
+  it("opens the existing malformed root file without creating or replacing config", async () => {
+    const { api, registry, openFile, listWorkspaces, otherWorkspaces } = boundary();
+    try {
+      const selector = { projectId };
+      expect(await api.settingsOpenFile(selector)).toMatchObject({ ok: false });
+      await expect(readFile(factory, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await writeFile(factory, "{malformed");
+      expect(await api.factorySettings(selector)).toMatchObject({ ok: false, error: { code: "invalid_json", path: factory } });
+      expect(await api.settingsOpenFile(selector)).toEqual({ ok: true });
+      expect(openFile).toHaveBeenCalledExactlyOnceWith("root-checkout", ".conductor/factory.json");
+      listWorkspaces.mockResolvedValueOnce(otherWorkspaces);
+      expect(await api.settingsOpenFile(selector)).toMatchObject({ ok: false });
+      expect(await readFile(factory, "utf8")).toBe("{malformed");
+      await rm(factory);
+      const outside = join(root, "outside.json");
+      await writeFile(outside, "unrelated");
+      await symlink(outside, factory);
+      expect(await api.settingsOpenFile(selector)).toMatchObject({ ok: false });
+      expect(openFile).toHaveBeenCalledOnce();
+    } finally {
+      registry.dispose();
+    }
+  });
 
   it("scopes eligible Start and team stages and never mixes in non-team blocks or another project's flows", async () => {
     const other = join(root, "docs");
@@ -313,7 +351,7 @@ describe("routing API and verified owner actions", () => {
       const initial = await api.factorySettings(scope);
       if (!initial.ok) throw new Error(initial.error.message);
       expect(await api.routing(scope)).toMatchObject({
-        ok: true, fallback: "send-to-owner", manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" },
+        ok: true, fallback: "send-to-owner", manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" },
       });
       expect(await api.routingTest({ ...scope, labels: ["Bug "], kind: "feature" })).toMatchObject({ ok: true, outcome: { outcome: "routed", target: { workstream: "support" } } });
       expect(await api.routingTest({ ...scope, kind: "epic" })).toMatchObject({ ok: false, error: { code: "invalid_input" } });

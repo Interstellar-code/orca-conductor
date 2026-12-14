@@ -22612,7 +22612,7 @@ exec tail -f /dev/null`],
 // src/worker/api.ts
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
+import { lstat as lstat7, mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
 import { dirname as dirname4, isAbsolute as isAbsolute9, join as join21 } from "node:path";
 
 // src/shared/retention.ts
@@ -37874,7 +37874,7 @@ function createApi(deps) {
       ok: true,
       projectId: project3.projectId,
       ...await routing.list(project3),
-      manual: { when: "Manual request", workstream: "Conductor decides", firstStage: "Planning or Triage" }
+      manual: { when: "Manual request", workstream: "Use the selected target, otherwise the first matching rule", firstStage: "Stage of the target" }
     }));
   }
   function flowTeamResolver(root) {
@@ -38120,9 +38120,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const row3 = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
     return row3 ? { id: row3.id, path: row3.path } : null;
   }
-  async function openFileAt(root, file2) {
+  async function openFileAt(root, file2, projectId) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row3 = workspaces.find((entry) => entry.path === root);
+    const row3 = workspaces.find((entry) => entry.path === root && (projectId === void 0 || entry.projectId === projectId && (entry.hostId === "local" || entry.hostId === null)));
     if (!row3) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
       await adapter.openFile(row3.id, file2);
@@ -38300,6 +38300,17 @@ ${prompt}`, focus: false });
     factorySettings: async (selector2 = {}) => {
       const project3 = await factoryRoot(adapter, selector2);
       return project3.ok ? settingsView(project3, await readFactorySettings(project3.root)) : project3;
+    },
+    async settingsOpenFile({ projectId } = {}) {
+      if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };
+      const project3 = await factoryRoot(adapter, { projectId });
+      if (!project3.ok) return { ok: false, error: project3.error.message };
+      const file2 = `${PROJECT_DIR}/factory.json`;
+      try {
+        if ((await lstat7(join21(project3.root, PROJECT_DIR))).isDirectory() && (await lstat7(join21(project3.root, file2))).isFile()) return openFileAt(project3.root, file2, project3.projectId);
+      } catch {
+      }
+      return { ok: false, error: "There is no accessible factory.json file in this project." };
     },
     factoryStatus: (selector2 = {}) => factoryControl(selector2),
     pause: (selector2 = {}, source = "socket") => factoryControl(selector2, true, source),
@@ -39045,13 +39056,13 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID11 } from "node:crypto";
-import { lstat as lstat8, mkdir as mkdir12, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
+import { lstat as lstat9, mkdir as mkdir12, readdir as readdir8, readFile as readFile13 } from "node:fs/promises";
 import { join as join24 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants6 } from "node:fs";
-import { lstat as lstat7, mkdir as mkdir11, open as open8, readdir as readdir7, rename as rename4 } from "node:fs/promises";
+import { lstat as lstat8, mkdir as mkdir11, open as open8, readdir as readdir7, rename as rename4 } from "node:fs/promises";
 import { join as join23 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
@@ -39136,7 +39147,7 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat4 = await lstat7(this.folder);
+    const stat4 = await lstat8(this.folder);
     if (!stat4.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
     checkPrivate(stat4, 448);
     const names = await readdir7(this.folder);
@@ -39726,7 +39737,7 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat4 = await lstat8(this.folder).catch((error62) => {
+    const stat4 = await lstat9(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
@@ -40671,7 +40682,7 @@ function routingLines(view) {
   return [
     `${view.projectId} · fallback: ${view.fallback}`,
     ...view.rules.map((rule) => `${rule.when} → ${rule.workstream}${rule.firstStage ? ` › ${rule.firstStage}` : ""}${rule.active ? "" : ` · inactive: ${rule.problem}`}`),
-    `${view.manual.when} → ${view.manual.workstream} → ${view.manual.firstStage}`
+    `${view.manual.when}: ${view.manual.workstream}.`
   ];
 }
 async function handleRouting(api, cwd, { words, flags }) {
@@ -43886,6 +43897,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "routing",
     "runDetail",
     "runs",
+    "settingsOpenFile",
     "teamFiles",
     "workstreamEditContext",
     "workstreams"
@@ -43902,7 +43914,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.panels.handle(`api.${name2}`, async (input2, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave") && !board) {
+      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave" || name2 === "settingsOpenFile") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name2 === "intakeAutomations" && input2?.create === true) throw new Error("Automation creation is only available from the CLI.");
