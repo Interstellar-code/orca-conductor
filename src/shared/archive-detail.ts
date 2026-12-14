@@ -28,7 +28,7 @@ export function closingOf(run: ClosingRun): ArchiveDetail["closing"] {
   return { text: "No closing note.", source: run.outcomeBy === "plugin" ? "plugin" : "lead" };
 }
 
-// Brief is M2 F8; verdicts are optional until M4 F12.4's close tool lands.
+// Older runs may have acceptance criteria without recorded verdicts.
 export function criteriaOf(run: { brief: { acceptance: readonly string[] } | null; criteria?: readonly { index: number; met: boolean | null; evidence: string }[] }): ArchiveCriterion[] {
   const acceptance = run.brief?.acceptance ?? [];
   const verdicts = new Map<number, { met: boolean | null; evidence: string }>();
