@@ -29,7 +29,7 @@ On macOS, the Software Factory takes manual requests or labelled GitHub issues a
 The **Conductor sidebar** is live:
 
 - **Overview** shows project counts, work waiting for you, live teams and recent activity. Pause or resume the focused project from the header.
-- **Inbox** shows pending manual requests and GitHub intake. The sidebar is read-only. Open **Factory Board → Inbox** for actions.
+- **Inbox** shows pending manual requests and GitHub intake. Prepare actions in **Factory Board → Inbox** and confirm them in the Conductor sidebar.
 - **Approvals** gathers briefs, gates, decisions, routes and escalations that need an owner action.
 - **Runs** starts or adopts an ad hoc team, pins the run in this workspace, and lists scoped runs. Open a row for its run report, or use `orca-conductor report <lead|run> [--open]`.
 - **More** opens Teams and History.
@@ -132,9 +132,11 @@ Actions require an interactive owner terminal outside an Orca agent session: req
 
 Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. In **Factory Board → Inbox**, choose **This project**. Enter a title and details, choose a kind and optionally a destination, then submit. **Also open a GitHub issue** publishes the request to the displayed repository. To bring in existing issues, select them and send them to the factory. This adds the configured label. **Run sweep now** processes eligible intake without waiting for the next scheduled sweep.
 
+Each Board action that changes data opens a one-minute review in the Conductor sidebar. Check the project, checkout, action, and exact request before choosing **Confirm action**. Open the sidebar manually if needed. **Decline** leaves the request unexecuted. Switching projects or changing the reviewed settings invalidates confirmation. Only one review can be pending at a time.
+
 If you close the Board during a submission, reopen Inbox for the same project and check the result before submitting again. Use **Resume** to complete an existing request. If the worker never recorded it, **Return to draft** lets you edit it. The worker checks again before releasing the draft.
 
-Review and acknowledge a completed batch. **Set batch aside** frees the Inbox for other issues when a label write is unresolved. It never retries the batch or clears the label reservations. Check GitHub before selecting the affected issues again. The sidebar and **All projects** remain read-only.
+Review and acknowledge a completed batch. **Set batch aside** frees the Inbox for other issues when a label write is unresolved. It never retries the batch or clears the label reservations. Check GitHub before selecting the affected issues again. The sidebar Inbox list and **All projects** remain read-only.
 
 Inbox flags similar open issue titles for review. **Not a duplicate** dismisses a suggestion. **Close as duplicate** asks you to confirm the issue numbers before closing anything on GitHub. **Open on GitHub** opens the repository’s issue list. Use **Copy GitHub link** if Orca cannot open it.
 

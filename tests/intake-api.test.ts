@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { conductorStateRoot, dataDir } from "../src/shared/paths";
+import type { InboxReview } from "../src/shared/board-inbox";
 import type { IntakeApi } from "../src/shared/views";
 import type { OrcaWorker } from "../src/worker/adapter";
 import * as workerApi from "../src/worker/api";
@@ -32,6 +33,7 @@ let home: string;
 let root: string;
 let namespace: string;
 let firstProject: string;
+let focusedProject = "first";
 let secondProject: string;
 let calls: Map<string, PanelHandler>;
 let post: Mock<OrcaWorker["panels"]["post"]>;
@@ -72,6 +74,7 @@ function host(): OrcaWorker {
             { id: "second", hostId: "local", path: secondProject, name: "Second", kind: "git" },
           ] } as T;
           case "settings.get": return { settings: {} } as T;
+          case "workspace.readContext": return { workspaceId: focusedProject + "::checkout" } as T;
           case "workspace.list": return { workspaces: [] } as T;
           default: return null as T;
         }
@@ -110,6 +113,7 @@ beforeEach(async () => {
   vi.stubEnv("USERPROFILE", home);
   root = conductorStateRoot(home);
   namespace = dataDir(pluginRoot, process.platform, home);
+  focusedProject = "first";
   firstProject = join(home, "first");
   secondProject = join(home, "second");
   await settings(firstProject);
@@ -140,6 +144,30 @@ afterEach(async () => {
   await rm(home, { force: true, recursive: true });
 });
 
+const dashboard = { panel: { id: "dash", surface: "panel", contributionId: "dashboard" } } as never;
+const editor = { panel: { id: "editor", surface: "editor", contributionId: "factory-board" } } as never;
+
+async function readReview() {
+  const offset = post.mock.calls.length;
+  expect(await calls.get("api.inboxReview")!({}, dashboard)).toBe(true);
+  const event = post.mock.calls.slice(offset).find(([name]) => name === "inbox-review");
+  expect(event?.[2]).toEqual({ panel: "dash" });
+  return event![1] as InboxReview;
+}
+
+// Drive both host surfaces for the existing service and journal integration cases.
+async function reviewedBoard(input: unknown, context: Parameters<PanelHandler>[1]) {
+  const ready = gate();
+  post.mockImplementation((name) => { if (name === "inbox-review-changed") ready.open(); });
+  const result = Promise.resolve(calls.get("api.boardInbox")!(input, context));
+  const pending = await Promise.race([ready.promise.then(() => true), result.then(() => false)]);
+  if (pending) {
+    const { token, command: { projectId } } = await readReview();
+    await Promise.allSettled([calls.get("api.answerInbox")!({ token, projectId, approve: true }, dashboard), result]);
+  }
+  return result;
+}
+
 it("restricts Inbox to the Board, recovers a request after restart, labels issues and runs a real sweep", async () => {
   remote.set(45, issue(45));
   const target = { repository, label: "factory" };
@@ -149,7 +177,7 @@ it("restricts Inbox to the Board, recovers a request after restart, labels issue
   const add = { ...scope, action: "add", fields, target: null };
   github.addLabel = vi.fn(async (number, label) => { remote.get(number)!.labels.push(label); });
   await start(true);
-  const handler = calls.get("api.boardInbox")!;
+  const handler = reviewedBoard;
   for (const panel of [undefined, { surface: "panel", contributionId: "dashboard" },
     { surface: "editor", contributionId: "run-report" }, { surface: "panel", contributionId: "factory-board" }]) {
     await expect(handler({ ...add, panel: identity }, { panel } as never)).rejects.toThrow("only available in the Factory Board");
@@ -164,7 +192,7 @@ it("restricts Inbox to the Board, recovers a request after restart, labels issue
   expect(await handler(send, board)).toMatchObject({ confirmed: [{ number: 45, result: "labelled" }] });
   deactivate();
   await start(true);
-  const reopened = calls.get("api.boardInbox")!;
+  const reopened = reviewedBoard;
   expect(await reopened({ ...scope, action: "checkAdd" }, board)).toMatchObject({ state: "committed", request: { title: fields.title } });
   const result = await reopened({ ...scope, action: "checkSend" }, board) as { batchId: string };
   expect(result).toMatchObject({ confirmed: [{ number: 45, result: "labelled" }] });
@@ -183,7 +211,7 @@ it("reviews current duplicate suggestions without automatically closing issues",
   github.closeDuplicate = async (number) => { remote.get(number)!.state = "closed"; };
   await start();
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
-  const handler = calls.get("api.boardInbox")!;
+  const handler = reviewedBoard;
   const target = { repository, label: "factory" };
   const review = (decision: "dismiss" | "close", original = 1) => handler({ action: "reviewDuplicate", ...scope, target, number: 2, original, decision }, board);
   expect(await call("intakeIssues", { ...scope, filter: "in" })).toMatchObject({
@@ -214,7 +242,7 @@ it("retries a duplicate close without posting another reference comment", async 
     if (fail) { fail = false; throw new Error("connection lost"); }
   };
   await start();
-  const handler = calls.get("api.boardInbox")!;
+  const handler = reviewedBoard;
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
   const input = { action: "reviewDuplicate", ...scope, target: { repository, label: "factory" }, number: 2, original: 1, decision: "close" };
   await expect(handler(input, board)).rejects.toThrow("connection lost");
@@ -425,7 +453,7 @@ it("reports source enablement, readiness and sweep fields independently; reads a
 
 it("returns an invalid pre-bind Add to the draft without admitting a delayed discard", async () => {
   await start();
-  const handler = calls.get("api.boardInbox")!;
+  const handler = reviewedBoard;
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
   const fields = { title: "Keep filters", details: "", openIssue: false, kind: "feature", goesTo: { workstream: "missing", block: "missing" } };
   const failed = await handler({ ...scope, action: "add", fields, target: null }, board) as { attemptId: string };
@@ -448,7 +476,7 @@ it("sets aside an uncertain batch after restart, allowing other issues without r
     if (number === 45) throw new GithubError("network", "reply lost", true);
   };
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
-  const run = (action: string, extra = {}) => calls.get("api.boardInbox")!({ ...scope, action, ...extra }, board);
+  const run = (action: string, extra = {}) => reviewedBoard({ ...scope, action, ...extra }, board);
   const send = (number: number) => run("send", { target: { repository, label: "factory" }, numbers: [number] });
   await start();
   await call("intakeIssues", scope);
@@ -479,11 +507,67 @@ it.each(["rejected", "lost", "stale"])("recovers a %s duplicate comment without 
   });
   await start();
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
-  const review = (decision: string) => calls.get("api.boardInbox")!({ action: "reviewDuplicate", ...scope,
+  const review = (decision: string) => reviewedBoard({ action: "reviewDuplicate", ...scope,
     target: { repository, label: "factory" }, number: 2, original: 1, decision }, board);
   await expect(review("close")).rejects.toThrow();
   if (failure === "lost") await expect(review("close")).rejects.toMatchObject({ code: "duplicate-uncertain" });
   expect(await review("dismiss")).toEqual({ ok: true });
   expect(github.addComment).toHaveBeenCalledOnce();
   expect(github.closeDuplicate).not.toHaveBeenCalled();
+});
+
+async function proposeRequest(signal?: AbortSignal) {
+  const ready = gate();
+  post.mockImplementation((name) => { if (name === "inbox-review-changed") ready.open(); });
+  const fields = { title: "Keep filters", details: "Original text", kind: "feature", openIssue: false, goesTo: null };
+  const input = { ...scope, action: "add", fields, target: null };
+  const result = Promise.resolve(calls.get("api.boardInbox")!(input, { panel: { id: "board", surface: "editor", contributionId: "factory-board" }, signal } as never));
+  const settled = result.then((value) => ({ value }), (error) => ({ error }));
+  await ready.promise;
+  const review = await readReview();
+  return { input, settled, review, decision: { ...scope, token: review.token, approve: true } };
+}
+
+it("only executes the exact proposal once from the addressed dashboard, even for simultaneous confirmations", async () => {
+  await start();
+  const { input, settled, review, decision } = await proposeRequest();
+  const answer = calls.get("api.answerInbox")!;
+  expect(review.command).toEqual(input);
+  input.fields.title = "Edited after submit";
+  if (review.command.action === "add") review.command.fields.details = "Edited after review";
+  expect(await calls.get("api.boardInbox")!({ ...scope, action: "checkAdd" }, editor)).toBeNull();
+  expect(post.mock.calls.filter(([name]) => name === "inbox-review-changed").every(([, payload]) => payload === null)).toBe(true);
+  await expect(calls.get("api.inboxReview")!({}, editor)).rejects.toThrow("sidebar");
+  for (const context of [editor, {}, { panel: { id: "other", surface: "panel", contributionId: "dashboard" } }]) {
+    await expect(answer(decision, context as never)).rejects.toThrow();
+  }
+  for (const patch of [{ projectId: "second" }, { token: crypto.randomUUID() }, { panel: dashboard }, { command: input }]) {
+    await expect(answer({ ...decision, ...patch }, dashboard)).rejects.toThrow();
+  }
+  const both = await Promise.allSettled([answer(decision, dashboard), answer(decision, dashboard)]);
+  expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+  expect(await settled).toMatchObject({ value: { state: "committed", request: { title: "Keep filters" } } });
+  await expect(answer(decision, dashboard)).rejects.toThrow("expired");
+  const saved = await new IntakeStore(namespace, { stateRoot: root }).snapshot("first");
+  expect(saved.requests).toMatchObject([{ title: "Keep filters", details: "Original text" }]);
+});
+
+it.each(["decline", "project", "root", "settings", "expiry", "disconnect", "restart"])("fails closed on %s and never replays the review", async (reason) => {
+  await start();
+  const controller = new AbortController();
+  const { settled, decision } = await proposeRequest(controller.signal);
+  if (reason === "project") focusedProject = "second";
+  if (reason === "root") firstProject = secondProject;
+  if (reason === "settings") await settings(firstProject, false);
+  if (reason === "disconnect") controller.abort();
+  if (reason === "restart") { deactivate(); await start(); }
+  const clock = reason === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000) : undefined;
+  try {
+    const answer = calls.get("api.answerInbox")!;
+    if (reason === "decline") await answer({ ...decision, approve: false }, dashboard);
+    else await expect(answer(decision, dashboard)).rejects.toThrow();
+    expect(await settled).toHaveProperty("error");
+    await expect(answer(decision, dashboard)).rejects.toThrow();
+    expect((await new IntakeStore(namespace, { stateRoot: root }).snapshot("first")).requests).toEqual([]);
+  } finally { clock?.mockRestore(); }
 });

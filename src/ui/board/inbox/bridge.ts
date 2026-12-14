@@ -1,9 +1,32 @@
+import { useSyncExternalStore } from "react";
 import type { BoardInboxCommand } from "../../../shared/board-inbox";
 import type { InboxActions } from "../../../shared/inbox-actions";
 import { orca } from "../../orca";
 
-export function request<T>(command: BoardInboxCommand): Promise<T> {
-  return orca().plugin.request<T>("api.boardInbox", command, { timeoutMs: 120_000 });
+let waiting = 0;
+const listeners = new Set<() => void>();
+function signal(change: number) {
+  waiting += change;
+  for (const listener of listeners) listener();
+}
+export function useAwaitingReview() {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, () => waiting > 0);
+}
+
+export async function request<T>(command: BoardInboxCommand): Promise<T> {
+  if (command.action === "checkAdd" || command.action === "checkSend") {
+    return orca().plugin.request<T>("api.boardInbox", command);
+  }
+  signal(1);
+  try {
+    const result = orca().plugin.request<T>("api.boardInbox", command, { timeoutMs: 120_000 });
+    // The dashboard also fetches on mount. A failed navigation never implies consent.
+    void orca().plugin.request("api.openConductorPanel", {}).catch(() => undefined);
+    return await result;
+  } finally { signal(-1); }
 }
 
 export const boardInboxActions: InboxActions = {

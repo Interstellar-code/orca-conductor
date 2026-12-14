@@ -198,11 +198,17 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
     } else addStates.set(record.selector.projectId, result);
     return result;
   }
-  async function reconcileAdd(record: AddRecord, replyError?: string) {
+  async function reconcileAdd(record: AddRecord, replyError?: string, readOnly = false) {
     if (record.committed) return finishAdd(record, { state: "committed", request: record.committed }, replyError);
     let outcome: IntakeAddOutcome | { state: "unknown"; error: string };
     try { outcome = await api.intakeAddOutcome({ ...record.selector, attemptId: record.attemptId }); }
     catch (reason) { outcome = { state: "unknown", error: inboxError(reason) }; }
+    if (readOnly) {
+      const result = { ...outcome, fields: record.fields, target: record.target, replyError,
+        ...(outcome.state === "not-seen" && { attemptId: record.attemptId }) };
+      addStates.set(record.selector.projectId, result);
+      return result;
+    }
     return finishAdd(record, outcome, replyError);
   }
   async function writeAdd(record: AddRecord, write: () => Promise<IntakeAddResult>) {
@@ -249,7 +255,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
       const fields = intakeAddFieldsSchema.parse(input);
       if (fields.openIssue !== (target !== null)) throw new Error("The original GitHub target is unavailable.");
       const previous = load(selector, "add");
-      if (previous && (!options?.retainCommitted || (await reconcileAdd(previous)).state !== "committed")) {
+      if (previous && (!options?.retainCommitted || !["committed", "abandoned"].includes((await reconcileAdd(previous)).state))) {
         throw new Error("Check the existing Add before sending another request.");
       }
       await preflight(selector, true, target);
@@ -265,7 +271,7 @@ export function createInboxActions(api: InboxWriteApi, storage: JournalStorage, 
     }),
     checkAdd: (selector) => exclusive(selector, "add", async () => {
       const record = load(selector, "add");
-      return record && reconcileAdd(record);
+      return record && reconcileAdd(record, undefined, !!options?.withJournalLock);
     }),
     resume: (selector, requestId) => exclusive(selector, "add", async () => {
       const record = load(selector, "add");

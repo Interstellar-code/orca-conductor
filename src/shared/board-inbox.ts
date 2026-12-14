@@ -11,6 +11,21 @@ export const boardInboxCommand = z.discriminatedUnion("action", [
   project.extend({ action: z.literal("discardAdd"), attemptId: z.uuid() }),
   project.extend({ action: z.literal("setAsideSend"), batchId: z.uuid() }),
   project.extend({ action: z.literal("acknowledgeSend"), batchId: z.uuid() }),
-  project.extend({ action: z.enum(["checkAdd", "checkSend", "sweep"]) }),
+  project.extend({ action: z.literal("checkAdd") }),
+  project.extend({ action: z.literal("checkSend") }),
+  project.extend({ action: z.literal("sweep") }),
 ]);
 export type BoardInboxCommand = z.output<typeof boardInboxCommand>;
+
+export type InboxMutation = Exclude<BoardInboxCommand, { action: "checkAdd" | "checkSend" }>;
+export interface InboxReview {
+  token: string;
+  expiresAt: number;
+  command: InboxMutation;
+  root: string;
+  revision: string;
+  paused: boolean;
+  repository: string | null;
+  label: string;
+  recovery: import("./inbox-actions").InboxAddState | import("./inbox-actions").InboxSendSummary | null;
+}

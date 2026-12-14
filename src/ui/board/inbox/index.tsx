@@ -11,7 +11,7 @@ import type { PanelScope } from "../../panel/tabs";
 import { useSweep } from "../../panel/inbox-waiting";
 import { RefreshEpoch, usePolled } from "../../panel/use-polled";
 import type { BoardTabProps } from "../tabs";
-import { boardInboxActions } from "./bridge";
+import { boardInboxActions, useAwaitingReview } from "./bridge";
 import { InboxImport } from "./import";
 import "./inbox.css";
 
@@ -30,6 +30,7 @@ function InboxContent({ scope, selector, refresh }: { scope: PanelScope; selecto
   const snapshot = useInboxPendingOwner(scope);
   const { reader } = useInboxPending(scope);
   const sweep = useSweep(scope);
+  const awaitingReview = useAwaitingReview();
   const wasSweeping = useRef(false);
   useEffect(() => {
     if (wasSweeping.current && !sweep.running) refresh();
@@ -77,6 +78,7 @@ function InboxContent({ scope, selector, refresh }: { scope: PanelScope; selecto
       {projectId && <span title={sweep.deny ?? undefined}><Button size="sm" icon="refresh" disabled={!!sweep.deny || sweep.running} onClick={sweep.run}>{sweep.running ? t("inbox.sweeping") : t("board.inbox.sweep")}</Button></span>}
       </div>
     </header>
+    {awaitingReview && <Banner tone="info">{t("board.inbox.awaitingReview")}</Banner>}
     {sweep.message && <p role="status">{sweep.message}</p>}
     {sweep.error && <Banner tone="error" action={sweep.rejected ? <Button onClick={sweep.retry}>{t("inbox.retry")}</Button> : undefined}>{sweep.error}</Banner>}
     <div className="board-inbox-columns"><div className="stack">

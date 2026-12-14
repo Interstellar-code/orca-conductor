@@ -789,7 +789,9 @@ describe("the factory read commands", () => {
     const talk = harness({ leads: [lead()] });
     expect((await talk.run("say", "term_abc123", "--kind", "draft")).isError).toBe(false);
     expect(talk.sent).toEqual([["term_abc123", "draft"]]);
-    expect((await run("nothing-like-this")).text).toContain("Unknown command");
+    for (const name of ["nothing-like-this", "boardInbox", "inboxReview", "answerInbox", "api.answerInbox"]) {
+      expect((await run(name)).text).toContain("Unknown command");
+    }
   });
 });
 

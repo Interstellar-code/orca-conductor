@@ -2194,10 +2194,12 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       ...worker.host,
       call: async <T,>(method: string) => (method === "project.list"
         ? { projects: [{ id: projectId, name: "Intake fixture", hostId: "local", path: projectPath }] }
+        : method === "workspace.readContext" ? { workspaceId: projectId + "::checkout" }
         : method === "workspace.list" ? { workspaces: [] } : {}) as T,
     },
     panels: {
       ...worker.panels,
+      post: vi.fn(),
       handle: (name, handler) => {
         commands.set(name, (input, context = {}) => handler(input, context));
         return { dispose() { commands.delete(name); } };
@@ -2246,6 +2248,15 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     const inbox = commands.get("api.boardInbox")!;
+    const confirmed = async (input: unknown) => {
+      const result = inbox(input, board);
+      const dashboard = { panel: { id: "dash", surface: "panel", contributionId: "dashboard" } } as never;
+      await vi.waitFor(async () => expect(await commands.get("api.inboxReview")!({}, dashboard)).toBe(true));
+      const delivery = vi.mocked(fakeHost.panels.post).mock.calls.findLast(([name]) => name === "inbox-review");
+      const { token } = delivery![1] as { token: string };
+      await commands.get("api.answerInbox")!({ token, projectId, approve: true }, dashboard);
+      return result;
+    };
     const check = { projectId, action: "checkAdd" };
     await expect(inbox({ ...check, panel: board })).rejects.toThrow("only available in the Factory Board");
     await expect(inbox({ ...check, allProjects: true }, board)).rejects.toThrow();
@@ -2257,9 +2268,9 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     const persisted = new WorkItems(namespace);
     if (!enabled) {
       expect(scheduledTick).toBeUndefined();
-      expect(await inbox({ projectId, action: "sweep" }, board)).toMatchObject({ skipped: "receipt-unwired" });
+      expect(await confirmed({ projectId, action: "sweep" })).toMatchObject({ skipped: "receipt-unwired" });
       const fields = { title: "Keep report filters", kind: "feature", details: "", goesTo: null, openIssue: false };
-      await expect(inbox({ projectId, action: "add", fields, target: null }, board)).resolves.toMatchObject({
+      await expect(confirmed({ projectId, action: "add", fields, target: null })).resolves.toMatchObject({
         state: "committed", request: { title: fields.title, issue: null },
       });
       await expect(inbox(check, board)).resolves.toMatchObject({ state: "committed", fields });

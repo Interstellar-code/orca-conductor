@@ -1,6 +1,56 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar } from "./harness";
+
+test("Board Inbox waits for the dashboard across remount, decline and a fresh confirmation", async ({ page }) => {
+  const sidebar = await page.context().newPage();
+  let proposal: { token: string; command: Record<string, unknown> } | null = null;
+  let answer: (approved: boolean) => void;
+  await sidebar.exposeFunction("__readInboxReview", () => proposal && ({
+    ...proposal, root: "/checkout/web", revision: "fixture", repository: "example/software", label: "factory",
+    recovery: null, expiresAt: Date.parse("2026-12-08T17:01:00Z"),
+  }));
+  await sidebar.exposeFunction("__answerInboxReview", (input: { token: string; approve: boolean; projectId: string }) => {
+    if (!proposal || input.token !== proposal.token || input.projectId !== proposal.command.projectId) throw new Error("Wrong review");
+    proposal = null;
+    answer(input.approve);
+  });
+  await page.exposeFunction("__requestInboxReview", async (command: Record<string, unknown>) => {
+    const response = new Promise<boolean>((resolve) => { answer = resolve; });
+    proposal = { command, token: crypto.randomUUID() };
+    await sidebar.evaluate(() => (window as unknown as { __wakeInboxReview(): void }).__wakeInboxReview());
+    return response;
+  });
+  await openSidebar(sidebar, { scenario: "shell-stubs", params: { review: "inbox" }, width: 400 });
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "inbox-review", production: true });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const title = inbox.getByRole("textbox", { name: "Title" });
+  const add = inbox.getByRole("button", { name: "Add to factory" });
+  const review = sidebar.getByRole("region", { name: "Review Inbox action" });
+  await title.fill("Keep report preferences");
+  await inbox.getByRole("textbox", { name: "Details" }).fill("Save the selected filter");
+  await inbox.getByRole("switch", { name: "Also open a GitHub issue" }).click();
+  await add.click();
+  await expect(inbox.getByText(/Review this action in the Conductor sidebar/)).toBeVisible();
+  await expect(review).toContainText("Keep report preferences");
+  await sidebar.reload();
+  await expect(review).toContainText("Save the selected filter");
+  await expect(review).toContainText("example/software");
+  await expect(review).toContainText("/checkout/web");
+  await expectNoSideScroll(sidebar);
+  await expectLook(sidebar, review, "inbox-dashboard-review.png");
+  await expectLook(page, inbox, "board-inbox-awaiting-review.png");
+  await review.getByRole("button", { name: "Decline" }).click();
+  await expect(inbox.getByText(/Inbox action declined/)).toBeVisible();
+  await expect(title).toHaveValue("Keep report preferences");
+  await expect(inbox.getByText("Keep report preferences", { exact: true })).toHaveCount(0);
+  await add.click();
+  await review.getByRole("button", { name: "Confirm action" }).click();
+  await expect(inbox.getByText("Keep report preferences", { exact: true })).toHaveCount(1);
+  await expect(review).toHaveCount(0);
+  await sidebar.close();
+  expect(errors).toEqual([]);
+});
 
 test("Board Inbox can browse GitHub while the queue is locked", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "refresh-held" });

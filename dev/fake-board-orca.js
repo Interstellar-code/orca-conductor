@@ -207,7 +207,12 @@ function projectWorkstreams({ projectId, name: projectName }) {
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
             return null;
           case "api.boardProjects": return fixture.projects;
-          case "api.boardInbox": return boardInbox(input);
+          case "api.boardInbox": {
+            if (requested === "inbox-review" && !["checkAdd", "checkSend"].includes(input.action)) {
+              if (!await window.__requestInboxReview(input)) throw new Error("Inbox action declined in the sidebar.");
+            }
+            return boardInbox(input);
+          }
           case "api.routeTargets": return { ok: true, projectId: input.projectId,
             options: [{ workstream: "development", block: "planning", title: "Development · Planning" }] };
           case "api.intakeStatus": {

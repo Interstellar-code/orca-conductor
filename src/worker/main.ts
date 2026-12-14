@@ -2,7 +2,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ApprovalError } from "../shared/approvals";
 import { boardInboxCommand } from "../shared/board-inbox";
-import { createBoardInboxActions } from "./board-inbox-actions";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir } from "node:os";
@@ -41,6 +40,8 @@ import { factoryStaffingAllowed } from "./gates-settings";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
+import { createBoardInboxActions } from "./board-inbox-actions";
+import { registerInboxReview } from "./inbox-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
 import { createGateService } from "./gates";
@@ -586,12 +587,28 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     intakeResume: (input, target) => intake.resume(input, target),
     intakeSend: (input, target, guard) => intake.send(input, target, guard),
   }, stateRoot, intakeStore);
-  orca.panels.handle("api.boardInbox", async (input, context) => {
-    if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
-    const command = boardInboxCommand.parse(input);
+  const reviews = registerInboxReview(orca.panels, async (command) => {
     const selector = { projectId: command.projectId };
-    // Validate even journal-only reads and acknowledgements against live host projects.
-    await intake.resolveProject(selector);
+    const recovery = command.action === "resume" || command.action === "discardAdd" ? await inbox.checkAdd(selector)
+      : command.action === "acknowledgeSend" || command.action === "setAsideSend" ? await inbox.checkSend(selector) : null;
+    if ((command.action === "resume" && (!recovery || !("state" in recovery) || recovery.state !== "incomplete" || recovery.requestId !== command.requestId))
+      || (command.action === "discardAdd" && (!recovery || !("state" in recovery) || recovery.state !== "not-seen" || recovery.attemptId !== command.attemptId))
+      || ("batchId" in command && (!recovery || !("batchId" in recovery) || recovery.batchId !== command.batchId))) {
+      throw new Error("The Inbox recovery record changed. Check its current status.");
+    }
+    const settings = await api.factorySettings({});
+    if (!settings.ok || settings.projectId !== command.projectId || settings.stateError || await api.panelScope({})) {
+      throw new Error("Focus the same local project and select This project before reviewing the Inbox.");
+    }
+    const { repository, label, enabled } = settings.settings.intake.github;
+    const target = "target" in command ? command.target : command.action === "resume" ? recovery?.target : null;
+    if (target && (!enabled || repository !== target.repository || label !== target.label)) {
+      throw new Error("The GitHub target changed. Refresh the Inbox.");
+    }
+    return { command, root: settings.root, revision: settings.revision, paused: settings.paused,
+      repository: enabled ? repository : null, label, recovery };
+  }, async (command) => {
+    const selector = { projectId: command.projectId };
     switch (command.action) {
       case "add": return toJson(await inbox.add(selector, command.fields, command.target));
       case "resume": return toJson(await inbox.resume(selector, command.requestId));
@@ -600,10 +617,17 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       case "acknowledgeSend": return toJson(await inbox.acknowledgeSend(selector, command.batchId));
       case "discardAdd": await inbox.discardAdd(selector, command.attemptId); return null;
       case "setAsideSend": await inbox.setAsideSend(selector, command.batchId); return null;
-      case "checkAdd": return toJson(await inbox.checkAdd(selector));
-      case "checkSend": return toJson(await inbox.checkSend(selector));
       case "sweep": return toJson(await inbox.sweep(selector));
     }
+  });
+  orca.panels.handle("api.boardInbox", async (input, context) => {
+    if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
+    const command = boardInboxCommand.parse(input);
+    const selector = { projectId: command.projectId };
+    await intake.resolveProject(selector);
+    if (command.action === "checkAdd") return toJson(await inbox.checkAdd(selector));
+    if (command.action === "checkSend") return toJson(await inbox.checkSend(selector));
+    return reviews.propose(command, context.signal);
   });
   // The host exposes sidebar navigation through `orca plugin open`, not the frame API.
   orca.panels.handle("api.openConductorPanel", async (_input, context) => {
@@ -800,6 +824,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      reviews.stop();
       owner.dispose();
       stopSweep();
       retention.stop();
