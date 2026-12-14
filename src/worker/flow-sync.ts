@@ -27,6 +27,11 @@ export interface ReconcileDeps {
   queued?: (projectId: string) => Promise<readonly { itemId: string; workstream: string; at: string }[]>;
 }
 
+export interface ConfirmedFlowReconcile {
+  workstream: string;
+  returns: ReadonlyMap<string, { block: string; label: string }>;
+}
+
 export interface ReconcileResult {
   /** Items returned to the Inbox because their block was removed from a valid flow. */
   returned: string[];
@@ -92,7 +97,7 @@ async function applyLockedTransition(
  * The caller holds the project `work.lock` (e.g. via `items.withFlowLock`) and passes its `save` callback;
  * this function never acquires `work.lock` or calls lock-owning setters.
  */
-export async function reconcileFlows(projectId: string, save: FlowSave, deps: ReconcileDeps): Promise<ReconcileResult> {
+export async function reconcileFlows(projectId: string, save: FlowSave, deps: ReconcileDeps, confirmed?: ConfirmedFlowReconcile): Promise<ReconcileResult> {
   const loaded = await deps.load(projectId);
   const result: ReconcileResult = { returned: [], resumed: [], parked: [], problems: [], flows: {} };
   if (!loaded) return result;
@@ -147,16 +152,37 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
   };
 
   for (const item of [...allItems]) {
-    if (item.projectId !== projectId || !item.flow || item.status === "shipped" || item.status === "ended") continue;
+    if (item.projectId !== projectId || item.status === "shipped" || item.status === "ended") continue;
+    if (confirmed) {
+      const row = confirmed.returns.get(item.id);
+      if (row && !item.flow) {
+        const queuedEntry = await deps.items.routeSnapshot(item.id);
+        if (!queuedEntry || queuedEntry.item.flow) continue;
+        await save(item.id, null, "open", at, {
+          expectedRevision: queuedEntry.revision,
+          closeNote: `Block ${row.label} removed from ${confirmed.workstream}`,
+          events: [{
+            operationId: `workstream-save:${item.id}:${queuedEntry.revision}`, at,
+            event: { kind: "conductor", action: "returned-to-inbox", itemId: item.id, projectId,
+              actor: "conductor", text: "Item returned to Inbox", data: { workstream: confirmed.workstream, block: row.block } },
+          }],
+        });
+        result.returned.push(item.id);
+        continue;
+      }
+      if (item.flow?.workstream !== confirmed.workstream) continue;
+    }
+    if (!item.flow) continue;
     const snapshot = await deps.items.routeSnapshot(item.id);
     if (!snapshot || snapshot.item.projectId !== projectId || !snapshot.item.flow) continue;
     const latest = snapshot.item;
     if (latest.status === "shipped" || latest.status === "ended") continue;
     const flow = latest.flow!;
 
-    // A removed block in a valid flow returns the item to the Inbox (even if taken over), keeping runs and worktree.
+    // Periodic F8 reconciliation returns removed blocks even for taken-over items.
+    // The edit operation cannot override that policy; it refuses that removal before saving.
     // An invalid flow file keeps its last valid flow in memory and does not falsely remove blocks.
-    if (flow.workstream && flow.block && !invalid.has(flow.workstream)
+    if ((!confirmed || (!flow.takenOver && confirmed.returns.has(item.id))) && flow.workstream && flow.block && !invalid.has(flow.workstream)
       && flow.workstream in loaded.flows && "flow" in loaded.flows[flow.workstream]!
       && !blockExists(loaded.flows, flow.workstream, flow.block)) {
       const updated = await applyLockedTransition(
@@ -170,8 +196,7 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
       continue;
     }
 
-    if (flow.takenOver) continue;
-    if (latest.status !== "escalated" || flow.awaiting?.kind !== "escalation" || flow.awaiting.code !== "flow-problems") continue;
+    if (flow.takenOver || latest.status !== "escalated" || flow.awaiting?.kind !== "escalation" || flow.awaiting.code !== "flow-problems") continue;
 
     if (flow.workstream && invalid.has(flow.workstream)) {
       result.parked.push(latest.id);

@@ -1,0 +1,133 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems } from "../src/worker/work-items";
+import { reconcileFlows } from "../src/worker/flow-sync";
+import { readWorkstreamCatalog } from "../src/worker/workstream-flows";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { WorkstreamDeletes } from "../src/worker/workstream-delete";
+import { createWorkstreamEditApi } from "../src/worker/workstream-edit";
+
+const at = "2026-12-14T12:00:00.000Z";
+const flow = {
+  version: 1, name: "Support", color: "#123456",
+  blocks: [
+    { id: "in", kind: "start", title: "Intake", x: 0, y: 0, sub: "" },
+    { id: "end", kind: "end", title: "Done", x: 1, y: 0, sub: "" },
+  ],
+  links: [{ id: "finish", from: "in", to: "end", on: "next" }],
+};
+let storage: string;
+let file: string;
+let api: ReturnType<typeof createWorkstreamEditApi>;
+let items: WorkItems;
+let events: EventLog;
+
+beforeEach(async () => {
+  storage = await mkdtemp(join(await realpath(tmpdir()), "workstream-edit-"));
+  const root = join(storage, "project");
+  const folder = join(root, ".conductor", "workstreams");
+  await mkdir(folder, { recursive: true });
+  file = join(folder, "support.flow.json");
+  const namespace = join(storage, "state");
+  const workItems = items = new WorkItems(namespace);
+  const adapter = { orca: {
+    host: { call: async () => ({ projects: [{ id: "p", path: root, hostId: "local" }] }) },
+    storage: { get: async () => [] },
+  } } as unknown as OrcaAdapter;
+  events = new EventLog(namespace);
+  api = createWorkstreamEditApi({ adapter, workItems, flowTeamResolver: () => async () => false,
+    writes: { items: workItems, namespace, events, deletes: new WorkstreamDeletes(namespace, undefined, workItems, events), clock: () => at,
+      reconcile: (id, save, scope) => reconcileFlows(id, save, { items: workItems, clock: () => at, load: async () => {
+        const { files, bad } = await readWorkstreamCatalog(root);
+        return { root, settings: defaultFactorySettings(), flows: Object.fromEntries([
+          ...files.map(entry => [entry.id, { flow: entry.flow }]),
+          ...bad.map(entry => [entry.id, { error: entry.message }]),
+        ]) };
+      } }, scope),
+    },
+  });
+});
+afterEach(async () => { await rm(storage, { recursive: true, force: true }); });
+
+it("rejects stale delete confirmation, preserves exact bytes, and replays after the file is gone", async () => {
+  const selector = { projectId: "p" };
+  const op = { kind: "delete" as const, id: "support" };
+  await writeFile(file, JSON.stringify(flow));
+  const first = await api.workstreamImpact({ ...selector, op });
+  if (!first.ok) throw new Error(JSON.stringify(first));
+  const original = JSON.stringify(flow, null, 2);
+  await writeFile(file, original);
+  const operationId = randomUUID();
+  const stale = await api.deleteWorkstream({ ...selector, id: op.id, operationId, expect: first.token });
+  expect(stale).toMatchObject({ ok: false, code: "impact-changed" });
+  expect(await readFile(file, "utf8")).toBe(original);
+  const latest = await api.workstreamImpact({ ...selector, op });
+  if (!latest.ok) throw new Error(JSON.stringify(latest));
+  const request = { ...selector, id: op.id, operationId, expect: latest.token };
+  const deleted = await api.deleteWorkstream(request);
+  if (!deleted.ok) throw new Error(JSON.stringify(deleted));
+  await expect(readFile(deleted.keptAt, "utf8")).resolves.toBe(original);
+  await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(api.deleteWorkstream(request)).resolves.toEqual(deleted);
+});
+
+it("rejects stale bytes, wrong impact, an invalid draft and a create collision before writing", async () => {
+  const request = { projectId: "p", id: "support", flow, baseDigest: null };
+  await expect(api.saveWorkstream({ ...request, flow: { ...flow, links: [] } })).resolves.toMatchObject({ ok: false, code: "problems" });
+  await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: true, eventError: null });
+  const original = await readFile(file, "utf8");
+  await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: false, code: "exists" });
+  await expect(api.saveWorkstream({ ...request, baseDigest: "1".repeat(64) })).resolves.toMatchObject({ ok: false, code: "stale" });
+  const context = await api.workstreamEditContext({ projectId: "p" });
+  if (!context.ok) throw new Error(JSON.stringify(context));
+  const rename = { ...request, flow: { ...flow, name: "Renamed" }, baseDigest: context.flows.support!.digest };
+  await expect(api.saveWorkstream({ ...rename, expect: `sha256:${"1".repeat(64)}` })).resolves.toMatchObject({ ok: false, code: "impact-changed" });
+  expect(await readFile(file, "utf8")).toBe(original);
+  await expect(api.saveWorkstream(rename)).resolves.toMatchObject({ ok: true, view: { flow: { name: "Renamed" } }, returned: [], eventError: null });
+  await writeFile(file, "{");
+  await expect(api.saveWorkstream(rename)).resolves.toMatchObject({ ok: false, code: "damaged" });
+  expect(await readFile(file, "utf8")).toBe("{");
+});
+
+it("reconciles an ordinary confirmed removal once and leaves other invalid flows alone", async () => {
+  const selector = { projectId: "p" };
+  const root = dirname(dirname(dirname(file)));
+  const old = {
+    ...flow,
+    blocks: [...flow.blocks, { id: "qa", kind: "team", title: "QA", x: 1, y: 1, team: "Review", skills: [], exit: { by: "checks" } }],
+    links: [{ id: "enter", from: "in", to: "qa", on: "next" }, { id: "leave", from: "qa", to: "end", on: "next" }],
+  };
+  await writeFile(file, JSON.stringify(old));
+  await writeFile(join(dirname(file), "invalid.flow.json"), "{");
+  const open = async (workstream: string) => {
+    const item = await items.create({ ...selector, projectPath: root, title: workstream, kind: "bug", source: "manual" }, at);
+    const status = workstream === "support" ? "working" : "escalated";
+    return items.setFlowState(item.id, {
+      workstream, block: "qa", seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+      sendBackBypass: null, awaiting: null, held: null, pendingHandoff: null, takenOver: null,
+      clockFrom: null, lastResult: null, workspacePath: null,
+    }, status, at, {
+      expectedRevision: 0, openVisit: { workstream, stage: "qa", runId: "run", note: "" },
+    });
+  };
+  const active = await open("support");
+  const unrelated = await open("invalid");
+  const preview = await api.workstreamImpact({ ...selector, op: { kind: "save", id: "support", flow } });
+  if (!preview.ok) throw new Error(JSON.stringify(preview));
+  const request = { ...selector, id: "support", flow, baseDigest: preview.baseDigest };
+  await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: false, code: "impact-changed" });
+  await expect(api.saveWorkstream({ ...request, expect: preview.token })).resolves.toMatchObject({
+    ok: true, returned: [{ itemId: active.id }], eventError: null,
+  });
+  const flush = () => items.replayFlowEvents((operationId, event, when) => events.appendOnce(operationId, event, when));
+  await flush();
+  await flush();
+  expect((await events.list({ itemId: active.id })).events.filter(event => event.action === "returned-to-inbox")).toHaveLength(1);
+  await expect(items.get(active.id)).resolves.toMatchObject({ status: "open", flow: null, visits: [{ runId: "run", leftAt: at }] });
+  await expect(items.get(unrelated.id)).resolves.toEqual(unrelated);
+});

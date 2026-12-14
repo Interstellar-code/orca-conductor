@@ -10,8 +10,12 @@ import type { OrcaAdapter } from "./adapter";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { readPresets, teamFiles } from "./teams";
-import type { WorkItems } from "./work-items";
-import { flowContext, readWorkstreamCatalog } from "./workstream-flows";
+import type { EventLog } from "./event-log";
+import type { ConfirmedFlowReconcile, ReconcileResult } from "./flow-sync";
+import type { FlowSave, WorkItems } from "./work-items";
+import { flowContext, readConfirmedFlowSource, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
+import type { WorkstreamDeletes } from "./workstream-delete";
+import { assertWorkstreamWriteAdmitted, WorkLockBusyError } from "./work-lock";
 
 const selectorSchema = z.strictObject({
   projectId: z.string().min(1).optional(),
@@ -26,9 +30,32 @@ const impactSchema = selectorSchema.extend({
   ]),
 });
 
+const impactToken = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const saveSchema = selectorSchema.extend({
+  id: workstreamIdSchema,
+  flow: z.unknown(),
+  baseDigest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  expect: impactToken.optional(),
+});
+
+const deleteSchema = selectorSchema.extend({
+  id: workstreamIdSchema,
+  expect: impactToken,
+  operationId: z.uuid(),
+});
+
 type WorkstreamEditDeps = {
   adapter: OrcaAdapter;
   workItems: Pick<WorkItems, "all" | "engineRouteEntries">;
+  writes?: {
+    items: Pick<WorkItems, "withFlowLock">;
+    deletes: WorkstreamDeletes;
+    events: Pick<EventLog, "appendOnce">;
+    namespace: string;
+    stateRoot?: string;
+    clock(): string;
+    reconcile(projectId: string, save: FlowSave, scope: ConfirmedFlowReconcile): Promise<Pick<ReconcileResult, "returned">>;
+  };
   flowTeamResolver(root: string): (name: string) => Promise<boolean>;
 };
 
@@ -54,12 +81,8 @@ function dependentProblems(id: string, old: Flow, next: Flow, siblings: readonly
   return problems;
 }
 
-export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }: WorkstreamEditDeps) {
-  return {
-    async workstreamImpact(input: z.input<typeof impactSchema>) {
-      const { op, baseDigest, ...selector } = impactSchema.parse(input);
-      const project = await factoryRoot(adapter, selector);
-      if (!project.ok) return project;
+export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes }: WorkstreamEditDeps) {
+  async function preview(project: Extract<Awaited<ReturnType<typeof factoryRoot>>, { ok: true }>, op: z.infer<typeof impactSchema>["op"], baseDigest?: string | null) {
       const { projectId, root } = project;
       const scope = { projectId, projectPath: root };
       const { id } = op;
@@ -108,6 +131,107 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }
       } catch {
         return { ok: false as const, error: { code: "read_failed" as const, path, message: "Could not read the workstream or its dependencies." } };
       }
+  }
+  return {
+    async saveWorkstream(input: z.input<typeof saveSchema>) {
+      const { id, flow, baseDigest, expect, ...selector } = saveSchema.parse(input);
+      if (!writes) return { ok: false as const, code: "write-failed" as const, message: "Workstream writes are unavailable." };
+      const project = await factoryRoot(adapter, selector);
+      if (!project.ok) return project;
+      const { projectId, root } = project;
+      try {
+        return await writes.items.withFlowLock(async (save, lease) => {
+          if (!lease) throw new Error("Workstream saving needs the live namespace lock.");
+          await assertWorkstreamWriteAdmitted(writes.namespace, writes.stateRoot, { projectId, workstream: id });
+          const op = { kind: "save" as const, id, flow };
+          const impact = await preview(project, op, baseDigest);
+          if (!impact.ok) return impact;
+          const draft = parseFlow(JSON.stringify(flow));
+          if (!draft.ok) return { ok: false as const, code: "invalid_flow" as const, message: draft.message };
+          if (impact.items.some(row => row.effect === "taken-over" && !draft.flow.blocks.some(block => block.id === row.blockId))) {
+            return { ok: false as const, code: "write-failed" as const, message: "Move taken-over items off the removed blocks before saving." };
+          }
+          if (expect !== impact.token && (expect !== undefined || impact.items.length > 0)) {
+            return { ok: false as const, code: "impact-changed" as const, message: "Review the updated impact.", impact };
+          }
+          for (const row of impact.items) {
+            await assertWorkstreamWriteAdmitted(writes.namespace, writes.stateRoot, row);
+          }
+          const original = baseDigest === null ? null : await readConfirmedFlowSource(root, id, baseDigest);
+          if (baseDigest !== null && original === null) {
+            const latest = await preview(project, op, baseDigest);
+            return latest.ok ? { ok: false as const, code: "damaged" as const, message: "The workstream changed or cannot be read. Review it again." } : latest;
+          }
+          const view = await saveWorkstreamFlow(project, id, flow, flowTeamResolver(root), { baseDigest });
+          if (!view.ok) {
+            const latest = await preview(project, op, baseDigest);
+            if (!latest.ok) return latest;
+            return { ok: false as const, code: "write-failed" as const, message: view.error.message };
+          }
+          const rows = impact.items.filter(row => row.effect === "returns-to-inbox" && row.blockId !== null);
+          const returns = new Map(rows.map(row => [row.itemId, { block: row.blockId!, label: row.blockTitle ?? row.blockId! }]));
+          let returned: Pick<(typeof rows)[number], "itemId" | "label" | "title">[] = [];
+          let eventError: string | null = null;
+          try {
+            const result = await writes.reconcile(projectId, save, { workstream: id, returns });
+            const returnedIds = new Set(result.returned);
+            returned = rows.filter(row => returnedIds.has(row.itemId)).map(({ itemId, label, title }) => ({ itemId, label, title }));
+          } catch (error) {
+            eventError = `Saved, but item reconciliation failed: ${error instanceof Error ? error.message : String(error)}`;
+          }
+          try {
+            const previous = original === null ? null : parseFlow(original);
+            const at = writes.clock();
+            await writes.events.appendOnce(`workstream-save:${projectId}:${id}:${impact.token}:${at}`, {
+              kind: "you", action: "settings-changed", actor: "user", projectId, text: `Saved workstream ${view.flow.name}`,
+              data: { kind: "workstream-saved", workstream: id, renamed: previous?.ok === true && previous.flow.name !== view.flow.name },
+            }, at, lease);
+          } catch (error) {
+            const message = `Saved, but the audit event failed: ${error instanceof Error ? error.message : String(error)}`;
+            eventError = eventError ? `${eventError} ${message}` : message;
+          }
+          return { ok: true as const, view, returned, eventError };
+        });
+      } catch (error) {
+        return {
+          ok: false as const,
+          code: error instanceof WorkLockBusyError ? "busy" as const : "write-failed" as const,
+          message: error instanceof Error ? error.message : "Could not save the workstream.",
+        };
+      }
+    },
+    async deleteWorkstream(input: z.input<typeof deleteSchema>) {
+      const { id, expect, operationId, ...selector } = deleteSchema.parse(input);
+      if (!writes) return { ok: false as const, code: "write-failed" as const, message: "Workstream writes are unavailable.", operationId };
+      const project = await factoryRoot(adapter, selector);
+      if (!project.ok) return project;
+      const request = { id, expect, operationId, projectId: project.projectId, projectPath: project.root };
+      try {
+        return await writes.items.withFlowLock(async (_save, lease) => {
+          if (!lease) throw new Error("Workstream deletion needs the live namespace lock.");
+          const retry = await writes.deletes.retry(lease, request);
+          if (retry) return { ok: true as const, ...retry };
+          const impact = await preview(project, { kind: "delete", id });
+          if (!impact.ok) return impact;
+          if (impact.token !== expect) return { ok: false as const, code: "impact-changed" as const, message: "Review the updated impact.", impact };
+          const original = await readConfirmedFlowSource(project.root, id, impact.baseDigest);
+          if (original === null) return { ok: false as const, code: "damaged" as const, message: "The workstream changed or cannot be read. Review it again." };
+          const { ok: _ok, baseDigest: _baseDigest, ...confirmed } = impact;
+          return { ok: true as const, ...await writes.deletes.start(lease, { ...request, original, impact: confirmed, at: writes.clock() }) };
+        });
+      } catch (error) {
+        return {
+          ok: false as const,
+          code: error instanceof WorkLockBusyError ? "busy" as const : "write-failed" as const,
+          message: error instanceof Error ? error.message : "Could not delete the workstream.",
+          operationId,
+        };
+      }
+    },
+    async workstreamImpact(input: z.input<typeof impactSchema>) {
+      const { op, baseDigest, ...selector } = impactSchema.parse(input);
+      const project = await factoryRoot(adapter, selector);
+      return project.ok ? preview(project, op, baseDigest) : project;
     },
     async workstreamEditContext(selector: z.input<typeof selectorSchema> = {}) {
       const project = await factoryRoot(adapter, selectorSchema.parse(selector));

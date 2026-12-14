@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { DECISION_POINT_IDS, resolveCommand, workstreamIdSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { countFlowBlocks, FLOW_PRESETS } from "../shared/flow-presets";
@@ -8,7 +8,7 @@ import { PROJECT_DIR, TEAMS_DIR } from "../shared/team";
 import type { BadFlow, FactoryServiceError, FlowFileErrorCode, FlowFileView, FlowServiceErrorCode, FlowsView, FlowWriteView } from "../shared/views";
 import { MAX_FLOW_BYTES, parseFlow, type Flow } from "../shared/workstream-flow";
 import { validateFlow, type FlowContext } from "../shared/workstream-validate";
-import { writeAtomic } from "./atomic-write";
+import { syncDirectory, writeAtomic } from "./atomic-write";
 import type { FactoryProject } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { AmbiguousPresetError, TeamDirectoryReadError } from "./teams";
@@ -59,7 +59,7 @@ function unreadable(id: string, path: string, code: FlowFileErrorCode = "read_fa
   return { id, path, code, message };
 }
 
-async function readFlow(path: string, id: string): Promise<StoredFlow | BadFlow | null> {
+async function readFlow(path: string, id: string, onSource?: (source: string) => void): Promise<StoredFlow | BadFlow | null> {
   try {
     const stat = await lstatIfPresent(path);
     if (!stat) return null;
@@ -90,10 +90,19 @@ async function readFlow(path: string, id: string): Promise<StoredFlow | BadFlow 
     }
     const result = parseFlow(text);
     if (!result.ok) return { id, path, code: result.code, message: result.message, ...(result.path && { issuePath: result.path }) };
+    onSource?.(text);
     return { id, path, flow: result.flow, digest: createHash("sha256").update(bytes).digest("hex"), modifiedAt: stat.mtime.toISOString() };
   } catch {
     return unreadable(id, path);
   }
+}
+
+export async function readConfirmedFlowSource(root: string, id: string, digest: string | null): Promise<string | null> {
+  const directory = await flowDirectory(root);
+  if (!directory.present || !workstreamIdSchema.safeParse(id).success) return null;
+  let source: string | null = null;
+  const entry = await readFlow(join(directory.path, `${id}${SUFFIX}`), id, text => { source = text; });
+  return entry && "digest" in entry && entry.digest === digest ? source : null;
 }
 
 export async function readWorkstreamCatalog(root: string): Promise<Catalog> {
@@ -173,8 +182,8 @@ export async function hasRoutingTarget(root: string, { workstream, block }: Rout
   }
 }
 
-export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam): Promise<FlowWriteView> {
-  return writeFlow(project, id, input, resolveTeam, false);
+export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, confirmed?: { baseDigest: string | null }): Promise<FlowWriteView> {
+  return writeFlow(project, id, input, resolveTeam, confirmed?.baseDigest === null, confirmed);
 }
 
 export async function installFlowPreset(project: FactoryProject, name: string, id: string | undefined, resolveTeam: ResolveTeam): Promise<FlowWriteView> {
@@ -183,7 +192,7 @@ export async function installFlowPreset(project: FactoryProject, name: string, i
   return writeFlow(project, id ?? preset.id, preset.flow, resolveTeam, true);
 }
 
-async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean): Promise<FlowWriteView> {
+async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean, confirmed?: { baseDigest: string | null }): Promise<FlowWriteView> {
   const { root } = project;
   const folder = join(root, PROJECT_DIR, WORKSTREAMS_DIR);
   if (!workstreamIdSchema.safeParse(id).success) return failure("invalid_id", folder, "Invalid workstream id.");
@@ -221,7 +230,19 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
     }
     try {
       await flowDirectory(root, true);
-      if (createOnly) {
+      if (createOnly && confirmed) {
+        const staged = `${path}.${randomUUID()}.new`;
+        await writeAtomic(staged, body, undefined, true);
+        try {
+          await link(staged, path);
+          await syncDirectory(folder);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") return exists();
+          throw error;
+        } finally {
+          await unlink(staged);
+        }
+      } else if (createOnly) {
         let file;
         try {
           file = await open(path, "wx", 0o600);
@@ -243,7 +264,19 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
         // The owner may have edited the file while sibling dependencies were loading.
         const latest = await readFlow(path, id);
         if (latest && "code" in latest) return { ok: false, error: latest };
-        await writeAtomic(path, body);
+        if (!confirmed) await writeAtomic(path, body);
+        else {
+          const stale = new Error("Workstream changed before replacement.");
+          try {
+            await writeAtomic(path, body, async () => {
+              const actual = await readFlow(path, id);
+              if (!actual || "code" in actual || actual.digest !== confirmed.baseDigest) throw stale;
+            }, true);
+          } catch (error) {
+            if (error === stale) return failure("write_failed", path, stale.message);
+            throw error;
+          }
+        }
       }
       const modifiedAt = (await lstat(path)).mtime.toISOString();
       const digest = createHash("sha256").update(body).digest("hex");

@@ -460,6 +460,7 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
+  const { workstreamEditContext, workstreamImpact } = createWorkstreamEditApi({ adapter, workItems, flowTeamResolver });
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
@@ -1378,7 +1379,8 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
-    ...createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }),
+    workstreamEditContext,
+    workstreamImpact,
     ...createBoardInboxApprovalsReads({
       approvals: approvalReads, settings: api.factorySettings, items: workItems,
       async project(projectId) {
