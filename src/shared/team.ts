@@ -219,6 +219,23 @@ export const PresetSchema = z.object({
 });
 export type Preset = z.output<typeof PresetSchema>;
 
+/** Match at the highest applicable tier; ambiguity is distinct from no match. */
+export function matchPreset(presets: readonly Preset[], name: string, mode: "title" | "exact" | "prefix" = "exact"): Preset | string | undefined {
+  const wanted = name.trim();
+  if (mode !== "title") {
+    const byId = presets.find(({ id }) => id === wanted);
+    if (byId) return byId;
+  }
+  const key = wanted.toLowerCase();
+  let matches = presets.filter(({ team }) => teamTitle(team).toLowerCase() === key);
+  if (!matches.length && mode === "prefix" && key) {
+    matches = presets.filter(({ team }) => teamTitle(team).toLowerCase().startsWith(key));
+  }
+  if (matches.length <= 1) return matches[0];
+  const choices = matches.map(({ id, team }) => `${JSON.stringify(teamTitle(team))} (${id})`);
+  return `${JSON.stringify(wanted)} matches ${matches.length} presets: ${choices.join(", ")}. Use a preset ID.`;
+}
+
 /** A new preset id such as `p-3f2a90c1`; `random` returns 0..1. */
 export function newPresetId(random: () => number = Math.random): string {
   return `p-${Math.floor(random() * 0x100000000).toString(16).padStart(8, "0")}`;

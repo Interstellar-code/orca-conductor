@@ -208,13 +208,14 @@ it("claims nothing while the factory is paused, exits the precheck non-zero, and
   expect(counts.exitCode).toBe(4);
 
   // A pending Resume keeps the fence closed: the sweep still waits.
-  expect(await factoryState.beginResume(projectId, "resume-1", later)).toMatchObject({ ok: true, changed: true });
+  const resumeId = (await factoryState.prepareResumeId(projectId, "resume-1"))!;
+  expect(await factoryState.beginResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
   expect(await startAllowed(factoryState, projectId, later)).toBe(false);
   expect(await run("sweep")).toMatchObject({ exitCode: 4 });
   expect(receipt.route).not.toHaveBeenCalled();
   expect(await workItems.all()).toEqual([]);
 
-  expect(await factoryState.finishResume(projectId, "resume-1", later)).toMatchObject({ ok: true, changed: true });
+  expect(await factoryState.finishResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
   expect(await startAllowed(factoryState, projectId, later)).toBe(true);
 
   // The first sweep after Resume takes the work that waited.

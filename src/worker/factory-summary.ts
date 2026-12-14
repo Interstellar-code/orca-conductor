@@ -8,7 +8,7 @@ import { nextSweepAt } from "./intake";
 type Automation = FactorySummary["automations"][number];
 
 export interface FactorySummaryDeps {
-  events: Pick<EventLog, "list">;
+  events: Pick<EventLog, "list" | "latestAutomations">;
   settings(projectId: string): Promise<FactorySettings | null>;
   /** F8's positively verified and installed projects. An absent provider does not imply support. */
   installedHandoffs?: () => Promise<ReadonlySet<string>>;
@@ -69,23 +69,25 @@ export async function buildFactorySummary(
   let github: FactoryEvent | undefined;
   let handoff: FactoryEvent | undefined;
   const shipped = new Set<string>();
+  for (const event of await deps.events.latestAutomations(at)) {
+    if (!event.projectId || !ids.has(event.projectId)) continue;
+    if (event.action === "sweep-ran") {
+      if (event.data?.automation === "GitHub label trigger") {
+        if (!github || compareTimestamps(event.at, github.at) > 0) github = event;
+      } else if (!event.data?.automation || event.data.automation === "Intake sweep") {
+        if (!sweep || compareTimestamps(event.at, sweep.at) > 0) sweep = event;
+      }
+    } else if (event.action === "handoff-fired" && installed?.has(event.projectId) && (!handoff || compareTimestamps(event.at, handoff.at) > 0)) {
+      handoff = event;
+    }
+  }
   let before: string | undefined;
   do {
-    const page = await deps.events.list({ scope: scopeFilter, kind: ["automation", "conductor"], before, limit: 200 });
+    const page = await deps.events.list({ scope: scopeFilter, kind: ["conductor"], since: week, before, limit: 200 });
     for (const event of page.events) {
       if (compareTimestamps(event.at, at) > 0) continue;
       if (event.kind === "conductor") {
         if (event.action === "shipped" && event.itemId && compareTimestamps(event.at, week) >= 0) shipped.add(event.itemId);
-      } else if (event.projectId && ids.has(event.projectId)) {
-        if (event.action === "sweep-ran") {
-          if (event.data?.automation === "GitHub label trigger") {
-            if (!github || compareTimestamps(event.at, github.at) > 0) github = event;
-          } else if (!event.data?.automation || event.data.automation === "Intake sweep") {
-            if (!sweep || compareTimestamps(event.at, sweep.at) > 0) sweep = event;
-          }
-        } else if (event.action === "handoff-fired" && installed?.has(event.projectId) && (!handoff || compareTimestamps(event.at, handoff.at) > 0)) {
-          handoff = event;
-        }
       }
     }
     before = page.nextBefore ?? undefined;

@@ -24,7 +24,7 @@ import { ApprovalService, type ApprovalKickoffIntent } from "./approvals";
 import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN, handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -133,7 +133,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
-      dir: namespace, resolveTeam: async (projectRoot, name) => resolvePlanTeam(projectRoot, name, await readPresets(orca)),
+      dir: namespace, resolveTeam: (projectRoot, name) => resolvePlanTeam(projectRoot, name, () => readPresets(orca)),
       baselineFor: async (item, path) => {
         for (const lead of store.leads()) if (lead.factory?.itemId === item.id && lead.path === path) {
           const mark = await verifyStageBinding(namespace, lead);
@@ -145,6 +145,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const continuation = new AsyncLocalStorage<ApprovalKickoffIntent>();
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
+      readRun: (id) => store.readReservedRun(id),
       stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log,
       openVisit: async (repo, itemId, blockId) => {
         const item = await workItems.get(itemId);
@@ -215,19 +216,20 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const kickoff: ApprovalKickoffDeps = {
-      approvals, item: (id) => workItems.get(id), refreshGate: changed,
+      approvals, item: (id) => workItems.get(id), refreshGate: changed, kickoffChanged: changed,
       consumeFactoryPlan: (intent) => continuation.run(intent, () => approvals.consumePlanApproval(intent)),
+      refusePlanStart: async (id, effectId, visit, code) => {
+        await engine.handle(id, { type: "plan-approval-refused", effectId, visit, detail: new ApprovalError(code).message });
+      },
       rejectContinuation: async (id, effectId, code) => {
         if (["APPROVAL_DIGEST_MISMATCH", "APPROVAL_PLAN_UNREADABLE", "APPROVAL_UNREADABLE", "APPROVAL_EXPIRED",
-          "APPROVAL_REVOKED", "APPROVAL_NOT_FOUND"].includes(code)) {
+          "APPROVAL_REVOKED"].includes(code)) {
           await engine.handle(id, { type: "rejected-plan", effectId, detail: new ApprovalError(code).message });
         }
       },
     };
-    await approvals.recover(async (intent) => {
-      const restored = await materializeApprovalKickoff(store, intent, kickoff);
-      if ("code" in restored) return restored.code;
-    }).catch(recovering("Approval start recovery"));
+    await approvals.recover(async (intent) => kickoffDisposition(await materializeApprovalKickoff(store, intent, kickoff)))
+      .catch(recovering("Approval start recovery"));
     if (cancelled) throw cancelledError;
 
     const journal = new ApprovalJournal(namespace, root);
@@ -245,12 +247,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
 
     const factoryActions: Pick<FactoryOwnerActions, "resume"> = {
-      resume: { execute: async (_, { projectId, operationId }) => {
+      resume: { execute: async (_, { projectId, operationId, principal }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
         if (!current.ok) throw new ApprovalError("APPROVAL_UNREADABLE", current.error.message);
         if (!current.paused) return { projectId, changed: false };
-        const result = await engine.resume(projectId, current.resume?.operationId ?? operationId);
+        const result = await engine.resume(projectId, operationId, true, principal.via);
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
         return { projectId, changed: result.changed };
       } },
@@ -514,18 +516,31 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
       // Generic requests do not get host authority; only these frame-only settings methods do.
-      return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {}, settingsWrite ? context : undefined));
+      return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {},
+        name === "pause" ? (fromPanel(context) ? "panel" : "socket") : settingsWrite ? context : undefined));
     });
   }
   const owner = createOwnerRegistry({
     approvals, store,
     workspace: (selector) => approvalWorkspace(adapter, selector),
-    resolveTeam: async (root, name) => resolvePlanTeam(root, name, await readPresets(orca)),
+    resolveTeam: (root, name) => resolvePlanTeam(root, name, () => readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
     queue: approvalQueue,
     routeDraft: { snapshot: (id) => workItems.routeSnapshot(id), targets: (projectId) => api.routeTargets({ projectId }),
       previewRules: routing.previewRules },
-    actions: factoryActions,
+    actions: {
+      ...factoryActions,
+      pauseAsOwner: { execute: async (_, { projectId, principal }) => {
+        const result = await api.pause({ projectId }, principal.via);
+        if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
+        return { ...result };
+      } },
+    },
+    prepareResumeId: async (projectId, operationId) => {
+      const prepared = await factoryState.prepareResumeId(projectId, operationId);
+      if (!prepared) throw new ApprovalError("APPROVAL_UNREADABLE", "Factory state is unreadable.");
+      return prepared;
+    },
     changed: postChanged,
     lockout: lockoutFile(store.dir, orca.log), log: (message) => orca.log(message),
   });
@@ -583,12 +598,13 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
+    notifyPresetProblem: (title, message) => adapter.notify(title, message),
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
     },
   };
-  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error) => {
+  orca.hooks.on("agent.launch.before", async (event, next) => next(await onAgentLaunch(hookDeps, event).catch((error: unknown) => {
     orca.log(`launch hook: ${String(error)}`);
     return event;
   })));
@@ -599,7 +615,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       const workspaceId = row?.workspaceId ?? context?.workspaceId ?? null;
       const path = workspaceId?.includes("::") ? workspaceId.slice(workspaceId.indexOf("::") + 2) : null;
       return path ? { workspaceId, path } : null;
-    }).catch(() => null);
+    }).catch((error: unknown) => {
+      orca.log(`prompt hook: ${String(error)}`);
+      return null;
+    });
     return next(changedPrompt ?? event);
   });
 

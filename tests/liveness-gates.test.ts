@@ -131,7 +131,7 @@ it("runs the same pass immediately after Resume without timing out an approved h
   const clock = vi.fn(() => now);
   const engine = driver({ clock });
   now = later;
-  await engine.resume(projectId, "resume");
+  await engine.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
   expect(clock).toHaveBeenCalledTimes(1);
   expect(await items.get(item.id)).toMatchObject({ status: "open", flow: { clockFrom: later, held: { next: { block: "build" } } } });
   await engine.tick();
@@ -143,14 +143,15 @@ it("runs the same pass immediately after Resume without timing out an approved h
 it("recovers interrupted Resume before the pass and runs it only once on that tick", async () => {
   const item = await enter();
   await state.setPaused(projectId, true, initial);
-  await state.beginResume(projectId, "interrupted", later);
+  const resumeId = (await state.prepareResumeId(projectId, "interrupted"))!;
+  await state.beginResume(projectId, resumeId, later);
   now = later;
   const persist = items.withFlowLock.bind(items);
   const crash = vi.spyOn(items, "withFlowLock").mockImplementation((task) => persist((save, lease) =>
     task(async (...args) => { await save(...args); throw new Error("interrupted clock write"); }, lease)));
-  await expect(driver().resume(projectId, "interrupted")).rejects.toThrow("interrupted clock write");
+  await expect(driver().resume(projectId, resumeId)).rejects.toThrow("interrupted clock write");
   crash.mockRestore();
-  expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: "interrupted" } });
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: resumeId } });
   items = new WorkItems(namespace, { stateRoot: root });
   state = new FactoryState(root, namespace);
   const clock = vi.fn(() => now);

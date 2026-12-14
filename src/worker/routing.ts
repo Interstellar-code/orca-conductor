@@ -83,7 +83,7 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     const settings = await readSettings(project.root);
     if (!settings.ok) throw new RoutingReadError(settings.error);
     const fallback = resolveDecisionPoints(settings.settings).find(({ id }) => id === "route")!.fallback!;
-    return { ...await loadFlows(project), rules: settings.settings.routing.rules, fallback };
+    return { ...await loadFlows(project), rules: settings.settings.routing.rules, fallback, repository: settings.settings.intake.github.repository };
   }
 
   async function audit(receipt: RouteReceipt): Promise<RouteReceipt> {
@@ -111,8 +111,8 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     return audit(await items.route(id, operation, clock(), async (item) => {
       const current = resolvedProject && checkUnderLock ? await load(resolvedProject) : input;
       if (!current) return { outcome: { outcome: "escalated", code: "no-project", reason: "No project for this item" } };
-      const { rules, flows, fallback } = current;
-      const outcome = routeItem(routeFacts(item, request, fallback), rules, flows);
+      const { rules, flows, fallback, repository } = current;
+      const outcome = routeItem(routeFacts(item, request, fallback, repository), rules, flows);
       if (outcome.outcome !== "routed") return { outcome };
       const entry = flows.get(outcome.target.workstream);
       if (entry?.state !== "valid") throw new Error("A routed outcome must name an indexed flow.");
@@ -144,8 +144,8 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
       return { rules: rules.map((rule) => describeRule(rule, flows)), fallback };
     },
     previewRules: async (project: FactoryProject, item: WorkItem): Promise<RouteOutcome> => {
-      const { rules, flows, fallback } = await load(project);
-      return routeItem(routeFacts(item, { mode: "force-rules" }, fallback), rules, flows);
+      const { rules, flows, fallback, repository } = await load(project);
+      return routeItem(routeFacts(item, { mode: "force-rules" }, fallback, repository), rules, flows);
     },
     test: async (project: FactoryProject, facts: Pick<RouteFacts, "kind" | "labels" | "files">): Promise<RouteOutcome> => {
       const { rules, flows, fallback } = await load(project);

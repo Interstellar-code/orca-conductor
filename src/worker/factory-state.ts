@@ -15,13 +15,15 @@ const timestamp = z.string().refine(isTimestamp);
 const operation = z.string().min(1);
 const auditSchema = z.strictObject({
   id: operation, action: z.enum(["paused", "resumed"]), at: timestamp, heldCount: z.int().nonnegative(),
+  source: z.enum(["panel", "cli", "socket"]).optional(),
 });
 const projectStateSchema = z.strictObject({
   paused: z.boolean(),
   since: timestamp.nullable(),
   updatedAt: timestamp,
-  resume: z.strictObject({ operationId: operation, startedAt: timestamp }).nullable().default(null),
+  resume: z.strictObject({ operationId: operation, startedAt: timestamp, source: z.enum(["panel", "cli", "socket"]).optional() }).nullable().default(null),
   completedResumeIds: z.array(operation).optional(),
+  pauseGeneration: operation.optional(),
   outbox: z.array(auditSchema).optional(),
 }).refine(({ paused, since, resume }) => paused ? since !== null : since === null && resume === null);
 const stateSchema = z.strictObject({ version: z.literal(1), projects: z.record(z.string().min(1), projectStateSchema) });
@@ -84,22 +86,32 @@ export class FactoryState {
     return { ok: true, paused: project?.paused ?? false, since: project?.since ?? null, resume: project?.resume ?? null };
   }
 
-  setPaused(projectId: string, paused: boolean, now: string): Promise<Change> {
+  setPaused(projectId: string, paused: boolean, now: string, source: "panel" | "cli" | "socket" = "socket"): Promise<Change> {
     return this.update(projectId, now, async (project) => {
       if ((project?.paused ?? false) === paused) return undefined;
       if (project?.resume) return this.failure("resume_pending");
-      const next = { ...project, paused, since: paused ? now : null, updatedAt: now, resume: null };
-      return paused ? this.withAudit(next, projectId, randomUUID(), "paused", now) : next;
+      const next = { ...project, paused, since: paused ? now : null, updatedAt: now, resume: null,
+        ...(paused && { pauseGeneration: randomUUID() }) };
+      return paused ? this.withAudit(next, projectId, randomUUID(), "paused", now, source) : next;
     });
   }
 
-  beginResume(projectId: string, operationId: string, now: string): Promise<Change> {
+  async prepareResumeId(projectId: string, operationId: string): Promise<string | null> {
+    operation.parse(operationId);
+    const current = await this.readFactoryState();
+    if (!current.ok) return null;
+    const project = Object.hasOwn(current.state.projects, projectId) ? current.state.projects[projectId] : undefined;
+    if (!project?.paused) return operationId;
+    return `factory-resume:${project.pauseGeneration ?? project.since}:${operationId}`;
+  }
+
+  beginResume(projectId: string, operationId: string, now: string, source?: "panel" | "cli" | "socket"): Promise<Change> {
     operation.parse(operationId);
     return this.update(projectId, now, (project) => {
       if (project?.completedResumeIds?.includes(operationId) || project?.resume?.operationId === operationId) return undefined;
       if (project?.resume) return this.failure("resume_pending");
-      if (!project?.paused) return this.failure("resume_mismatch");
-      return { ...project, resume: { operationId, startedAt: now }, updatedAt: now };
+      if (!project?.paused || !operationId.startsWith(`factory-resume:${project.pauseGeneration ?? project.since}:`)) return this.failure("resume_mismatch");
+      return { ...project, resume: { operationId, startedAt: now, ...(source && { source }) }, updatedAt: now };
     });
   }
 
@@ -109,13 +121,14 @@ export class FactoryState {
       if (project?.completedResumeIds?.includes(operationId)) return undefined;
       if (!project || project.resume?.operationId !== operationId) return this.failure("resume_mismatch");
       return this.withAudit({ ...project, paused: false, since: null, updatedAt: now, resume: null,
-        completedResumeIds: [...(project.completedResumeIds ?? []), operationId] }, projectId, operationId, "resumed", now);
+        // Only the most recent 200 operations are replayable; older IDs are no longer recognized.
+        completedResumeIds: [...(project.completedResumeIds ?? []), operationId].slice(-200) }, projectId, operationId, "resumed", now, project.resume.source);
     }, lease);
   }
 
-  private async withAudit(project: ProjectState, projectId: string, operationId: string, action: Audit["action"], at: string): Promise<ProjectState> {
+  private async withAudit(project: ProjectState, projectId: string, operationId: string, action: Audit["action"], at: string, source?: Audit["source"]): Promise<ProjectState> {
     const row: Audit = { id: `factory:${JSON.stringify([projectId, action, operationId])}`, action, at,
-      heldCount: factoryHeldCount(await this.audit.items.all(), projectId) };
+      heldCount: factoryHeldCount(await this.audit.items.all(), projectId), ...(source && { source }) };
     return { ...project, outbox: [...(project.outbox ?? []), row] };
   }
 
@@ -125,10 +138,13 @@ export class FactoryState {
     if (!current.ok) return current;
     for (const [projectId, { outbox }] of Object.entries(current.state.projects)) {
       for (const row of outbox ?? []) {
+        const attribution = row.action === "paused" && row.source === "socket"
+          ? { kind: "conductor", action: "paused", actor: "socket", text: "Factory paused by an unverified socket request" } as const
+          : { kind: "you", action: row.action, actor: "user", text: row.action === "resumed" ? "Factory resumed"
+            : row.source === "cli" ? "Factory paused from the CLI" : "Factory paused" } as const;
         await this.audit.writer.recordOnce(row.id, {
-          kind: "you", action: row.action, actor: "user", projectId,
-          text: row.action === "paused" ? "Factory paused" : "Factory resumed",
-          meta: `${row.heldCount} held`, data: { heldCount: row.heldCount },
+          ...attribution, projectId,
+          meta: `${row.heldCount} held`, data: { heldCount: row.heldCount, ...(row.source && { source: row.source }) },
         }, row.at);
         const ack = await this.update(projectId, row.at, (project) => {
           if (!project?.outbox?.some(({ id }) => id === row.id)) return;

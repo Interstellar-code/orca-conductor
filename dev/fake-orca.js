@@ -203,11 +203,15 @@
     }
     changed();
   };
+  const spentGrant = approval && { ...approvalFixtures.grant, status: "used", state: "used",
+    usedBy: { kind: "kickoff", runId: "R8B9E410", at: "2026-12-08T14:01:00Z" } };
   let grant = approval ? ({
     granted: approvalFixtures.grant,
     expired: { ...approvalFixtures.grant, expiresAt: "2026-12-08T14:01:00Z", state: "expired" },
     stale: { ...approvalFixtures.grant, planDigest: `sha256:${"2".repeat(64)}`, state: "stale" },
-    used: { ...approvalFixtures.grant, status: "used", state: "used", usedBy: { kind: "kickoff", runId: "R8B9E410", at: "2026-12-08T14:01:00Z" } },
+    used: spentGrant,
+    "kickoff-failed": { ...spentGrant, kickoffStatus: "failed" },
+    "kickoff-pending": { ...spentGrant, kickoffStatus: "pending" },
     undone: { ...approvalFixtures.grant, status: "revoked", state: "revoked" },
   })[approval] ?? null : null;
   // Detached from panel mounts: this namespace models one synthetic worker lifetime.

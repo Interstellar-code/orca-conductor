@@ -23,8 +23,9 @@ export function ApprovePlanButton({ digest, disabled, onApprove }: { digest: str
 export function GrantChip({ record, disabled, onWithdraw }: { record: PlanGrant; disabled: boolean; onWithdraw(action: "undoApproval" | "revokeApproval"): void }) {
   const { state } = record;
   if (state !== "granted") {
-    const message = state === "used" && record.usedBy
-      ? t("app.approval.used", { runId: record.usedBy.runId })
+    const message = record.kickoffStatus === "failed" ? t("app.approval.kickoffFailed")
+      : record.kickoffStatus === "pending" ? t("app.approval.kickoffPending")
+      : state === "used" && record.usedBy ? t("app.approval.used", { runId: record.usedBy.runId })
       : t(`app.approval.${state}`);
     return <span className="small muted" role="status" style={wrapText}>{message}</span>;
   }
@@ -93,7 +94,8 @@ export function PlanApproval({ lead, plan, canApprove }: { lead: LeadView; plan:
       {record ? <GrantChip record={record} disabled={busy} onWithdraw={(action) => {
         void mutate(() => callOwner(action, { approvalId: record.id, workspacePath: path, projectId: projectId ?? undefined }));
       }} /> : null}
-      {canApprove && projectId !== null && record?.state !== "granted" && !(record?.state === "used" && record.planDigest === digest) ? (
+      {canApprove && projectId !== null && record?.state !== "granted"
+        && !(record?.state === "used" && record.planDigest === digest && record.kickoffStatus !== "failed") ? (
         <>
           <span className="tiny muted" style={wrapText}>{phase === null
             ? t("app.approval.wholePlan", { path: planPath })

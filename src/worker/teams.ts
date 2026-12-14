@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { toJson } from "../shared/json";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../shared/preset-teams";
-import { checkTeam, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
+import { checkTeam, matchPreset, parseTeam, PresetSchema, PROJECT_DIR, serializeTeam, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
 
@@ -68,43 +68,88 @@ const StoredPresets = z.strictObject({
 });
 const presetWrites = new WeakMap<OrcaWorker["storage"], Promise<unknown>>();
 
+export class PresetStoreError extends Error {}
+
 function unpackPresets(value: unknown): { presets: readonly unknown[]; seeded: readonly string[] } {
   if (value == null) return { presets: [], seeded: [] };
   if (Array.isArray(value)) return { presets: value, seeded: [] };
-  return StoredPresets.parse(value);
+  const parsed = StoredPresets.safeParse(value);
+  if (parsed.success) return parsed.data;
+  if (typeof value === "object" && "version" in value && typeof value.version === "number" && value.version !== 1) {
+    throw new PresetStoreError(`The preset store uses unsupported version ${value.version}. Update Conductor to a version that supports it.`);
+  }
+  const fields = parsed.error.issues.map(({ path, message }) => path.length ? `${path.join(".")}: ${message}` : message).join("; ");
+  throw new PresetStoreError(`The preset store is malformed (${fields}). Restore it from a backup before editing presets.`);
+}
+
+function storedPresetId(entry: unknown): string | undefined {
+  if (entry === null || typeof entry !== "object" || !("id" in entry)) return undefined;
+  const parsed = PresetSchema.shape.id.safeParse(entry.id);
+  return parsed.data;
 }
 
 export async function readPresets(orca: OrcaWorker): Promise<Preset[]> {
-  try {
-    const { presets } = unpackPresets(await orca.storage.get(PRESETS_KEY));
-    return presets.flatMap((entry) => {
-      const parsed = PresetSchema.safeParse(entry);
-      return parsed.success ? [parsed.data] : [];
-    });
-  } catch {
-    return [];
-  }
+  const raw = await orca.storage.get(PRESETS_KEY).catch((cause: unknown) => {
+    throw new PresetStoreError(cause instanceof Error ? cause.message : String(cause), { cause });
+  });
+  const { presets } = unpackPresets(raw);
+  return presets.flatMap((entry) => {
+    const parsed = PresetSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
 }
 
-/** Serialize the entire strict read, transform and write for this worker's plugin storage. */
+/** Serialize reads and writes; keep raw entries the current schema cannot edit. */
 export function mutatePresets<T>(
   orca: OrcaWorker,
-  transform: (presets: readonly Preset[], seeded: readonly string[]) => { result: T; presets?: readonly Preset[] },
+  transform: (presets: readonly Preset[], seeded: readonly string[], damagedIds: ReadonlySet<string>) => {
+    result: T; presets?: readonly Preset[]; deleteId?: string;
+  },
 ): Promise<T> {
   const { storage } = orca;
   const change = async () => {
     const stored = unpackPresets(await storage.get(PRESETS_KEY));
-    const presets = stored.presets.map((entry) => PresetSchema.parse(entry));
-    const update = transform(presets, stored.seeded);
-    if (update.presets) {
+    const presets: Preset[] = [];
+    const originals = new Map<Preset, unknown>();
+    const damaged = new Map<number, unknown>();
+    const damagedIds = new Set<string>();
+    for (const [index, raw] of stored.presets.entries()) {
+      const parsed = PresetSchema.safeParse(raw);
+      if (parsed.success) {
+        presets.push(parsed.data);
+        originals.set(parsed.data, raw);
+      } else {
+        damaged.set(index, raw);
+        const id = storedPresetId(raw);
+        if (id !== undefined) damagedIds.add(id);
+      }
+    }
+    const update = transform(presets, stored.seeded, damagedIds);
+    const { deleteId } = update;
+    const deleted = deleteId !== undefined && (damagedIds.has(deleteId) || presets.some(({ id }) => id === deleteId));
+    if (update.presets || deleted) {
+      const updated = update.presets ?? presets;
+      const remaining = deleted ? updated.filter(({ id }) => id !== deleteId) : updated;
       const seeded = new Set(stored.seeded);
-      const originals = new Map(presets.map((preset, index) => [preset, stored.presets[index]]));
-      // Remember built-ins both before and after the edit, including a deletion from a legacy array.
+      // Remember built-ins even when a deleted legacy entry no longer passes validation.
       for (const { id } of presets) if (PRESET_TEAM_IDS.includes(id)) seeded.add(id);
-      const entries = update.presets.map((preset) => {
+      for (const id of damagedIds) if (PRESET_TEAM_IDS.includes(id)) seeded.add(id);
+      const entries: unknown[] = [];
+      const next = remaining.values();
+      const push = (preset: Preset) => {
         if (PRESET_TEAM_IDS.includes(preset.id)) seeded.add(preset.id);
-        return originals.get(preset) ?? PresetSchema.parse(preset);
-      });
+        entries.push(originals.get(preset) ?? PresetSchema.parse(preset));
+      };
+      for (let index = 0; index < stored.presets.length; index += 1) {
+        if (damaged.has(index)) {
+          const raw = damaged.get(index);
+          if (deleteId === undefined || storedPresetId(raw) !== deleteId) entries.push(raw);
+        } else {
+          const preset = next.next();
+          if (!preset.done) push(preset.value);
+        }
+      }
+      for (const preset of next) push(preset);
       await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
     }
     return update.result;
@@ -120,13 +165,13 @@ export function mutatePresets<T>(
 }
 
 export function seedPresets(orca: OrcaWorker): Promise<void> {
-  return mutatePresets(orca, (presets, seeded) => {
+  return mutatePresets(orca, (presets, seeded, damagedIds) => {
     const present = new Set(presets.map(({ id }) => id));
     const unseeded = PRESET_TEAMS.filter(({ id }) => !seeded.includes(id));
-    const additions = unseeded.filter(({ id }) => !present.has(id));
+    const additions = unseeded.filter(({ id }) => !present.has(id) && !damagedIds.has(id));
     if (additions.length) {
       const updatedAt = new Date().toISOString();
-      return { result: undefined, presets: [...presets, ...additions.map((preset) => ({ ...preset, updatedAt }))] };
+      return { result: undefined, presets: [...presets, ...additions.map(({ id, team }) => ({ id, team: structuredClone(team), updatedAt }))] };
     }
     return { result: undefined, presets: unseeded.length ? presets : undefined };
   });
@@ -141,26 +186,36 @@ export async function teamOfLead(orca: OrcaWorker, lead: LeadSession): Promise<{
     return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
   }
   if (source.kind === "preset") {
-    const preset = (await readPresets(orca)).find((entry) => entry.id === source.presetId);
+    const presets = await readPresets(orca).catch((error: unknown) => {
+      if (!(error instanceof PresetStoreError)) throw error;
+      return null;
+    });
+    if (!presets) return { team: lead.team, source: "an unreadable preset store (using the copy taken when the session started)" };
+    const preset = presets.find((entry) => entry.id === source.presetId);
     if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: `the preset "${teamTitle(preset.team)}"` };
     return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
   }
   return { team: lead.team, source: "the team chosen when the session started" };
 }
 
+export class AmbiguousPresetError extends Error {}
+
 /** The team a native `@team` start names: a project file, a preset ID or title, else the only or default one. */
 export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: string, defaultTeam: string): Promise<{ team: Team; source: TeamSource } | null> {
   const files = (await teamFiles(root)).filter((entry) => entry.team);
-  const presets = await readPresets(orca);
   const wanted = (name || defaultTeam).trim();
   if (wanted) {
     const folded = wanted.toLowerCase();
     const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
-    const file = files.find((entry) => entry.file.toLowerCase() === wantedFile)
+    const file = files.find((entry) => entry.file === wanted || entry.file.toLowerCase() === wantedFile)
       ?? files.find((entry) => entry.title.toLowerCase() === folded);
     if (file) return { team: file.team!, source: { kind: "file", file: file.file } };
-    const preset = presets.find((entry) => entry.id === wanted)
-      ?? presets.find((entry) => teamTitle(entry.team).toLowerCase() === folded);
+  }
+  if (!wanted && files.length === 1) return { team: files[0]!.team!, source: { kind: "file", file: files[0]!.file } };
+  const presets = await readPresets(orca);
+  if (wanted) {
+    const preset = matchPreset(presets, wanted);
+    if (typeof preset === "string") throw new AmbiguousPresetError(preset);
     if (preset) return { team: { ...preset.team, preset: { id: preset.id, name: teamTitle(preset.team) } }, source: { kind: "preset", presetId: preset.id } };
     if (name) return null;
   }

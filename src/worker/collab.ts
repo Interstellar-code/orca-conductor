@@ -84,6 +84,8 @@ export interface ApprovalKickoffDeps {
   refreshGate?(itemId: string, code: ApprovalErrorCode): void | Promise<void>;
   consumeFactoryPlan?(intent: ApprovalKickoffIntent): Promise<unknown>;
   rejectContinuation?(itemId: string, effectId: string, code: ApprovalErrorCode): Promise<void>;
+  refusePlanStart?(itemId: string, effectId: string, visit: string, code: ApprovalErrorCode): Promise<void>;
+  kickoffChanged?(): void;
 }
 let approvalKickoff: ApprovalKickoffDeps | undefined;
 const starting = new Set<string>();
@@ -146,7 +148,7 @@ async function chatSnapshot(leadId: string): Promise<string[] | undefined> {
  * chat (any agent's, as Orca keeps it) or on its screen.
  */
 async function userConfirmed(leadId: string, pending: PendingBrief & { confirmedBy?: string; transcript?: string[]; chat?: string[] }, quote: string): Promise<boolean> {
-  if (pending.confirmedBy === "panel") return true;
+  if (pending.confirmedBy === "panel" || pending.confirmedBy === "cli") return true;
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
@@ -563,6 +565,7 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
       || !isDeepStrictEqual(plan.labels, pending.plan.labels)
       || (authority.kind === "skip" ? gate.decision !== "skipped" : gate.decision !== "approved")
       || (authority.kind === "approved" && gate.approvalId !== authority.approvalId)) {
+      if (authority.kind === "approved") await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, "APPROVAL_SCOPE_MISMATCH");
       return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
     }
     if (authority.kind === "retry") {
@@ -580,14 +583,21 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
   return { itemId: mark.itemId, blockId: mark.blockId, visitAt: current.visit.at };
 }
 
+class KickoffNotStarted extends ApprovalError {}
+
+export function kickoffDisposition(result: Run | ApprovalError): ApprovalErrorCode | "pending" | void {
+  if (result instanceof KickoffNotStarted) return result.code;
+  if (result instanceof ApprovalError) return "pending";
+}
+
 /** Adopt only the reserved durable run, otherwise recheck bytes before publishing its complete initial board. */
 export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKickoffIntent, deps: ApprovalKickoffDeps): Promise<Run | ApprovalError> {
   const { run, approvalId, factoryGrant, workspaceRoot, repo } = intent;
-  const refuse = async (code: ApprovalErrorCode): Promise<ApprovalError> => {
+  const refuse = async (code: ApprovalErrorCode, absentRun = false): Promise<ApprovalError> => {
     await deps.approvals.recordRefusal(code);
     if (factoryGrant) await deps.refreshGate?.(factoryGrant.itemId, code);
-    if (binding) await deps.rejectContinuation?.(binding.itemId, binding.effectId, code);
-    return new ApprovalError(code);
+    if (absentRun && binding) await deps.rejectContinuation?.(binding.itemId, binding.effectId, code);
+    return absentRun ? new KickoffNotStarted(code) : new ApprovalError(code);
   };
   const lead = factoryGrant && runs.lead(run.leadAgentId);
   const binding = lead ? await verifyStageBinding(runs.dir, lead) : null;
@@ -613,14 +623,14 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
     if (factoryGrant) {
       const active = await activeFactoryVisit(deps, repo, signedScope ? binding! : factoryGrant);
       if (!active || (signedScope && (active.item.flow?.visit !== binding!.visit || active.item.flow.gateOutcome?.visit !== binding!.planVisit))) {
-        return refuse("APPROVAL_SCOPE_MISMATCH");
+        return refuse("APPROVAL_SCOPE_MISMATCH", true);
       }
     }
     let digest: string;
-    try { digest = await readPlanDigest(workspaceRoot, run.plan.path); } catch { return refuse("APPROVAL_PLAN_UNREADABLE"); }
-    if (digest !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH");
+    try { digest = await readPlanDigest(workspaceRoot, run.plan.path); } catch { return refuse("APPROVAL_PLAN_UNREADABLE", true); }
+    if (digest !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH", true);
     const closing = await closeActive(run.leadAgentId, runs);
-    if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH");
+    if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH", true);
     persisted = await runs.create(run);
     await markSuperseded(closing.closedId, persisted.id, runs);
   }
@@ -1588,7 +1598,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!allowsMode(ctx.effective, "team")) return fail(refusal(ctx));
       const result = await importPlan({
         root: ctx.lead.path, path, phase, entry, source: "lead-draft",
-        resolveTeam: async (name) => resolvePlanTeam(ctx.lead.path, name, await readPresets(orca().orca)),
+        resolveTeam: (name) => resolvePlanTeam(ctx.lead.path, name, () => readPresets(orca().orca)),
       });
       if (!result.ok) return fail(formatPlanErrors(result.errors));
       const selected = result.team.source;
@@ -1707,6 +1717,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         let run = createRun({ id: reservation?.run.id ?? store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
           reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team),
           factoryLink: visit ? { ...ctx.lead.runLink, itemId: visit.itemId } : undefined, now: stamp });
+        if (repo && !visit) run.projectId = repo;
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
@@ -1727,30 +1738,47 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             let materialized: Run | ApprovalError | undefined;
             const record = reservation ? (await deps.approvals.readApprovalRecords()).find(({ id }) => id === selectedId) : undefined;
             if (record?.status === "used") {
-              if (record.usedBy?.kind !== "kickoff" || record.usedBy.runId !== run.id) return refuseKickoff("APPROVAL_USED");
+              if (record.usedBy?.kind !== "kickoff" || record.usedBy.runId !== run.id) {
+                if (mark) await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, "APPROVAL_USED");
+                return refuseKickoff("APPROVAL_USED");
+              }
               // The exact terminal grant already owns this ID. Recover its stored payload, never consume again.
               await deps.approvals.recover(async (saved) => {
                 const recovered = await materializeApprovalKickoff(store, saved, deps);
                 if (saved.approvalId === selectedId && saved.run.id === run.id) materialized = recovered;
-                if (recovered instanceof ApprovalError) return recovered.code;
+                return kickoffDisposition(recovered);
               });
-              if (!materialized) return refuseKickoff("APPROVAL_USED");
+              deps.kickoffChanged?.();
+              if (!materialized) {
+                if (mark) await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, "APPROVAL_USED");
+                return refuseKickoff("APPROVAL_USED");
+              }
             } else {
               try {
                 if (mark && deps.consumeFactoryPlan) await deps.consumeFactoryPlan(intent);
                 else await deps.approvals.consumePlanApproval(intent);
               } catch (error) {
-                if (mark && error instanceof ApprovalError && error.code !== "APPROVAL_USED") {
+                if (mark && error instanceof ApprovalError) {
                   await deps.refreshGate?.(mark.itemId, error.code);
-                  await deps.rejectContinuation?.(mark.itemId, mark.effectId, error.code);
+                  if (error.code === "APPROVAL_USED" || error.code === "APPROVAL_SCOPE_MISMATCH" || error.code === "APPROVAL_NOT_FOUND") {
+                    await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, error.code);
+                  } else {
+                    await deps.rejectContinuation?.(mark.itemId, mark.effectId, error.code);
+                  }
                 }
                 throw error;
+              } finally {
+                deps.kickoffChanged?.();
               }
             }
             await lockIfAuto(ctx, agent.id, "team");
             if (!materialized) {
               materialized = await materializeApprovalKickoff(store, intent, deps);
-              await deps.approvals.finishKickoff(selectedId, run.id, materialized instanceof ApprovalError ? materialized.code : undefined);
+              const status = kickoffDisposition(materialized);
+              if (status !== "pending") {
+                await deps.approvals.finishKickoff(selectedId, run.id, status);
+                deps.kickoffChanged?.();
+              }
             }
             if (materialized instanceof ApprovalError) throw materialized;
             run = materialized;

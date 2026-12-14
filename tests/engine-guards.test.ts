@@ -147,7 +147,7 @@ it("defers automatic Plan skip and holds Release shipping while paused, then fol
   expect(await items.get(plan.id)).toMatchObject({ status: "needs", flow: { block: "plan" } });
   expect((await log.list({ itemId: release.id })).events.some(({ action }) => action === "shipped")).toBe(false);
   now = later;
-  await engine.resume(projectId, "resume");
+  await engine.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
   expect(start).not.toHaveBeenCalled();
   await engine.tick();
   expect(await items.get(release.id)).toMatchObject({ status: "shipped" });
@@ -162,13 +162,14 @@ it("finishes an interrupted Resume with all clock floors before allowing any hos
   const review = await enter("review", "other");
   await state.setPaused(projectId, true, initial);
   now = later;
-  await state.beginResume(projectId, "interrupted", later);
+  const resumeId = (await state.prepareResumeId(projectId, "interrupted"))!;
+  await state.beginResume(projectId, resumeId, later);
   const orig = items.withFlowLock.bind(items);
   const interruption = vi.spyOn(items, "withFlowLock").mockImplementation((callback) => orig((save, lease) =>
     callback(async (...args) => { await save(...args); throw new Error("crash after first persisted clock"); }, lease)));
-  await expect(driver().resume(projectId, "interrupted")).rejects.toThrow("crash after first persisted clock");
+  await expect(driver().resume(projectId, resumeId)).rejects.toThrow("crash after first persisted clock");
   interruption.mockRestore();
-  expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: "interrupted", startedAt: later } });
+  expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: resumeId, startedAt: later } });
   items = new WorkItems(namespace, { stateRoot: root });
   const start = vi.fn(async () => commandReceipt);
   const engine = driver({ start });
@@ -192,7 +193,7 @@ it("serializes an owner decision queued during reconciliation with Resume cleara
     await finish.wait;
     return finishResume(...args);
   });
-  const resume = driver().resume(projectId, "race");
+  const resume = driver().resume(projectId, (await state.prepareResumeId(projectId, "race"))!);
   await ready.wait;
   const decision = gates().approve(gateVisit(item), owner("decision-racing-resume"));
   finish.release();
@@ -215,7 +216,7 @@ it("releases held starts oldest first without waiting for a capacity-blocked des
   const started: string[] = [];
   const engine = driver({ start: async ({ item }) => { started.push(item.id); return commandReceipt; } });
   now = later;
-  await engine.resume(projectId, "queue");
+  await engine.resume(projectId, (await state.prepareResumeId(projectId, "queue"))!);
   expect(started).toEqual([]);
   await engine.tick();
   expect(started).toEqual([oldest.id, newest.id]);
@@ -295,7 +296,7 @@ it("resumes a paused stopped-command Retry exactly once across restart and escal
   await restarted.tick();
   expect(starts).toEqual([retry.visit]);
   now = later;
-  await restarted.resume(projectId, "resume-command");
+  await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume-command"))!);
   expect(starts).toEqual([retry.visit]);
   await restarted.tick();
   await restarted.tick();

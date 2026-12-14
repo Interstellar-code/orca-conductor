@@ -122,6 +122,40 @@ describe("project workstreams", () => {
     expect(await api.flows({ projectId, allProjects: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_selector" } });
   });
 
+  it("reports an ambiguous preset on its block without blocking other flows or saves", async () => {
+    loadPresets.mockResolvedValue([
+      { id: "p-one", team: blankTeam("Review") }, { id: "p-two", team: blankTeam("review") },
+    ]);
+    const review = { ...draft, blocks: draft.blocks.map((block) => block.id === "build" ? { ...stage, team: "REVIEW" } : block) };
+    const exact = { ...draft, blocks: draft.blocks.map((block) => block.id === "build" ? { ...stage, team: "p-one" } : block) };
+    await writeFlow(root, "review", review);
+    await writeFlow(root, "exact", exact);
+    const problem = { blockId: "build", text: expect.stringMatching(/"Review" \(p-one\).*"review" \(p-two\).*use.*ID/i) };
+
+    const catalog = await api.flows(selector);
+    expect(catalog).toMatchObject({ ok: true, flows: [
+      expect.objectContaining({ id: "exact", problems: expect.not.arrayContaining([expect.objectContaining(problem)]) }),
+      expect.objectContaining({ id: "review", problems: expect.arrayContaining([expect.objectContaining(problem)]) }),
+    ] });
+    expect(await api.saveFlow({ ...selector, id: "exact", flow: { ...exact, name: "Edited" } }, owner))
+      .toMatchObject({ ok: true, flow: { name: "Edited" } });
+    expect(await api.workstreams(selector)).toMatchObject({ workstreams: [
+      expect.objectContaining({ name: "Edited", blocks: expect.arrayContaining([expect.objectContaining({ id: "build", team: "preset:p-one" })]) }),
+      expect.objectContaining({ name: "Draft", problems: expect.arrayContaining([expect.objectContaining(problem)]) }),
+    ] });
+  });
+
+  it("does not read or write a flow as valid when team storage has an unexpected read failure", async () => {
+    const flow = { ...draft, blocks: draft.blocks.map((block) => block.id === "build" ? { ...stage, team: "Review" } : block) };
+    const path = await writeFlow(root, "review", flow);
+    const before = await readFile(path, "utf8");
+    loadPresets.mockRejectedValue(new Error("storage connection lost"));
+    expect(await api.flows(selector)).toMatchObject({ ok: false, error: { code: "read_failed" } });
+    expect(await api.saveFlow({ ...selector, id: "review", flow: { ...flow, name: "Edited" } }, owner))
+      .toMatchObject({ ok: false, error: { code: "read_failed" } });
+    expect(await readFile(path, "utf8")).toBe(before);
+  });
+
   it("installs a preset with exclusive create, restricts save, and never overwrites damaged rows", async () => {
     const custom = await writeFlow(root, "chosen", { ...preset.flow, name: "My edited flow" });
     const bytes = await readFile(custom, "utf8");
