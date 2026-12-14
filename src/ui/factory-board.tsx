@@ -47,7 +47,15 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     );
     return () => { active = false; };
   }, [projects, error]);
-  useEffect(() => onPanelScope((all) => setSelection(all ? "all" : "project")), []);
+  const hasShell = Boolean(scope && registry);
+  useEffect(() => {
+    if (!hasShell) return onPanelScope((all) => setSelection(all ? "all" : "project"));
+  }, [hasShell]);
+  const subscribeScope = useCallback((changeScope: (change: () => void, projectId?: string) => void) =>
+    onPanelScope((all) => {
+      const choice = all ? "all" : "project";
+      if (choice !== selection) changeScope(() => setSelection(choice), all ? undefined : projectId);
+    }), [projectId, selection]);
   const subscribeNavigation = useCallback((go: (route: BoardRoute) => void) => {
     let active = true;
     const read = () => void call("boardRoute", { projectId }).then((route) => {
@@ -64,7 +72,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
   if (!scope || !registry) return <div className="fb-shell">{error ? <div role="alert">{error} <Button onClick={() => setError(undefined)}>Retry</Button></div>
     : projects ? <Empty icon="alert">{t("board.projectGone")} <Button onClick={() => selectScope("all")}>{t("board.scope.allProjects")}</Button></Empty>
     : <div role="status"><Spinner /> {t("board.loading")}</div>}</div>;
-  return <BoardShell registry={registry} subscribeNavigation={subscribeNavigation} scope={scope} refreshKey={refreshKey}
+  return <BoardShell registry={registry} subscribeNavigation={subscribeNavigation} subscribeScope={subscribeScope} scope={scope} refreshKey={refreshKey}
     renderHeader={({ go, changeScope }) => <>
       <BoardHeader projectName={project?.name} projectMissing={!project && selection === "project"}
         scope={selection ?? "project"} selectScope={(choice) => {

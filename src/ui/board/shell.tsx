@@ -24,10 +24,11 @@ function LeaveDialog({ message, choose }: { message: string; choose(choice: Leav
 
 type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean; changeScope(change: () => void, projectId?: string): void };
 
-export function BoardShell({ registry, initialRoute, subscribeNavigation, scope, refreshKey = 0, renderHeader, overview }: {
+export function BoardShell({ registry, initialRoute, subscribeNavigation, subscribeScope, scope, refreshKey = 0, renderHeader, overview }: {
   registry: BoardTabs;
   initialRoute?: BoardRoute;
   subscribeNavigation?: (go: (route: BoardRoute) => void) => () => void;
+  subscribeScope?: (changeScope: ShellNavigation["changeScope"]) => () => void;
   scope: BoardScope;
   refreshKey?: number;
   renderHeader(navigation: ShellNavigation): ReactNode;
@@ -89,9 +90,10 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, scope,
   const go: BoardGo = (target, options) => move(options
     ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
     : { type: "go", route: target });
-  const inbound = useRef(go);
-  useLayoutEffect(() => { inbound.current = go; });
-  useEffect(() => subscribeNavigation?.((target) => inbound.current(target)), [subscribeNavigation]);
+  const inbound = useRef({ go, changeScope });
+  useLayoutEffect(() => { inbound.current = { go, changeScope }; });
+  useEffect(() => subscribeNavigation?.((target) => inbound.current.go(target)), [subscribeNavigation]);
+  useEffect(() => subscribeScope?.((change, projectId) => inbound.current.changeScope(change, projectId)), [subscribeScope]);
   const active = tabs.find(({ id }) => id === route.tab);
   const Component = registry[route.tab]?.Component;
   return <main className="fb-shell">
