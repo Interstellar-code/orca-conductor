@@ -95,7 +95,7 @@ function formingRules(): string[] {
   ];
 }
 
-const outcomeRule = "Before you close, drop every task you will not finish, each with a one-line reason (`state` \"dropped\" and `feedback`), so the outcome recorded from the board is honest. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.";
+const outcomeRule = "Before you close, drop every task you will not finish, each with a one-line reason (`state` \"dropped\" and `feedback`), so the outcome recorded from the board is honest. Give a closing `note` and record one `criteria` verdict per acceptance line with its one-based `index`, `met` (true, false, or null if not checked), and short `evidence`. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.";
 
 function delegationRules(team: Team): string[] {
   const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";

@@ -2342,10 +2342,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       archiveMembers: z.boolean().optional().describe("Same as closeMembers"),
       note: z.string().optional().describe("A closing note for the board; required to override the outcome"),
       outcome: z.enum(RUN_OUTCOMES).optional().describe("Override the outcome derived from the task board"),
+      criteria: z.array(z.object({ index: z.number().int().min(1), met: z.boolean().nullable(), evidence: z.string().max(200) })).optional()
+        .describe("Acceptance verdicts by one-based criterion number. Use met: null when it was not checked."),
     }),
-    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome }, { agent }) {
+    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome, criteria }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
-      const closingNote = note?.trim() ?? "";
+      const closingNote = note?.trim().slice(0, 4000) ?? "";
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
       const active = store.leadRun(agent.id, true);
@@ -2354,7 +2356,14 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at = now();
         const noted = closingNote && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: closingNote, to: [], files: [] }, at).run : current;
-        return endRun(noted, { endReason: "lead-closed", now: at, lead: outcome ? { outcome, note: closingNote } : undefined });
+        const seen = new Set<number>();
+        const acceptanceCount = current.brief?.acceptance.length ?? 0;
+        const verdicts = criteria?.filter(({ index }) => {
+          if (index > acceptanceCount || seen.has(index)) return false;
+          seen.add(index);
+          return true;
+        }) ?? [];
+        return { ...endRun(noted, { endReason: "lead-closed", now: at, lead: outcome ? { outcome, note: closingNote } : undefined }), closingNote, criteria: verdicts };
       });
       if (run.status === "active") {
         if (factoryStaffingInFlight(run)) return fail("Members are still starting. Wait for staffing to finish.");

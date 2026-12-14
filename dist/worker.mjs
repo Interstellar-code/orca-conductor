@@ -20615,6 +20615,8 @@ function normalizeRun(run) {
     outcomeBy: run.outcomeBy ?? null,
     derivedOutcome: run.derivedOutcome ?? null,
     outcomeNote: run.outcomeNote ?? "",
+    closingNote: run.closingNote ?? "",
+    criteria: run.criteria ?? [],
     supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
     roleStart: run.roleStart ?? {},
@@ -22851,7 +22853,7 @@ function formingRules() {
     "- Fixed roles stay available next to the candidates. When you split work, say in one line which candidate gets what and why, citing its description."
   ];
 }
-var outcomeRule = 'Before you close, drop every task you will not finish, each with a one-line reason (`state` "dropped" and `feedback`), so the outcome recorded from the board is honest. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.';
+var outcomeRule = 'Before you close, drop every task you will not finish, each with a one-line reason (`state` "dropped" and `feedback`), so the outcome recorded from the board is honest. Give a closing `note` and record one `criteria` verdict per acceptance line with its one-based `index`, `met` (true, false, or null if not checked), and short `evidence`. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.';
 function delegationRules(team) {
   const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";
   return [
@@ -32535,11 +32537,12 @@ ${page.text}`));
       closeMembers: boolean2().optional().describe("Close the members' terminals; they are started again when needed"),
       archiveMembers: boolean2().optional().describe("Same as closeMembers"),
       note: string2().optional().describe("A closing note for the board; required to override the outcome"),
-      outcome: _enum2(RUN_OUTCOMES).optional().describe("Override the outcome derived from the task board")
+      outcome: _enum2(RUN_OUTCOMES).optional().describe("Override the outcome derived from the task board"),
+      criteria: array(object({ index: number2().int().min(1), met: boolean2().nullable(), evidence: string2().max(200) })).optional().describe("Acceptance verdicts by one-based criterion number. Use met: null when it was not checked.")
     }),
-    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome }, { agent }) {
+    async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome, criteria }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
-      const closingNote = note?.trim() ?? "";
+      const closingNote = note?.trim().slice(0, 4e3) ?? "";
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
       const active = store.leadRun(agent.id, true);
@@ -32548,7 +32551,14 @@ ${page.text}`));
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at3 = now();
         const noted = closingNote && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: closingNote, to: [], files: [] }, at3).run : current;
-        return endRun(noted, { endReason: "lead-closed", now: at3, lead: outcome ? { outcome, note: closingNote } : void 0 });
+        const seen = /* @__PURE__ */ new Set();
+        const acceptanceCount = current.brief?.acceptance.length ?? 0;
+        const verdicts = criteria?.filter(({ index }) => {
+          if (index > acceptanceCount || seen.has(index)) return false;
+          seen.add(index);
+          return true;
+        }) ?? [];
+        return { ...endRun(noted, { endReason: "lead-closed", now: at3, lead: outcome ? { outcome, note: closingNote } : void 0 }), closingNote, criteria: verdicts };
       });
       if (run.status === "active") {
         if (factoryStaffingInFlight(run)) return fail("Members are still starting. Wait for staffing to finish.");

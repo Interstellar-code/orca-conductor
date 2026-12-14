@@ -20,6 +20,7 @@ import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir } from "../src/shared/paths";
+import { closingOf, criteriaOf } from "../src/shared/archive-detail";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
@@ -1692,6 +1693,29 @@ describe("run outcomes, end paths and archived views", () => {
       outcomeNote: "Acceptance criterion 2 was skipped.",
     });
     expect(savedOverride.endedAt).toBeTruthy();
+  });
+
+  it("shows a delegation close note and only the recorded in-range verdicts in Archive", async () => {
+    await store.setLead(lead("delegation"));
+    const run = await finishedDelegation("R00000103");
+    await store.mutate(run.id, (current) => ({ ...current, brief: {
+      title: "Test close evidence", goal: "Keep the review record", requirements: [], constraints: [], userConfirmation: "Confirmed",
+      acceptance: ["Notes are saved", "The report opens", "The run is searchable"], outOfScope: [],
+    } }));
+    const result = await shim("lead1", "close", { note: "  Closed after checking the notes.  ", criteria: [
+      { index: 1, met: true, evidence: "Opened the notes" },
+      { index: 1, met: false, evidence: "Duplicate" },
+      { index: 3, met: null, evidence: "Not checked" },
+      { index: 4, met: true, evidence: "Out of range" },
+    ] });
+    expect(result.isError).toBe(false);
+    const saved = runFile(run.id);
+    expect(saved).toMatchObject({ outcome: "done", outcomeBy: "plugin", outcomeNote: "" });
+    expect(closingOf(saved)).toEqual({ text: "Closed after checking the notes.", source: "lead" });
+    expect(criteriaOf(saved).map(({ verdict }) => verdict)).toEqual([
+      { met: true, evidence: "Opened the notes" }, null, { met: null, evidence: "Not checked" },
+    ]);
+    expect(saved.criteria?.map(({ index }) => index)).toEqual([1, 3]);
   });
 
   it("still starts the new run when recording the replaced run's successor fails", async () => {
