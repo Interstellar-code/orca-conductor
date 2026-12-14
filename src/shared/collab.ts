@@ -3,6 +3,8 @@
 import type { RunEvent } from "./flow";
 import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode } from "./modes";
 import type { PlanSignals } from "./plan-signals";
+import { openRole, roleGate, stuckRoles } from "./role-start";
+import { startSummary, type Start } from "./team";
 
 export const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
 export type PostKind = (typeof POST_KINDS)[number];
@@ -62,6 +64,7 @@ export interface RunMember {
   inboxSeq: number;
   /** Replaced (its role moved to another model, or the lead let it go); gets no more work in this run. */
   retired: boolean;
+  closedAt?: string;
   /** The `dispatchedAt` of the work for which the lead was last told this member needs attention; "" when never. */
   attentionTold: string;
   /** Times its turn ended while it still held a task, since it was last given work; the plugin reminds it, up to MAX_REMINDERS. */
@@ -97,6 +100,10 @@ export interface BoardTask {
   owner: string | null;
   ownerTitle: string | null;
   result: string;
+  verdict?: "pass" | "fail";
+  acceptedAt?: string;
+  /** Increments whenever this task transitions to done. */
+  completionRevision?: number;
   /** In a run with plan approval: the owner's plan and the lead's verdict. */
   plan: TaskPlan | null;
   /** Why the task was sent back, by the lead or a reviewer; the next owner reads it. */
@@ -197,6 +204,9 @@ export interface PlanVoteIntent {
 }
 
 export interface Run extends Omit<FactoryRunLink, "itemId"> {
+  roleStart?: Record<string, Start>;
+  startReleased?: string[];
+  startChecks?: Record<string, { state: "running" | "pass" | "fail" | "unclear"; tries: number; at: string; token?: string; detail: string; boardSeq: number }>;
   version: 1;
   id: string;
   leadAgentId: string;
@@ -354,6 +364,9 @@ export function normalizeRun(run: Run): Run {
     outcomeNote: run.outcomeNote ?? "",
     supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
+    roleStart: run.roleStart ?? {},
+    startReleased: run.startReleased ?? [],
+    startChecks: run.startChecks ?? {},
     leadInboxSeq: run.leadInboxSeq ?? 0,
     leadMailNotified: run.leadMailNotified ?? run.leadInboxSeq ?? 0,
     events: Array.isArray(run.events) ? run.events : [],
@@ -540,12 +553,12 @@ export function untoldForLead(run: Run): { mail: number; attention: string[] } {
  * start the next team round, tell the lead the round is done, or nothing yet. The lead never waits in a command for
  * any of it: it ends its turn, and these steps wake it.
  */
-export function nextStep(run: Run): NextStep {
+export function nextStep(run: Run, options?: { fallback?: "team-lead" | "hold"; commandNotices?: boolean }): NextStep {
   if (run.status !== "active") return { kind: "none" };
   const untold = untoldForLead(run);
   const tell: NextStep | null = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
   if (run.mode === "team") {
-    const assignments = dispatchPlan(run);
+    const assignments = dispatchPlan(run, openRole(run));
     if (assignments.length) return { kind: "dispatch", assignments };
     const verdicts = undeliveredVerdicts(run);
     const idleOwners = verdicts.filter((task) => memberOf(run, task.owner!)?.state === "done").map((task) => task.id);
@@ -560,6 +573,11 @@ export function nextStep(run: Run): NextStep {
     if (plans.length || verdicts.length) return { kind: "none" };
   }
   if (tell) return tell;
+  if (!run.initialStaffing?.length && run.mode === "team" && run.notifiedRound < run.round
+    && stuckRoles(run, options).some(({ role }) => {
+      const start = run.roleStart?.[role.trim().toLowerCase()];
+      return !options?.commandNotices || start?.kind !== "condition" || start.check !== "command" || !start.command;
+    })) return { kind: "notify-lead" };
   if (run.initialStaffing?.length || !roundComplete(run)) return { kind: "none" };
   // The next (review) round starts once the round's work is done: an open task goes to the lead instead.
   if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
@@ -575,7 +593,7 @@ export function startRound(run: Run, now: string): Run {
     updatedAt: now,
     round: run.round + 1,
     rounds: Math.max(run.rounds, run.round + 1),
-    members: run.members.map((member) => (member.state === "failed" || member.retired ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now })),
+    members: run.members.map((member) => (member.state === "failed" || member.retired || !openRole(run)(member.role) ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now })),
   };
 }
 
@@ -657,7 +675,7 @@ export function finishMember(run: Run, agentId: string, outcome: "completed" | "
     // A delegated task is the member's whole turn: done when the turn completes; dropped when it failed or was canceled,
     // so the lead re-delegates it as a new task.
     const finished = outcome === "completed";
-    next = { ...next, tasks: next.tasks.map((task) => (task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", result: finished ? excerpt(lastMessage, 4000) : `${outcome}: ${excerpt(lastMessage, 600)}`, updatedAt: now } : task)) };
+    next = { ...next, tasks: next.tasks.map((task) => (task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", ...(finished ? { completionRevision: (task.completionRevision ?? 0) + 1 } : {}), result: finished ? excerpt(lastMessage, 4000) : `${outcome}: ${excerpt(lastMessage, 600)}`, updatedAt: now } : task)) };
     return releaseClaims(next, agentId);
   }
   // A member that failed, was stopped or was replaced gives back the tasks it held, except one whose plan waits for the
@@ -758,7 +776,8 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   const member = memberOf(run, agentId);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
-  const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run));
+  const gate = openRole(run);
+  const ready = run.tasks.filter((task) => taskReady(run, task) && gate(task.role ?? member.role) && mayTake(member, task, run));
   const task = id
     ? taskOf(run, id)
     : ready.find((entry) => entry.role !== null) ?? ready[0];
@@ -766,6 +785,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
   if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
+  if (!gate(task.role ?? member.role)) return { run, error: `${task.id} waits for its role to start.` };
   const waiting = waitingOn(run, task);
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
@@ -779,15 +799,39 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
 }
 
 /** The owner finishes a task; its files are released. */
-export function completeTask(run: Run, agentId: string, id: string, result: string, now: string): { run: Run; task?: BoardTask; error?: string } {
+export function completeTask(run: Run, agentId: string, id: string, result: string, now: string, verdict?: "pass" | "fail"): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
   if (!task) return { run, error: `There is no task ${id}.` };
   if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
   if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
-  const done = { ...task, state: "done" as const, result: result.trim(), updatedAt: now };
+  const done = { ...task, state: "done" as const, completionRevision: (task.completionRevision ?? 0) + 1, result: result.trim(), verdict, acceptedAt: undefined, updatedAt: now };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? done : entry)) }, task: done };
+}
+
+/** Accept completed tasks as a single operation. */
+export function acceptTasks(run: Run, ids: readonly string[], now: string): { run: Run; errors: string[] } {
+  const tasks = ids.map((id) => taskOf(run, id));
+  const errors = ids.flatMap((id, index) => !tasks[index] ? [`There is no task ${id}.`] : tasks[index]!.state !== "done" ? [`${tasks[index]!.id} is not done.`] : []);
+  if (errors.length) return { run, errors };
+  const accepted = new Set(tasks.map((task) => task!.id));
+  if (!run.tasks.some((task) => accepted.has(task.id) && !task.acceptedAt)) return { run, errors };
+  return { run: { ...run, updatedAt: now, tasks: run.tasks.map((task) => accepted.has(task.id) && !task.acceptedAt ? { ...task, acceptedAt: now } : task) }, errors };
+}
+
+/** Release role start gates. */
+export function releaseRoles(run: Run, roles: readonly string[], now: string): Run {
+  const released = [...(run.startReleased ?? [])];
+  for (const role of roles) if (!released.some((name) => sameRole(name, role))) released.push(role.trim());
+  return released.length === (run.startReleased?.length ?? 0) ? run : { ...run, updatedAt: now, startReleased: released };
+}
+
+/** Mark a member whose tab was closed. */
+export function closeMember(run: Run, agentId: string, now: string): Run {
+  const member = memberOf(run, agentId);
+  if (!member || member.closedAt) return run;
+  return updateMember(run, agentId, { retired: true, closedAt: now }, now);
 }
 
 /** The owner puts a task back on the board. */
@@ -848,6 +892,7 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
       role: change.role !== undefined ? (change.role?.trim() ? change.role.trim() : null) : task.role,
       deps,
       state: change.state ?? (reopen ? "todo" : task.state),
+      ...(reopen ? { verdict: undefined, acceptedAt: undefined } : {}),
       owner,
       ownerTitle: owner ? task.ownerTitle : null,
       plan: owner ? task.plan : null,
@@ -874,7 +919,7 @@ export interface Assignment {
  * Which ready, unowned tasks go to which idle members: a task for a role goes to an idle member of that role, a task
  * for anyone to any idle member; one task per member at a time, and at most MAX_DISPATCHES per member per round.
  */
-export function dispatchPlan(run: Run): Assignment[] {
+export function dispatchPlan(run: Run, gate: (role: string) => boolean = () => true): Assignment[] {
   if (run.status !== "active" || run.mode !== "team") return [];
   // After the lead was told the run finished, new work opens a new round (see assignTasks), with a fresh budget.
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
@@ -883,14 +928,15 @@ export function dispatchPlan(run: Run): Assignment[] {
   const used = new Set<string>();
   const assignments: Assignment[] = [];
   for (const task of run.tasks) {
-    if (!taskReady(run, task)) continue;
+    if (!taskReady(run, task) || (task.role !== null && !gate(task.role))) continue;
     // The member that gave a task back is passed over while another member could take it. When it is the role's only
     // member, a task it released itself (while ready) goes back to it once; one it stopped on, or that the lead took off
     // it, waits for the lead (set it todo again, or reassign it).
     const another = run.members.some((entry) => entry.agentId !== task.returnedBy && !entry.retired && entry.state !== "failed" && (task.role === null || servesRole(run, entry.role, task.role)));
     const mayRetry = !another && task.returnedHow === "self" && (task.returns ?? 0) <= 1;
     const fits = (member: RunMember) => !used.has(member.agentId) && (member.agentId !== task.returnedBy || mayRetry) && (task.files.length === 0 || claimPaths(run, member.agentId, task.files, run.updatedAt).conflicts.length === 0);
-    const member = idle.find((entry) => fits(entry) && task.role !== null && servesRole(run, entry.role, task.role)) ?? (task.role === null ? idle.find(fits) : undefined);
+    const member = idle.find((entry) => fits(entry) && task.role !== null && servesRole(run, entry.role, task.role))
+      ?? (task.role === null ? idle.find((entry) => gate(entry.role) && fits(entry)) : undefined);
     if (!member) continue;
     used.add(member.agentId);
     assignments.push({ taskId: task.id, agentId: member.agentId });
@@ -922,7 +968,7 @@ export function rejectTask(run: Run, id: string, feedback: string, now: string):
   if (!task) return { run, error: `There is no task ${id}.` };
   if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
   if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
-  const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
+  const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, verdict: undefined, acceptedAt: undefined, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reopened : entry)) }, task: reopened };
 }
 
@@ -984,14 +1030,14 @@ export function markInbox(run: Run, agentId: string | "lead", seq: number, now: 
 }
 
 /** Roles with a ready task that no active member of the run can take; the plugin starts a member for each. */
-export function unstaffedRoles(run: Run): string[] {
+export function unstaffedRoles(run: Run, gate: (role: string) => boolean = () => true): string[] {
   if (run.status !== "active" || run.mode !== "team") return [];
   const staffed = (role: string) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
   const roles: string[] = [];
   for (const task of run.tasks) {
     // A role that shares a tab is staffed through the role whose member serves it.
     const home = task.role ? homeRole(run, task.role) : null;
-    if (home && taskReady(run, task) && !staffed(home) && !roles.some((role) => sameRole(role, home))) roles.push(home);
+    if (home && task.role && gate(task.role) && taskReady(run, task) && !staffed(home) && !roles.some((role) => sameRole(role, home))) roles.push(home);
   }
   return roles;
 }
@@ -1079,10 +1125,12 @@ export function taskLine(run: Run, task: BoardTask): string {
   const waiting = task.state === "todo" ? waitingOn(run, task) : [];
   const state = waiting.length ? `${w.taskState.todo}${w.comma}${w.waitsFor} ${waiting.join(", ")}` : w.taskState[task.state];
   const who = task.ownerTitle ? ` — ${task.ownerTitle}` : "";
+  const start = task.role && taskReady(run, task) && roleGate(run, task.role).state !== "open" ? run.roleStart?.[task.role.trim().toLowerCase()] : undefined;
+  const startWait = start ? ` (waits for role start: ${startSummary(start)})` : "";
   const result = task.result && (task.state === "done" || task.state === "todo") ? `\n    ${w.result}${w.colon}${excerpt(task.result, LINE_CUT)}` : "";
   const plan = task.plan ? `\n    ${w.plan}${w.paren(w.planStatus[task.plan.status]).trimStart()}${w.colon}${excerpt(task.plan.text, LINE_CUT)}${task.plan.feedback ? ` · ${w.lead}${w.colon}${excerpt(task.plan.feedback, FEEDBACK_CUT)}` : ""}` : "";
   const feedback = task.feedback && task.state !== "done" ? `\n    ${w.sentBack}${w.colon}${excerpt(task.feedback, LINE_CUT)}` : "";
-  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
+  return `- ${task.id} [${state}] (${task.role ?? w.anyone}) ${task.title}${startWait}${who}${task.files.length ? ` · ${w.files}${w.colon}${task.files.join(", ")}` : ""}${result}${plan}${feedback}`;
 }
 
 /**

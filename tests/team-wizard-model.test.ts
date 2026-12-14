@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Role, Team } from "../src/shared/team";
-import type { TeamDraft } from "../src/ui/team/draft";
+import { decodeTeam, encodeTeam, type TeamDraft } from "../src/ui/team/draft";
 import {
   applyPanel, blankDraft, changedSteps, fileNameProblem, fileStem, fromPreset, presetNameProblem,
   problemsOf, removeMember, startCards, stepProblem, stepsFor, teamMeta, usedLine, usedText,
@@ -15,6 +15,16 @@ const team: Team = {
 };
 const create = { fileName: "delivery" };
 const refs = [{ label: "Development › Build" }, { label: "QA › Test" }, { label: "Release › Ship" }];
+
+it("opens a v2 team file for editing without dropping its role start rule", () => {
+  const start = { kind: "after", roles: ["build"], result: "done" } as const;
+  const text = JSON.stringify({ ...team, version: 2, roles: [builder, { ...reviewer, start }] });
+  const draft = decodeTeam({ kind: "text", text });
+  expect(draft.kind).toBe("team");
+  if (draft.kind !== "team") return;
+  expect(JSON.parse(encodeTeam({ kind: "team", team: { ...draft.team, goal: "Ship tomorrow." } }).text))
+    .toMatchObject({ version: 2, goal: "Ship tomorrow.", roles: [{ name: "build" }, { name: "review", start }] });
+});
 
 describe("wizard steps", () => {
   it("skips only member steps in None mode", () => {

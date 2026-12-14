@@ -58,13 +58,26 @@
       - tablist:
         - tab "Chat (GUI)" [selected]
         - tab "Terminal (CLI)"
+      - text: Skills
+      - switch "Assign skills": Own setup
+      - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list skills; names are not checked.
+      - text: MCP servers
+      - switch "Assign MCP servers": Own setup
+      - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list mcp servers; names are not checked.
       - text: Folders web/src
       - button "Remove web/src"
       - text: web/public
       - button "Remove web/public"
       - textbox "Folders":
         - /placeholder: Add another…
-      - text: "Where it works. Empty: the whole project. Instructions"
+      - text: "Where it works. Empty: the whole project. Starts when"
+      - combobox "Starts when":
+        - option "The lead needs it" [selected]
+        - option "After another role"
+        - option "A condition holds"
+      - text: Instructions
       - textbox "What this role does, how it should work, and what it must not touch.": Builds the React UI. Uses the design system in web/src/ui; no new dependencies without asking the lead.
     - article:
       - img
@@ -91,11 +104,24 @@
       - tablist:
         - tab "Chat (GUI)" [selected]
         - tab "Terminal (CLI)"
+      - text: Skills
+      - switch "Assign skills": Own setup
+      - paragraph: "Off: codex loads its own skills. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list skills; names are not checked.
+      - text: MCP servers
+      - switch "Assign MCP servers": Own setup
+      - paragraph: "Off: codex loads its own MCP servers. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list mcp servers; names are not checked.
       - text: Folders api
       - button "Remove api"
       - textbox "Folders":
         - /placeholder: Add another…
-      - text: "Where it works. Empty: the whole project. Instructions"
+      - text: "Where it works. Empty: the whole project. Starts when"
+      - combobox "Starts when":
+        - option "The lead needs it" [selected]
+        - option "After another role"
+        - option "A condition holds"
+      - text: Instructions
       - textbox "What this role does, how it should work, and what it must not touch.": Owns the HTTP API and the database migrations. Every endpoint gets a test.
     - article:
       - img
@@ -122,10 +148,23 @@
       - tablist:
         - tab "Chat (GUI)" [selected]
         - tab "Terminal (CLI)"
+      - text: Skills
+      - switch "Assign skills": Own setup
+      - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list skills; names are not checked.
+      - text: MCP servers
+      - switch "Assign MCP servers": Own setup
+      - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
+      - paragraph: Orca could not list mcp servers; names are not checked.
       - text: Folders
       - textbox "Folders":
         - /placeholder: Add a folder, Enter or comma to add
-      - text: "Where it works. Empty: the whole project. Instructions"
+      - text: "Where it works. Empty: the whole project. Starts when"
+      - combobox "Starts when":
+        - option "The lead needs it" [selected]
+        - option "After another role"
+        - option "A condition holds"
+      - text: Instructions
       - textbox "What this role does, how it should work, and what it must not touch."
       - text: "No instructions: the lead knows only the role's name."
     - button "Add role"

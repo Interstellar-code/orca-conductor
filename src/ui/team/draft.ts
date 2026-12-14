@@ -3,7 +3,7 @@
 // pretty JSON `serializeTeam` writes, keeping fields the editor doesn't know.
 import { SURFACES, type Surface } from "../../shared/agents";
 import { isTeamMode, type TeamMode } from "../../shared/modes";
-import { candidateHandle, TeamSchema } from "../../shared/team";
+import { candidateHandle, TeamSchema, type Role, type Start, type Team } from "../../shared/team";
 
 export interface RuntimeDraft {
   agent: string;
@@ -17,6 +17,9 @@ export interface RoleDraft extends RuntimeDraft {
   name: string;
   folders: string[];
   instructions: string;
+  start?: Start;
+  skills?: Role["skills"];
+  mcp?: Role["mcp"];
 }
 
 export interface CandidateDraft extends RuntimeDraft {
@@ -26,7 +29,7 @@ export interface CandidateDraft extends RuntimeDraft {
 }
 
 export interface TeamDraft {
-  version: 1;
+  version: Team["version"];
   name: string;
   goal: string;
   mode: TeamMode;
@@ -78,7 +81,8 @@ function listOf(value: unknown, lost: string[], path: string): unknown[] {
  */
 export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
   const lost: string[] = [];
-  if (raw.version !== undefined && raw.version !== 1) lost.push("version");
+  const version = raw.version === 2 ? 2 : 1;
+  if (raw.version !== undefined && raw.version !== version) lost.push("version");
   const mode = raw.mode === undefined ? "auto" : isTeamMode(raw.mode) ? raw.mode : (lost.push("mode"), "auto");
   const lead = isObject(raw.lead) ? { ...raw.lead, ...runtimeOf(raw.lead, lost, "lead") } : (lost.push("lead"), { agent: "claude" });
   const roles = listOf(raw.roles, lost, "roles").flatMap((entry, index): RoleDraft[] => {
@@ -91,7 +95,7 @@ export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
     return [{ ...entry, name: text(entry.name, lost, `candidates.${index}.name`), ...runtimeOf(entry, lost, `candidates.${index}`), notes: text(entry.notes, lost, `candidates.${index}.notes`) }];
   });
   const preset = isObject(raw.preset) && typeof raw.preset.id === "string" && typeof raw.preset.name === "string" ? { id: raw.preset.id, name: raw.preset.name } : raw.preset === undefined ? undefined : (lost.push("preset"), undefined);
-  const team: TeamDraft = { ...raw, version: 1, name: text(raw.name, lost, "name"), goal: text(raw.goal, lost, "goal"), mode, lead, roles, candidates, preset };
+  const team: TeamDraft = { ...raw, version, name: text(raw.name, lost, "name"), goal: text(raw.goal, lost, "goal"), mode, lead, roles, candidates, preset };
   return { team, lost: [...new Set(lost)] };
 }
 

@@ -41,12 +41,38 @@ export const RuntimeSchema = z.object({
   surface: z.enum(SURFACES).optional(),
 });
 
+export const START_KINDS = ["lead", "after", "condition"] as const;
+export const StartSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("lead") }),
+  z.object({ kind: z.literal("after"), roles: z.array(name).default([]), result: z.enum(["done", "passed"]).default("done") }),
+  z.object({ kind: z.literal("condition"), text: z.string().default(""), check: z.enum(["jev", "command"]).default("jev"), command: optionalText }),
+]);
+export type Start = z.output<typeof StartSchema>;
+
+export const CapabilitySchema = (max: number) => z.object({
+  mode: z.enum(["add", "only"]),
+  names: z.array(name).max(max),
+}).superRefine((capability, ctx) => {
+  if (capability.mode === "only" && !capability.names.length) {
+    ctx.addIssue({ code: "custom", path: ["names"], message: "only needs at least one name" });
+  }
+  const names = new Set<string>();
+  for (const entry of capability.names) {
+    const key = entry.toLowerCase();
+    if (names.has(key)) ctx.addIssue({ code: "custom", path: ["names"], message: `duplicate name "${entry}"` });
+    names.add(key);
+  }
+});
+
 export const RoleSchema = RuntimeSchema.extend({
   name,
   folders: z.array(z.string().trim().min(1)).default([]),
   instructions: z.string().default(""),
   /** Keeps the role in a tab of its own when the team shares tabs, such as a reviewer that needs a fresh context. */
   ownTab: z.boolean().optional(),
+  start: StartSchema.optional(),
+  skills: CapabilitySchema(3).optional(),
+  mcp: CapabilitySchema(4).optional(),
 });
 
 /**
@@ -98,7 +124,7 @@ export type Sessions = z.output<typeof SessionsSchema>;
 
 export const TeamSchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     /** Shown in pickers; the file name when empty. */
     name: z.string().default(""),
     goal: z.string().default(""),
@@ -155,7 +181,65 @@ export function parseTeam(text: string): ParseResult {
 }
 
 export function serializeTeam(team: Team): string {
-  return JSON.stringify(team, null, 2) + "\n";
+  const version = usesStart(team) ? 2 : 1;
+  const roles = team.roles.some((role) => role.start?.kind === "lead")
+    ? team.roles.map((role) => {
+        if (role.start?.kind !== "lead") return role;
+        const { start, ...rest } = role;
+        return rest;
+      })
+    : team.roles;
+  const canonical = version === team.version && roles === team.roles ? team : { ...team, version, roles };
+  return JSON.stringify(canonical, null, 2) + "\n";
+}
+
+const LEAD_START = Object.freeze({ kind: "lead" } as const);
+
+export function startOf(role: Pick<Role, "start">): Start {
+  return role.start ?? LEAD_START;
+}
+
+export function startSummary(start: Start): string {
+  if (start.kind === "after") {
+    return `after ${start.roles.length ? start.roles.join(" + ") : "(pick a role)"}${start.result === "passed" ? " passes" : " is done"}`;
+  }
+  if (start.kind === "condition") {
+    return `if: ${start.text.length > 48 ? `${start.text.slice(0, 48)}…` : start.text || "(no condition yet)"}`;
+  }
+  return "";
+}
+
+export function usesStart(team: Pick<Team, "roles">): boolean {
+  return team.roles.some((role) => startOf(role).kind !== "lead");
+}
+
+function updateStartReferences(team: Team, name: string, update: (roles: string[], matches: (role: string) => boolean, owner: string) => string[]): Team {
+  const key = name.trim().toLowerCase();
+  const matches = (role: string) => role.trim().toLowerCase() === key;
+  let roles: Role[] | undefined;
+  for (let i = 0; i < team.roles.length; i++) {
+    const role = team.roles[i];
+    const start = role.start;
+    if (start?.kind !== "after" || !start.roles.some(matches)) continue;
+    roles ??= team.roles.slice();
+    roles[i] = { ...role, start: { ...start, roles: update(start.roles, matches, role.name) } };
+  }
+  return roles ? { ...team, roles } : team;
+}
+
+/** Rewrites wait references after the caller renames a role. */
+export function renameRoleInStarts(team: Team, from: string, to: string): Team {
+  return from === to ? team : updateStartReferences(team, from, (roles, matches) => roles.map((role) => matches(role) ? to : role));
+}
+
+/** Removes waits on a deleted role, leaving any now-empty waits for the caller to resolve. */
+export function removeRoleFromStarts(team: Team, name: string): { team: Team; freed: string[] } {
+  const freed: string[] = [];
+  const updated = updateStartReferences(team, name, (roles, matches, owner) => {
+    freed.push(owner);
+    return roles.filter((role) => !matches(role));
+  });
+  return { team: updated, freed };
 }
 
 /** The effective tab settings of a team: both on unless the file turns them off. */
@@ -165,14 +249,15 @@ export function sessionsOf(team: Pick<Team, "sessions">): { shareTabs: boolean; 
 
 /**
  * The roles that share a tab: each role that runs on the same agent, model, effort and surface as an earlier role of
- * the file maps (lower-cased name) to that earlier role's name. A role with `ownTab` neither leads a tab nor joins one. Empty when the team turns `shareTabs` off.
+ * the file maps (lower-cased name) to that earlier role's name. Explicit solo roles, gated roles, and roles with
+ * capability assignments do not share: their launch timing or standing instructions are specific to that role.
  */
 export function tabAliases(team: Pick<Team, "roles" | "sessions">): Record<string, string> {
   if (!sessionsOf(team).shareTabs) return {};
   const aliases: Record<string, string> = {};
   const leaders = new Map<string, string>();
   for (const role of team.roles) {
-    if (role.ownTab) continue;
+    if (role.ownTab || (role.start && role.start.kind !== "lead") || role.skills || role.mcp) continue;
     const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role.name.trim().toLowerCase()] = leader;

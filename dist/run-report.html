@@ -1048,6 +1048,13 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 .te-chip > svg { color: var(--tone, var(--primary)); }
 .te-chip > .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .te-chip.empty { border-color: var(--bad); }
+.te-capability { display: grid; gap: 8px; min-width: 0; }
+.te-capability p { margin: 0; color: var(--muted-fg); font-size: 12px; overflow-wrap: anywhere; }
+.te-capability [role="radiogroup"] { display: flex; flex-wrap: wrap; gap: 6px; }
+.te-capability .te-chip.empty { color: var(--bad); }
+.te-capability .te-chip { height: auto; overflow-wrap: anywhere; }
+.te-capability input, .te-capability select { max-width: 100%; }
+.te-card [role="status"] { color: var(--warn); overflow-wrap: anywhere; }
 .te-chip button { width: 18px; height: 18px; border: 0; background: transparent; border-radius: 4px; display: grid; place-items: center; color: var(--muted-fg); cursor: pointer; flex: none; }
 .te-chip button:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
 .te-fieldset:disabled .te-chip button { display: none; }

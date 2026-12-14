@@ -2,16 +2,41 @@
 // the `agent-team` command the plugin puts on their PATH: `agent-team <command> '<json>'`, or the JSON on stdin.
 import { briefText, inboxText, servesRole, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type PendingBrief, type Run, type RunMember } from "./collab";
 import { LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type TeamMode } from "./modes";
-import { runtimeLabel, type Role, type Team } from "./team";
+import { runtimeLabel, startOf, startSummary, usesStart, type Role, type Team } from "./team";
+import { openRole, stuckRoles, waitingOnRole } from "./role-start";
+import { capabilityPlan, type CapabilityPlan } from "./capabilities";
 
 const T = LEAD_TOOLS;
 const M = MEMBER_TOOLS;
 
 /** A role as prompts need it: a fixed role of the team, or one the lead formed from a candidate. */
-export type RoleNote = Pick<Role, "name" | "folders" | "instructions">;
+export type RoleNote = Pick<Role, "name" | "folders" | "instructions"> & Partial<Pick<Role, "agent" | "surface" | "skills" | "mcp">>;
+
+function capabilityLines(role: RoleNote): string[] {
+  const plan = capabilityPlan({ ...role, agent: role.agent ?? "" }, { skills: null, mcp: null });
+  const line = (label: string, setting: CapabilityPlan): string => {
+    if (setting.level !== "advice" || !setting.names.length) return "";
+    const names = setting.names.map((entry) => entry.name).join(", ");
+    return setting.mode === "add"
+      ? `${label[0].toUpperCase()}${label.slice(1)} for this role: use ${names} when they fit your task.`
+      : `Use only these ${label}: ${names}. Do not load or call other ${label}.`;
+  };
+  return [line("skills", plan.skills), line("MCP servers", plan.mcp)].filter(Boolean);
+}
 
 function teamTable(team: Team): string[] {
   if (!team.roles.length) return ["No fixed roles: assign work to the candidate members below, by their descriptions."];
+  if (usesStart(team)) return [
+    "| Role | Agent/model | Folders | Starts |",
+    "| --- | --- | --- | --- |",
+    ...team.roles.map((role) => {
+      const start = startOf(role);
+      const starts = start.kind === "condition"
+        ? `when: ${start.text} (${start.check === "jev" ? "you judge it" : `the plugin runs command ${start.command}; if it cannot, you decide`})`
+        : start.kind === "after" ? startSummary(start) : "lead decides";
+      return `| ${role.name} | ${runtimeLabel(role)} | ${role.folders.length ? role.folders.join(", ") : "(any)"} | ${starts} |`;
+    }),
+  ];
   return [
     "| Role | Agent/model | Folders |",
     "| --- | --- | --- |",
@@ -80,13 +105,14 @@ function delegationRules(team: Team): string[] {
     `1. Split the request into parts and give each part to the role that owns it, by its folders and notes. ${noFit}`,
     `2. Run \`${T.delegate}\` once with all the parts. A member sees only its own task, not the user's request or the other members, so make each task self-contained: context, files, acceptance criteria and what to report back.`,
     "3. Give parts that touch the same files to one role, or delegate the second after the first has finished.",
+    ...(usesStart(team) ? ["   A role with a start condition is refused until it holds; delegate it in a later batch, or release it with `startNow`."] : []),
     `4. End your turn: never sit in a command waiting for members. The plugin messages you when every member has finished, when a member writes to you or needs the user (a permission prompt). Then run \`${T.wait}\`, which returns at once with the results. When a result is incomplete or wrong, follow up with \`${T.send}\` and end your turn again.`,
     "5. Report what each role did, what was checked and what is left. Your reply after collecting the results is recorded as the batch's summary.",
     `6. When you close the run with \`${T.close}\`: ${outcomeRule}`,
   ];
 }
 
-function teamRules(): string[] {
+function teamRules(team: Team): string[] {
   return [
     `## Team mode (${MODE_SPECS.team.pattern})`,
     "You are the team's liaison and lead. You work out the requirement with the user, plan the work as tasks on a shared task board, approve and check the members' work, and integrate the result. Never pass the user's message on as it is.",
@@ -99,6 +125,7 @@ function teamRules(): string[] {
     `   Exception: if the worker issued a marked factory stage with its own brief, use \`${T.kickoff}\` without a quote or approval ID. The worker checks exact stage authority and the recorded board; do not reimport or replace either.`,
     `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
+    ...(usesStart(team) ? [`   A role with a start condition gets no member and no task until its condition holds. Do not give its work to another role. The plugin starts it as soon as the roles it waits for meet the required Done or Passed result. For a condition you judge, read the board; when it holds, run \`${T.tasks} '{"startNow":["<role>"]}'\`. When you have checked a role's done tasks against the brief, run \`${T.tasks} '{"accept":["T3"]}'\`: the plugin then closes that role's idle tab and starts a new member if the role gets more work.`] : []),
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
     `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`,
@@ -129,7 +156,7 @@ export function orchestratorPrompt(team: Team, source: string): string {
     "",
     ...delegationRules(team),
     "",
-    ...teamRules(),
+    ...teamRules(team),
     "",
     "## Rules",
     `- Start and message members only with \`${TEAM_BIN}\`. Never start them yourself with \`orca agent launch\`, \`orca orchestration\`, sub-agents or other tools: \`${TEAM_BIN}\` gives each role its own agent, model and place on the team's dashboard.`,
@@ -178,6 +205,7 @@ export function memberSystemPrompt(team: Team, role: RoleNote): string {
     team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
     role.folders.length ? `Your folders: ${role.folders.join(", ")}. Stay inside them unless a task says otherwise.` : "You have no folder limit, but keep to what your task asks.",
     role.instructions.trim() ? `Role notes: ${role.instructions.trim()}` : "",
+    ...capabilityLines(role),
     `You reach the team only through the \`${TEAM_BIN}\` command on your PATH (\`${TEAM_BIN} <command> '<json>'\`, or the JSON on stdin; \`${TEAM_BIN} help\` lists the commands). Messages for you are added to the output of any ${TEAM_BIN} command you run.`,
     `Each message from the lead says what kind of run it is: a delegation task, which you do alone and finish with \`${M.report}\`, or a team run with a shared task board and message board, which you use through \`${M.read}\`, \`${M.task}\`, \`${M.post}\` and \`${M.claim}\`.`,
   ].filter(Boolean).join("\n");
@@ -189,11 +217,12 @@ export function roleHeader(role: RoleNote): string {
     `Your role in this session: ${role.name}.`,
     role.instructions.trim() ? `Role notes: ${role.instructions.trim()}` : "",
     role.folders.length ? `Your folders: ${role.folders.join(", ")}.` : "",
+    ...capabilityLines(role),
   ].filter(Boolean).join(" ");
 }
 
 /** A delegated task: the member sees only this. */
-export function delegationTaskPrompt(run: Run, task: string): string {
+export function delegationTaskPrompt(run: Run, task: string, role?: string): string {
   return [
     `${PLUGIN_MESSAGE_PREFIX} Delegation task from the lead (run ${run.id}).`,
     "You work on this task alone. You don't see the other members' tasks and they don't see yours; only the lead reads your result.",
@@ -203,6 +232,9 @@ export function delegationTaskPrompt(run: Run, task: string): string {
     "",
     "## When you finish",
     `Report with \`${M.report}\` (JSON field \`result\`: what you changed (files), how you checked it, and anything left or blocked, at most 300 words), then end your turn. If you can't run it, end with that report as your reply.`,
+    ...(role && waitingOnRole(run, role).some((wait) => wait.result === "passed")
+      ? [`Others wait for your result as Passed: include verdict pass or fail in your report (\`${M.report} '{"result":"...","verdict":"pass"}'\`).`]
+      : []),
   ].join("\n");
 }
 
@@ -216,7 +248,13 @@ function taskBrief(task: BoardTask): string {
   return [task.id + ": " + task.title, task.detail, task.files.length ? `Files: ${task.files.join(", ")}` : "", task.feedback ? `Sent back before: ${task.feedback}` : ""].filter(Boolean).join("\n");
 }
 
-function boardProtocol(run: Run): string[] {
+function verdictInstruction(run: Run, roles: readonly string[]): string[] {
+  return roles.some((role) => waitingOnRole(run, role).some((wait) => wait.result === "passed"))
+    ? [`Others wait for your result as Passed: finish each task with verdict pass or fail (\`${M.task} '{"action":"done","id":"T3","result":"...","verdict":"pass"}'\`).`]
+    : [];
+}
+
+function boardProtocol(run: Run, role: string): string[] {
   return [
     `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
     `- Claim a task with \`${M.task} '{"action":"claim"}'\` (add "id" for a given one) before you start it. A task that waits for others can't be claimed until they are done. Claiming a task claims its files too.`,
@@ -224,6 +262,7 @@ function boardProtocol(run: Run): string[] {
       ? [`- This run needs plan approval: after claiming a task, submit your plan (action "plan", id, text: what you will change and how you will check it) and end your turn. You are woken when the lead approves it or sends it back; only do the work once it is approved.`]
       : []),
     `- When a task is finished, mark it done (action "done", id, result: what you changed and how you checked it). Then take the next ready task: tasks for your role first, then tasks for anyone.`,
+    ...verdictInstruction(run, [role, ...coveredRoles(run, role)]).map((line) => `- ${line}`),
     `- Work you find that someone else should do: add a task (action "add", with its role). A task you can't finish: put it back (action "release") and say why on the board.`,
     `- Before editing files outside your tasks' files, claim them with \`${M.claim}\`. A path another member holds is refused: ask them on the board.`,
     `- Messages: post with \`${M.post}\` and set \`to\` to roles, a member's title (such as api 2), "lead" or "${TO_ALL}". Messages for you arrive in the output of any ${TEAM_BIN} command you run, and wake you when you are idle. Answer questions addressed to you.`,
@@ -233,7 +272,8 @@ function boardProtocol(run: Run): string[] {
 
 /** The first message to a member of a team run: the agreed brief, its tasks and how the team works. */
 export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleNote[], role: RoleNote, header = ""): string {
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || servesRole(run, role.name, task.role)));
+  const gate = openRole(run);
+  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || (gate(task.role) && servesRole(run, role.name, task.role))));
   const covers = coveredRoles(run, role.name);
   return [
     `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
@@ -250,7 +290,7 @@ export function teamKickoffPrompt(run: Run, brief: Brief, roster: readonly RoleN
     mine.length ? `Ready for you now: ${mine.map((task) => task.id).join(", ")}.` : "No task is ready for you yet; read the board, help where asked, and you are woken when one opens up.",
     "",
     "## How the team works",
-    ...boardProtocol(run),
+    ...boardProtocol(run, role.name),
   ].join("\n");
 }
 
@@ -270,6 +310,7 @@ export function assignmentPrompt(run: Run, task: BoardTask, header = ""): string
     run.planApproval
       ? `Submit your plan for it (\`${M.task}\`, action "plan") and end your turn; do the work once the lead approves it.`
       : `Do it, then mark it done (\`${M.task}\`, action "done", with what you changed and how you checked it). Then take the next ready task, or post "done" and end your turn when none is left.`,
+    ...verdictInstruction(run, task.role ? [task.role] : run.members.filter((member) => member.agentId === task.owner).map((member) => member.role)),
     `Read the board first (\`${M.read}\`) if you need the brief or what others did.`,
   ].join("\n");
 }
@@ -338,11 +379,13 @@ export function broadcastPrompt(run: Run, message: string, author = "lead"): str
   ].join("\n");
 }
 
-export function leadNoticePrompt(run: Run): string {
+export function leadNoticePrompt(run: Run, fallback: "team-lead" | "hold" = "team-lead"): string {
   if (run.mode === "team") {
     const open = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open ? ` with ${open} task${open === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    const stuck = stuckRoles(run, { fallback });
+    const waiting = stuck.length ? ` Roles waiting for their start: ${stuck.map(({ role, reason, text }) => `${role} (${reason}${text ? `; condition: ${text}` : ""})`).join("; ")}. To start one, run \`${T.tasks} '{"startNow":["<role>"]}'\`.` : "";
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open ? ` with ${open} task${open === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
