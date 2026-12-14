@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { digestBrief } from "../src/shared/approvals";
-import type { PendingBrief } from "../src/shared/collab";
+import { createRun, type PendingBrief } from "../src/shared/collab";
 import { blankTeam } from "../src/shared/team";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
@@ -24,6 +24,7 @@ let now: string;
 let open: string | null;
 let events: EventLog;
 let approvals: ApprovalService;
+let runs: Store;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-stage-"));
@@ -31,7 +32,8 @@ beforeEach(async () => {
   now = initial;
   open = initial;
   events = new EventLog(dir, { stateRoot: root });
-  approvals = new ApprovalService(dir, { stateRoot: root, clock: () => now, openVisit: async () => open,
+  runs = new Store(dir);
+  approvals = new ApprovalService(dir, { stateRoot: root, clock: () => now, openVisit: async () => open, readRun: (id) => runs.readReservedRun(id),
     writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) } });
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
@@ -78,11 +80,17 @@ describe("gate and dormant brief consumers", () => {
     const used = await approvals.grantBriefApproval(withoutItem);
     const sibling = await approvals.grantBriefApproval(withoutItem);
     await approvals.revokeApproval(revoked.id, principal);
-    const consume = (approvalId: string, patch = {}) => approvals.consumeBriefApproval({ approvalId, repo: scope.repo, brief, ...patch });
+    const run = createRun({ id: "R00000001", leadAgentId: "lead", workspaceId: "workspace", mode: "team", title: brief.title,
+      brief: { ...brief, userConfirmation: "Approved" }, approvalId: used.id, now: initial });
+    const consume = (approvalId: string, patch = {}) => approvals.consumeBriefApproval({ approvalId, repo: scope.repo, brief, runId: run.id, ...patch });
     await expect(consume(scoped.id)).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
     await expect(consume(used.id, { repo: "another" })).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
     await expect(consume(used.id, { brief: { ...brief, goal: "Changed" } })).rejects.toMatchObject({ code: "APPROVAL_DIGEST_MISMATCH" });
-    await expect(consume(used.id)).resolves.toMatchObject({ status: "used", briefDigest: digestBrief(brief) });
+    await expect(consume(used.id)).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+    await runs.create({ ...run, projectId: "another" });
+    await expect(consume(used.id)).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+    await runs.mutate(run.id, (saved) => ({ ...saved, projectId: scope.repo }));
+    await expect(consume(used.id)).resolves.toMatchObject({ status: "used", briefDigest: digestBrief(brief), usedBy: { runId: run.id } });
     await expect(consume(used.id)).rejects.toMatchObject({ code: "APPROVAL_USED" });
     await expect(consume(revoked.id)).rejects.toMatchObject({ code: "APPROVAL_REVOKED" });
     expect((await approvals.readApprovalRecords()).find(({ id }) => id === sibling.id)?.status).toBe("granted");

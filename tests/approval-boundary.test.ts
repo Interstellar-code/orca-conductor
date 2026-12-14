@@ -39,7 +39,7 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "grantApproval", "grantGateApproval", "grantBriefApproval", "undoApproval", "revokeApproval",
   "approveCard",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
-  "resume", "gateDecide", "retry", "reopen",
+  "pauseAsOwner", "resume", "gateDecide", "retry", "reopen",
 ];
 const panelOnlyFactoryActions = ["gateDecide", "retry", "reopen"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
@@ -151,7 +151,7 @@ let logs: string[];
 let sentMessages: Array<{ terminalId: string; text: string }>;
 type EffectSpy = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
 let effectSpies: Record<"approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard"
-  | "resume" | "gateDecide" | "retry" | "reopen", EffectSpy>;
+  | "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen", EffectSpy>;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "conductor-boundary-"));
@@ -187,6 +187,7 @@ beforeEach(async () => {
     takeOverCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ takenOver: true })),
     answerDecision: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ answered: true })),
     routeCard: vi.fn<() => Promise<Record<string, unknown>>>(async () => ({ routed: true })),
+    pauseAsOwner: vi.fn(async () => ({ paused: true })),
     resume: vi.fn(async () => ({ resumed: true })),
     gateDecide: vi.fn(async () => ({ decided: true })),
     retry: vi.fn(async () => ({ retried: true })),
@@ -211,6 +212,7 @@ beforeEach(async () => {
       takeOverCard: { execute: effectSpies.takeOverCard },
       answerDecision: { execute: effectSpies.answerDecision },
       routeCard: { execute: effectSpies.routeCard },
+      pauseAsOwner: { execute: effectSpies.pauseAsOwner },
       resume: { execute: effectSpies.resume },
       gateDecide: { execute: effectSpies.gateDecide },
       retry: { execute: effectSpies.retry },
@@ -290,6 +292,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     confirmBriefCard: { terminalId: "lead", expectedRevision: revision },
     answerDecision: { itemId: "WI-0001", blockId: "decision", visitAt: startedAt, expectedRevision: "rev-1", answer: "Use SQLite" },
     routeCard: { itemId: "WI-0001", expectedRevision: 1, expectedVisit: null, request: { mode: "pick-target", target: { workstream: "dev", block: "build" } } },
+    pauseAsOwner: {},
     resume: {},
     gateDecide: { ...gate, decision: "changes", note: "Needs test" },
     retry: { ...gate, escalatedAt: startedAt },
@@ -354,20 +357,26 @@ describe("layer 2: no grant on the socket", () => {
     expect(apiKeys).toContain("approvalFor");
   });
 
-  it("refuses a raw socket request that claims to be the client, with a forged principal", async () => {
-    const forged = {
-      command: "approve", client: true, terminalId: "x",
-      input: { planPath, principal: { type: "owner", via: "panel" }, via: "cli" },
-      workspaceId: null, userDataPath: null, cwd: workspace,
-    };
-    const answer = await handleOwnerAction(forged, registry);
-    expect(answer).toMatchObject({ isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } });
+  it("lets a client request a Plan challenge but not read its code or grant the approval", async () => {
+    const client = { client: true, terminalId: null, workspaceId: null, userDataPath: null, cwd: workspace };
+    const opened = await handleOwnerAction({
+      ...client, command: "owner-action-request", input: { verb: "approve", args: [planPath] },
+    }, registry);
+    const requests = await pending();
+    expect(requests).toHaveLength(1);
+    const { requestId, code } = requests[0]!;
+    expect(opened).toMatchObject({ isError: false, data: { ok: true, requestId } });
+    expect(opened?.data).not.toHaveProperty("code");
+    expect(opened?.text).not.toContain(code);
+
+    const denied = { isError: true, data: { ok: false, code: "GRANT_FORBIDDEN" } };
+    expect(await handleOwnerAction({ ...client, command: "approve", input: { args: [planPath] } }, registry)).toMatchObject(denied);
+    expect(await handleOwnerAction({ ...client, command: "pendingGrants", input: {} }, registry)).toMatchObject(denied);
+    expect(await handleOwnerAction({ ...client, command: "owner-action-redeem", input: { requestId } }, registry)).toMatchObject(denied);
     expect(await approvals.readApprovalRecords()).toEqual([]);
-    // The refusal is audited, and the forged request body is not.
-    const rows = await events.list({ limit: 50 });
-    expect(rows.events.some((event) => event.action === "approval-refused")).toBe(true);
-    expect(JSON.stringify(rows.events)).not.toContain("principal");
-    expect(JSON.stringify(rows.events)).not.toContain(planPath);
+    const refusals = (await events.list({ limit: 50 })).events.filter(({ action }) => action === "approval-refused");
+    expect(refusals.length).toBeGreaterThan(0);
+    expect(JSON.stringify(refusals)).not.toContain(planPath);
   });
 
   it("refuses a forged request on every registered action, and names no code read", async () => {
@@ -510,7 +519,7 @@ describe("layer 4: the agent environment is refused", () => {
         execFile(process.execPath, [binary, ...args], { timeout: 5_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
           resolve({ code: error ? Number(error.code ?? 1) : 0, stderr, stdout }));
       });
-    for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"], ["factory", "resume"]]) {
+    for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"], ["factory", "resume"], ["factory", "pause", "--owner"]]) {
       const piped = await run(args, {});
       expect(piped, `${args[0]} must stop without a TTY`).toMatchObject({ code: 1 });
       expect(piped.stderr).toContain("GRANT_FORBIDDEN");

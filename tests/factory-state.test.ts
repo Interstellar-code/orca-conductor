@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FactoryState } from "../src/worker/factory-state";
+import { EventLog } from "../src/worker/event-log";
 import * as locks from "../src/worker/work-lock";
 import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
@@ -56,15 +57,45 @@ describe("project pause state", () => {
 
   it("keeps starts blocked across a partial resume and only finishes the matching operation", async () => {
     await state.setPaused("project-a", true, at);
-    expect(await state.beginResume("project-a", "resume-1", later)).toMatchObject({ ok: true, changed: true });
+    const id = (await state.prepareResumeId("project-a", "resume-1"))!;
+    expect(await state.beginResume("project-a", id, later)).toMatchObject({ ok: true, changed: true });
     const restarted = new FactoryState(dir, namespace);
-    expect(await restarted.isPaused("project-a")).toMatchObject({ paused: true, since: at, resume: { operationId: "resume-1", startedAt: later } });
+    expect(await restarted.isPaused("project-a")).toMatchObject({ paused: true, since: at, resume: { operationId: id, startedAt: later } });
     expect(await restarted.finishResume("project-a", "wrong", later)).toMatchObject({ ok: false, error: { code: "resume_mismatch" } });
-    expect(await restarted.beginResume("project-a", "resume-1", later)).toMatchObject({ ok: true, changed: false });
+    expect(await restarted.beginResume("project-a", id, later)).toMatchObject({ ok: true, changed: false });
     expect(await restarted.setPaused("project-a", false, later)).toMatchObject({ ok: false, error: { code: "resume_pending" } });
-    expect(await restarted.finishResume("project-a", "resume-1", later)).toMatchObject({ ok: true, changed: true });
-    expect(await new FactoryState(dir, namespace).finishResume("project-a", "resume-1", later)).toMatchObject({ ok: true, changed: false });
+    expect(await restarted.finishResume("project-a", id, later)).toMatchObject({ ok: true, changed: true });
+    expect(await new FactoryState(dir, namespace).finishResume("project-a", id, later)).toMatchObject({ ok: true, changed: false });
     expect(await restarted.isPaused("project-a")).toMatchObject({ paused: false, since: null, resume: null });
+  });
+
+  it("persists resume origin across restart until the audit is recovered", async () => {
+    await state.setPaused("project-a", true, at, "panel");
+    const id = (await state.prepareResumeId("project-a", "resume-panel"))!;
+    await state.beginResume("project-a", id, at, "panel");
+    const restarted = new FactoryState(dir, namespace);
+    await restarted.finishResume("project-a", id, later);
+    await restarted.recoverAudit();
+    const events = await new EventLog(namespace, { stateRoot: dir }).list();
+    expect(events.events).toContainEqual(expect.objectContaining({ action: "resumed", data: expect.objectContaining({ source: "panel" }) }));
+  });
+
+  it("retains only recent resume replays and refuses an evicted replay when unpaused", async () => {
+    await writeFile(path, JSON.stringify({ version: 1, projects: { "project-a": {
+      paused: true, since: at, updatedAt: at, pauseGeneration: "old-generation", resume: { operationId: "new", startedAt: at },
+      completedResumeIds: Array.from({ length: 200 }, (_, i) => `factory-resume:old-generation:old-${i}`),
+    } } }), { mode: 0o600 });
+    expect(await state.finishResume("project-a", "new", later)).toMatchObject({ ok: true, changed: true });
+    const saved = await state.readFactoryState();
+    if (!saved.ok) throw new Error("state unreadable");
+    expect(saved.state.projects["project-a"]!.completedResumeIds).toHaveLength(200);
+    expect(await state.beginResume("project-a", "factory-resume:old-generation:old-199", later)).toMatchObject({ ok: true, changed: false });
+    expect(await state.beginResume("project-a", "factory-resume:old-generation:old-0", later)).toMatchObject({ ok: false, error: { code: "resume_mismatch" } });
+    await state.setPaused("project-a", true, later);
+    expect(await state.beginResume("project-a", "factory-resume:old-generation:old-0", later)).toMatchObject({ ok: false, error: { code: "resume_mismatch" } });
+    expect(await state.isPaused("project-a")).toMatchObject({ paused: true, resume: null });
+    const current = (await state.prepareResumeId("project-a", "new-operation"))!;
+    expect(await state.beginResume("project-a", current, later)).toMatchObject({ ok: true, changed: true });
   });
 
   it("shares the work admission lock rather than changing pause during a held reservation", async () => {

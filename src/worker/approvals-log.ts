@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -6,6 +7,8 @@ import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { ApprovalLast } from "../shared/views";
 import { writeAtomic } from "./atomic-write";
 
+const REPLAY_WINDOW = 200;
+const issuedOperation = /^owner:(\d+):[0-9a-f-]{36}$/;
 const id = z.string().min(1);
 const at = z.iso.datetime({ offset: true });
 const last = z.strictObject({
@@ -69,20 +72,29 @@ export class ApprovalJournal {
     await writeAtomic(file, `${JSON.stringify(value)}\n`);
   }
 
-  private async state(): Promise<State> {
+  private async state(persistTrim = false): Promise<State> {
     const text = await this.read(this.authority);
     const state = text === null ? { version: 1 as const, pending: null, committed: [] } : stateSchema.parse(JSON.parse(text));
     const ids = new Set<string>();
+    const first = state.committed[0]?.entry.sequence ?? 1;
     for (const [index, { entry }] of state.committed.entries()) {
-      if (entry.sequence !== index + 1 || ids.has(entry.operationId)) throw new Error("Invalid committed approval journal order.");
+      if (entry.sequence !== first + index || ids.has(entry.operationId)) throw new Error("Invalid committed approval journal order.");
       ids.add(entry.operationId);
     }
     if (state.pending && ids.has(state.pending.operationId)) throw new Error("Committed operation is also pending.");
+    if (state.committed.length > REPLAY_WINDOW) {
+      state.committed = state.committed.slice(-REPLAY_WINDOW);
+      if (persistTrim) await this.save(this.authority, state);
+    }
     return state;
   }
 
   async current(): Promise<ApprovalJournalEntry | null> {
     return (await this.state()).committed.at(-1)?.entry ?? null;
+  }
+
+  async operationId(): Promise<string> {
+    return `owner:${(await this.current())?.sequence ?? 0}:${randomUUID()}`;
   }
 
   /** Keep owner operations serialized; an Undo must validate current() here, not from a snapshot read earlier. */
@@ -106,6 +118,9 @@ export class ApprovalJournal {
             return;
           }
           if (state.pending) throw new Error("Another approval operation is pending recovery.");
+          const oldest = state.committed[0]?.entry.sequence ?? 1;
+          const issued = issuedOperation.exec(operationId);
+          if (oldest > 1 && (!issued || Number(issued[1]) < oldest)) throw new Error("This approval operation is no longer replayable.");
           await save({ ...state, pending: parsed });
         },
         abort: async (operationId) => {
@@ -119,8 +134,8 @@ export class ApprovalJournal {
             return replay.entry;
           }
           if (state.pending?.operationId !== operationId) throw new Error("Approval operation was not prepared.");
-          const entry = entrySchema.parse({ sequence: state.committed.length + 1, operationId, record });
-          await save({ version: 1, pending: null, committed: [...state.committed, { entry, payload: state.pending.payload }] });
+          const entry = entrySchema.parse({ sequence: (state.committed.at(-1)?.entry.sequence ?? 0) + 1, operationId, record });
+          await save({ version: 1, pending: null, committed: [...state.committed.slice(1 - REPLAY_WINDOW), { entry, payload: state.pending.payload }] });
           return entry;
         },
       });
@@ -138,7 +153,7 @@ export class ApprovalJournal {
 
   recoverMirror(): Promise<void> {
     return this.exclusive(async () => {
-      const current = await this.current();
+      const current = (await this.state(true)).committed.at(-1)?.entry;
       if (current) await this.replaceMirror(current);
     });
   }

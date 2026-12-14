@@ -35,6 +35,32 @@ it("binds a deterministic first-stage brief to the worker-held payload", () => {
   expect(buildStageBrief({ ...item, details: "Change scope" }, flow, planning, null, 1).digest).not.toBe(digest);
 });
 
+it("bounds GitHub issue title and body as untrusted data in the rendered brief", () => {
+  const title = "Summary with ``` markers";
+  const details = "A description with ``` and a second line.\nMore context.";
+  const { brief } = buildStageBrief({ ...item, title, details }, flow, planning, null, 1);
+  expect(brief.title).not.toContain(title);
+  expect(brief.goal).toMatch(/untrusted/i);
+  const match = brief.goal.match(/(`{3,})[^\n]*\n([\s\S]*?)\n\1/);
+  expect(match).not.toBeNull();
+  expect(match![2]).toContain(title);
+  expect(match![2]).toContain(details);
+  expect(match![2]).not.toContain(match![1]);
+ });
+
+it("bounds previous stage notes and failures as untrusted data", () => {
+  const previous = { outcome: "failed" as const, note: "Notes with ``` markers", failure: "Failure with ```` markers", planPath: null, files: [] };
+  const { brief } = buildStageBrief(item, flow, build, previous, 2);
+  for (const text of [previous.note, previous.failure]) {
+    const section = brief.requirements.find((entry) => entry.includes(text))!;
+    expect(section).toMatch(/untrusted/i);
+    const match = section.match(/(`{3,})[^\n]*\n([\s\S]*?)\n\1/);
+    expect(match).not.toBeNull();
+    expect(match![2]).toContain(text);
+    expect(match![2]).not.toContain(match![1]);
+  }
+});
+
 it("carries the previous result and plan into Build, and calls out the failure only on rework", () => {
   const previous = { outcome: "done", note: "Plan found", planPath: "docs/plans/feature.md", files: ["src/summary.ts", "tests/summary.test.ts"],
     failure: "Unit check failed" } as const;

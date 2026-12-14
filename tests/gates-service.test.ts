@@ -146,7 +146,7 @@ it("cannot pass an Approve payload through the grantless Send back path", async 
 it("holds an authenticated gate decision during a pending Resume without opening the next visit", async () => {
   const request = await gate();
   await state.setPaused(projectId, true, timeoutAt);
-  await state.beginResume(projectId, "resume-1", decisionAt);
+  await state.beginResume(projectId, (await state.prepareResumeId(projectId, "resume-1"))!, decisionAt);
   const updated = await service().decideGate(request, authorization);
   expect(updated).toMatchObject({ status: "open", visits: [{ stage: block, at, leftAt: null }], flow: {
     held: { reason: "paused", next: { workstream, block: "planning" } }, pendingEffect: null,

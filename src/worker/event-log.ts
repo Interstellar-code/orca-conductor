@@ -17,6 +17,7 @@ type EventRow = FactoryEvent & { dedupKey?: string };
 export class EventLog {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
+  private automationCache?: { at: string; latest: Map<string, FactoryEvent>; future: FactoryEvent[]; loading?: Promise<void> };
   onChange?: () => void;
 
   constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log"> = {}) {
@@ -42,6 +43,56 @@ export class EventLog {
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
     }
     return null;
+  }
+
+  private cacheAutomation(event: FactoryEvent): void {
+    const cache = this.automationCache;
+    if (!cache || event.kind !== "automation" || !event.projectId) return;
+    const type = event.action === "handoff-fired" ? "handoff"
+      : event.action === "sweep-ran" && event.data?.automation === "GitHub label trigger" ? "github"
+      : event.action === "sweep-ran" && (!event.data?.automation || event.data.automation === "Intake sweep") ? "sweep" : null;
+    if (!type) return;
+    if (compareTimestamps(event.at, cache.at) > 0) {
+      cache.future.push(event);
+      return;
+    }
+    const key = JSON.stringify([event.projectId, type]);
+    const previous = cache.latest.get(key);
+    if (!previous || compareTimestamps(event.at, previous.at) > 0
+      || (compareTimestamps(event.at, previous.at) === 0 && event.id > previous.id)) cache.latest.set(key, event);
+  }
+
+  async latestAutomations(at: string): Promise<FactoryEvent[]> {
+    if (!isTimestamp(at)) throw new Error("Invalid timestamp.");
+    let cache = this.automationCache;
+    while (cache?.loading) {
+      await cache.loading;
+      cache = this.automationCache;
+    }
+    if (!cache || compareTimestamps(at, cache.at) < 0) {
+      cache = { at, latest: new Map(), future: [] };
+      this.automationCache = cache;
+      const active = cache;
+      active.loading = (async () => {
+        for (const month of await this.months()) {
+          const { lines } = await this.lines(month);
+          for (let index = lines.length - 1; index >= 0; index--) {
+            const event = this.record(month, index, lines[index]);
+            if (event) this.cacheAutomation(event);
+          }
+        }
+      })();
+      try { await active.loading; } catch (error) {
+        if (this.automationCache === active) this.automationCache = undefined;
+        throw error;
+      } finally { active.loading = undefined; }
+    } else if (compareTimestamps(at, cache.at) > 0) {
+      cache.at = at;
+      const future = cache.future;
+      cache.future = [];
+      for (const event of future) this.cacheAutomation(event);
+    }
+    return [...cache.latest.values()];
   }
 
   append(input: AppendFactoryEventInput, now: string): Promise<FactoryEvent> {
@@ -107,6 +158,7 @@ export class EventLog {
     } finally {
       await lock.release();
     }
+    this.cacheAutomation(event);
     this.onChange?.();
     return event;
   }
@@ -121,6 +173,7 @@ export class EventLog {
     const months = await this.months();
     let pastCursor = before === undefined;
     for (const month of months) {
+      if (pastCursor && since !== undefined && month < eventFileName(since)) break;
       if (!pastCursor && month > before!.slice(0, 7)) continue;
       if (!pastCursor && month < before!.slice(0, 7)) break;
       const { lines } = await this.lines(month);
@@ -129,6 +182,7 @@ export class EventLog {
         if (!event) continue;
         if (!pastCursor) {
           pastCursor = event.id === before;
+          if (pastCursor && since !== undefined && month < eventFileName(since)) return { events, nextBefore: null };
           continue;
         }
         if (itemId !== undefined && itemId !== event.itemId) continue;

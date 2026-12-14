@@ -131,6 +131,7 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
   ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
   ${CLIENT_BIN} factory summary [--project <id|path> | --all-projects]  Read the factory header counts
+  ${CLIENT_BIN} factory pause --owner [--project <id|path>]   Pause with the one-time owner code and record verified CLI attribution
   ${CLIENT_BIN} factory resume [--project <id|path>]   Resume with the one-time owner code shown in the panel
   ${CLIENT_BIN} factory pending [--project <id|path>]   Check actionable intake without listing it
   ${CLIENT_BIN} intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
@@ -381,13 +382,15 @@ export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistr
       action = { action: "routeCard", input: auto ? { ...scoped, mode: "force-rules" } : { ...scoped, mode: "pick-target", targetText: words[2] } };
       return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
     }
-    if (raw.verb === "factory-resume") {
+    if (raw.verb === "factory-resume" || raw.verb === "factory-pause") {
+      const pause = raw.verb === "factory-pause";
+      const operation = pause ? "pause" : "resume";
       const project = text(flags.project);
-      if (words.length !== 1 || words[0] !== "resume" || Object.keys(flags).some((flag) => flag !== "project")
-        || (flags.project !== undefined && !project)) {
-        return Promise.resolve(fail(`Use ${CLIENT_BIN} factory resume [--project <id|path>].`));
+      if (words.length !== 1 || words[0] !== operation || Object.keys(flags).some((flag) => flag !== "project" && !(pause && flag === "owner"))
+        || (pause && flags.owner !== true) || (flags.project !== undefined && !project)) {
+        return Promise.resolve(fail(`Use ${CLIENT_BIN} factory ${operation}${pause ? " --owner" : ""} [--project <id|path>].`));
       }
-      action = { action: "resume", input: factorySelector(request.cwd, project) };
+      action = { action: pause ? "pauseAsOwner" : "resume", input: factorySelector(request.cwd, project) };
       return owner.request(action).then((result) => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
     }
     const allowed = isPlan ? ownerFlags : new Set(["project"]);
@@ -1029,6 +1032,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const [action] = words;
       if (action === "summary" && words.length === 1) return showFactorySummary(api, request.cwd, flags);
       if (action === "resume") return fail(`Use an interactive owner terminal to run ${CLIENT_BIN} factory resume.`);
+      if (action === "pause" && flags.owner === true) return fail(`Use an interactive owner terminal to run ${CLIENT_BIN} factory pause --owner.`);
       if (words.length !== 1 || (action !== "settings" && action !== "status" && action !== "pause")) {
         return fail(`Usage: ${CLIENT_BIN} factory settings|status|pause [--project <id|path>]`);
       }

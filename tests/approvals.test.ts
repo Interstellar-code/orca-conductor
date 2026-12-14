@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApprovalError } from "../src/shared/approvals";
 import { createRun } from "../src/shared/collab";
 import { ApprovalService } from "../src/worker/approvals";
 import { EventLog } from "../src/worker/event-log";
@@ -14,7 +15,6 @@ const principal = { type: "owner", via: "panel", osUser: "owner" } as const;
 const scope = { repo: "repo", planPath: "docs/plans/feature.md", phase: 1 };
 const gate = { repo: "repo", itemId: "WI-0001", blockId: "release", visitAt: initial };
 const digest = `sha256:${"a".repeat(64)}`;
-const brief = { goal: "Ship", tasks: ["Check", "Release"] };
 let root: string;
 let dir: string;
 let now: string;
@@ -67,6 +67,16 @@ const kickoff = (approvalId: string, patch: { repo?: string; phase?: number; pat
 
 const refused = (code: string) => ({ code });
 
+async function expectTerminalRefusal(result: PromiseSettledResult<unknown>, code: string, operation: () => Promise<unknown>) {
+  // A contending caller may exhaust the lock budget before the winner finishes on a loaded host.
+  // Once both have settled, that caller must still see the winner's terminal state.
+  if (result.status === "rejected" && result.reason instanceof ApprovalError && result.reason.code === "APPROVAL_LOCK_BUSY") {
+    await expect(operation()).rejects.toMatchObject(refused(code));
+  } else {
+    expect(result).toMatchObject({ status: "rejected", reason: refused(code) });
+  }
+}
+
 describe("approval transitions", () => {
   it("binds the entry reference, and a record without one matches only a plan without one", async () => {
     const phased = { ...scope, phase: 2 };
@@ -96,6 +106,22 @@ describe("approval transitions", () => {
     expect((await rows()).filter(({ action }) => action === "approval-refused")).toHaveLength(5);
   });
 
+  it("records one kickoff receipt when two runs consume the same Plan approval concurrently", async () => {
+    const granted = await plan();
+    const first = kickoff(granted.id);
+    const second = { ...first, run: { ...first.run, id: "R00000002" } };
+    const results = await Promise.allSettled([
+      approvals.consumePlanApproval(first),
+      service().consumePlanApproval(second),
+    ]);
+    expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    const winner = results.findIndex(({ status }) => status === "fulfilled");
+    const usedBy = { kind: "kickoff", runId: (winner === 0 ? first : second).run.id, at: initial };
+    expect(results[winner]).toMatchObject({ value: { status: "used", usedBy } });
+    await expectTerminalRefusal(results[1 - winner], "APPROVAL_USED", () => service().consumePlanApproval(winner === 0 ? second : first));
+    expect(await service().readApprovalRecords()).toMatchObject([{ id: granted.id, status: "used", usedBy }]);
+  });
+
   it("refuses at expiry and handles undo/consume races in either order", async () => {
     const expired = await plan();
     now = expired.expiresAt!;
@@ -104,14 +130,18 @@ describe("approval transitions", () => {
     const firstLock = new Promise<void>((resolve) => { onLocked = resolve; });
     const undone = approvals.undoApproval(undoFirst.id, principal);
     await firstLock;
-    const first = await Promise.allSettled([undone, approvals.consumePlanApproval(kickoff(undoFirst.id))]);
-    expect(first).toMatchObject([{ status: "fulfilled", value: { status: "revoked" } }, { status: "rejected", reason: refused("APPROVAL_REVOKED") }]);
+    const consumeAfterUndo = () => approvals.consumePlanApproval(kickoff(undoFirst.id));
+    const [revoked, lostConsume] = await Promise.allSettled([undone, consumeAfterUndo()]);
+    expect(revoked).toMatchObject({ status: "fulfilled", value: { status: "revoked" } });
+    await expectTerminalRefusal(lostConsume, "APPROVAL_REVOKED", consumeAfterUndo);
     const useFirst = await plan();
     const secondLock = new Promise<void>((resolve) => { onLocked = resolve; });
     const consumed = approvals.consumePlanApproval(kickoff(useFirst.id));
     await secondLock;
-    const second = await Promise.allSettled([consumed, approvals.undoApproval(useFirst.id, principal)]);
-    expect(second).toMatchObject([{ status: "fulfilled", value: { status: "used" } }, { status: "rejected", reason: refused("APPROVAL_USED") }]);
+    const undoAfterConsume = () => approvals.undoApproval(useFirst.id, principal);
+    const [used, lostUndo] = await Promise.allSettled([consumed, undoAfterConsume()]);
+    expect(used).toMatchObject({ status: "fulfilled", value: { status: "used" } });
+    await expectTerminalRefusal(lostUndo, "APPROVAL_USED", undoAfterConsume);
   });
 
   it("keeps used and revoked terminal after individual signed-grant rollback", async () => {
@@ -186,17 +216,6 @@ describe("approval transitions", () => {
     await expect(approvals.consumePlanApproval(start)).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
     visit = initial;
     await expect(approvals.consumePlanApproval(start)).resolves.toMatchObject({ status: "used" });
-  });
-
-  it("requires exact optional brief item and canonical digest, with no sibling fallback", async () => {
-    const target = { principal, scope: { repo: "repo" }, brief };
-    const first = await approvals.grantBriefApproval(target);
-    await approvals.grantBriefApproval(target);
-    const consume = { approvalId: first.id, repo: "repo", brief };
-    await expect(approvals.consumeBriefApproval({ ...consume, itemId: gate.itemId })).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
-    await expect(approvals.consumeBriefApproval({ ...consume, brief: { ...brief, goal: "Deploy" } })).rejects.toMatchObject(refused("APPROVAL_DIGEST_MISMATCH"));
-    await expect(approvals.consumeBriefApproval(consume)).resolves.toMatchObject({ status: "used" });
-    await expect(approvals.consumeBriefApproval(consume)).rejects.toMatchObject(refused("APPROVAL_USED"));
   });
 
   it("retains distinct stable audit rows across append-before-ack and month boundary", async () => {

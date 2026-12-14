@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -55,6 +55,41 @@ describe("approvals last-action authority", () => {
     expect(await journal.current()).toEqual(b);
     await expect(commit("A", record("A", "another-project"))).rejects.toThrow("does not match");
     expect(await journal.current()).toEqual(b);
+  });
+
+  it("keeps recent replays and refuses an evicted operation after restart", async () => {
+    const first = await commit("legacy", record("legacy"));
+    const issued = await journal.operationId();
+    let recent = await commit(issued, record(issued));
+    for (let i = 0; i < 200; i++) {
+      const id = await journal.operationId();
+      recent = await commit(id, record(id));
+    }
+    journal = new ApprovalJournal(dir);
+    expect(await journal.current()).toEqual(recent);
+    expect(await commit(recent.operationId, recent.record)).toEqual(recent);
+    await expect(commit(first.operationId, first.record)).rejects.toThrow("no longer replayable");
+    await expect(commit(issued, record(issued))).rejects.toThrow("no longer replayable");
+    const next = await commit(await journal.operationId(), null);
+    expect(next.sequence).toBe(203);
+    expect(await journal.mirror(first)).toBe(false);
+  });
+
+  it("compacts a legacy journal on recovery without dropping its pending operation", async () => {
+    const file = join(dir, "approval-journal.json");
+    const pending = { operationId: "pending", payload: { requiresRecovery: true } };
+    const committed = Array.from({ length: 205 }, (_, i) => ({
+      entry: { sequence: i + 1, operationId: `legacy-${i}`, record: null },
+      payload: { index: i },
+    }));
+    await writeFile(file, JSON.stringify({ version: 1, pending, committed }), { mode: 0o600 });
+    await journal.recoverMirror();
+    const compacted = JSON.parse(await readFile(file, "utf8"));
+    expect(compacted.pending).toEqual(pending);
+    expect(compacted.committed).toEqual(committed.slice(-200));
+    expect(await mirror()).toEqual(committed.at(-1)?.entry);
+    const recovered = await journal.transact(async (tx) => tx.commit(pending.operationId, null));
+    expect(recovered.sequence).toBe(206);
   });
 
   it("recovers a prepared operation without exposing it as committed or accepting a different payload", async () => {

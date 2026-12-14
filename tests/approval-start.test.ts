@@ -291,6 +291,33 @@ describe("approval-bound kickoff", () => {
     }
   });
 
+  it("exposes a spent approval when kickoff refused after consuming it", async () => {
+    const grant = await planGrant();
+    const consume = service.consumePlanApproval.bind(service);
+    vi.spyOn(service, "consumePlanApproval").mockImplementation(async (intent) => {
+      const used = await consume(intent);
+      await writeFile(join(workspace, planPath), "# Changed after consumption\n");
+      return used;
+    });
+    await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject(failure("APPROVAL_DIGEST_MISMATCH"));
+    expect(store.allRuns()).toEqual([]);
+    const events = new EventLog(namespace, { stateRoot: root });
+    const approvals = new ApprovalService(namespace, { stateRoot: root, clock: () => firstVisit,
+      writer: { recordOnce: (key, event, at) => events.appendOnce(key, event, at) }, openVisit: async () => null });
+    await expect(approvals.readApprovalRecords(true)).resolves.toMatchObject([
+      { id: grant.id, status: "used", kickoffStatus: "failed" },
+    ]);
+  });
+
+  it("retains the original kickoff intent if the reserved run cannot be read", async () => {
+    const grant = await planGrant();
+    vi.spyOn(store, "readReservedRun").mockRejectedValueOnce(new Error("Run file temporarily unavailable"));
+    await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject(failure("APPROVAL_UNREADABLE"));
+    await expect(service.readApprovalRecords(true)).resolves.toMatchObject([
+      { id: grant.id, status: "used", kickoffStatus: "pending" },
+    ]);
+  });
+
   it("still activates when startup recovery meets an unreadable approval store, and logs the typed failure", async () => {
     await mkdir(join(namespace, "approval-transitions"), { recursive: true, mode: 0o700 });
     await writeFile(join(namespace, "approval-transitions", "APR-0badf00d.json"), "{}", { mode: 0o600 });

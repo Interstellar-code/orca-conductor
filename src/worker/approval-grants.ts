@@ -87,6 +87,7 @@ const schemas = {
   confirmBriefCard: z.strictObject({ ...project, terminalId: id, expectedRevision: digest }),
   answerDecision: z.strictObject({ ...card, answer: z.string().trim().min(1) }),
   routeCard: routeAction,
+  pauseAsOwner: z.strictObject(project),
   resume: z.strictObject(project),
   gateDecide: z.discriminatedUnion("decision", [
     z.strictObject({ ...factoryVisit, decision: z.literal("approved"), note: z.string().trim().optional() }),
@@ -99,7 +100,7 @@ export type OwnerActionName = keyof typeof schemas;
 export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerActionName[]);
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends OwnerActionName> = z.output<(typeof schemas)[K]>;
-type FactoryEffectName = "resume" | "gateDecide" | "retry" | "reopen";
+type FactoryEffectName = "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen";
 type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
@@ -143,6 +144,7 @@ interface RegistryDeps {
   changed: () => void;
   notify: (terminalId: string, text: string) => Promise<boolean>;
   ownerUser?: () => string;
+  prepareResumeId?(projectId: string, operationId: string): Promise<string>;
   /** No verifier is installed on M2 hosts: the board gets no signal without separate host proof. */
   verifyBoard?: (context: unknown, projectId: string) => boolean;
   routeDraft?: {
@@ -515,7 +517,7 @@ export class OwnerRegistry {
     if (action === "confirmBriefCard") {
       const brief = input as OwnerInput<"confirmBriefCard">;
       return { ...base, target: lead!.brief!.brief.title, detail: `Brief ${brief.expectedRevision} · ${brief.terminalId}`,
-        perform: () => this.confirmBriefCard(brief, lead!.path, projectId),
+        perform: (principal) => this.confirmBriefCard(brief, lead!.path, projectId, principal.via),
       };
     }
     const name = action as EffectName;
@@ -524,6 +526,7 @@ export class OwnerRegistry {
     const effect = input as OwnerInput<EffectName>;
     const target = "itemId" in effect ? effect.itemId : "actionId" in effect ? effect.actionId : projectId;
     const details: string[] = [];
+    if (action === "pauseAsOwner") details.push("Pause the factory and hold new work.");
     if (action === "resume") details.push("Resume the factory and release held work.");
     if ("visitAt" in effect) details.push(`Block ${"blockId" in effect ? effect.blockId : effect.block} · visit ${effect.visitAt}`);
     if ("expectedRevision" in effect) details.push(`Revision ${effect.expectedRevision}`);
@@ -534,8 +537,10 @@ export class OwnerRegistry {
         : `Route: ${effect.request.target.workstream}${effect.request.target.block === null ? " (Start)" : ` / ${effect.request.target.block}`}`);
       details.push(`Entry: ${effect.expectedVisit?.ordinal ?? "none"}`);
     }
+    const effectId = action === "resume" && this.deps.prepareResumeId ? await this.deps.prepareResumeId(projectId, operationId) : operationId;
     // The effect only receives the parsed copy and resolved project, never the challenge or replacement input.
-    return { ...base, target, detail: details.join("\n"), perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId, projectId }) };
+    return { ...base, operationId: effectId, target, detail: details.join("\n"),
+      perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId: effectId, projectId }) };
   }
 
   private async prepareIntakeRoute(
@@ -587,7 +592,7 @@ export class OwnerRegistry {
       ? prepareOwnerAction(source, { cardId, revision: source.card.revision }, { name: "route", mode, destination: reviewed })
       : { name: "route" as const, itemId, cardId, projectId: project.projectId, awaitingAt: awaiting?.at ?? snapshot.item.updatedAt,
         revision: digestBrief(expected), mode, destination: reviewed, ...expected };
-    return this.preparedQueueAction("routeCard", payload, source?.card.title ?? snapshot.item.title, randomUUID());
+    return this.preparedQueueAction("routeCard", payload, source?.card.title ?? snapshot.item.title, await this.deps.queue!.journal.operationId());
   }
 
   private async prepareQueue(action: QueueActionName, raw: unknown): Promise<PreparedAction> {
@@ -596,7 +601,7 @@ export class OwnerRegistry {
     if (!parsed.success) throw new ApprovalActionRefused("unsupported", "Review the card and submit a valid owner request.");
     const input = parsed.data;
     const selector: ApprovalSelector = { projectId: input.projectId, workspacePath: input.workspacePath, allProjects: input.allProjects };
-    const operationId = randomUUID();
+    const operationId = await queue.journal.operationId();
     let target: string;
     let payload: PreparedGateAction | PreparedOwnerAction | PreparedBrief;
     if ("actionId" in input) {
@@ -642,7 +647,7 @@ export class OwnerRegistry {
     const detail = canonicalJson({ operationId, ...payload });
     const projectId = payload.projectId;
     return { action, operationId, projectId, target, detail, queueAction: true, perform: async (principal) => {
-      if (payload.name === "confirm-brief") return this.confirmQueueBrief(payload, operationId);
+      if (payload.name === "confirm-brief") return this.confirmQueueBrief(payload, operationId, principal.via);
       const owner = { projectId, operationId, principal };
       return "gate" in payload ? queue.gates.perform(payload, owner) : queue.items.perform(payload, owner);
     } };
@@ -659,7 +664,7 @@ export class OwnerRegistry {
     if (!intent || intent.audited) return;
     await this.deps.queue!.writer.recordOnce(`brief-confirm:${intent.operationId}`, {
       kind: "you", action: "brief-confirmed", actor: "user", projectId: intent.projectId,
-      text: `You confirmed \"${intent.title}\"`, data: { operationId: intent.operationId },
+      text: `You confirmed \"${intent.title}\"`, data: { operationId: intent.operationId, via: intent.via ?? "panel" },
     }, intent.at);
     await this.deps.store.updateIndex((index) => {
       const current = index.leads[lead.terminalId];
@@ -669,7 +674,7 @@ export class OwnerRegistry {
     });
   }
 
-  private async confirmQueueBrief(payload: PreparedBrief, operationId: string): Promise<ApprovalResult> {
+  private async confirmQueueBrief(payload: PreparedBrief, operationId: string, via: ApprovalPrincipal["via"]): Promise<ApprovalResult> {
     const queue = this.deps.queue!;
     const { terminalId, revision, projectId, path } = payload;
     const before = this.deps.store.leadRun(terminalId, false)?.id;
@@ -689,8 +694,8 @@ export class OwnerRegistry {
           if (lead.path !== path || (lead.projectId && lead.projectId !== projectId) || pendingBriefRevision(lead.brief) !== revision) {
             throw new ApprovalActionRefused("stale", "The brief changed. Review it again.");
           }
-          saved = { ...lead, brief: { ...lead.brief, confirmedBy: "panel" },
-            ownerBriefConfirmation: { operationId, revision, at, projectId, title: lead.brief.brief.title } };
+          saved = { ...lead, brief: { ...lead.brief, confirmedBy: via },
+            ownerBriefConfirmation: { operationId, revision, at, projectId, title: lead.brief.brief.title, via } };
           index.leads[terminalId] = saved;
         });
       } catch (error) {
@@ -703,7 +708,7 @@ export class OwnerRegistry {
     const lead = saved ?? this.deps.store.lead(terminalId);
     let audited = true;
     if (lead) await this.auditBrief(lead).catch(() => { audited = false; });
-    const notified = await this.deps.notify(terminalId, `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief in Conductor. Run agent-team kickoff now, with userConfirmation \"confirmed in panel\".`).catch(() => false);
+    const notified = await this.notifyBriefConfirmed(terminalId, lead?.ownerBriefConfirmation?.via ?? via);
     const run = this.deps.store.leadRun(terminalId, false);
     const { userConfirmation: _userConfirmation, ...brief } = run?.brief ?? {};
     const started = Boolean(run?.brief && run.id !== before && digestBrief(brief) === digestBrief(lead?.brief?.brief));
@@ -792,16 +797,21 @@ export class OwnerRegistry {
     return lead;
   }
 
-  private async confirmBriefCard(input: OwnerInput<"confirmBriefCard">, path: string, projectId: string): Promise<BriefOutcome> {
+  private notifyBriefConfirmed(terminalId: string, via: ApprovalPrincipal["via"]): Promise<boolean> {
+    const confirmation = via === "cli" ? "confirmed via CLI" : "confirmed in panel";
+    return this.deps.notify(terminalId, `${PLUGIN_MESSAGE_PREFIX} The user ${confirmation}: run agent-team kickoff now, with userConfirmation "${confirmation}".`).catch(() => false);
+  }
+
+  private async confirmBriefCard(input: OwnerInput<"confirmBriefCard">, path: string, projectId: string, via: ApprovalPrincipal["via"]): Promise<BriefOutcome> {
     const before = this.deps.store.leadRun(input.terminalId, false)?.id;
     let confirmed: PendingBrief | undefined;
     await this.deps.store.updateIndex((index) => {
       const lead = this.currentBrief(input, index.leads[input.terminalId]);
       if (lead.path !== path || (lead.projectId && lead.projectId !== projectId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       confirmed = lead.brief!;
-      index.leads[input.terminalId] = { ...lead, brief: { ...confirmed, confirmedBy: "panel" } };
+      index.leads[input.terminalId] = { ...lead, brief: { ...confirmed, confirmedBy: via } };
     });
-    const notified = await this.deps.notify(input.terminalId, `${PLUGIN_MESSAGE_PREFIX} The user confirmed the brief in Conductor. Run agent-team kickoff now, with userConfirmation "confirmed in panel".`).catch(() => false);
+    const notified = await this.notifyBriefConfirmed(input.terminalId, via);
     const run = this.deps.store.leadRun(input.terminalId, false);
     if (run?.brief && run.id !== before) {
       const { userConfirmation: _userConfirmation, ...brief } = run.brief;

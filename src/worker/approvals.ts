@@ -8,7 +8,7 @@ import {
   type ApprovalErrorCode, type ApprovalPrincipal, type ApprovalRecord, type BriefApprovalScope,
   type GateApprovalScope, type PlanApprovalScope,
 } from "../shared/approvals";
-import { newRunId, type Run } from "../shared/collab";
+import type { Run } from "../shared/collab";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { FactoryEventData } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
@@ -89,6 +89,7 @@ interface ApprovalDependencies {
   /** Returns the current open visit only when repo, item and stable block match. */
   openVisit: (repo: string, itemId: string, blockId: string) => Promise<string | null>;
   readPlanDigest?: typeof readPlanDigest;
+  readRun?: (id: string) => Promise<Run | undefined>;
   /** Where skipped stray files are reported. */
   log?: (message: string) => void;
 }
@@ -322,7 +323,7 @@ export class ApprovalService {
     }, "approval-used", input.operationId, undefined, auditDecision);
   }
 
-  consumeBriefApproval(input: { approvalId: string; repo: string; itemId?: string; brief: unknown }): Promise<BriefRecord> {
+  consumeBriefApproval(input: { approvalId: string; repo: string; itemId?: string; brief: unknown; runId: string }): Promise<BriefRecord> {
     return this.change(async (tx) => {
       const entry = await this.exact(tx, input.approvalId);
       const record = this.available(entry, tx.at);
@@ -330,7 +331,13 @@ export class ApprovalService {
       if (digestBrief(input.brief) !== record.briefDigest) {
         throw new ApprovalError("APPROVAL_DIGEST_MISMATCH", "The brief changed after you approved it. Review it and approve again.");
       }
-      return this.terminal(tx, entry, { ...record, status: "used", usedBy: { kind: "kickoff", runId: newRunId(), at: tx.at } }, "approval-used", randomUUID());
+      const run = await this.deps.readRun?.(input.runId);
+      if (run?.approvalId !== record.id || run.projectId !== input.repo || (run.itemId ?? undefined) !== input.itemId || !run.brief) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      }
+      const { userConfirmation: _userConfirmation, ...brief } = run.brief;
+      if (digestBrief(brief) !== record.briefDigest) throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
+      return this.terminal(tx, entry, { ...record, status: "used", usedBy: { kind: "kickoff", runId: run.id, at: tx.at } }, "approval-used", randomUUID());
     });
   }
 
@@ -342,13 +349,17 @@ export class ApprovalService {
     return this.withdraw(approvalId, principal, repo, "approval-revoked", operationId);
   }
 
-  readApprovalRecords(): Promise<ApprovalRecord[]> {
+  readApprovalRecords(includeKickoffStatus = false): Promise<(ApprovalRecord & { kickoffStatus?: "pending" | "failed" })[]> {
     return this.store.withLock(async (locked) => {
       const records = await locked.list();
       const current: ApprovalEntry[] = [];
       for (const record of records) current.push(await this.entry(record));
       current.sort((a, b) => b.order - a.order);
-      return current.map(({ terminal, grant }) => terminal ?? grant);
+      return current.map(({ terminal, grant, kickoff, kickoffRefusal }) => {
+        const record = terminal ?? grant;
+        if (!includeKickoffStatus || (!kickoff && !kickoffRefusal)) return record;
+        return { ...record, kickoffStatus: kickoff ? "pending" : "failed" };
+      });
     });
   }
 
@@ -377,7 +388,7 @@ export class ApprovalService {
   }
 
   /** Reconcile approved records before exposing handlers; append is always outside the work lock. */
-  async recover(materialize?: (intent: ApprovalKickoffIntent) => Promise<ApprovalErrorCode | void>): Promise<void> {
+  async recover(materialize?: (intent: ApprovalKickoffIntent) => Promise<ApprovalErrorCode | "pending" | void>): Promise<void> {
     const { names, intents } = await this.store.withLock(async (locked) => {
       const names = await this.names();
       const intents: ApprovalKickoffIntent[] = [];
@@ -394,7 +405,7 @@ export class ApprovalService {
     });
     if (materialize) for (const intent of intents) {
       const refusal = await materialize(intent);
-      await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
+      if (refusal !== "pending") await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
     await this.flush(names);
   }
