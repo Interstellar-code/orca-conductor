@@ -21,8 +21,6 @@ Everything the team does is recorded as a **data flow**: who wrote into which pa
 
 The next milestone turns Conductor into a software factory: issues and ideas come in, the conductor routes each one through a workstream of team stages, and stops at the gates that need you. These are designs from the design canvas, not shipped features; the [roadmap](docs/designs/project/RoadmapFeatures.dc.html) tracks what is built.
 
-The Overview, Runs, and Workstreams screenshots below predate the M4 design pass. The [Factory board source](docs/designs/project/Factory.dc.html) has the updated design.
-
 **Factory overview**: intake, the conductor, the teams per workstream, and what waits on you:
 
 ![Software factory overview design: GitHub and manual intake, the conductor with its Orca automation, team stages grouped by workstream, and the items waiting on you](assets/images/factory-overview.png)
