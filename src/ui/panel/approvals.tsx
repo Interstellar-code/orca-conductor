@@ -22,9 +22,9 @@ export function UndoBanner({ last, onUndo, busy }: { last: ApprovalLast; onUndo(
   </Banner>;
 }
 
-export function ComingUpList({ entries, total, open, onToggle }: { entries: ComingUpEntry[]; total: number; open: boolean; onToggle(): void }) {
+export function ComingUpList({ entries, total, open, onToggle, limit = 5 }: { entries: ComingUpEntry[]; total: number; open: boolean; onToggle(): void; limit?: number }) {
   if (!total) return null;
-  const shown = entries.slice(0, 5);
+  const shown = entries.slice(0, limit);
   return <section className="stack">
     <div><Chip on={open} pressed={open} onClick={onToggle}>{t("approvals.comingUp.title")}</Chip></div>
     {open && <>

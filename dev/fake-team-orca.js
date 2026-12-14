@@ -109,6 +109,10 @@
       : input && input.agent === "codex"
         ? { source: "orca", listing: false, models: [{ id: "group/auto-gpt-sol", label: "GPT Sol · routing group", isDefault: true, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }] }
         : { source: "builtin", listing: false, models: [] }),
+    "api.capabilityCatalog": () => ({
+      agents: [], skills: null,
+      mcp: params.get("catalogue") === "mcp" ? [{ name: "codegraph", summary: "Orca MCP server", agents: ["claude", "codex", "pi", "omp", "gemini"] }] : null,
+    }),
     "api.state": () => ({
       focused,
       leads: [],

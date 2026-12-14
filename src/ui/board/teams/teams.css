@@ -1,0 +1,20 @@
+.tm-root, .tm-page { min-width: 0; overflow-wrap: anywhere; }
+.tm-root h2 { margin: 0; }
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.tm-card, .tm-preset, .tm-section { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 14px; }
+.tm-card { display: grid; gap: 8px; text-align: left; color: var(--fg); cursor: pointer; overflow-wrap: anywhere; }
+.tm-card:hover, .tm-card:focus-visible { border-color: var(--primary); }
+.tm-card-top, .tm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tm-card-top { justify-content: space-between; }
+.tm-meta { color: var(--muted-fg); font-size: 12px; }
+.tm-used, .tm-valid { color: var(--ok); font-size: 12px; }
+.tm-invalid { color: var(--bad); }
+.tm-warning { color: var(--warn); }
+.tm-presets { display: grid; gap: 8px; }
+.tm-preset { display: grid; gap: 4px; }
+.tm-section { margin: 10px 0; }
+.tm-section h3 { margin: 0 0 8px; font-size: 14px; }
+.tm-section p { margin: 5px 0; }
+.tm-member + .tm-member { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.tm-pre { white-space: pre-wrap; }
+.tm-link { border: 0; padding: 0; background: none; color: var(--primary); cursor: pointer; text-align: left; }

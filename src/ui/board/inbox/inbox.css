@@ -1,0 +1,3 @@
+.board-inbox-columns { display: grid; grid-template-columns: minmax(0, 410px) minmax(0, 1fr); align-items: start; gap: 20px; }
+.board-inbox-columns > * { min-width: 0; }
+@media (max-width: 900px) { .board-inbox-columns { grid-template-columns: minmax(0, 1fr); } }

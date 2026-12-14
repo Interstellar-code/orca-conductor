@@ -1,0 +1,46 @@
+import { expect, test } from "@playwright/test";
+import { APPROVALS_FIXTURES } from "../fixtures/approvals-view";
+import { openBoardPage } from "./board-harness";
+
+test("an approval outside the first page opens only in its selected scope", async ({ page }) => {
+  await openBoardPage(page, { production: true });
+  const fixture = APPROVALS_FIXTURES.factory;
+  const target = fixture.cards[2];
+  await page.evaluate(({ fixture, target }) => {
+    const host = window as unknown as {
+      orca: { plugin: { request(name: string, input: Record<string, unknown>): Promise<unknown> } };
+      __boardFixture: { routeTo(route: { tab: string; card: string; projectId?: string }): void; setScope(all: boolean): void };
+    };
+    const bridge = host.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = (name: string, input: Record<string, unknown>) => {
+      if (name !== "api.approvals") return request(name, input);
+      const inScope = input.allProjects || input.projectId === "web" || input.projectId === "api";
+      return Promise.resolve({ ...fixture, scope: { projectId: input.allProjects ? null : input.projectId, allProjects: !!input.allProjects, reason: null },
+        cards: input.cardId ? inScope && input.cardId === target.id ? [target] : [] : [fixture.cards[0]] });
+    };
+    host.__boardFixture.routeTo({ tab: "approvals", card: target.id, projectId: "web" });
+  }, { fixture, target });
+  const card = page.getByRole("article", { name: target.title });
+  await expect(card).toBeVisible();
+  await expect(card).toBeFocused();
+  await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await page.evaluate((id) => {
+    const host = window as unknown as { __boardFixture: { routeTo(route: { tab: string; card: string; projectId: string }): void } };
+    host.__boardFixture.routeTo({ tab: "approvals", card: id, projectId: "api" });
+  }, target.id);
+  await expect(page.getByText("Approval not found in this scope.")).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = window as unknown as { __boardFixture: { setScope(all: boolean): void } };
+    host.__boardFixture.setScope(true);
+  });
+  await expect(card).toBeVisible();
+  await expect(card).toBeFocused();
+  await page.evaluate(() => {
+    const host = window as unknown as { __boardFixture: { routeTo(route: { tab: string; card: string; projectId: string }): void } };
+    host.__boardFixture.routeTo({ tab: "approvals", card: "missing", projectId: "api" });
+  });
+  await expect(page.getByText("Approval not found in this scope.")).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

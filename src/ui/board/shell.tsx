@@ -65,6 +65,14 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, scope,
       const { state, restore } = reduce(navigation, action);
       setNavigation(state);
       if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
+      else if (action.type === "go") {
+        const target = action.route;
+        if ((target.tab === "activity" && (target.item || target.run || target.kind))
+          || (target.tab === "workstreams" && (target.projectId || target.workstream || target.block || target.edit || target.problems))
+          || (target.tab === "teams" && (target.projectId || target.team || target.step !== undefined))) {
+          setViews((previous) => ({ ...previous, [target.tab]: undefined }));
+        }
+      }
     });
   };
   const go: BoardGo = (target, options) => move(options

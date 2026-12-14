@@ -131,6 +131,39 @@ test.describe("Factory report header (F11.5)", () => {
   }
 });
 
+test("standalone links open the run's trusted project and show host rejection", async ({ page }) => {
+  await openRun(page, "factory-round-1");
+  await page.goto(`${page.url()}&reportLinks=ready`);
+  await page.getByRole("button", { name: "Support › QA →" }).click();
+  await page.getByRole("button", { name: "web →" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __boardOpenRequests: unknown[] }).__boardOpenRequests)).toEqual([
+    { route: { tab: "workstreams", workstream: "support", block: "qa" }, projectId: "project-b" },
+    { route: { tab: "teams", team: ".conductor/teams/web.team.json" }, projectId: "project-b" },
+  ]);
+  await expect(page.getByRole("alert")).toContainText("Board refused");
+});
+
+test("standalone report shows an opener transport failure", async ({ page }) => {
+  await openRun(page, "factory-round-1");
+  await page.goto(`${page.url()}&reportLinks=transport`);
+  await page.getByRole("button", { name: "web →" }).click();
+  await expect(page.getByRole("alert")).toContainText("Transport failed");
+});
+
+test("standalone report does not link without a trusted resolved project", async ({ page }) => {
+  await openRun(page, "factory-round-1");
+  await page.goto(`${page.url()}&reportLinks=missing`);
+  await expect(page.getByRole("button", { name: /Support › QA|web →/ })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __boardOpenRequests: unknown[] }).__boardOpenRequests)).toEqual([]);
+});
+
+test("standalone legacy report does not trust project metadata in the document", async ({ page }) => {
+  await openRun(page, "factory-round-1");
+  await page.goto(`${page.url()}&doc=${encodeURIComponent(JSON.stringify({ agentTeamRun: "factory-round-1", projectId: "project-b" }))}`);
+  await expect(page.getByRole("button", { name: /Support › QA|web →/ })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __boardOpenRequests: unknown[] }).__boardOpenRequests)).toEqual([]);
+});
+
 test("a missing run shows the not-found message", async ({ page }) => {
   await openRun(page, "f55-missing");
   await expect(page.getByText("Run f55-missing was not found.")).toBeVisible();

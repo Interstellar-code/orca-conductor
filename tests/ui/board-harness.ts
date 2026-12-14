@@ -6,19 +6,21 @@ import { pathToFileURL } from "node:url";
 import type { BoardScenario, OverviewScenario } from "../../dev/board-fixtures";
 import type { BoardTab } from "../../src/shared/board-views";
 
-let harnessFile: string | undefined;
+const harnessFiles = new Map<boolean, string>();
 const clock = new Date("2026-12-08T17:00:00Z");
 export const BOARD_WIDTHS = [1400, 1100, 800] as const;
 
-export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature }: {
-  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario; width?: number; theme?: "dark" | "light"; feature?: "overview";
+export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature, production = false }: {
+  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario; width?: number; theme?: "dark" | "light"; feature?: BoardTab; production?: boolean;
 } = {}): Promise<string[]> {
+  let harnessFile = harnessFiles.get(production);
   if (!harnessFile) {
     const { project, workerIndex } = test.info();
     mkdirSync(project.outputDir, { recursive: true });
-    const output = join(project.outputDir, `board-harness-worker-${workerIndex}.html`);
-    execFileSync(process.execPath, [resolve("dev/build-board-harness.mjs"), output]);
-    harnessFile = output;
+    const kind = production ? "production" : "fixtures";
+    harnessFile = join(project.outputDir, `board-harness-${kind}-${workerIndex}.html`);
+    execFileSync(process.execPath, [resolve("dev/build-board-harness.mjs"), harnessFile, kind]);
+    harnessFiles.set(production, harnessFile);
   }
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -35,7 +37,7 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
     await expect(page.getByText("This file doesn't point to a software factory.")).toBeVisible();
   } else {
     await expect(page.getByRole("heading", { name: "Software factory", exact: true })).toBeVisible();
-    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    const refresh = page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true });
     if (feature === "overview" && scenario === "loading") await expect(page.getByRole("status").filter({ hasText: "Loading the factory flow" })).toBeVisible();
     else if (feature === "overview" && scenario === "no-project") await expect(page.getByText(/No project is focused/)).toBeVisible();
     else if (scenario === "loading") await expect(refresh).toHaveAttribute("aria-busy", "true");

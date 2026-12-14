@@ -10,6 +10,7 @@ interface OrcaFrame {
   plugin: { request<T = unknown>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T>; on(name: string, handler: (data: any) => void): { dispose(): void } };
   on(event: string, handler: (data: any) => void): { dispose(): void };
   shell?: { openExternal(url: string): Promise<{ opened: boolean }> };
+  files?: { saveAs(options: { suggestedName: string; mimeType?: string; data: string }): Promise<{ status: "saved" | "cancelled" }> };
   document?: {
     get(): Promise<{ version: number; readOnly: boolean; content: { kind: "text"; text: string } }>;
     onDidChange(handler: (doc: { version: number; readOnly: boolean; content: { kind: "text"; text: string } }) => void): { dispose(): void };
@@ -25,6 +26,20 @@ declare global {
 }
 
 export const orca = (): OrcaFrame => window.orca;
+
+export function syncTheme(): void {
+  orca()?.on?.("theme", ({ colorScheme }: { colorScheme: string }) => {
+    document.documentElement.classList.toggle("light", colorScheme === "light");
+    document.documentElement.classList.toggle("dark", colorScheme !== "light");
+  });
+}
+
+export function onPanelScope(handler: (allProjects: boolean) => void): () => void {
+  const sub = orca().plugin.on("board-scope", (value: unknown) => {
+    if (typeof value === "boolean") handler(value);
+  });
+  return () => sub.dispose();
+}
 
 type Handlers = Api;
 type Input<K extends keyof Handlers> = Parameters<Handlers[K]> extends [] ? Record<string, never> : Parameters<Handlers[K]>[0];

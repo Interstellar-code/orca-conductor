@@ -18,7 +18,7 @@ export class EventLog {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
   private automationCache?: { at: string; latest: Map<string, FactoryEvent>; future: FactoryEvent[]; loading?: Promise<void> };
-  onChange?: () => void;
+  onChange?: (event: FactoryEvent) => void;
 
   constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log"> = {}) {
     this.lockOptions = { ...options, loggedBusy: new Set() };
@@ -159,7 +159,7 @@ export class EventLog {
       await lock.release();
     }
     this.cacheAutomation(event);
-    this.onChange?.();
+    this.onChange?.(event);
     return event;
   }
 

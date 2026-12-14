@@ -1,0 +1,21 @@
+.ba-layout { display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.ba-list, .ba-detail { min-width: 0; }
+.ba-list > input { box-sizing: border-box; max-width: 100%; width: 340px; }
+.ba-filters, .ba-actions, .ba-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ba-filters label { display: flex; flex-direction: column; gap: 3px; }
+.ba-row { display: flex; flex-direction: column; width: 100%; text-align: left; gap: 5px; padding: 12px; min-width: 0; }
+.ba-row span { max-width: 100%; overflow-wrap: anywhere; }
+.ba-row b { overflow-wrap: anywhere; }
+.ba-detail section { margin: 20px 0; overflow-wrap: anywhere; }
+.ba-detail section > button { display: block; max-width: 100%; }
+.ba-actions > span { position: relative; }
+.ba-menu { position: absolute; z-index: 1; display: flex; flex-direction: column; min-width: 180px; background: var(--surface, #222); border: 1px solid var(--border, #666); }
+.ba-menu button { text-align: left; }
+.ba-export textarea { box-sizing: border-box; display: block; width: 100%; min-height: 12em; margin-top: 8px; }
+.ba-back { display: none; }
+@media (max-width: 959px) {
+  .ba-layout { display: block; }
+  .ba-detail { display: none; }
+  .ba-show-detail .ba-list { display: none; }
+  .ba-show-detail .ba-detail, .ba-back { display: block; }
+}

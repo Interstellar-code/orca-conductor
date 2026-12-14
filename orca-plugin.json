@@ -42,6 +42,13 @@
     ],
     "customEditors": [
       {
+        "id": "factory-board",
+        "title": "Conductor Board",
+        "extensions": [".factory-board.json"],
+        "entry": "dist/factory-board.html",
+        "priority": "default"
+      },
+      {
         "id": "team",
         "title": "Team",
         "extensions": [
@@ -61,6 +68,10 @@
       }
     ],
     "commands": [
+      {
+        "id": "conductor.openFactory",
+        "title": "Conductor: Open Factory Board"
+      },
       {
         "id": "conductor.openLatestReport",
         "title": "Conductor: Open the latest run report"

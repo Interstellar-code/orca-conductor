@@ -1,0 +1,31 @@
+import { useRunDetail } from "../../run/data";
+import { RunReport } from "../../run/report";
+import { t } from "../../i18n";
+import { Button, Spinner } from "../../kit";
+import type { BoardRunRow } from "../../../worker/board-runs-api";
+import type { BoardTab } from "../../../shared/board-views";
+import type { BoardGo, BoardScope } from "../tabs";
+
+export function RunDetail({ row, scope, go, hasTab }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
+  const factory = row.factory;
+  if (!row.archived) return <RunReport runId={row.id} embedded team={row.team} boardHref={(to, run) => {
+    if (!row.projectId || ("projectId" in scope && row.projectId !== scope.projectId)) return null;
+    const project = "allProjects" in scope ? { projectId: row.projectId } : {};
+    if (to === "where" && hasTab("workstreams") && factory?.workstreamId) return { tab: "workstreams", workstream: factory.workstreamId, ...(factory.blockId ? { block: factory.blockId } : {}), ...project };
+    const file = run.boardLocator?.projectId === row.projectId ? run.boardLocator.team?.file : null;
+    return to === "team" && hasTab("teams") && file ? { tab: "teams", team: file, ...project } : null;
+  }} onBoardNavigate={(route) => go(route, { from: "runs" })} />;
+  return <LiteRun row={row} go={go} hasTab={hasTab} />;
+}
+
+function LiteRun({ row, go, hasTab }: { row: BoardRunRow; go: BoardGo; hasTab(tab: BoardTab): boolean }) {
+  const { run, loading, error, refresh } = useRunDetail(row.id);
+  if (loading) return <div role="status" className="row"><Spinner />{t("report.loading")}</div>;
+  if (error && !run) return <div role="alert">{t("report.error", { error })} <Button size="sm" onClick={() => void refresh()}>{t("app.retry")}</Button></div>;
+  if (!run) return <p>{t("board.runs.notFound")}</p>;
+  return <div className="board-runs-lite stack"><h2>{run.title}</h2><p>{t("report.archivedBadge")}</p>
+    <section><h3>{t("session.brief")}</h3><p>{run.brief?.goal ?? run.brief?.title}</p><p>{t("session.round", { round: run.round, rounds: run.rounds })}</p></section>
+    <section><h3>{t("app.members")}</h3><div className="row wrap">{run.members.map((member) => <span key={member.agentId}>{member.title}</span>)}</div></section>
+    <p>{t("board.runs.archivedNotice")}</p>{hasTab("archive") && <Button onClick={() => go({ tab: "archive", run: row.id }, { from: "runs" })}>{t("board.runs.openArchive")}</Button>}
+  </div>;
+}

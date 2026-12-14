@@ -1,11 +1,14 @@
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
-import type { FactorySettingsView, FactoryStatusResult, FactorySummary } from "../src/shared/views";
+import type { FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
+import type { BoardRunRow } from "../src/worker/board-runs-api";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "no-tabs", "leave-guard",
+  "board", "older", "runs-board", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -50,12 +53,45 @@ export function fixtureFor(scenario: BoardScenario) {
     const settings = defaultFactorySettings();
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
+    if (scenario === "settings" || scenario === "settings-unconfigured") {
+      settings.gates.reworkLimit = 2;
+      settings.gates.escalateAfterHours = 4;
+    }
     const state = status(id);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
-      source: "file", revision: "fixture", settings, paused: state.ok && state.paused,
-      pausedSince: state.ok ? state.pausedSince : null, decisions: [] };
+      source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings, paused: state.ok && state.paused,
+      pausedSince: state.ok ? state.pausedSince : null, decisions: resolveDecisionPoints(settings) };
   }
   return { allProjects, projects, link, summary, status, settings };
+}
+
+export const boardRunsFixture: BoardRunRow[] = [
+  { id: "first", title: "First live run", status: "needs" },
+  { id: "second", title: "Second live run", status: "working" },
+  { id: "ended", title: "Ended run", status: "ended" },
+].map(({ id, title, status }) => ({
+  id, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", factory: null, archived: false, projectId,
+  meta: { where: null, detail: null }, round: null, tasks: { done: 0, total: 0 }, endReason: null, startedAt: ago(60),
+  endedAt: status === "ended" ? ago(5) : null,
+}));
+
+const buildTeamFile = ".conductor/teams/build.team.json";
+export const boardTeamsFixture = {
+  files: [{ file: buildTeamFile, title: "Build", team: { ...PRESET_TEAMS[0]!.team, name: "Build" }, errors: [] }],
+  presets: [], usage: null,
+};
+
+export function boardRunDetail(id: string): RunDetail | null {
+  const row = boardRunsFixture.find((run) => run.id === id);
+  if (!row) return null;
+  return {
+    id, title: row.title, mode: "team", archived: false, itemId: null, leadAgentId: "lead", reason: "",
+    boardLocator: { projectId: row.projectId, team: { title: "Build", file: buildTeamFile } },
+    status: row.endedAt ? "closed" : "active", round: 1, rounds: 2, planApproval: false, createdAt: row.startedAt,
+    updatedAt: row.endedAt ?? row.startedAt, endedAt: row.endedAt, endReason: null, outcome: null, outcomeBy: null,
+    derivedOutcome: null, outcomeNote: "", supersededBy: null, brief: null, plan: null, signals: null, leadReadSeq: 0,
+    members: [], tasks: [], posts: [], claims: [], events: [], batches: [],
+  };
 }
 
 const secondsAgo = (seconds: number) => new Date(now - seconds * 1_000).toISOString();

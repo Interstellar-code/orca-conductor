@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BOARD_TABS, parseBoardLink, type BoardProjectView, type BoardRoute } from "../src/shared/board-views";
 import { BoardHeader } from "../src/ui/board/header";
 import { OverviewTab } from "../src/ui/board/overview/OverviewTab";
+import { boardRegistry } from "../src/ui/board/registry";
 import { useLeaveGuard } from "../src/ui/board/leave-guard";
 import { BoardShell } from "../src/ui/board/shell";
 import { BoardStrip } from "../src/ui/board/strip";
@@ -88,6 +89,10 @@ if (scenario === "long-text") {
 const params = new URLSearchParams(location.search);
 const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
 const initialRoute = tab ? { tab } : undefined;
+const feature = params.get("feature");
+if (tab && tab !== "overview" && (feature === tab || (tab === "activity" && (scenario === "board" || scenario === "older")))) {
+  registry[tab] = boardRegistry(projects)[tab];
+}
 if (tab === "overview" && params.get("feature") === "overview" && registry.overview) {
   if (params.get("scenario") === "workstreams-off") delete registry.workstreams;
   if (params.get("runs") === "off") delete registry.runs;

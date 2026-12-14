@@ -386,6 +386,20 @@ describe("the widened archive rows", () => {
     expect(reopened.archivedRuns()[0]).toMatchObject({ id: runId(1), projectPath: "/repo/one", team: "notes" });
   });
 
+  it("backfills archive search fields without replacing existing index display fields", async () => {
+    const run = { ...closedRun(runId(1), T), itemId: "I1", workstream: "flow", block: "review", workstreamName: "Flow", blockTitle: "Review", outcomeNote: "Finished work" };
+    await store.create(run);
+    await store.archiveRun(run.id);
+    const path = join(root, ".data", "archive", "index.json");
+    const index = JSON.parse(readFileSync(path, "utf8"));
+    delete index.rows[0].archiveSummary;
+    index.rows[0].title = "Saved title";
+    writeFileSync(path, JSON.stringify(index));
+    const reopened = new Store(join(root, ".data"), (message) => logged.push(message));
+    await reopened.load();
+    expect(reopened.archivedRuns()[0]).toMatchObject({ title: "Saved title", archiveSummary: { itemId: "I1", workstream: "flow", block: "review", workstreamName: "Flow", blockTitle: "Review", notes: "Finished work" } });
+  });
+
   it("does not rebuild a version 2 index: it keeps the rows on disk", async () => {
     await store.setLead(lead("/repo/one", "one"));
     await store.create(closedRun(runId(1), T));

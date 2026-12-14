@@ -446,6 +446,8 @@ export interface RunDetail extends RunEndFields {
   id: string;
   itemId: string | null;
   factory?: RunFactory;
+  /** Navigation context resolved from persisted run/session identity, never from the focused workspace. */
+  boardLocator?: { projectId: string | null; team: { title: string; file: string | null } | null };
   archived: boolean;
   /** The lead's terminal. */
   leadAgentId: string;

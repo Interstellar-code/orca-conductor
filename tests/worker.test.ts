@@ -2046,7 +2046,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     number: 44, title: "Handle a bug", body: "See src/ui/panel.tsx", state: "open" as const,
     url: `https://github.com/${repository}/issues/44`, labels: ["factory", "bug"], author: "tester", createdAt: "2026-03-01T10:00:00Z",
   }]);
-  const commands = new Map<string, (input: unknown) => unknown>();
+  const commands = new Map<string, (input: unknown, context?: Parameters<Parameters<OrcaWorker["panels"]["handle"]>[1]>[1]) => unknown>();
   const fakeHost: OrcaWorker = {
     ...worker,
     host: {
@@ -2058,7 +2058,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     panels: {
       ...worker.panels,
       handle: (name, handler) => {
-        commands.set(name, (input) => handler(input, {}));
+        commands.set(name, (input, context = {}) => handler(input, context));
         return { dispose() { commands.delete(name); } };
       },
     },
@@ -2088,6 +2088,12 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
         addLabel: async () => { throw new Error("Scheduled intake must not alter remote labels."); },
       }) },
     });
+    await expect(commands.get("api.intakeAutomations")!({ projectId, create: true })).rejects.toThrow("only available from the CLI");
+    expect(commands.has("api.installFlowPreset")).toBe(false);
+    const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
+    await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
+    await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     const persisted = new WorkItems(namespace);
     if (!enabled) {
       expect(scheduledTick).toBeUndefined();

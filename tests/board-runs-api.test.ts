@@ -73,6 +73,11 @@ describe("board runs reads", () => {
     expect(await api.boardRunInfo({ runId: "run", projectId: "B" })).toMatchObject({ runId: "run", projectId: "B", worktreePath: "/repo", worktreeExists: true, canStop: true, ask: { agentId: "a", question: "Which?" } });
     expect(await api.boardRunInfo({ runId: "run", projectId: "A" })).toBeNull();
     expect(detailReads).toEqual(["run"]);
+    expect(await api.boardRunDetail({ runId: "run", projectId: "A" })).toBeNull();
+    expect(await api.boardRunDetail({ runId: "missing", allProjects: true })).toBeNull();
+    expect(detailReads).toEqual(["run"]);
+    expect(await api.boardRunDetail({ runId: "run", allProjects: true })).toBe(detail);
+    expect(detailReads).toEqual(["run", "run"]);
   });
 
   it("rejects malformed or contradictory selectors and run ids", async () => {

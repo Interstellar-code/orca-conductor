@@ -19,12 +19,12 @@ export type BoardTab = (typeof BOARD_TABS)[number]["id"];
 
 const id = z.string().optional();
 const flag = z.literal(true).optional();
-const boardRoute = z.discriminatedUnion("tab", [
+export const boardRouteSchema = z.discriminatedUnion("tab", [
   z.strictObject({ tab: z.literal("overview") }),
   z.strictObject({ tab: z.literal("inbox") }),
-  z.strictObject({ tab: z.literal("approvals"), card: id }),
-  z.strictObject({ tab: z.literal("workstreams"), workstream: id, block: id, edit: flag, problems: flag }),
-  z.strictObject({ tab: z.literal("teams"), team: id, step: z.int().nonnegative().optional() }),
+  z.strictObject({ tab: z.literal("approvals"), card: id, projectId: id }),
+  z.strictObject({ tab: z.literal("workstreams"), workstream: id, block: id, edit: flag, problems: flag, projectId: id }),
+  z.strictObject({ tab: z.literal("teams"), team: id, step: z.int().nonnegative().optional(), projectId: id }),
   z.strictObject({ tab: z.literal("runs"), run: id, start: flag }),
   z.strictObject({ tab: z.literal("archive"), run: id }),
   // M5 F18 adds digest navigation and its decoding.
@@ -32,10 +32,10 @@ const boardRoute = z.discriminatedUnion("tab", [
   z.strictObject({ tab: z.literal("settings"), section: id, command: id, new: flag }),
 ]);
 
-export type BoardRoute = z.infer<typeof boardRoute>;
+export type BoardRoute = z.infer<typeof boardRouteSchema>;
 
 export function normalizeBoardRoute(route: BoardRoute): BoardRoute {
-  const parsed = boardRoute.safeParse(route);
+  const parsed = boardRouteSchema.safeParse(route);
   return parsed.success ? parsed.data : { tab: route.tab };
 }
 

@@ -1,0 +1,12 @@
+.board-approval-stats, .board-plan-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.board-plan-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.board-approval-stat { display: flex; flex-direction: column; gap: 6px; border-top: 2px solid var(--muted-fg); min-width: 0; }
+.board-approval-stat strong { font-size: 20px; font-weight: 750; }
+.board-approval-stat.tone-warn { border-top-color: var(--warn); }
+.board-approval-stat.tone-plans { border-top-color: var(--c-plans); }
+.board-approval-stat.tone-bad { border-top-color: var(--bad); }
+.board-approval-stat.tone-ok { border-top-color: var(--ok); }
+.board-approval-columns { display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); align-items: start; gap: 20px; }
+.board-approval-columns > section { min-width: 0; }
+@media (max-width: 900px) { .board-approval-columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .board-approval-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

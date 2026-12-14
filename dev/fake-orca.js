@@ -79,6 +79,7 @@
   const checksId = "factory-round-2-checks";
   const detailRequests = [];
   window.__runDetailRequests = detailRequests;
+  window.__boardOpenRequests = [];
   let checksSettled = false;
   let checksFault = factoryCase === "initial-error";
   let checksHold;
@@ -1103,8 +1104,17 @@
           if (input.runId.startsWith("RARC")) return archiveDetail(input.runId);
           const detail = fixtures[input.runId];
           if (!detail) return null;
+          if (params.has("reportLinks")) return { ...detail, boardLocator: {
+            projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
+            team: { title: "web", file: ".conductor/teams/web.team.json" },
+          } };
           if (checksSettled && input.runId === checksId) return { ...detail, factory: { ...detail.factory, waitingOn: null } };
           return JSON.parse(JSON.stringify(detail));
+        }
+        if (name === "api.openBoard") {
+          window.__boardOpenRequests.push(input);
+          if (params.get("reportLinks") === "transport") throw new Error("Transport failed");
+          return { ok: false, error: { code: "host_failed", path: "/project/b", message: "Board refused" } };
         }
         if (name === "api.openReport") {
           if (archive === "workspace-missing" && input.runId === "RARC003") return { ok: false, error: "This run's workspace no longer exists." };

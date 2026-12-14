@@ -23,6 +23,7 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
   const view = headerOf(data, now);
   const waiting = view.waiting === null ? null : t("board.header.waitingOnYou", { count: view.waiting });
   const automation = view.failedAutomation ? t("board.error.automation", { name: view.failedAutomation }) : null;
+  const paused = data.statuses.filter((state) => state === true).length;
   return <header className="fb-header">
     <span className="fb-header-icon"><Icon name="boxes" size={22} /></span>
     <div className="fb-heading stack">
@@ -34,6 +35,11 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
         {scope !== null && <Segmented value={scope} options={scopeOptions} onChange={selectScope} />}
       </div>
       {projectMissing && <p className="fb-project-missing" role="status">{t("board.projectGone")}</p>}
+      {view.status && paused > 0 && <p className="fb-note" role="status">
+        {view.paused ? t("board.banner.paused") : t("board.banner.mixed", { paused, total: data.statuses.length })}{" "}
+        {t("board.banner.note")}{" "}
+        {t(scope === "all" ? "board.pause.resumeAllUnavailable" : "board.pause.resumeUnavailable")}
+      </p>}
     </div>
     <div className="fb-actions row wrap">
       {(loading || view.note) && <span className="fb-note" role="status">

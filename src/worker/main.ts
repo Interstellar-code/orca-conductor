@@ -15,7 +15,7 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi, createApprovalReads } from "./api";
+import { createApi, createApprovalReads, type Api } from "./api";
 import { createApprovalActions } from "./approval-actions";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
 import { createApprovalOwnerActions } from "./approval-owner-actions";
@@ -30,6 +30,7 @@ import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
 import { EventLog } from "./event-log";
+import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { FactoryState } from "./factory-state";
@@ -509,16 +510,32 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
+  const overviewHistory = createOverviewHistory(eventLog);
   const api = createApi({
-    adapter, store, workItems, eventLog, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
     approvalReads: approvalQueue.reads,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
   });
+  const boardMethods = new Set<string>([
+    "approvals", "archiveDetail", "archiveExport", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
+    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTeams",
+    "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
+    "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openTeamFile",
+    "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
+  ] satisfies (keyof Api)[]);
   for (const [name, handler] of Object.entries(api)) {
+    // Preset installation is a CLI operation, not a frame capability.
+    if (name === "installFlowPreset") continue;
     const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
+      const caller: unknown = context?.panel;
+      if (caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
+        && "contributionId" in caller && caller.contributionId === "factory-board" && !boardMethods.has(name)) {
+        throw new Error("This operation is not available in the Factory Board.");
+      }
+      if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");
       // Generic requests do not get host authority; only these frame-only settings methods do.
       return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {},
         name === "pause" ? (fromPanel(context) ? "panel" : "socket") : settingsWrite ? context : undefined));
@@ -561,7 +578,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const itemId = store.get(runId)?.itemId;
     if (itemId) void engine.observeItem(itemId).catch((error) => orca.log(`Factory run observation: ${String(error)}`));
   });
-  eventLog.onChange = runChanges.schedule;
+  eventLog.onChange = (event) => {
+    overviewHistory.observe(event);
+    runChanges.schedule();
+  };
   intakeStore.onChange = runChanges.schedule;
   intake.onChange = runChanges.schedule;
 
@@ -627,6 +647,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
 
   // ----- Commands
+  orca.commands.register("conductor.openFactory", async () => {
+    const result = await api.openBoard();
+    return result.ok ? undefined : result.error.message;
+  });
   orca.commands.register("conductor.openLatestReport", async () => {
     const run = store.allRuns().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
     if (!run) return "No team run yet.";
