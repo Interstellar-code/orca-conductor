@@ -1,0 +1,90 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { normalizeBoardRoute, type BoardRoute, type BoardTab } from "../../shared/board-views";
+import { t } from "../i18n";
+import { Button, Empty } from "../kit";
+import { LeaveGuardContext, requestMove, type LeaveChoice, type LeaveGuard } from "./leave-guard";
+import { reduce, type BoardAction, type BoardState } from "./router";
+import { BoardTabBar } from "./tab-bar";
+import { readyTabs, type BoardGo, type BoardScope, type BoardTabs } from "./tabs";
+
+function LeaveDialog({ message, choose }: { message: string; choose(choice: LeaveChoice): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="fb-dialog" aria-labelledby="fb-leave-message" onCancel={(event) => {
+    event.preventDefault();
+    choose("keep-editing");
+  }}>
+    <p id="fb-leave-message" className="fb-leave-message">{message}</p>
+    <div className="row wrap">
+      <Button onClick={() => choose("keep-editing")}>{t("board.leave.keepEditing")}</Button>
+      <Button variant="danger" onClick={() => choose("discard")}>{t("board.leave.discard")}</Button>
+    </div>
+  </dialog>;
+}
+
+type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean };
+
+export function BoardShell({ registry, initialRoute, subscribeNavigation, scope, refreshKey = 0, renderHeader, overview }: {
+  registry: BoardTabs;
+  initialRoute?: BoardRoute;
+  subscribeNavigation?: (go: (route: BoardRoute) => void) => () => void;
+  scope: BoardScope;
+  refreshKey?: number;
+  renderHeader(navigation: ShellNavigation): ReactNode;
+  overview?: ReactNode;
+}) {
+  const tabs = readyTabs(registry);
+  const [navigation, setNavigation] = useState<BoardState>(() => ({
+    route: initialRoute && registry[initialRoute.tab] ? normalizeBoardRoute(initialRoute) : { tab: tabs[0]?.id ?? "overview" },
+    back: null,
+  }));
+  const [views, setViews] = useState<Partial<Record<BoardTab, unknown>>>({});
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const guard = useRef<LeaveGuard | null>(null);
+  const resolveChoice = useRef<((choice: LeaveChoice) => void) | null>(null);
+  const register = useCallback((value: LeaveGuard) => {
+    guard.current = value;
+    return () => { if (guard.current === value) guard.current = null; };
+  }, []);
+  const choose = (choice: LeaveChoice) => {
+    const resolve = resolveChoice.current;
+    resolveChoice.current = null;
+    setPrompt(null);
+    resolve?.(choice);
+  };
+  useEffect(() => () => { resolveChoice.current?.("keep-editing"); }, []);
+
+  const { route, back } = navigation;
+  const move = (action: BoardAction) => {
+    const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
+    if (!destination || !registry[destination] || resolveChoice.current) return;
+    void requestMove(guard.current, (message) => new Promise<LeaveChoice>((resolve) => {
+      resolveChoice.current = resolve;
+      setPrompt(message);
+    }), () => {
+      const { state, restore } = reduce(navigation, action);
+      setNavigation(state);
+      if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
+    });
+  };
+  const go: BoardGo = (target, options) => move(options
+    ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
+    : { type: "go", route: target });
+  const inbound = useRef(go);
+  useLayoutEffect(() => { inbound.current = go; });
+  useEffect(() => subscribeNavigation?.((target) => inbound.current(target)), [subscribeNavigation]);
+  const active = tabs.find(({ id }) => id === route.tab);
+  const Component = registry[route.tab]?.Component;
+  return <main className="fb-shell">
+    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]) })}
+    {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
+    {active && route.tab === "overview" && overview}
+    {active && Component ? <section key={active.id} aria-label={active.label}>
+      <LeaveGuardContext.Provider value={register}>
+        <Component scope={scope} route={route} go={go} refreshKey={refreshKey} viewState={views[route.tab]}
+          setViewState={(value) => setViews((previous) => ({ ...previous, [route.tab]: value }))} />
+      </LeaveGuardContext.Provider>
+    </section> : <Empty>{t("board.noTabs")}</Empty>}
+    {prompt !== null && <LeaveDialog message={prompt} choose={choose} />}
+  </main>;
+}

@@ -1152,6 +1152,7 @@ export const STRINGS = {
     "allProjects": "All projects"
    },
    "strip": {
+    "label": "Factory status",
     "intake": "Intake",
     "githubLabel": "GitHub label",
     "manual": "Manual",

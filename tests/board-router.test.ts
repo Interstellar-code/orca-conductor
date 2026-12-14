@@ -76,6 +76,14 @@ describe("board reducer", () => {
 });
 
 describe("requestMove", () => {
+  it("discards only on confirmation, before moving", async () => {
+    const events: string[] = [];
+    const guard = { dirty: true, message: "Unsaved", onDiscard: () => events.push("discard") };
+    await requestMove(guard, async () => "keep-editing", () => events.push("move"));
+    expect(events).toEqual([]);
+    await requestMove(guard, async () => "discard", () => events.push("move"));
+    expect(events).toEqual(["discard", "move"]);
+  });
   it.each(["tab", "go", "worker"])("keeps a dirty draft in place after Keep editing for %s", async (source) => {
     const action = source === "tab" ? { type: "tab", tab: "runs" } as const
       : source === "go" ? { type: "go", route: runs, from: "activity", snapshot } as const
