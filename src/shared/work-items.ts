@@ -55,6 +55,8 @@ type WorkItemRouting = z.output<typeof workItemRoutingSchema> & { flow: ItemFlow
 /** An event's id: the month it belongs to and its physical slot, padded to at least six digits. */
 export const EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
 
+export const REOPEN_RUN_ID = /^R[0-9A-F]{8}$/;
+
 export interface WorkItemSourceRef {
   kind: WorkItemSource;
   /** The source's own id: a GitHub issue number, a Dart task id. */
@@ -96,6 +98,8 @@ export interface WorkItem extends WorkItemRouting {
   projectPath: string | null;
   projectName: string | null;
   visits: WorkItemVisit[];
+  /** Context carried into the Inbox when an archived run is reopened. */
+  reopenNotes?: { runId: string; at: string; note: string }[];
   createdAt: string;
   /** Item worktree retained even when the item returns to the Inbox. */
   workspacePath?: string | null;
@@ -368,6 +372,9 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (!isSource(value.source)) return null;
   if (!isStatus(value.status)) return null;
   if (value.details !== undefined && typeof value.details !== "string") return null;
+  if (value.reopenNotes !== undefined && (!Array.isArray(value.reopenNotes) || value.reopenNotes.some((entry) =>
+    !isPlainObject(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId)
+    || !isTimestamp(entry.at) || typeof entry.note !== "string" || entry.note.length > 400))) return null;
   if (value.projectPath !== undefined && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== undefined && value.projectName !== null && typeof value.projectName !== "string") return null;
   if (value.workspacePath !== undefined && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;

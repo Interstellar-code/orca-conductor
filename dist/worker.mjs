@@ -21532,6 +21532,7 @@ var workItemRoutingSchema = external_exports.object({
   goesTo: external_exports.strictObject({ workstream: external_exports.string().regex(/^[^/]+$/), block: external_exports.string().regex(/^[^/]+$/).nullable() }).nullable().default(null)
 });
 var EVENT_ID = /^\d{4}-\d{2}-\d{6,}$/;
+var REOPEN_RUN_ID = /^R[0-9A-F]{8}$/;
 var TIMESTAMP_WITH_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 function daysInMonth(year, month) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -21667,6 +21668,7 @@ function normalizeWorkItem(value) {
   if (!isSource(value.source)) return null;
   if (!isStatus(value.status)) return null;
   if (value.details !== void 0 && typeof value.details !== "string") return null;
+  if (value.reopenNotes !== void 0 && (!Array.isArray(value.reopenNotes) || value.reopenNotes.some((entry) => !isPlainObject2(entry) || typeof entry.runId !== "string" || !REOPEN_RUN_ID.test(entry.runId) || !isTimestamp(entry.at) || typeof entry.note !== "string" || entry.note.length > 400))) return null;
   if (value.projectPath !== void 0 && value.projectPath !== null && typeof value.projectPath !== "string") return null;
   if (value.projectName !== void 0 && value.projectName !== null && typeof value.projectName !== "string") return null;
   if (value.workspacePath !== void 0 && value.workspacePath !== null && typeof value.workspacePath !== "string") return null;
@@ -28276,6 +28278,47 @@ var WorkItems = class {
       return true;
     });
   }
+  /** The caller holds project protection; the archive check runs while the item lock is held. */
+  async reopen(id9, input2) {
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    let changed = false;
+    try {
+      if (!isWorkItemId(id9) || typeof input2.runId !== "string" || !REOPEN_RUN_ID.test(input2.runId) || !isTimestamp(input2.now) || !input2.operationId.trim()) throw new Error("Invalid reopen input.");
+      const record2 = await this.read(id9);
+      if (!record2) return { ok: false, reason: record2 === null ? "item-damaged" : "item-gone" };
+      const item = record2.item;
+      if (item.projectId !== input2.projectId || record2.revision !== input2.expectedRevision) return { ok: false, reason: "item-moved" };
+      if (item.status !== "ended") return { ok: false, reason: item.status === "shipped" ? "item-shipped" : "item-moved" };
+      if (item.visits.at(-1)?.runId !== input2.runId) return { ok: false, reason: "item-moved" };
+      if (record2.gateIntent) throw new PendingGateActionError();
+      const note = await input2.archiveNote();
+      if (note === null) return { ok: false, reason: "run-gone" };
+      closeVisit(item, input2.now);
+      retainWorktree(item);
+      item.flow = null;
+      item.status = "open";
+      (item.reopenNotes ??= []).push({ runId: input2.runId, at: input2.now, note: note.slice(0, 400) });
+      item.updatedAt = input2.now;
+      record2.revision++;
+      const event = flowEventSchema.parse({ operationId: JSON.stringify(["reopen", id9, record2.revision]), at: input2.now, event: {
+        kind: "you",
+        action: "reopened",
+        actor: "user",
+        itemId: id9,
+        projectId: input2.projectId,
+        runId: input2.runId,
+        text: `Reopened ${id9} from ${input2.runId}`
+      } });
+      if (record2.flowOutbox?.some((entry) => entry.operationId === event.operationId)) throw new Error("Reopen operation id is already in use.");
+      (record2.flowOutbox ??= []).push(event);
+      await this.write(record2);
+      changed = true;
+      return { ok: true, item };
+    } finally {
+      await lock.release();
+      if (changed) this.onChange?.();
+    }
+  }
   async returnToInbox(id9, note, now2) {
     if (typeof note !== "string") throw new Error("note must be a string.");
     return this.update(id9, now2, (item) => {
@@ -28382,13 +28425,20 @@ var WorkItems = class {
   /** Append/notify outside the item lock. If append succeeded before a crash, appendOnce adopts the original row. */
   async replayFlowEvents(recordOnce) {
     for await (const { itemId, entry } of this.pendingFlowEvents()) {
-      await recordOnce(entry.operationId, entry.event, entry.at);
+      const acknowledged = await recordOnce(entry.operationId, entry.event, entry.at);
+      if (entry.event.kind === "you" && entry.event.action === "reopened") {
+        const expected = normalizeEventInput(entry.event);
+        const actual = normalizeEventInput(acknowledged);
+        if (!expected.ok || !actual.ok || !isDeepStrictEqual3(expected.value, actual.value) || !acknowledged || typeof acknowledged !== "object" || !("at" in acknowledged) || acknowledged.at !== entry.at) {
+          throw new Error("Reopen audit acknowledgement does not match the pending event.");
+        }
+      }
       const lock = await acquireWorkLock(this.dir, this.lockOptions);
       try {
         const record2 = await this.requireRecord(itemId);
         const pending = record2.flowOutbox;
         const index = pending?.findIndex((row3) => row3.operationId === entry.operationId) ?? -1;
-        if (pending && index !== -1) {
+        if (pending && index !== -1 && isDeepStrictEqual3(pending[index], entry)) {
           pending.splice(index, 1);
           if (!pending.length) delete record2.flowOutbox;
           await this.write(record2);
