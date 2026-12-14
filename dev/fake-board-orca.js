@@ -1,4 +1,41 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
+import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+
+function projectWorkstreams({ projectId, name: projectName }) {
+  const root = `/fixtures/${projectId}`;
+  const filesByName = new Map(fixtureTeamFiles.map((file) => [file.title, file]));
+  const teams = new Map(fixtureTeamFiles.map(({ file: teamKey }) => [teamKey, { projectId, teamKey, stages: [] }]));
+  const flows = [];
+  const workstreams = [];
+  for (const id of Object.keys(flowFixtures).sort()) {
+    const { flow, stages, live } = flowFixtures[id];
+    const { inFlight, ...counts } = live.summary;
+    const digest = `fixture-${id}`;
+    flows.push({ id, flow, counts, digest, path: `${root}/.conductor/workstreams/${id}.flow.json`,
+      stageNumbers: stages, problems: live.problems, modifiedAt: new Date(fixtureNow).toISOString() });
+    const liveByBlock = new Map(live.blocks.map((block) => [block.id, block.live]));
+    const blocks = flow.blocks.map((block) => {
+      const file = block.kind === "team" ? filesByName.get(block.team) : undefined;
+      const team = file?.file ?? null;
+      if (team) teams.get(team).stages.push({ projectId, workstreamId: id, workstream: flow.name, blockId: block.id, stageTitle: block.title });
+      return { id: block.id, kind: block.kind, title: block.title, stage: stages[block.id] ?? null, team,
+        lead: file ? { agent: file.team.lead.agent, model: file.team.lead.model ?? null } : null,
+        roles: file?.team.roles.length ?? null, skills: block.kind === "team" ? block.skills : [],
+        exit: block.kind === "team" ? block.exit : null, reworkMax: block.kind === "team" ? block.reworkMax ?? null : null,
+        live: liveByBlock.get(block.id) ?? { items: 0, state: "idle" }, ...(block.kind === "command" && { last: null }) };
+    });
+    const running = live.running.map((row) => ({
+      ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
+      go: row.go ? { ...row.go, projectId } : null,
+    }));
+    workstreams.push({ projectId, projectName, id, name: flow.name, color: flow.color, digest,
+      summary: { ...counts, inFlight }, blocks, problems: live.problems, running });
+  }
+  return { flows, live: { workstreams, teams: [...teams.values()] } };
+}
+
 (() => {
   const params = new URLSearchParams(location.search);
   document.documentElement.className = params.get("theme") === "light" ? "light" : "dark";
@@ -8,13 +45,15 @@
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } = BoardFixtures;
   const openedAt = Date.now();
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  const workstreamProject = fixture.projects[0];
+  let workstreamData;
+  const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
   const listeners = new Map();
   const requests = [];
   const overviewRequests = [];
@@ -135,6 +174,18 @@
               ...(allProjects ? { intake: 6, inFlight: 9, waitingOnYou: 5, shippedThisWeek: 2, escalations: 2 } : {}),
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
           }
+          case "api.flows": {
+            const config = fixture.settings(input.projectId);
+            if (!config.ok) return config;
+            const installed = input.projectId === workstreamProject.projectId;
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? workstreams().flows : [],
+              bad: [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
+          }
+          case "api.workstreams":
+            return input.allProjects || input.projectId === workstreamProject.projectId
+              ? workstreams().live : { workstreams: [], teams: [] };
+          case "api.teamFiles":
+            return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns":
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-starting") return [{ ...boardRunsFixture[0], id: "lead:starting", kind: "starting", title: "Starting run" }];
