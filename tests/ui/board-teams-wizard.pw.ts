@@ -185,10 +185,22 @@ test("narrow role drawer contains keyboard focus and restores it after discardin
     expect(await page.evaluate(() => document.activeElement === document.body || Boolean(document.activeElement?.closest("dialog[open]")))).toBe(true);
   }
   await name.fill("temporary");
-  await page.keyboard.press("Escape");
+  const agent = dialog.getByRole("combobox", { name: "Agent" });
+  await agent.focus();
+  await expect(dialog.getByRole("listbox")).toBeVisible();
+  await agent.press("Escape");
+  await expect(dialog.getByRole("listbox")).toHaveCount(0);
+  await expect(agent).toBeFocused();
   const keep = dialog.getByRole("button", { name: "Keep editing" });
+  await expect(keep).toHaveCount(0);
+
+  await name.focus();
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape"); // Key repeat must not dismiss the confirmation.
+  await page.keyboard.up("Escape");
   await expect(keep).toBeFocused();
-  await keep.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(keep).toHaveCount(0);
   await expect(name).toHaveValue("temporary");
   await expect(name).toBeFocused();
   await page.keyboard.press("Escape");
@@ -196,6 +208,19 @@ test("narrow role drawer contains keyboard focus and restores it after discardin
   await expect(dialog).toHaveCount(0);
   await expect(edit).toBeFocused();
   await expect(page.getByText("temporary", { exact: true })).toHaveCount(0);
+
+  await edit.click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  await expect(next).toBeEnabled();
+
+  await edit.click();
+  await dialog.evaluate((node) => (node as HTMLDialogElement).close());
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Candidates", exact: true })).toBeVisible();
 });
 
 test("source changes respect draft confirmation and Review can edit individual steps", async ({ page }) => {

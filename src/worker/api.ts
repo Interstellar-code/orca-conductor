@@ -36,7 +36,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
-import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, teamFiles, teamOfLead } from "./teams";
+import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { capabilityCatalog } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
@@ -611,8 +611,14 @@ export function createApi(deps: ApiDeps) {
     for (const project of list) {
       // Team files come from the project's main checkout.
       const root = workspaces.find((workspace) => workspace.projectId === project.id && workspace.path === project.path)?.path ?? project.path;
-      const files = await teamFiles(root);
-      views.push({ id: project.id, name: project.name, path: project.path, kind: project.kind, hostId: project.hostId, teams: files.map((file) => ({ file: file.file, title: file.title, errors: file.errors, mode: file.team?.mode ?? null })) });
+      const { id, name, path, kind, hostId } = project;
+      try {
+        const files = await teamFiles(root);
+        views.push({ id, name, path, kind, hostId, teams: files.map((file) => ({ file: file.file, title: file.title, errors: file.errors, mode: file.team?.mode ?? null })) });
+      } catch (error) {
+        if (!(error instanceof TeamDirectoryReadError)) throw error;
+        views.push({ id, name, path, kind, hostId, teams: [], teamProblem: error.message });
+      }
     }
     return views;
   }
@@ -1098,8 +1104,17 @@ export function createApi(deps: ApiDeps) {
       await store.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca)]);
       const runs = store.allRuns();
-      const views = await Promise.all(readers.map((project) => readWorkstreams(project, { items, runs, presets, eventLog })));
-      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
+      const views = await Promise.all(readers.map(async (project): Promise<WorkstreamsView> => {
+        try {
+          return await readWorkstreams(project, { items, runs, presets, eventLog });
+        } catch (error) {
+          if (!allProjects || !(error instanceof TeamDirectoryReadError)) throw error;
+          return { workstreams: [], teams: [], projectProblems: [{ projectId: project.projectId, projectName: project.projectName, message: error.message }] };
+        }
+      }));
+      const projectProblems = views.flatMap((view) => view.projectProblems ?? []);
+      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams),
+        ...(projectProblems.length && { projectProblems }) };
     },
     saveFlow: async (input: ProjectSelector & { id: string; flow: unknown }, ownerContext?: unknown): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);

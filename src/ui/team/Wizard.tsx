@@ -71,6 +71,7 @@ export function Wizard({ initial, fileName: initialFile, saved, taken = [], pres
   const navigate = (next: WizardStep) => { setStep(next); setVisited((old) => old.includes(next) ? old : [...old, next]); };
   const dismissPanel = () => { setConfirmPanel(false); setAgentNote(null); setPanel(null); };
   const closePanel = () => { if (panelDirty) setConfirmPanel(true); else dismissPanel(); };
+  const escapePanel = () => { if (confirmPanel) setConfirmPanel(false); else closePanel(); };
   const choose = (card: StartCard) => {
     if (card.kind === "blank") update(blankDraft(), "");
     else if (card.kind === "preset") { const next = fromPreset(card.preset); update(next.team, next.fileName); }
@@ -174,7 +175,14 @@ export function Wizard({ initial, fileName: initialFile, saved, taken = [], pres
       <button className="btn" type="button" ref={addMember} onClick={() => step === "roles" ? update({ ...team, roles: [...team.roles, newRole(team)] }) : update({ ...team, candidates: [...team.candidates, newCandidate(team)] })}>Add {step === "roles" ? "role" : "candidate"}</button>
     </section>}
     {panel && <dialog ref={dialog} className="tz-drawer" aria-label={panel.kind === "role" ? "Edit role" : "Edit candidate"}
-      onCancel={(event) => { event.preventDefault(); if (confirmPanel) setConfirmPanel(false); else closePanel(); }}>
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) escapePanel();
+      }}
+      onCancel={(event) => { event.preventDefault(); escapePanel(); }}
+      onClose={(event) => { if (!event.currentTarget.open) dismissPanel(); }}>
       <h3>{panel.kind === "role" ? "Role" : "Candidate"}</h3><label>{panel.kind === "role" ? "Name" : t("editor.candidate.handle")} <input value={panel.draft.name} placeholder={panel.kind === "cand" ? candidateHandle(panel.draft) : undefined} onChange={(event) => setPanel({ ...panel, draft: { ...panel.draft, name: event.target.value } } as Panel)} /></label>
       {panel.kind === "cand" && <p>{t("editor.candidate.handleHint", { handle: candidateHandle(panel.draft) })}</p>}
       <RuntimeEditor runtime={panel.draft} field={`${panel.kind === "role" ? "roles" : "candidates"}.${panel.index}`} onChange={(runtime) => {

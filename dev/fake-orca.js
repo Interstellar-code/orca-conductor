@@ -940,6 +940,10 @@
       flows.workstreams[0].running[0].stageTitle += ` ${long}`;
     }
     for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => scope.allProjects || row.projectId === scope.projectId);
+    if (overview === "all-projects" && params.get("teamsPartial") && scope.allProjects) {
+      flows.projectProblems = [{ projectId: "other-project", projectName: "support", message: "Could not read .conductor/teams/ (ENOTDIR)." }];
+      for (const field of ["workstreams", "teams"]) flows[field] = flows[field].filter((row) => row.projectId !== "other-project");
+    }
     return overviewRead(method, input, flows);
   };
   window.orca = Object.freeze({

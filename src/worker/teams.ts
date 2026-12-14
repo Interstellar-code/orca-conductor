@@ -19,12 +19,14 @@ export interface TeamFile {
   unreadable?: true;
 }
 
+export class TeamDirectoryReadError extends Error {}
+
 /** The team files in a checkout. Only a missing directory means there are no teams. */
 export async function teamFiles(root: string): Promise<TeamFile[]> {
   const dir = join(root, TEAMS_DIR);
   const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];
-    throw new Error(`Could not read ${TEAMS_DIR}/ (${error.code ?? error.message}).`);
+    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error.code ?? error.message}).`);
   });
   const files: TeamFile[] = [];
   for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
