@@ -7,7 +7,7 @@ import type { BoardRunRow } from "../src/worker/board-runs-api";
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
-  "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
+  "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard", "inbox-duplicate", "inbox-resume",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];

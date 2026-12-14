@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FactorySettingsView, IntakeApi } from "../src/shared/views";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
-import { createInboxActions, productionInboxActions, type InboxWriteApi } from "../src/ui/panel/inbox-data";
+import { createInboxActions, productionInboxActions, type InboxWriteApi } from "../src/shared/inbox-actions";
 
 const project = { projectId: "alpha/one" };
 const target = { repository: "acme/app", label: "factory" };
@@ -79,7 +79,7 @@ describe("Inbox write boundary", () => {
     expect(api.intakeAddOutcome).toHaveBeenLastCalledWith({ ...project, attemptId: sent.attemptId });
     await expect(reloaded.resume(project, "I00000002")).rejects.toThrow();
     expect(await reloaded.resume(project, request.id)).toMatchObject({ state: "committed" });
-    expect(api.intakeResume).toHaveBeenCalledExactlyOnceWith({ ...project, requestId: request.id });
+    expect(api.intakeResume).toHaveBeenCalledExactlyOnceWith({ ...project, requestId: request.id }, target);
     expect(data.has(`${key}add`)).toBe(false);
   });
 

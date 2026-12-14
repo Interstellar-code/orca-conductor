@@ -841,7 +841,7 @@ Acceptance:
 <label style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Details</span><textarea rows="4" placeholder="What should happen, and how you will know it works." style="width:100%;height:32px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;height:84px;padding:8px 10px;resize:none"></textarea></label>
 <div style="display:flex;gap:12px">
 <div style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Kind</span><div role="group" aria-label="Kind" style="display:inline-flex;padding:2px;border-radius:7px;background:#0f1115;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ kindFeaturePressed }}" onClick="{{ kindFeature }}" style="{{ kindFeatureStyle }}">Feature</button><button type="button" aria-pressed="{{ kindBugPressed }}" onClick="{{ kindBug }}" style="{{ kindBugStyle }}">Bug</button><button type="button" aria-pressed="{{ kindChorePressed }}" onClick="{{ kindChore }}" style="{{ kindChoreStyle }}">Chore</button></div></div>
-<div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Workstream</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
+<div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Goes to</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
 </div>
 <div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Also open a GitHub issue</span><span style="font-size:11px;color:#9aa3ad">{{ issueHelp }}</span></span><button type="button" role="switch" aria-checked="{{ tgFileIssueOn }}" aria-label="Also open a GitHub issue" onClick="{{ tgFileIssueFlip }}" style="{{ tgFileIssueTrack }}"><span style="{{ tgFileIssueKnob }}"></span></button></div>
 <button type="button" onClick="{{ reqAdd }}" style="display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:13px;font-weight:600;cursor:pointer"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 5v14M5 12h14"/></svg>Send to factory</button>
@@ -864,10 +864,22 @@ Acceptance:
 <span style="{{ it.labelStyle }}">{{ it.label }}</span>
 <span style="{{ it.stateStyle }}">{{ it.state }}</span>
 </div>
-
+<sc-if value="{{ it.duplicate }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;color:#e5b455;border:1px solid #80662e;border-radius:8px;font-size:12px">
+<span>Possible duplicate of #33 · Team editor: model picker should list every agent model</span>
+<sc-if value="{{ it.confirming }}" hint-placeholder-val="{{ false }}">
+<span>Close issue #47 as a duplicate of #33 on GitHub?</span>
+<button type="button" class="btn" onClick="{{ it.cancel }}">Cancel</button>
+<button type="button" class="btn" onClick="{{ it.close }}">Close issue #47 as duplicate</button>
+</sc-if>
+<sc-if value="{{ it.showReview }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="btn" onClick="{{ it.dismiss }}">Not a duplicate</button>
+<button type="button" class="btn" onClick="{{ it.confirm }}">Close as duplicate</button>
+</sc-if></div></sc-if>
 </sc-for>
 <sc-if value="{{ issuesEmpty }}" hint-placeholder-val="{{ false }}"><span style="padding:18px 12px;border:1px dashed #2a2f37;border-radius:8px;font-size:12px;color:#9aa3ad;text-align:center">{{ issuesEmptyText }}</span></sc-if>
 </div>
+<sc-if value="{{ showSendResults }}" hint-placeholder-val="{{ false }}"><div style="display:flex;justify-content:space-between;align-items:center;font-size:12px"><strong>Send results</strong><button type="button" class="btn" onClick="{{ acknowledgeResults }}">Acknowledge results</button></div></sc-if>
 <div style="display:flex;align-items:center;gap:10px;padding-top:10px;border-top:1px solid #22272f"><span role="status" style="font-size:12px;color:#9aa3ad;flex:1">{{ selNote }}</span><button type="button" style="display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>Open on GitHub</button><button type="button" onClick="{{ sendGo }}" style="{{ sendStyle }}"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><path d="M7 7h.01"/></svg>{{ sendLabel }}</button></div>
 </section>
 </div>
@@ -1146,7 +1158,7 @@ const all = [
 [53, "Start team runs from an approved plan, without chat confirmation", "enhancement", "factory label Dec 8", "In factory · Plan approval"],
 [51, "Intake through Orca automations", "enhancement", "factory label 45 min ago", "In factory · Planning"],
 [48, "Run report: All flows loses its filter after a refresh", "bug", "opened 2 days ago by you", ""],
-[47, "Team editor: model picker misses OpenCode models", "bug", "opened 3 days ago by you", ""],
+[47, "Team editor: model picker should list every available agent model", "bug", "opened 3 days ago by you", ""],
 [46, "Reviewer effort not passed to the OMP agent", "bug", "factory label Dec 6", "In factory · QA"],
 [45, "Let a team file pin an agent per role", "enhancement", "opened 4 days ago by you", ""],
 [44, "Windows: agent-team shim fails when the path has spaces", "bug", "factory label just now", "In factory · next sweep"],
@@ -1156,8 +1168,8 @@ const all = [
 [39, "README: explain the fork's install path", "documentation", "opened 1 week ago by you", ""],
 [37, "Run report: show token use per member", "enhancement", "opened 2 weeks ago by you", ""],
 [36, "Rebrand Ensemble to Conductor", "enhancement", "factory label Dec 7", "In factory · Build"],
-[33, "Team editor: model picker should list every agent's models", "enhancement", "opened 3 weeks ago by you", ""]
-].map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r);
+[33, "Team editor: model picker should list every agent model", "enhancement", "opened 3 weeks ago by you", ""]
+].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r);
 const inF = (r) => !!r[4];
 const openList = all.filter((r) => !inF(r));
 const inList = all.filter(inF);
@@ -1168,6 +1180,11 @@ const isIn = inF(r);
 const on = !isIn && !!picked[r[0]];
 const tone = tones[r[2]] || "#9aa3ad";
 return {
+duplicate: r[0] === 47 && !st.dismissedDuplicate, confirming: !!st.confirmDuplicate, showReview: !st.confirmDuplicate,
+dismiss: () => this.setState({ dismissedDuplicate: true, confirmDuplicate: false }),
+confirm: () => this.setState({ confirmDuplicate: true }),
+cancel: () => this.setState({ confirmDuplicate: false }),
+close: () => this.setState({ closedDuplicate: true, confirmDuplicate: false }),
 num: r[0], title: r[1], meta: r[3], label: r[2], state: r[4], checked: on ? "true" : "false", mark: on ? "✓" : "", selLabel: "Select #" + r[0],
 rowStyle: "display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;border:1px solid " + (on || hl === r[0] ? "#6d8cff" : "#2a2f37") + ";background:" + (on ? "color-mix(in srgb, #6d8cff 8%, #0f1115)" : "#0f1115") + ";" + (isIn ? "opacity:0.75;" : "") + (hl === r[0] ? "box-shadow:0 0 0 3px color-mix(in srgb, #6d8cff 25%, transparent);" : ""),
 boxStyle: "width:18px;height:18px;flex:none;display:grid;place-items:center;padding:0;border-radius:5px;font-size:12px;font-weight:800;line-height:1;cursor:" + (isIn ? "default" : "pointer") + ";color:#fff;border:1px solid " + (on ? "#6d8cff" : "#3a414c") + ";background:" + (on ? "#6d8cff" : "transparent") + ";" + (isIn ? "visibility:hidden;" : ""),
@@ -1197,6 +1214,7 @@ fOpen: () => this.setState({ filter: "open", hl: 0 }), fIn: () => this.setState(
 fOpenStyle: chipStyle(filter === "open"), fInStyle: chipStyle(filter === "in"), fAllStyle: chipStyle(filter === "all"),
 fOpenPressed: filter === "open" ? "true" : "false", fInPressed: filter === "in" ? "true" : "false", fAllPressed: filter === "all" ? "true" : "false",
 fOpenLabel: "Not in factory " + openList.length, fInLabel: "In factory " + inList.length, fAllLabel: "All open " + (openList.length + inList.length),
+showSendResults: !!st.sentNote, acknowledgeResults: () => this.setState({ sentNote: "" }),
 issues: issues, issuesEmpty: !issues.length, issuesEmptyText: emptyText,
 sweepRows: sweepRows, sweepN: String(sweepRows.length), sweepEmpty: !sweepRows.length,
 sweepLabel: paused ? "Intake sweep paused" : st.swept ? "Swept just now · next in 5 min" : "Intake sweep in 4 min",
@@ -1206,7 +1224,7 @@ sweepBtnStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;paddi
 sweepReason: paused ? "The factory is paused, so the sweep waits." : "",
 selNote: count ? count + " selected · the intake sweep picks them up within 5 min" : st.sentNote || "Select issues to send them to the factory",
 sendLabel: count ? "Send " + count + " to factory" : "Send to factory",
-sendGo: () => { if (!count) return; const s = Object.assign({}, sent); pickedOpen.forEach((r) => { s[r[0]] = true; }); this.setState({ sent: s, picked: {}, sentNote: count + " sent. They wait for the next sweep." }); },
+sendGo: () => { if (!count || st.sentNote) return; const s = Object.assign({}, sent); pickedOpen.forEach((r) => { s[r[0]] = true; }); this.setState({ sent: s, picked: {}, sentNote: count + " sent. They wait for the next sweep." }); },
 sendStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;" + (count ? "cursor:pointer;border:1px solid #6d8cff;background:#6d8cff;color:#fff;" : "cursor:default;border:1px solid #2a2f37;background:#1d222a;color:#8b939e;")
 };
 }

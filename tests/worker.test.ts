@@ -2245,10 +2245,25 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    const inbox = commands.get("api.boardInbox")!;
+    const check = { projectId, action: "checkAdd" };
+    await expect(inbox({ ...check, panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(inbox({ ...check, allProjects: true }, board)).rejects.toThrow();
+    await expect(inbox(check, board)).resolves.toBeNull();
+    await expect(inbox({ projectId, action: "checkSend" }, board)).resolves.toBeNull();
+    for (const name of ["intakeAdd", "intakeSend", "intakeResume", "intakeAbandon", "intakeSweep"]) {
+      expect(commands.has(`api.${name}`)).toBe(false);
+    }
     const persisted = new WorkItems(namespace);
     if (!enabled) {
       expect(scheduledTick).toBeUndefined();
-      expect(await commands.get("api.intakeSweep")!({ projectId })).toMatchObject({ skipped: "receipt-unwired" });
+      expect(await inbox({ projectId, action: "sweep" }, board)).toMatchObject({ skipped: "receipt-unwired" });
+      const fields = { title: "Keep report filters", kind: "feature", details: "", goesTo: null, openIssue: false };
+      await expect(inbox({ projectId, action: "add", fields, target: null }, board)).resolves.toMatchObject({
+        state: "committed", request: { title: fields.title, issue: null },
+      });
+      await expect(inbox(check, board)).resolves.toMatchObject({ state: "committed", fields });
+      await expect(inbox({ projectId, action: "send", target: { repository: "acme/other", label: "factory" }, numbers: [44] }, board)).rejects.toThrow();
       expect(listIssues).not.toHaveBeenCalled();
       expect(await persisted.all()).toEqual([]);
       return;

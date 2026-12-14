@@ -106,7 +106,10 @@ const attemptName = /^attempt-[\da-f]{64}\.json$/;
 const inventoryFile = "active-revision.json";
 const revisionSchema = z.uuid();
 const isActiveName = (name: string) => queueName.test(name) || sendName.test(name) || claimName.test(name);
-const folderFor = (name?: string) => name && attemptName.test(name) ? "intake-attempts" : "intake";
+const folderFor = (name?: string) => name && (attemptName.test(name) || name.startsWith("duplicate-")) ? "intake-attempts" : "intake";
+const duplicateFile = (projectId: string, repository: string, number: number, original: number) =>
+  `duplicate-${digest(JSON.stringify([projectId, repository.toLowerCase(), number, original]))}.json`;
+const duplicateSchema = z.enum(["dismissed", "closing", "closed"]);
 
 interface Transaction {
   put(name: string, data: unknown): Promise<void>;
@@ -207,6 +210,21 @@ export class IntakeStore {
       await lock.release();
       if (changed) this.onChange?.();
     }
+  }
+
+  async duplicateState(projectId: string, repository: string, number: number, original: number) {
+    return this.read(duplicateFile(projectId, repository, number, original), duplicateSchema);
+  }
+
+  async transitionDuplicate(projectId: string, repository: string, number: number, original: number,
+    expected: "closing" | null, next: z.output<typeof duplicateSchema>): Promise<void> {
+    const name = duplicateFile(projectId, repository, number, original);
+    await this.transaction(async (tx) => {
+      const current = await this.read(name, duplicateSchema);
+      if (current === "closed" && next === "closed") return;
+      if (current !== expected) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      await tx.put(name, next);
+    });
   }
 
   private async readRequest(name: string): Promise<RequestEntry | null> {

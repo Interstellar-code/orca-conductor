@@ -81,6 +81,73 @@ function barrier() {
 
 const recorded = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
 
+it("rejects a missing GitHub target while allowing a manual-only Add", async () => {
+  const service = new IntakeService(deps);
+  expect(await service.add({ ...addInput, openIssue: true }, null)).toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+  expect(await service.add({ ...addInput, attemptId: "manual" }, null)).toMatchObject({ ok: true });
+});
+
+it("rechecks the target after ensuring the label before creating an issue", async () => {
+  const client = deps.github!(repository, projectPath);
+  const service = new IntakeService({ ...deps, github: () => ({ ...client, ensureLabel: async () => {
+    await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, intake: { github: { enabled: true, repository: "acme/other" } },
+    }));
+  } }) });
+  expect(await service.add({ ...addInput, openIssue: true }, { repository, label: "factory" }))
+    .toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+});
+
+it("rejects a resumed request bound to a different repository", async () => {
+  const failing = new IntakeService({ ...deps, github: () => ({
+    ...deps.github!(repository, projectPath), ensureLabel: async () => { throw new Error("offline"); },
+  }) });
+  const result = await failing.add({ ...addInput, openIssue: true });
+  if (result.ok) throw new Error("Expected an incomplete request");
+  await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+    version: 1, intake: { github: { enabled: true, repository: "acme/other" } },
+  }));
+  const service = new IntakeService(deps);
+  expect(await service.resume({ ...selection, requestId: result.requestId }, { repository: "acme/other", label: "factory" }))
+    .toMatchObject({ ok: false, code: "stale-target" });
+  expect(remote.size).toBe(0);
+});
+
+it.each([
+  { repository: "acme/old", label: "factory" },
+  { repository, label: "old-label" },
+])("rejects a resumed Send bound to a different target", async (bound) => {
+  remote.set(44, issue(44, { labels: [] }));
+  await store.bindSend("first", "resume-send", bound.repository, bound.label, [44]);
+  const service = new IntakeService(deps);
+  await expect(service.send({ ...selection, sendId: "resume-send", numbers: [44] }, { repository, label: "factory" }))
+    .rejects.toMatchObject({ code: "stale-target" });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
+
+it("rejects a Send with no confirmed target", async () => {
+  remote.set(44, issue(44, { labels: [] }));
+  const service = new IntakeService(deps);
+  await expect(service.send({ ...selection, sendId: "missing", numbers: [44] }, null))
+    .rejects.toMatchObject({ code: "stale-target" });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
+
+it("does not label an issue if the target changes after label preparation", async () => {
+  remote.set(44, issue(44, { labels: [] }));
+  const client = deps.github!(repository, projectPath);
+  const service = new IntakeService({ ...deps, github: () => ({ ...client, ensureLabel: async () => {
+    await writeFile(join(projectPath, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, intake: { github: { enabled: true, repository, label: "other" } },
+    }));
+  } }) });
+  expect(await service.send({ ...selection, sendId: "changed", numbers: [44] }, { repository, label: "factory" }))
+    .toMatchObject({ labelled: 0, results: [{ number: 44, result: "error" }] });
+  expect(remote.get(44)?.labels).toEqual([]);
+});
+
 it("refuses abandonment from another service before an authorized POST is dispatched", async () => {
   const entered = barrier();
   const resume = barrier();

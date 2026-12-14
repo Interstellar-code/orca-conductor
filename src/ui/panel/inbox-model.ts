@@ -2,7 +2,7 @@ import type { IntakeSweepResult } from "../../shared/intake";
 import type { BlockedIntakeRow, GithubPendingRow, IntakePendingView, IntakeStatus, ManualPendingRow, ProjectIntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
 import { agoText } from "../run/common";
-import type { InboxSelector } from "./inbox-data";
+import type { InboxSelector } from "../../shared/inbox-actions";
 
 export function inboxSources(status: IntakeStatus | null) {
   const manual = status?.manual.enabled === true;

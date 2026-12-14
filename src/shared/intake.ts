@@ -121,6 +121,7 @@ export interface IntakeIssueRow extends IntakeIssueLink {
   labeledAt: string | null;
   state: "not-in-factory" | "next-sweep" | "in-factory";
   item: { id: string; status: WorkItemStatus; stage: string | null } | null;
+  duplicate?: { number: number; title: string; score: number };
 }
 
 export interface IntakeIssuesResult {

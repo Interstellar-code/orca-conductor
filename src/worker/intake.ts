@@ -20,7 +20,9 @@ import { WorkLockBusyError } from "./work-lock";
 import type { WorkItems } from "./work-items";
 
 type AuditWriter = Pick<FactoryWriter, "recordOnce">;
-type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarkers" | "addLabel" | "ensureLabel" | "createIssue">;
+type IntakeGithub = Pick<GithubClient, "listIssues" | "getIssue" | "findIssuesByMarkers" | "addLabel" | "ensureLabel" | "createIssue">
+  & Partial<Pick<GithubClient, "listComments" | "addComment" | "closeDuplicate">>;
+type ExpectedTarget = { repository: string; label: string } | null | undefined;
 
 type SendAudit = { chunk: IntakeSendChunk; number: number; operationId: string; at: string; confirmed: boolean };
 export interface SendLabelEvidence {
@@ -66,6 +68,28 @@ const labelMatches = (labels: readonly string[], label: string) => labels.some((
 export const sweepIntervalMinutes = (settings: FactorySettings): number => settings.intake.sweepMinutes;
 export const nextSweepAt = (at: string, settings: FactorySettings): string => new Date(Date.parse(at) + sweepIntervalMinutes(settings) * 60_000).toISOString();
 const linkOf = ({ number, url }: GithubIssue) => ({ number, url });
+
+// Title-only matching deliberately favors precision over finding every duplicate.
+function duplicateCandidates(issues: GithubIssue[]) {
+  const words = new Map(issues.map((issue) => [issue.number, new Set(issue.title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]));
+  // Compare only the displayed page or the one issue being reviewed.
+  return (number: number) => {
+    const left = words.get(number);
+    if (!left || left.size < 3) return [];
+    const candidates: Array<{ number: number; title: string; score: number }> = [];
+    for (const original of issues) {
+      if (original.number >= number) continue;
+      const right = words.get(original.number)!;
+      if (right.size < 3) continue;
+      let common = 0;
+      for (const word of left) if (right.has(word)) common++;
+      const score = 2 * common / (left.size + right.size);
+      if (score >= 0.85) candidates.push({ number: original.number, title: original.title, score: Math.round(score * 100) });
+    }
+    candidates.sort((a, b) => b.score - a.score || a.number - b.number);
+    return candidates;
+  };
+}
 
 export function intakeError(error: unknown): { code: string; message: string } {
   if (error instanceof GithubError || error instanceof IntakeStoreError) return { code: error.code, message: error.message };
@@ -187,7 +211,7 @@ export class IntakeService {
     return status;
   }
 
-  async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput): Promise<IntakeAddResult> {
+  async add({ projectId, workspacePath, attemptId, ...fields }: IntakeAddInput, expectedTarget?: ExpectedTarget): Promise<IntakeAddResult> {
     const input = intakeAddFieldsSchema.parse(fields);
     const context = await this.actionContext({ projectId, workspacePath });
     const { project, settings } = context;
@@ -197,15 +221,15 @@ export class IntakeService {
       throw new IntakeStoreError("invalid-routing-target", "The selected workstream or block was not found.");
     }
     const request = await this.store.bindRequest(project, attemptId, input, settings.intake.github.repository, this.now());
-    return this.finishAdd(context, request);
+    return this.finishAdd(context, request, expectedTarget);
   }
 
-  async resume({ requestId, ...scope }: IntakeResumeInput): Promise<IntakeAddResult> {
+  async resume({ requestId, ...scope }: IntakeResumeInput, expectedTarget?: ExpectedTarget): Promise<IntakeAddResult> {
     const id = intakeRequestIdSchema.parse(requestId);
     const context = await this.actionContext(scope);
     const request = await this.store.getRequest(context.project.projectId, id);
     if (!request?.openIssue) throw new IntakeStoreError("request-not-found", `Open-issue request ${id} was not found in this project.`);
-    return this.finishAdd(context, request);
+    return this.finishAdd(context, request, expectedTarget);
   }
 
   async abandon({ requestId, ...scope }: IntakeResumeInput) {
@@ -219,7 +243,19 @@ export class IntakeService {
     return this.store.addOutcome(project.projectId, attemptId);
   }
 
-  private async finishAdd(context: IntakeContext, request: IntakeInspection["requestAudits"][number]): Promise<IntakeAddResult> {
+  private async validateWriteTarget(context: IntakeContext, expected: ExpectedTarget, repository: string, label: string): Promise<void> {
+    if (expected === undefined) return;
+    const settings = await (this.deps.readSettings ?? readFactorySettings)(context.project.projectPath);
+    if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
+    const current = settings.settings.intake.github;
+    if (!expected || !current.enabled || !current.repository || expected.repository.toLowerCase() !== repository.toLowerCase()
+      || current.repository.toLowerCase() !== repository.toLowerCase()
+      || expected.label.toLowerCase() !== label.toLowerCase() || current.label.toLowerCase() !== label.toLowerCase()) {
+      throw new IntakeStoreError("stale-target", "The GitHub target changed. Refresh the Inbox and try again.");
+    }
+  }
+
+  private async finishAdd(context: IntakeContext, request: IntakeInspection["requestAudits"][number], expectedTarget: ExpectedTarget): Promise<IntakeAddResult> {
     const { project, settings } = context;
     const { projectId } = project;
     let create: ReturnType<typeof trackIntakeCreate> | undefined;
@@ -244,7 +280,9 @@ export class IntakeService {
       let issue: GithubIssue;
       let createStarted = false;
       try {
+        await this.validateWriteTarget(context, expectedTarget, repository, settings.intake.github.label);
         await gh.ensureLabel(settings.intake.github.label);
+        await this.validateWriteTarget(context, expectedTarget, repository, settings.intake.github.label);
         createStarted = true;
         issue = await gh.createIssue(original.title, `${original.details}\n\n${marker}`, settings.intake.github.label);
       } catch (error) {
@@ -252,7 +290,7 @@ export class IntakeService {
         const saved = await this.store.recordCreateFailure(projectId, original.id, code, message,
           !createStarted || (error instanceof GithubError && !error.uncertain));
         if (saved.issue) return { ok: true, request: requestResult(saved) };
-        this.setReadiness(context, { code, message }, repository);
+        if (code !== "stale-target") this.setReadiness(context, { code, message }, repository);
         return { ok: false, code, message, requestId: request.id };
       }
       this.setReadiness(context, null, repository);
@@ -276,12 +314,14 @@ export class IntakeService {
     return this.store.sendOutcome(project.projectId, sendId);
   }
 
-  async send({ sendId, numbers, ...scope }: IntakeSendInput): Promise<IntakeSendResult> {
+  async send({ sendId, numbers, ...scope }: IntakeSendInput, expectedTarget?: ExpectedTarget): Promise<IntakeSendResult> {
     const context = await this.actionContext(scope);
     const { projectId } = context.project;
     const { repository, label } = context.settings.intake.github;
     if (!repository) throw new GithubError("no-repository", "No GitHub repository is configured for this project.");
+    await this.validateWriteTarget(context, expectedTarget, repository, label);
     const chunk = await this.store.bindSend(projectId, sendId, repository, label, numbers);
+    await this.validateWriteTarget(context, expectedTarget, chunk.repository, chunk.label);
     const gh = this.github(context, chunk.repository);
     const transient = new Map<number, string>();
     for (const { outcome, intent } of chunk.rows) {
@@ -317,7 +357,9 @@ export class IntakeService {
           }
         }
         if (!reservation) continue;
+        await this.validateWriteTarget(context, expectedTarget, chunk.repository, chunk.label);
         await gh.ensureLabel(chunk.label);
+        await this.validateWriteTarget(context, expectedTarget, chunk.repository, chunk.label);
         labelStarted = true;
         await gh.addLabel(number, chunk.label);
       } catch (error) {
@@ -386,6 +428,7 @@ export class IntakeService {
         if (!previous || previous < intent.at) labeledAt.set(outcome.number, intent.at);
       }
     }
+    const duplicates = duplicateCandidates(issues);
     const result: IntakeIssuesResult = { repository: repository!, label, counts: { all: issues.length, in: 0, notIn: 0 }, issues: [] };
     const search = query.search.toLowerCase();
     for (const issue of issues) {
@@ -396,8 +439,17 @@ export class IntakeService {
       if (result.issues.length >= query.limit || (query.filter === "in" && !inFactory) || (query.filter === "not-in" && inFactory)
         || (search && !issue.title.toLowerCase().includes(search))) continue;
       const visit = item && currentVisit(item);
+      let duplicate: { number: number; title: string; score: number } | undefined;
+      for (const candidate of duplicates(issue.number)) {
+        const state = await this.store.duplicateState(project.projectId, repository!, issue.number, candidate.number);
+        if (!state || state === "closing") {
+          duplicate = candidate;
+          break;
+        }
+      }
       result.issues.push({
         number: issue.number, title: issue.title, labels: issue.labels, author: issue.author, createdAt: issue.createdAt,
+        ...(duplicate ? { duplicate } : {}),
         url: issue.url, labeledAt: labelMatches(issue.labels, label) ? labeledAt.get(issue.number) ?? null : null, state,
         item: item ? { id: item.id, status: item.status, stage: visit ? await this.deps.stageName?.(project, visit.workstream, visit.stage) ?? null : null } : null,
       });
@@ -412,6 +464,60 @@ export class IntakeService {
     return Promise.all(contexts.map(async ({ project, ...rest }) => ({
       ...await this.issuesFor({ project, ...rest }, query), projectId: project.projectId, projectName: project.projectName,
     })));
+  }
+
+  async reviewDuplicate(input: { projectId: string; target: { repository: string; label: string }; number: number; original: number; decision: "dismiss" | "close" }): Promise<{ ok: true }> {
+    const { projectId, target, number, original, decision } = input;
+    // Reserve the transition on disk, then release work.lock before contacting GitHub.
+    const state = await this.store.duplicateState(projectId, target.repository, number, original);
+    const save = (next: "closing" | "dismissed" | "closed") =>
+      this.store.transitionDuplicate(projectId, target.repository, number, original, next === "closed" ? "closing" : null, next);
+    const context = await this.actionContext({ projectId });
+    const configured = context.settings.intake.github;
+    if (!configured.enabled || configured.repository?.toLowerCase() !== target.repository.toLowerCase() || configured.label !== target.label) {
+      throw new IntakeStoreError("target-changed", "The Inbox GitHub target has changed.");
+    }
+    if (state === "dismissed") {
+      if (decision === "dismiss") return { ok: true };
+      throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion was dismissed.");
+    }
+    if (state === "closed") {
+      if (decision === "close") return { ok: true };
+      throw new IntakeStoreError("duplicate-stale", "This duplicate was already closed.");
+    }
+    const gh = this.github(context);
+    if (!gh.listComments || !gh.addComment || !gh.closeDuplicate) throw new IntakeStoreError("unavailable", "Duplicate review is unavailable.");
+    const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
+    if (!state) {
+      const issues = await gh.listIssues({ state: "open" });
+      const candidates = duplicateCandidates(issues)(number);
+      let current: typeof candidates[number] | undefined;
+      for (const candidate of candidates) {
+        if (!await this.store.duplicateState(projectId, target.repository, number, candidate.number)) { current = candidate; break; }
+      }
+      if (!current || current.number !== original) throw new IntakeStoreError("duplicate-stale", "This duplicate suggestion is no longer current.");
+      if (decision === "dismiss") { await save("dismissed"); return { ok: true }; }
+      await this.validateWriteTarget(context, target, target.repository, target.label);
+      await save("closing");
+      await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
+    } else {
+      if (decision !== "close") throw new IntakeStoreError("duplicate-pending", "A close is already pending for this suggestion.");
+      const comments = await gh.listComments(number);
+      if (!comments.some((comment) => comment.body.split(/\r?\n/).includes(marker))) {
+        throw new IntakeStoreError("duplicate-uncertain", "The duplicate comment could not be confirmed; check GitHub before retrying.");
+      }
+    }
+    const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
+    if (!issue || !reference || reference.state !== "open") throw new IntakeStoreError("duplicate-stale", "The duplicate or its original is no longer available.");
+    if (issue.state === "open") {
+      if (!duplicateCandidates([issue, reference])(number).some((candidate) => candidate.number === original)) {
+        throw new IntakeStoreError("duplicate-stale", "The issue titles changed. Review them on GitHub.");
+      }
+      await this.validateWriteTarget(context, target, target.repository, target.label);
+      await gh.closeDuplicate(number);
+    }
+    await save("closed");
+    return { ok: true };
   }
 
   async inspect(context: IntakeContext, { discover = true }: { discover?: boolean } = {}): Promise<IntakeInspection> {

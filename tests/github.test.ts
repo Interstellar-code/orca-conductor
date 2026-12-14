@@ -234,3 +234,16 @@ describe("GitHub client", () => {
     }
   });
 });
+
+it("verifies GitHub replies before reporting a duplicate comment and close", async () => {
+  const { client, calls } = fake({
+    "repos/owner/repo/issues/9/comments": { id: 21, body: "Duplicate of #3" },
+    "repos/owner/repo/issues/9": { ...issue(9), state: "closed" },
+  });
+  await client.addComment(9, "Duplicate of #3");
+  await client.closeDuplicate(9);
+  expect(calls[0]).toContain("body=Duplicate of #3");
+  expect(calls[1]).toEqual(expect.arrayContaining(["PATCH", "state=closed"]));
+  await expect(client.addComment(9, "Different")).rejects.toMatchObject({ uncertain: true });
+  await expect(client.closeDuplicate(7)).rejects.toMatchObject({ uncertain: true });
+});

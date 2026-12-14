@@ -7,6 +7,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { conductorStateRoot, dataDir } from "../src/shared/paths";
 import type { IntakeApi } from "../src/shared/views";
 import type { OrcaWorker } from "../src/worker/adapter";
+import * as workerApi from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -82,12 +83,21 @@ function host(): OrcaWorker {
   };
 }
 
+let raw: IntakeApi;
 async function start(scheduledIntake?: boolean) {
   calls = new Map();
+  const create = vi.spyOn(workerApi, "createApi");
   await activate(host(), { scheduledIntake, intakePorts: { github: () => github, sendEvidence: (input) => evidence ? evidence(input) : Promise.resolve(null) } });
+  raw = create.mock.results.at(-1)!.value;
+  create.mockRestore();
 }
 
 async function call<K extends keyof IntakeApi>(method: K, ...[input]: Parameters<IntakeApi[K]>): Promise<Awaited<ReturnType<IntakeApi[K]>>> {
+  // Exercise the underlying CLI intake service without exposing writes to arbitrary panels.
+  if (["intakeAdd", "intakeSend", "intakeResume", "intakeAbandon", "intakeSweep"].includes(method)) {
+    expect(calls.has(`api.${method}`)).toBe(false);
+    return (raw[method] as (input: unknown) => Promise<Awaited<ReturnType<IntakeApi[K]>>>)(input);
+  }
   const handler = calls.get(`api.${method}`);
   if (!handler) throw new Error(`Missing registered panel method ${method}`);
   const reply = await handler(JSON.parse(JSON.stringify(input ?? {})), { panel: "inbox" });
@@ -128,6 +138,89 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   await rm(home, { force: true, recursive: true });
+});
+
+it("restricts Inbox to the Board, recovers a request after restart, labels issues and runs a real sweep", async () => {
+  remote.set(45, issue(45));
+  const target = { repository, label: "factory" };
+  const identity = { surface: "editor", contributionId: "factory-board" };
+  const board = { panel: identity } as never;
+  const fields = { title: "Keep filters", details: "", openIssue: false, kind: "feature", goesTo: null };
+  const add = { ...scope, action: "add", fields, target: null };
+  github.addLabel = vi.fn(async (number, label) => { remote.get(number)!.labels.push(label); });
+  await start(true);
+  const handler = calls.get("api.boardInbox")!;
+  for (const panel of [undefined, { surface: "panel", contributionId: "dashboard" },
+    { surface: "editor", contributionId: "run-report" }, { surface: "panel", contributionId: "factory-board" }]) {
+    await expect(handler({ ...add, panel: identity }, { panel } as never)).rejects.toThrow("only available in the Factory Board");
+  }
+  for (const input of [{ ...add, allProjects: true }, { ...add, projectId: "" }, { ...add, workspacePath: firstProject }]) {
+    await expect(handler(input, board)).rejects.toThrow();
+  }
+  await expect(handler({ action: "checkAdd", projectId: "missing" }, board)).rejects.toThrow();
+  expect(await handler(add, board)).toMatchObject({ state: "committed", request: { title: fields.title } });
+  await call("intakeIssues", scope);
+  const send = { ...scope, action: "send", target, numbers: [45] };
+  expect(await handler(send, board)).toMatchObject({ confirmed: [{ number: 45, result: "labelled" }] });
+  deactivate();
+  await start(true);
+  const reopened = calls.get("api.boardInbox")!;
+  expect(await reopened({ ...scope, action: "checkAdd" }, board)).toMatchObject({ state: "committed", request: { title: fields.title } });
+  const result = await reopened({ ...scope, action: "checkSend" }, board) as { batchId: string };
+  expect(result).toMatchObject({ confirmed: [{ number: 45, result: "labelled" }] });
+  await reopened({ ...scope, action: "acknowledgeSend", batchId: result.batchId }, board);
+  expect(await reopened({ ...scope, action: "sweep" }, board)).toMatchObject({ ran: true, errors: [] });
+  expect(github.addLabel).toHaveBeenCalledOnce();
+  expect((await new WorkItems(namespace).all()).map((item) => item.title).sort()).toEqual(["Issue 45", fields.title]);
+});
+
+it("reviews current duplicate suggestions without automatically closing issues", async () => {
+  remote.set(1, issue(1, { title: "Export markdown document" }));
+  remote.set(2, issue(2, { title: "Export Markdown document", labels: ["factory"] }));
+  const comments: string[] = [];
+  github.listComments = async () => comments.map((body, index) => ({ id: index + 1, body, author: "octocat", createdAt: at }));
+  github.addComment = async (_number, body) => { comments.push(body); };
+  github.closeDuplicate = async (number) => { remote.get(number)!.state = "closed"; };
+  await start();
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const handler = calls.get("api.boardInbox")!;
+  const target = { repository, label: "factory" };
+  const review = (decision: "dismiss" | "close", original = 1) => handler({ action: "reviewDuplicate", ...scope, target, number: 2, original, decision }, board);
+  expect(await call("intakeIssues", { ...scope, filter: "in" })).toMatchObject({
+    issues: [{ number: 2, duplicate: { number: 1, title: "Export markdown document", score: 100 } }],
+  });
+  expect(remote.get(2)!.state).toBe("open");
+  await expect(review("close", 3)).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(await review("dismiss")).toEqual({ ok: true });
+  expect((await call("intakeIssues", scope) as { issues: Array<{ number: number; duplicate?: unknown }> }).issues.find((row) => row.number === 2)?.duplicate).toBeUndefined();
+  await expect(review("close")).rejects.toMatchObject({ code: "duplicate-stale" });
+  expect(comments).toEqual([]);
+});
+
+it("retries a duplicate close without posting another reference comment", async () => {
+  remote.set(1, issue(1, { title: "Export markdown document" }));
+  remote.set(2, issue(2, { title: "Export markdown document" }));
+  const comments: string[] = [];
+  github.listComments = async () => comments.map((body, index) => ({ id: index + 1, body, author: "octocat", createdAt: at }));
+  const proveUnlocked = async () => {
+    const lock = await acquireWorkLock(namespace, { stateRoot: root });
+    await lock.release();
+  };
+  github.addComment = async (_number, body) => { await proveUnlocked(); comments.push(body); };
+  let fail = true;
+  github.closeDuplicate = async (number) => {
+    await proveUnlocked();
+    remote.get(number)!.state = "closed";
+    if (fail) { fail = false; throw new Error("connection lost"); }
+  };
+  await start();
+  const handler = calls.get("api.boardInbox")!;
+  const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
+  const input = { action: "reviewDuplicate", ...scope, target: { repository, label: "factory" }, number: 2, original: 1, decision: "close" };
+  await expect(handler(input, board)).rejects.toThrow("connection lost");
+  expect(await handler(input, board)).toEqual({ ok: true });
+  expect(comments).toEqual(["Duplicate of #1\n\n<!-- conductor-duplicate:2:1 -->"]);
+  expect(remote.get(2)!.state).toBe("closed");
 });
 
 it("keeps a failed startup replay fenced until it can recover without blocking another project", async () => {
