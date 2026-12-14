@@ -853,9 +853,10 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Opens a file of the checkout at `root` in Orca (a team file opens in the team editor). */
-  async function openFileAt(root: string, file: string): Promise<{ ok: boolean; error?: string }> {
+  async function openFileAt(root: string, file: string, projectId?: string): Promise<{ ok: boolean; error?: string }> {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row = workspaces.find((entry) => entry.path === root);
+    const row = workspaces.find((entry) => entry.path === root && (projectId === undefined
+      || (entry.projectId === projectId && (entry.hostId === "local" || entry.hostId === null))));
     if (!row) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
       await adapter.openFile(row.id, file);
@@ -1040,7 +1041,7 @@ export function createApi(deps: ApiDeps) {
       const file = `${PROJECT_DIR}/factory.json`;
       try {
         if ((await lstat(join(project.root, PROJECT_DIR))).isDirectory() &&
-          (await lstat(join(project.root, file))).isFile()) return openFileAt(project.root, file);
+          (await lstat(join(project.root, file))).isFile()) return openFileAt(project.root, file, project.projectId);
       } catch {
         // A missing or unreadable path is not a request to create it.
       }

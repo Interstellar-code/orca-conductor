@@ -58,6 +58,15 @@ describe("automation rows", () => {
       { trigger: "No GitHub repository", chip: "unconfigured", command: null, needs: "github", lastRun: { state: "unavailable" } },
     ]);
   });
+  it("preserves reported history without assuming an omitted row has never run when the summary has warnings", () => {
+    const { rows } = buildAutomationRows(intake, { automations: intakeRows },
+      { automations: [summaryRows[2]], problems: ["Project project: Cannot read factory settings at this path."] }, now);
+    expect(rows).toMatchObject([
+      { name: "Intake sweep", lastRun: { state: "ran", age: "1 min ago" } },
+      { name: "GitHub label trigger", lastRun: { state: "unavailable" } },
+    ]);
+  });
+
   it("does not infer an installed hand-off or manufacture intake rows from summary alone", () => {
     const disabledHandoff = { ...summaryRows[0], enabled: false };
     expect(buildAutomationRows(intake, undefined, { automations: [summaryRows[2], disabledHandoff] }, now).rows).toEqual([]);

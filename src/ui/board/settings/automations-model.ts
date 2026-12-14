@@ -8,7 +8,7 @@ type IntakeAutomations = Pick<IntakeAutomationsResult, "reason"> & { automations
 type IntakeSettings = Pick<FactorySettings["intake"], "sweepMinutes" | "manual" | "github">;
 // M2F10 supplies run history; the F8 hand-off entry is only projected for an installed trigger.
 type AutomationRun = Pick<FactorySummary["automations"][number], "name" | "enabled" | "lastRunAt" | "state" | "reason" | "detail">;
-type AutomationSummary = { automations: readonly AutomationRun[] };
+type AutomationSummary = Pick<FactorySummary, "problems"> & { automations: readonly AutomationRun[] };
 
 type AutomationChip = "installed" | "not-created" | "unconfigured" | "unverified";
 type AutomationNeeds = "github-or-manual" | "github";
@@ -38,8 +38,8 @@ const chips: Record<IntakeAutomationRow["status"], AutomationChip> = {
   unknown: "unverified",
 };
 
-function lastRun(run: AutomationRun | undefined, now: number): LastRun {
-  if (!run || run.state === "never") return { state: "never" };
+function lastRun(run: AutomationRun, now: number): LastRun {
+  if (run.state === "never") return { state: "never" };
   return { state: run.state, age: run.lastRunAt ? agoText(run.lastRunAt, now) : null, reason: run.reason, detail: run.detail };
 }
 
@@ -51,13 +51,15 @@ export function buildAutomationRows(
 ): { rows: AutomationRow[]; reason: string | null } {
   const runs = new Map(summary?.automations.map((run) => [run.name, run]));
   const rows: AutomationRow[] = [];
+  const missingHistory: LastRun = { state: summary === null || summary?.problems?.length ? "unavailable" : summary ? "never" : "loading" };
   const githubEnabled = intake.github.enabled && intake.github.repository !== null;
   for (const { name, runs: runner, command, precheck, status, trigger } of probe?.automations ?? []) {
     const sweep = name === "Intake sweep";
+    const run = runs.get(name);
     rows.push({
       name, runs: runner, command, precheck, chip: chips[status], trigger,
       needs: sweep ? (githubEnabled || intake.manual.enabled ? null : "github-or-manual") : (githubEnabled ? null : "github"),
-      lastRun: summary ? lastRun(runs.get(name), now) : { state: summary === null ? "unavailable" : "loading" },
+      lastRun: run ? lastRun(run, now) : missingHistory,
     });
   }
   const handoff = runs.get("Stage hand-off");

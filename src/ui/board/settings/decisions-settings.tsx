@@ -11,8 +11,9 @@ const points: readonly { id: DecisionPointId; asked: string }[] = [
 ];
 
 export function fallbackLabel(id: DecisionPointId, fallback: DecisionFallback | null): string {
+  if (id === "route" && (fallback === "send-to-owner" || fallback === "hold")) return "Needs routing — pick a route in sidebar Approvals";
   switch (fallback) {
-    case "send-to-owner": return id === "route" ? "You pick in the Inbox" : "Sent to you";
+    case "send-to-owner": return "Sent to you";
     case "team-lead": return "Team lead decides";
     case "hold": return "Hold the item for you";
     case "escalate": return "Escalate to you";

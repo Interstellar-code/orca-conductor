@@ -53,6 +53,15 @@ test("Automations separates configured triggers, detected installs and unavailab
   await expect(panel.getByRole("rowheader", { name: /Stage hand-off/ })).toHaveCount(0);
 });
 
+test("A flow warning does not hide recorded automation runs", async ({ page }) => {
+  await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-flow-warning" });
+  const panel = page.getByRole("region", { name: "Automations", exact: true });
+  await expect(panel.getByText(/Support is invalid/)).toBeVisible();
+  await expect(panel.getByRole("row").filter({ hasText: "Intake sweep" })).toContainText("ran · 1 min ago");
+  await expect(panel.getByRole("row").filter({ hasText: "Stage hand-off" })).toContainText("ran · 4 min ago");
+  await expect(panel.getByRole("row").filter({ hasText: "GitHub label trigger" })).toContainText("Never");
+});
+
 test("Settings keeps keyboard focus and permits navigation while the automation probe refreshes", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-refresh-held" });
   await expect(page.getByText("Installed", { exact: true }).first()).toBeVisible();
@@ -70,18 +79,33 @@ test("Settings keeps keyboard focus and permits navigation while the automation 
   });
 });
 
-test("Intake explains manual routing and Board Back returns to Intake from Workstreams", async ({ page }) => {
+test("Intake opens the project canvas without its stale Workstreams selection and supports Back", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", production: true });
+  const tabs = page.getByRole("navigation", { name: "Factory views" });
+  await tabs.getByRole("button", { name: "Workstreams", exact: true }).click();
+  const canvas = page.getByRole("region", { name: "Workstreams", exact: true });
+  const support = canvas.getByRole("button", { name: "Support", exact: true });
+  await support.click();
+  await expect(support).toHaveAttribute("aria-pressed", "true");
+  await tabs.getByRole("button", { name: "Settings", exact: true }).click();
   await sections(page).getByRole("button", { name: "Intake", exact: true }).click();
   const panel = page.getByRole("region", { name: "Intake", exact: true });
-  await expect(panel.getByText(/Use the selected target, otherwise the first matching rule\. If no rule matches: You pick in the Inbox/)).toBeVisible();
   await expect(panel.getByRole("row").filter({ hasText: "label: bug" })).toContainText("Support");
   await panel.getByRole("button", { name: "Open the Workstreams canvas →" }).click();
-  await expect(page.getByRole("region", { name: "Workstreams", exact: true })).toBeVisible();
+  await expect(canvas.getByRole("button", { name: "Development", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(support).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: /Back to Settings/ }).click();
   await expect(panel.getByRole("heading", { name: "Intake", exact: true })).toBeVisible();
+});
+
+test("An unmatched manual request with the hold fallback still needs owner routing", async ({ page }) => {
+  await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-hold-route" });
+  await sections(page).getByRole("button", { name: "Intake", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Intake", exact: true });
+  await expect(panel.getByText(/Use the selected target, otherwise the first matching rule\. If no rule matches: Needs routing — pick a route in sidebar Approvals/)).toBeVisible();
   await panel.getByRole("button", { name: "Settings › Decisions →" }).click();
-  await expect(page.getByRole("heading", { name: "Decisions", exact: true })).toBeVisible();
+  const decisions = page.getByRole("region", { name: "Decisions", exact: true });
+  await expect(decisions.getByRole("row").filter({ hasText: "Inbox routing" })).toContainText("Needs routing — pick a route in sidebar Approvals");
 });
 
 test("Archive shows retention impact, named storage, and a distinct host-wide last clean-up", async ({ page }) => {

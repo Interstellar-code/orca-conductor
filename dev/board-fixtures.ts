@@ -9,7 +9,7 @@ export const scenarios = [
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
-  "settings-history-error", "settings-preview-error", "settings-refresh-held",
+  "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -40,6 +40,10 @@ export function fixtureFor(scenario: BoardScenario) {
     inFlight: quiet ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
+  if (scenario === "settings-flow-warning") {
+    summary.problems = ["Project web: the engine skips it (invalid-flow): Support is invalid."];
+    summary.automations.push({ name: "GitHub label trigger", enabled: true, lastRunAt: null, nextAt: null, state: "never", reason: null, detail: null });
+  }
   const missing = { ok: false, error: { code: "no_project", path: "", message: "Project not found." } } as const;
   function status(id: string): FactoryStatusResult {
     if (!projects.some((project) => project.projectId === id)) return missing;
@@ -54,6 +58,7 @@ export function fixtureFor(scenario: BoardScenario) {
     const settings = defaultFactorySettings();
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
+    if (scenario === "settings-hold-route") settings.decisions.route = { fallback: "hold" };
     if (scenario.startsWith("settings") && scenario !== "settings-defaults") {
       settings.gates.reworkLimit = 2;
       settings.gates.escalateAfterHours = 4;

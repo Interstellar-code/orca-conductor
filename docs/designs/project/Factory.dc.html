@@ -1011,7 +1011,7 @@ Acceptance:
 <tr><td><code>label: feature</code> or <code>label: enhancement</code></td><td><span class="fs-badge" style="color:#60a5fa">Development</span></td><td>Planning</td></tr>
 <tr><td><code>label: documentation</code><br><small style="color:#f5a524">Inactive: Unknown workstream: docs</small></td><td><span class="fs-badge">Docs</span></td><td>Unavailable</td></tr>
 </tbody></table>
-<div class="fs-note"><b>Manual request:</b> Use the selected target, otherwise the first matching rule. If no rule matches: You pick in the Inbox. <button type="button" onClick="{{ ss_decisionsGo }}" style="border:0;background:none;color:#9fb2ff;cursor:pointer">Settings › Decisions →</button></div>
+<div class="fs-note"><b>Manual request:</b> Use the selected target, otherwise the first matching rule. If no rule matches: Needs routing — pick a route in sidebar Approvals. <button type="button" onClick="{{ ss_decisionsGo }}" style="border:0;background:none;color:#9fb2ff;cursor:pointer">Settings › Decisions →</button></div>
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:11.5px;color:#9aa3ad;line-height:1.45"><span style="flex:1;min-width:0">Hand-offs between workstreams, such as Triage sending a bug that is too big to Development › Planning, are drawn on the Workstreams canvas with each stage's team and exit check.</span><button type="button" onClick="{{ goWsSetup }}" style="height:auto;padding:0;border:0;background:none;color:#9fb2ff;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap">Open the Workstreams canvas →</button></div>
 </section>
 </sc-if>
@@ -1344,7 +1344,7 @@ return [
 }
 decTable() {
 return [
-["route", "Inbox routing", "Which workstream and stage a new item goes to", "You pick in the Inbox"],
+["route", "Inbox routing", "Which workstream and stage a new item goes to", "Needs routing — pick a route in sidebar Approvals"],
 ["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Sent to you"],
 ["exit", "Stage exit", "Whether a stage met its exit condition", "Team lead decides"],
 ["cmdcheck", "Command check", "Whether an unclear command result passed", "Sent to you"],

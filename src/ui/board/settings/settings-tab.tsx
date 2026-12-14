@@ -96,7 +96,7 @@ const automationDescription = {
 function Automations({ projectId, intake, go }: { projectId: string; intake: FactorySettings["intake"]; go: BoardGo }) {
   const probe = useSettingsRead(projectId, () => call("intakeAutomations", { projectId }));
   const summary = useSettingsRead(projectId, () => call("factorySummary", { projectId }));
-  const history = summary.error || summary.value?.problems?.length ? null : summary.value ?? undefined;
+  const history = summary.error ? null : summary.value ?? undefined;
   const { rows, reason } = buildAutomationRows(intake, probe.value ?? undefined, history, Date.now());
   return <section aria-label="Automations">
     <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>Orca automations the factory owns. The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
@@ -138,7 +138,7 @@ function Intake({ projectId, settings, go, hasWorkstreams }: { projectId: string
       </tr>)}
     </tbody></table>}
     {manual && details && <p className="bs-note-box"><strong>{manual.when}:</strong> {manual.workstream}. If no rule matches: {fallbackLabel("route", details.fallback)}. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "decisions" })}>Settings › Decisions →</button></p>}
-    {hasWorkstreams && <p className="bs-note-box">Hand-offs between workstreams are drawn on the canvas with each stage's team and exit check. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "workstreams" }, { from: "settings" })}>Open the Workstreams canvas →</button></p>}
+    {hasWorkstreams && <p className="bs-note-box">Hand-offs between workstreams are drawn on the canvas with each stage's team and exit check. <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "workstreams", projectId }, { from: "settings" })}>Open the Workstreams canvas →</button></p>}
   </section>;
 }
 

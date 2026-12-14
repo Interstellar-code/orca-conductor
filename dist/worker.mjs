@@ -38049,9 +38049,9 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     const row3 = focused?.workspaceId ? live.find((entry) => entry.id === focused.workspaceId) : void 0;
     return row3 ? { id: row3.id, path: row3.path } : null;
   }
-  async function openFileAt(root, file2) {
+  async function openFileAt(root, file2, projectId) {
     const workspaces = await adapter.listWorkspaces().catch(() => []);
-    const row3 = workspaces.find((entry) => entry.path === root);
+    const row3 = workspaces.find((entry) => entry.path === root && (projectId === void 0 || entry.projectId === projectId && (entry.hostId === "local" || entry.hostId === null)));
     if (!row3) return { ok: false, error: "That checkout is not a workspace in Orca." };
     try {
       await adapter.openFile(row3.id, file2);
@@ -38236,7 +38236,7 @@ ${prompt}`, focus: false });
       if (!project3.ok) return { ok: false, error: project3.error.message };
       const file2 = `${PROJECT_DIR}/factory.json`;
       try {
-        if ((await lstat7(join21(project3.root, PROJECT_DIR))).isDirectory() && (await lstat7(join21(project3.root, file2))).isFile()) return openFileAt(project3.root, file2);
+        if ((await lstat7(join21(project3.root, PROJECT_DIR))).isDirectory() && (await lstat7(join21(project3.root, file2))).isFile()) return openFileAt(project3.root, file2, project3.projectId);
       } catch {
       }
       return { ok: false, error: "There is no accessible factory.json file in this project." };

@@ -22,7 +22,8 @@ describe("read-only safety settings", () => {
     const html = renderToStaticMarkup(<DecisionsSettings decisions={resolveDecisionPoints(settings)} />);
     expect(html).toContain("Inbox routing");
     expect(html).toContain("Role start");
-    expect(html.match(/Hold the item for you/g)).toHaveLength(2);
+    expect(html).toContain("Needs routing — pick a route in sidebar Approvals");
+    expect(html.match(/Hold the item for you/g)).toHaveLength(1);
     expect(html).not.toContain("Injection screen");
     expect(html).not.toContain("Duplicate check");
     expect(html).not.toContain("Stuck or out of credits");
