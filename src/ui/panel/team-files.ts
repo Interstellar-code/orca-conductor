@@ -14,44 +14,45 @@ export function reloadTeamFiles(): void {
   window.dispatchEvent(new Event(RELOAD));
 }
 
-export function useTeamFiles(root: string | null | undefined, intervalMs = 3000, hiddenIntervalMs = 15_000): { files: TeamFileEntry[] | null; reload(): void } {
-  const [files, setFiles] = useState<TeamFileEntry[] | null>(null);
-  const shown = useRef("");
-  const current = useRef(root);
-  current.current = root;
-  const reload = useCallback(() => {
-    if (!root) {
-      shown.current = "";
-      setFiles([]);
-      return;
-    }
-    void call("teamFiles", { root }).then(
-      (next) => {
-        // A reply for a checkout the panel has left, or the same list again, changes nothing.
-        if (current.current !== root) return;
-        const text = JSON.stringify(next);
-        if (text === shown.current) return;
-        shown.current = text;
-        setFiles(next);
-      },
-      () => setFiles((previous) => previous ?? []),
-    );
-  }, [root]);
+export function useTeamFiles(root: string | null | undefined, intervalMs = 3000, hiddenIntervalMs = 15_000) {
+  const [result, setResult] = useState<{ root: string; files: TeamFileEntry[] | null; error: string | null } | null>(null);
+  const load = useRef<(() => void) | null>(null);
+  const reload = useCallback(() => load.current?.(), []);
   useEffect(() => {
-    shown.current = "";
-    setFiles(null);
-    reload();
+    setResult(null);
+    if (!root) return;
+    let active = true;
+    let requested = 0;
+    let published = 0;
+    let shown = "";
+    const read = () => {
+      const sequence = ++requested;
+      const publish = (files: TeamFileEntry[] | null, error: string | null) => {
+        if (!active || sequence < published) return;
+        published = sequence;
+        const text = JSON.stringify(files ?? error);
+        if (text === shown) return;
+        shown = text;
+        setResult({ root, files, error });
+      };
+      void call("teamFiles", { root }).then(
+        (files) => publish(files, null),
+        (reason: unknown) => publish(null, reason instanceof Error ? reason.message : String(reason)),
+      );
+    };
+    load.current = read;
+    read();
     // Often while the panel can be seen; now and then otherwise, since a frame may report itself hidden while shown.
     let last = Date.now();
     const tick = () => {
       const every = document.visibilityState === "visible" ? intervalMs : hiddenIntervalMs;
       if (Date.now() - last < every) return;
       last = Date.now();
-      reload();
+      read();
     };
     const now = () => {
       last = Date.now();
-      reload();
+      read();
     };
     const timer = setInterval(tick, Math.min(intervalMs, 1000));
     window.addEventListener("focus", now);
@@ -61,11 +62,14 @@ export function useTeamFiles(root: string | null | undefined, intervalMs = 3000,
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      active = false;
+      load.current = null;
       clearInterval(timer);
       window.removeEventListener("focus", now);
       window.removeEventListener(RELOAD, now);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [reload, intervalMs, hiddenIntervalMs]);
-  return { files, reload };
+  }, [root, intervalMs, hiddenIntervalMs]);
+  const current = result?.root === root ? result : null;
+  return { files: current?.files ?? null, error: current?.error ?? null, reload };
 }

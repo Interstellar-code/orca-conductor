@@ -576,6 +576,8 @@
   };
   const sidebarTeam = { version: 1, name: "web", goal: "", mode: "team", lead: { agent: "claude", model: "opus" }, roles: [], candidates: [] };
   const teamsScene = params.get("teams");
+  let teamReadError = params.get("teamRead") === "error";
+  if (params.has("teamRead")) window.__setTeamReadError = (value) => { teamReadError = value; };
   let sidebarPreset = { id: "sidebar-preset", team: { ...sidebarTeam, name: "Workspace preset" }, updatedAt: "2026-12-08T14:00:00Z" };
   const mainTeamFiles = [{ file: ".conductor/teams/web.team.json", title: "web", team: sidebarTeam, errors: [] }];
   const projectTeams = new Map([
@@ -1034,6 +1036,7 @@
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
+            if (teamReadError && input.root === "/project/settings") throw new Error("Could not read .conductor/teams/ (ENOTDIR).");
             if (teamsScene === "none") return [];
             return teamsScene === "board" ? projectTeams.get(input.root) ?? [] : mainTeamFiles;
           }

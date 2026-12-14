@@ -3,6 +3,7 @@ import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_WIDTHS } from "./h
 
 const start = (page: Page) => page.getByRole("region", { name: "Start a run" });
 const pinned = (page: Page) => page.getByRole("region", { name: "This workspace" });
+const problem = "Could not read .conductor/teams/ (ENOTDIR).";
 const actions = (page: Page) => page.evaluate(() => {
   if ("__sidebarActions" in window && Array.isArray(window.__sidebarActions)) return window.__sidebarActions;
   throw new Error("Missing sidebar action recorder.");
@@ -83,6 +84,58 @@ for (const width of SIDEBAR_WIDTHS) {
     await expect(start(page).getByText(/focus a workspace/i)).toBeVisible();
     await snapshot(page, "no-workspace", width);
   });
+}
+
+test("Start distinguishes a failed first team read from a successful empty inventory", async ({ page }) => {
+  await openSidebar(page, { width: 400, params: { teamRead: "error", teams: "none" } });
+  const card = start(page);
+  await expect(card.getByRole("alert")).toHaveText(`${problem}Retry`);
+  await expect(card.getByRole("combobox", { name: "Team" })).toHaveCount(0);
+  await expect(card.getByText("This project has no team yet.", { exact: false })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Start run" })).toBeDisabled();
+  await snapshot(page, "team-read-error", 400);
+  await setTeamReadError(page, false);
+  await card.getByRole("button", { name: "Retry" }).click();
+  await expect(card.getByText("This project has no team yet.", { exact: false })).toBeVisible();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Start run" })).toBeDisabled();
+});
+
+test("a failed refresh removes the previous team and stops both start and adopt", async ({ page }) => {
+  await openSidebar(page, { params: { teamRead: "ok", teams: "board" } });
+  const card = start(page);
+  const choice = card.getByRole("combobox", { name: "Team" });
+  await expect(choice).toHaveValue("file:.conductor/teams/web.team.json");
+  const task = card.getByRole("textbox", { name: "What should the team do?" });
+  await task.fill("Preserve my request");
+  await card.getByRole("button", { name: "Adopt agents" }).click();
+  const launch = card.getByRole("button", { name: "Start run" });
+  const adopt = card.getByRole("button", { name: "Make lead" });
+  await expect(adopt).toBeEnabled();
+
+  await setTeamReadError(page, true);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText(problem);
+  await expect(choice).toHaveCount(0);
+  await expect(launch).toBeDisabled();
+  await expect(adopt).toBeDisabled();
+  expect(await actions(page)).toEqual([]);
+
+  await setTeamReadError(page, false);
+  await card.getByRole("button", { name: "Retry" }).click();
+  await expect(choice).toHaveValue("file:.conductor/teams/web.team.json");
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(task).toHaveValue("Preserve my request");
+  await expect(launch).toBeEnabled();
+  await expect(adopt).toBeEnabled();
+  await launch.click();
+  expect((await actions(page)).at(-1)).toMatchObject({
+    name: "api.start", input: { team: { kind: "file", file: ".conductor/teams/web.team.json", root: "/project/settings" } },
+  });
+});
+
+async function setTeamReadError(page: Page, error: boolean) {
+  await page.evaluate((value) => (window as unknown as { __setTeamReadError(value: boolean): void }).__setTeamReadError(value), error);
 }
 
 test("unrelated focus while a new-worktree launch is held supersedes its returned pin", async ({ page }) => {
