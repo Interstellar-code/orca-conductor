@@ -223,6 +223,18 @@ it("starts an Archive follow-up with a linked but unconfirmed brief and no copie
   expect((await shim("term_m1", "kickoff", { userConfirmation: "Old approval" })).isError).toBe(true);
   expect(fake.launched).toHaveLength(1);
   expect((await eventLog.list()).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "follow-up-started", runId: original.id })]));
+  const screen = ["⏺ Original brief.", "❯ Go ahead with the original.", "⏺ Recording the correction."];
+  const terminal = vi.spyOn(fake, "readTerminal").mockResolvedValue(screen);
+  expect((await shim("term_m1", "brief", {
+    brief: { title: "Revised", goal: "Use the corrected goal", requirements: ["Corrected goal"], acceptance: ["Checked"] }, roles: ["writer"],
+  })).isError).toBe(false);
+  terminal.mockResolvedValue([...screen, "⏺ Revised brief: Use the corrected goal."]);
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Go ahead with the original." })).isError).toBe(true);
+  terminal.mockResolvedValue([...screen, "⏺ Revised brief: Use the corrected goal.", "❯ Go ahead with the revised brief."]);
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Go ahead with the revised brief." })).isError).toBe(false);
+  const followUp = store.leadRun("term_m1", true);
+  expect(followUp).toMatchObject({ followUpOf: original.id, itemId: null, title: "Revised" });
+  expect(followUp?.approvalId ?? null).toBeNull();
 });
 
 describe("approval reads and owner confirmation", () => {

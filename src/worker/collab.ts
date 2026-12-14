@@ -161,7 +161,8 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
-  const atLaunch = pending.plan?.source === "start-plan" || !!lead?.followUpOf;
+  // A lead keeps its follow-up link after a revision, but recording a brief replaces the launch anchor with a screen snapshot.
+  const atLaunch = pending.plan?.source === "start-plan" || (!!lead?.followUpOf && pending.transcript === undefined);
   if (transcript) {
     const shown = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
     const later = atLaunch ? (shown < 0 ? [] : transcript.slice(shown + 1)) : transcript;

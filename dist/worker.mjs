@@ -30799,7 +30799,7 @@ async function userConfirmed(leadId, pending, quote2) {
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
-  const atLaunch = pending.plan?.source === "start-plan" || !!lead?.followUpOf;
+  const atLaunch = pending.plan?.source === "start-plan" || !!lead?.followUpOf && pending.transcript === void 0;
   if (transcript) {
     const shown2 = atLaunch ? transcript.findIndex((message2) => message2.role === "assistant" && message2.at > after) : -1;
     const later = atLaunch ? shown2 < 0 ? [] : transcript.slice(shown2 + 1) : transcript;
