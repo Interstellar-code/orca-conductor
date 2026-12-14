@@ -131,7 +131,7 @@ describe.skipIf(uid === undefined)("agent-team in a shared tool process", () => 
     expect(seen).toEqual([]);
   }, 60_000);
 
-  it("answers help with the problem, not the plugin's env-var message, and still lets check-team through", async () => {
+  it("answers general help locally even for an ended caller, but keeps topic help and check-team behavior", async () => {
     const { run, sock } = await setup();
     const orca = fakeOrca(JSON.stringify({ id: "x", ok: false, error: { code: "session_tool_caller_ended", message: "ended" } }), 1);
     const seen: unknown[] = [];
@@ -139,8 +139,12 @@ describe.skipIf(uid === undefined)("agent-team in a shared tool process", () => 
     try {
       const env = { ORCA_CLI_COMMAND: orca, ORCA_SHARED_TOOL_PROCESS_PROVIDER: "antigravity" };
       const help = await run(["help"], env);
-      expect(help.code).toBe(1);
-      expect(help.err).toContain("Orca could not tell which chat ran agent-team");
+      expect(help).toMatchObject({ code: 0, out: expect.stringContaining("Lead commands:"), err: "" });
+      expect(() => readFileSync(join(base, "orca.log"), "utf8")).toThrow();
+      expect(seen).toEqual([]);
+      const topic = await run(["help", "brief"], env);
+      expect(topic.code).toBe(1);
+      expect(topic.err).toContain("Orca could not tell which chat ran agent-team");
       expect(seen).toEqual([]);
       const check = await run(["check-team", "{}"], env);
       expect(check).toMatchObject({ code: 0, out: "ok\n" });

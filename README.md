@@ -17,27 +17,26 @@
 
 Everything the team does is recorded as a **data flow**: who wrote into which part of the mode (the brief, the task board, plan approval, the board, file claims; or the split, the sub-agent contexts, the reports and the summary) and what each part handed to whom. The plugin shows it live.
 
-### Planned: Software Factory (designs)
+### Software Factory
 
-The next milestone turns Conductor into a software factory: issues and ideas come in, the conductor routes each one through a workstream of team stages, and stops at the gates that need you. These are designs from the design canvas, not shipped features; the [roadmap](docs/designs/project/RoadmapFeatures.dc.html) tracks what is built.
+On macOS, the Software Factory takes manual requests or labelled GitHub issues and routes each item through a workstream: a flow of team stages, decisions, checks, and approval gates. The owner still merges and releases the work; the factory does neither on its own. This platform limit applies to the factory, not to ordinary team runs.
 
-**Factory overview**: intake, the conductor, the teams per workstream, and what waits on you:
+1. In the Orca project's root checkout, put your team files in `.conductor/teams/`, your flow definitions in `.conductor/workstreams/`, and your settings in [`.conductor/factory.json`](#project-files-conductor). The worker reads these from the project root, not a stage worktree.
+2. List built-in flows with `orca-conductor workstreams presets`. Install one with `orca-conductor workstreams install development`, then use `orca-conductor workstreams list` and `orca-conductor workstreams check development` to verify it. Supply the preset's required teams and commands in the project root and check again.
+3. [Choose an intake source](#intake-manual-and-github-label): queue a manual request with `orca-conductor intake add "<title>"` (disable `intake.github.enabled` for a manual-only project), or configure `intake.github.repository` and label an issue with the configured factory label. Check what is waiting with `orca-conductor intake pending`.
+4. The next sweep picks up eligible work. An explicit target wins; otherwise the first matching [routing rule](#routing-rules) selects the flow, or the configured fallback handles the item. Team stages use the item's worktree. Watch the stage reports and review items that stop at [gates](#gates-limits-and-pause).
 
-![Software factory overview design: GitHub and manual intake, the conductor with its Orca automation, team stages grouped by workstream, and the items waiting on you](assets/images/factory-overview.png)
+The **Conductor sidebar** is live:
 
-**Runs**: every team run with its run report, data flow, brief, task board, team board and file claims:
+- **Overview** shows project counts, work waiting for you, live teams and recent activity. Pause or resume the focused project from the header.
+- **Inbox** shows pending manual requests and GitHub intake. It is read-only in Orca: use `intake add`, `intake send`, `intake resume` (to retry issue creation), or `intake sweep` in the CLI.
+- **Approvals** gathers briefs, gates, decisions, routes and escalations that need an owner action.
+- **Runs** starts or adopts an ad hoc team, pins the run in this workspace, and lists scoped runs. Open a row for its run report, or use `orca-conductor report <lead|run> [--open]`.
+- **More** opens Teams and History.
 
-![Software factory Runs tab design: a list of live runs by team and stage, and the selected run's report with its data flow](assets/images/factory-runs.png)
+See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 
-**Workstreams**: each workstream as a flow of team stages, decisions and approval gates:
-
-![Software factory Workstreams tab design: a canvas of team stages joined by yes/no decisions and approval gates](assets/images/factory-workstreams.png)
-
-**Sidebar and panel**: the factory at a glance next to your code, and the Session tab with a brief waiting for your confirmation:
-
-<p><img src="assets/images/sidebar-overview-tab.png" width="320" alt="Sidebar Overview tab design: intake, in-flight, shipped and escalation counts, items waiting on you, live teams by group and recent activity"> <img src="assets/images/panel-session-tab.png" width="320" alt="Panel Session tab design: the lead, the collaboration mode, a brief waiting for confirmation, members and data-flow cards"></p>
-
-More designs (every factory tab, the sidebar tabs, the design system and the roadmap) are in [assets/images](assets/images).
+The [full Factory board](docs/designs/project/Factory.dc.html) is a design, not an available screen: [#189](https://github.com/Interstellar-code/orca-conductor/pull/189) adds foundations without mounting the board. Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
 ### What you get in Orca
 
@@ -45,7 +44,7 @@ More designs (every factory tab, the sidebar tabs, the design system and the roa
   - **Approvals**: review cards oldest first with **All**, **Plans**, **UI** and **Escalations**. Waiting on you counts actionable briefs, plan, release and other gates, escalations, decisions and routes. The **UI** filter is reserved for a later feature. Use the actions on each card: confirm a brief, approve or send back with a note, retry or take over, answer a decision, or pick a route. After **Take over**, use **Open in editor** or **Copy path**. When offered, you can **Undo** until the next block starts. **Coming up** shows later approvals.
   - **Terminal approval requests** appear above the Approvals queue, regardless of project scope, and do not count as waiting cards. Select the **Terminal request** badge from any tab to see what the terminal asks to do, the code and its expiry, or choose **Deny**.
   - **Runs**: use **Start a run** to start a team or adopt an agent already running here. Choose a team file or preset, the mode, and this workspace or a **new worktree**. The pinned lead under **This workspace** shows the brief, mode and members; click a member to show its terminal or open the full run report.
-- **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away. The eight built-in presets (see **Preset teams** below) are in the list from the start.
+  - **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away. The eight built-in presets (see **Preset teams** below) are in the list from the start.
   - **History**: browse closed runs in 50-row pages, retry failed loads, and open run reports. When more than 80 closed runs exist, older runs move to the archive and show a muted **Archived** tag next to their outcome. Their reports are read-only.
 - **Team editor**: `.conductor/teams/*.team.json` files open in a visual editor (Orca's Source view still shows the JSON): mode cards, the lead's agent/model/effort, fixed roles (folders, instructions) and the candidate pool (described by what each is good at and must not do), inline validation, undo/redo, **Save** (⌘S), **Save as preset**, **Start a session**. Edits reach Orca as you type; the file changes when you save it in Orca.
   - **Chat or terminal**: for an agent Orca can open as a chat, each runtime (lead, role, candidate) has an **Opens as** choice: **Chat (GUI)**, Orca's own chat client, or **Terminal (CLI)**. claude, codex, grok, cursor, kimi and copilot default to a chat; pi and opencode default to a terminal, because a pi chat starts and stays idle on Orca 1.4.261; dsh (DeepSeek Harness) also starts in a terminal, and a dsh member with a model is started as its chat, the only place Orca passes dsh a model. Where Orca refuses a chat, the agent starts in a terminal instead and the run says so. A chat has no PATH from the launch hook, so its first message carries the `agent-team` command's full path, and the plugin's messages reach it as Orca mail.
@@ -98,7 +97,7 @@ orca-conductor intake add|resume|issues|send|pending|sweep|automations [--projec
 orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 ```
 
-`start` takes `--preset` (a preset team, by name, id or a unique start of its name; it works in any project, even one without a team file), or `--team` (a team file of the project; a preset name also works when no team file has it), plus `--mode` and `--worktree <name>` (a new worktree). Without either it uses the project's only team, else the "Default team for @team" setting; `<lead>` is the id `start` prints, and a prefix is enough. Add `--json` to any command for JSON. Sessions started this way are ordinary sessions: they show in the Conductor panel and the run report. The command needs Orca running on the same host.
+`start` takes `--preset` (a preset team, by name, id or a unique start of its name; it works in any project, even one without a team file), or `--team` (a team file of the project; a preset name also works when no team file has it), plus `--mode` and `--worktree <name>` (a new worktree). Without either it uses the project's only team, else the "Default team for @team" setting; `<lead>` is the id `start` prints, and a prefix is enough. Add `--json` to any command for JSON. Sessions started this way are ordinary sessions: they show in the Conductor panel and the run report. Worker-backed commands need Orca and the plugin running on the same host.
 
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
@@ -129,7 +128,7 @@ Actions require an interactive owner terminal outside an Orca agent session: req
 
 ### Intake (manual and GitHub label)
 
-Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. The Inbox UI is not shipped yet (planned for a later milestone); use `orca-conductor` from any shell:
+Work enters the factory either as a manual request or as an open GitHub issue carrying the configured factory label. The Orca sidebar's Inbox is read-only; use `orca-conductor` from any shell to manage intake:
 
 ```sh
 orca-conductor intake add "<title>" [--details <text|->] [--kind feature|bug|chore] [--goes-to conductor|<workstream>/<block>] [--open-issue] [--project <id|path>]
@@ -237,7 +236,7 @@ A manual request ("Conductor decides") runs the same table: it carries no labels
 
 **When nothing matches.** The `route` decision point's fallback (`decisions.route.fallback` in `factory.json`, default `send-to-owner`) decides what happens next: the item stays in the Inbox as **needs** with the reason "No routing rule matched" until you pick a target for it, or it is **escalated** with the same code. An item that cannot be routed at all — no project, an unknown workstream, a flow that fails validation, or a block that is not in the flow — is escalated, with the reason recorded on the item.
 
-**Rules are edited in Settings, not from the shell.** The table is edited in the Conductor panel under Settings → Intake, a screen planned for a later milestone (as the Inbox is): there is no `routing add`, `routing remove` or `routing move` command, and the CLI can only read and test the table. Until that screen ships, edit `routing.rules` in `.conductor/factory.json` directly.
+**Edit rules in the project configuration.** Edit `routing.rules` directly in [`.conductor/factory.json`](#project-files-conductor). The CLI can only read and test the rule table.
 
 ```sh
 orca-conductor routing list [--project <id|path> | --all-projects]

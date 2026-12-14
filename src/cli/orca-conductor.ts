@@ -7,7 +7,9 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
+import { version } from "../../package.json";
 import { callerHandle, sharedToolCaller } from "../shared/agents";
+import { CLIENT_BIN, CLIENT_HELP } from "../shared/client-help";
 import type { ShimResponse } from "../shared/ipc";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
 
@@ -216,6 +218,15 @@ async function main(): Promise<number> {
   }
   const command = args.shift() ?? "help";
   const verb = command.trim().toLowerCase();
+  if (!verb || verb === "help" || verb === "--help" || verb === "-h") {
+    const help = `${CLIENT_HELP}\n\n  ${CLIENT_BIN} version | --version               Print this CLI bundle's version (works offline)`;
+    process.stdout.write(`${json ? JSON.stringify({ ok: true, help }, null, 2) : help}\n`);
+    return 0;
+  }
+  if (verb === "version" || verb === "--version") {
+    process.stdout.write(`${json ? JSON.stringify({ ok: true, version }, null, 2) : version}\n`);
+    return 0;
+  }
   const invocation = verb === "intake" ? intakeInvocation(args) : undefined;
   const approvalsAction = verb === "approvals" && ["approve", "send-back", "retry", "take-over", "undo", "answer", "route"].includes(args[0]);
   const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route"
