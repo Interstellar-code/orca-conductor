@@ -14,7 +14,7 @@ describe("board archive", () => {
     const deps: BoardArchiveDeps = {
       rows: async () => entries.map(row => ({ ...row, itemId: null, itemLabel: null, itemTitle: null, itemRuns: 0, workstream: null, stage: null, followUpOf: null, notes: "", round: 0, rounds: 0 })),
       row: async () => null, journey: async () => [],
-      runDetail: async () => null, rawRun: async () => null, lead: () => null, workspaceExists: () => false,
+      member: () => null, rawRun: async () => null, lead: () => null, workspaceExists: () => false,
       item: async () => null, events: async () => [], liveRuns: async () => [], resolveProject: async () => "project",
     };
     const api = createBoardArchiveApi(deps);
@@ -25,12 +25,18 @@ describe("board archive", () => {
     const second = await api.archiveRuns({ team: "Alpha", limit: 1, cursor: first.nextCursor! });
     expect(second.rows.map(row => row.id)).toEqual(["a"]);
     expect(second.nextCursor).toBeNull();
+    const cursor = first.nextCursor!;
+    await expect(api.archiveRuns({ team: "Alpha", sort: "oldest", cursor })).rejects.toThrow("Invalid archive cursor");
+    await expect(api.archiveRuns({ team: "Alpha", allProjects: true, cursor })).rejects.toThrow("Invalid archive cursor");
+    await expect(api.archiveRuns({ cursor })).rejects.toThrow("Invalid archive cursor");
+    entries.splice(entries.findIndex(({ id }) => id === "c"), 1);
+    expect((await api.archiveRuns({ team: "Alpha", cursor })).rows.map(row => row.id)).toEqual(["a"]);
     expect((await api.archiveRuns({ q: "second" })).rows.map(row => row.id)).toEqual(["b"]);
   });
   it("rejects cross-project detail and exports before reading run contents", async () => {
     const deps: BoardArchiveDeps = {
       rows: async () => [], row: async (_id, projectId) => projectId === "project-b" ? { ...entry("b", "Private", "2026-01-02T00:00:00Z", "Beta", "done"), itemId: null, itemLabel: null, itemTitle: null, itemRuns: 0, workstream: null, stage: null, followUpOf: null, notes: "", round: 0, rounds: 0 } : null,
-      journey: async () => [], runDetail: async () => { throw new Error("unexpected detail"); },
+      journey: async () => [], member: () => { throw new Error("unexpected detail"); },
       rawRun: async () => { throw new Error("unexpected contents read"); }, item: async () => null,
       lead: () => { throw new Error("unexpected lead read"); }, workspaceExists: () => false,
       events: async () => [], liveRuns: async () => [], resolveProject: async id => id ?? "project-a",
@@ -49,11 +55,18 @@ describe("board archive", () => {
     let live: ReturnType<typeof createRun>[] = [];
     let workspaceExists = true;
     let unreadable = false;
+    let journeyUnavailable = false;
     const reopened: string[] = [];
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const finish = new Promise<void>(resolve => { release = resolve; });
     const api = createBoardArchiveApi({
       reopen: async (target) => { reopened.push(target.runId); return { ok: true }; },
-      rows: async () => [row], row: async () => row, journey: async () => [row],
-      rawRun: async () => run, runDetail: async () => ({ members: [], tasks: [] }),
+      followUp: async () => { entered(); await finish; return { ok: true, terminalId: "follow-up" }; },
+      rows: async () => [row], row: async () => row,
+      journey: async () => { if (journeyUnavailable) throw new Error("archive index unavailable"); return [row]; },
+      rawRun: async () => run, member: () => null,
       lead: () => ({ agent: "claude-code", model: "opus", path: "/checkout", projectId: "project" }),
       workspaceExists: () => workspaceExists,
       item: async () => { if (unreadable) throw new Error("unreadable item"); return item; },
@@ -63,6 +76,13 @@ describe("board archive", () => {
     expect(await read()).toMatchObject({ lead: { agent: "claude-code", model: "opus" }, followUp: { ok: true }, reopen: { ok: true } });
     expect(await api.archiveReopen({ runId: run.id })).toEqual({ ok: true });
     expect(reopened).toEqual([run.id]);
+    const first = api.archiveFollowUp({ runId: run.id });
+    await started;
+    try {
+      expect(await api.archiveFollowUp({ runId: run.id, allProjects: true })).toMatchObject({ ok: false, reason: "busy" });
+    } finally { release(); }
+    expect(await first).toEqual({ ok: true, terminalId: "follow-up" });
+    expect(await api.archiveFollowUp({ runId: run.id })).toEqual({ ok: true, terminalId: "follow-up" });
     workspaceExists = false;
     expect(await read()).toMatchObject({ followUp: { ok: false, reason: "workspace-gone" }, reopen: { ok: true } });
     workspaceExists = true;
@@ -79,6 +99,8 @@ describe("board archive", () => {
     item = null;
     expect(await read()).toMatchObject({ now: { kind: "gone" }, followUp: { ok: true }, reopen: { ok: false, reason: "item-gone" } });
     unreadable = true;
-    expect(await read()).toMatchObject({ now: null, followUp: { ok: false, reason: "item-unavailable" }, reopen: { ok: false, reason: "item-unavailable" } });
+    journeyUnavailable = true;
+    expect(await read()).toMatchObject({ now: null, journey: [], problems: [expect.objectContaining({ part: "item" }), expect.objectContaining({ part: "journey" })],
+      followUp: { ok: false, reason: "item-unavailable" }, reopen: { ok: false, reason: "item-unavailable" } });
   });
 });

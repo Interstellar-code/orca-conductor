@@ -1,5 +1,6 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { archiveFixture } from "./board-archive-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 
@@ -71,6 +72,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
     inboxIssue(44, "Handle spaces in the Windows launcher", ["factory", "bug"], "next-sweep"),
   ];
   let releaseRefresh;
+  let archive;
+  let releaseArchiveSearch;
   let allProjects = fixture.allProjects;
   let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
@@ -82,7 +85,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
     scenario, projects: fixture.projects,
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
-    setScope,
+    setScope, releaseArchiveSearch: () => releaseArchiveSearch?.(),
   };
   window.orca = {
     locale: "en",
@@ -200,8 +203,19 @@ function projectWorkstreams({ projectId, name: projectName }) {
                 ? { ok: true, opened: false, path: "/checkout/ended" }
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
           case "api.runDetail": return boardRunDetail(input.runId);
-          case "api.boardTeams": return input.projectId === "web" ? boardTeamsFixture : { files: [], presets: [], usage: null };
+          case "api.boardTeams":
+            if (input.projectId !== "web") return { files: [], presets: [], usage: null };
+            return params.get("tab") === "archive" ? { ...boardTeamsFixture, files: fixtureTeamFiles } : boardTeamsFixture;
           case "api.runs": return { entries: [], total: 0, nextCursor: null };
+          case "api.archiveRuns":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
+              await new Promise(resolve => { releaseArchiveSearch = resolve; });
+            }
+            return archive.list(input);
+          case "api.archiveDetail":
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            return archive.detail(input.runId);
           case "api.boardActivity": {
             if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
