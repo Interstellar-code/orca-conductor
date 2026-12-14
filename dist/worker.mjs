@@ -25702,11 +25702,13 @@ none
 // src/worker/teams.ts
 import { mkdir as mkdir3, readdir, readFile as readFile3, writeFile } from "node:fs/promises";
 import { join as join5 } from "node:path";
+var TeamDirectoryReadError = class extends Error {
+};
 async function teamFiles(root) {
   const dir = join5(root, TEAMS_DIR);
   const entries = await readdir(dir, { withFileTypes: true }).catch((error62) => {
     if (error62.code === "ENOENT") return [];
-    throw new Error(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
+    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
   });
   const files = [];
   for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
@@ -25921,7 +25923,10 @@ function formatPlanErrors(errors) {
 var InvalidPlanTeamFileError = class extends Error {
 };
 async function resolvePlanTeam(root, name2, presets) {
-  const file2 = findTeamFile(await teamFiles(root), name2);
+  return resolvePlanTeamFromFiles(await teamFiles(root), name2, presets);
+}
+async function resolvePlanTeamFromFiles(files, name2, presets) {
+  const file2 = findTeamFile(files, name2);
   if (file2) {
     if (!file2.team) throw new InvalidPlanTeamFileError(`The team file ${file2.file} has problems: ${file2.errors.join("; ")}`);
     return { team: file2.team, source: { kind: "file", file: file2.file } };
@@ -35982,7 +35987,8 @@ async function listWorkstreamFlows(project3, resolveTeam) {
     const present = /* @__PURE__ */ new Set([...Object.keys(flows), ...bad.map(({ id: id9 }) => id9)]);
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
     return { ...project3, flows: files.map((file2) => flowView(file2, context)), bad, presets };
-  } catch {
+  } catch (error62) {
+    if (error62 instanceof TeamDirectoryReadError) return failure4("read_failed", join16(root, TEAMS_DIR), error62.message);
     return failure4("read_failed", join16(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }
@@ -36133,6 +36139,7 @@ async function commandResults(projectId, deps, items, blocks) {
 }
 async function readWorkstreams(project3, deps) {
   const { projectId, projectName, root } = project3;
+  const files = await teamFiles(root);
   const teams = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
   function resolveTeam(name2) {
@@ -36144,7 +36151,7 @@ async function readWorkstreams(project3, deps) {
         const preset2 = deps.presets.find(({ id: id9 }) => id9 === presetId);
         entry = Promise.resolve(preset2 ? { team: preset2.team, source: { kind: "preset", presetId: preset2.id } } : null);
       } else {
-        entry = resolvePlanTeam(root, name2, deps.presets).catch((error62) => {
+        entry = resolvePlanTeamFromFiles(files, name2, deps.presets).catch((error62) => {
           if (error62 instanceof InvalidPlanTeamFileError) return null;
           throw error62;
         });
@@ -36155,7 +36162,7 @@ async function readWorkstreams(project3, deps) {
   }
   const result = await listWorkstreamFlows(project3, async (name2) => !!await resolveTeam(name2));
   if (!result.ok) throw new Error(result.error.message);
-  for (const { file: file2 } of await teamFiles(root)) teams.set(file2, { projectId, teamKey: file2, stages: [] });
+  for (const { file: file2 } of files) teams.set(file2, { projectId, teamKey: file2, stages: [] });
   for (const { id: id9 } of deps.presets) {
     const teamKey = `preset:${id9}`;
     teams.set(teamKey, { projectId, teamKey, stages: [] });
@@ -37846,8 +37853,14 @@ function createApi(deps) {
     const views = [];
     for (const project3 of list) {
       const root = workspaces.find((workspace) => workspace.projectId === project3.id && workspace.path === project3.path)?.path ?? project3.path;
-      const files = await teamFiles(root);
-      views.push({ id: project3.id, name: project3.name, path: project3.path, kind: project3.kind, hostId: project3.hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
+      const { id: id9, name: name2, path, kind: kind2, hostId } = project3;
+      try {
+        const files = await teamFiles(root);
+        views.push({ id: id9, name: name2, path, kind: kind2, hostId, teams: files.map((file2) => ({ file: file2.file, title: file2.title, errors: file2.errors, mode: file2.team?.mode ?? null })) });
+      } catch (error62) {
+        if (!(error62 instanceof TeamDirectoryReadError)) throw error62;
+        views.push({ id: id9, name: name2, path, kind: kind2, hostId, teams: [], teamProblem: error62.message });
+      }
     }
     return views;
   }
@@ -38310,8 +38323,20 @@ ${prompt}`, focus: false });
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
       const runs = store2.allRuns();
-      const views = await Promise.all(readers.map((project3) => readWorkstreams(project3, { items, runs, presets, eventLog })));
-      return { workstreams: views.flatMap((view) => view.workstreams), teams: views.flatMap((view) => view.teams) };
+      const views = await Promise.all(readers.map(async (project3) => {
+        try {
+          return await readWorkstreams(project3, { items, runs, presets, eventLog });
+        } catch (error62) {
+          if (!allProjects || !(error62 instanceof TeamDirectoryReadError)) throw error62;
+          return { workstreams: [], teams: [], projectProblems: [{ projectId: project3.projectId, projectName: project3.projectName, message: error62.message }] };
+        }
+      }));
+      const projectProblems = views.flatMap((view) => view.projectProblems ?? []);
+      return {
+        workstreams: views.flatMap((view) => view.workstreams),
+        teams: views.flatMap((view) => view.teams),
+        ...projectProblems.length && { projectProblems }
+      };
     },
     saveFlow: async (input2, ownerContext) => {
       const project3 = await factoryRoot(adapter, input2);
@@ -40731,7 +40756,8 @@ async function handleClient(request2, deps) {
       for (const project3 of state.projects) {
         lines.push(`${project3.name}  ${project3.path}`);
         for (const team of project3.teams) lines.push(`  team ${team.title} (${team.file})${team.mode ? ` · ${team.mode}` : ""}${team.errors.length ? ` · problems: ${team.errors.join("; ")}` : ""}`);
-        if (!project3.teams.length) lines.push("  no team file yet");
+        if (project3.teamProblem) lines.push(`  ${project3.teamProblem}`);
+        else if (!project3.teams.length) lines.push("  no team file yet");
       }
       if (state.presetProblem !== void 0) lines.push("", state.presetProblem);
       else if (state.presets.length) lines.push("", "Presets:", ...state.presets.map((preset2) => `  ${teamTitle(preset2.team)} (${preset2.id}) · ${preset2.team.mode}`));
@@ -40869,6 +40895,7 @@ async function handleClient(request2, deps) {
         const presetWanted = text(flags.preset);
         if (flags.preset !== void 0 && !presetWanted) return fail2(`--preset takes a preset's name or id (\`${CLIENT_BIN} presets\` lists them).`);
         if (presetWanted && flags.team !== void 0) return fail2("Give --team or --preset, not both.");
+        if (!presetWanted && project3.teamProblem) return fail2(`${project3.name}: ${project3.teamProblem}`);
         const wanted = presetWanted ?? text(flags.team) ?? (project3.teams.length === 1 ? project3.teams[0].file : state.settings.defaultTeam || void 0);
         if (!wanted) {
           const hint = `${project3.name} has ${project3.teams.length ? `${project3.teams.length} teams` : "no team file"}: name one with --team (${project3.teams.map((team) => team.title).join(", ") || "none"})`;
@@ -41001,8 +41028,10 @@ async function handleClient(request2, deps) {
         if (allProjects !== void 0 && (allProjects !== true || flags.project !== void 0)) return fail2("Use --project or --all-projects, not both.");
         const result2 = await api.workstreams(allProjects ? { allProjects: true } : selector2);
         const workstreams = target4 === void 0 ? result2.workstreams : result2.workstreams.filter(({ id: id9 }) => id9 === target4);
-        if (target4 !== void 0 && !workstreams.length) return fail2(`No workstream "${target4}".`);
-        return ok2(flags.json === true ? [] : workstreamTables(workstreams), { ...result2, workstreams });
+        const problems = result2.projectProblems?.map(({ projectName, message: message2 }) => `${projectName}: ${message2}`) ?? [];
+        if (target4 !== void 0 && !workstreams.length) return fail2(problems.length ? [`No readable workstream "${target4}".`, ...problems].join("\n") : `No workstream "${target4}".`);
+        const lines2 = workstreams.length || !problems.length ? workstreamTables(workstreams) : [];
+        return ok2(flags.json === true ? [] : [...lines2, ...problems], { ...result2, workstreams });
       }
       if (action2 === "install") {
         const id9 = text(flags.as);
