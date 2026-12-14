@@ -2,6 +2,95 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+async function openWideFlow(page: Page) {
+  const errors = await openBoardPage(page, { tab: "workstreams", production: true, width: 800 });
+  const canvas = page.getByRole("group", { name: "Workstream flow", exact: true });
+  const intake = canvas.getByRole("button", { name: "Intake", exact: true });
+  const farBlock = canvas.getByRole("button", { name: "Tests pass?", exact: true });
+  const scale = () => canvas.evaluate((svg: SVGSVGElement) => svg.getScreenCTM()!.a);
+  const position = (block: Locator) => block.evaluate((node) => {
+    const { left, right, top } = node.getBoundingClientRect();
+    const viewport = node.closest("svg")!.getBoundingClientRect();
+    return { left: left - viewport.left, right: right - viewport.right, top: top - viewport.top };
+  });
+  const fit = async () => {
+    await expect.poll(scale).toBeCloseTo(.8, 3);
+    await expect.poll(async () => (await position(intake)).left).toBeCloseTo(12, 0);
+    await expect.poll(async () => (await position(farBlock)).left).toBeGreaterThan(600);
+  };
+  return { canvas, intake, farBlock, scale, position, fit, errors };
+}
+
+test("canvas controls reach the far side of the wide flow and Fit restores the readable left edge", async ({ page }) => {
+  const { farBlock, scale, position, fit, errors } = await openWideFlow(page);
+  await fit();
+  const controls = page.getByRole("group", { name: "Canvas navigation" });
+  const zoomIn = controls.getByRole("button", { name: "Zoom in" });
+  const zoomOut = controls.getByRole("button", { name: "Zoom out" });
+  await zoomOut.click();
+  await expect.poll(scale).toBeLessThan(.8);
+  await zoomIn.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(scale).toBeCloseTo(.8, 3);
+
+  const panRight = controls.getByRole("button", { name: "Pan right" });
+  for (let i = 0; i < 4; i++) await panRight.click();
+  await expect.poll(async () => (await position(farBlock)).right).toBeLessThan(0);
+  await expect.poll(async () => (await position(farBlock)).left).toBeGreaterThan(0);
+  await farBlock.click();
+  await expect(page.getByRole("complementary", { name: "Tests pass?" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await fit();
+  await expectNoSideScroll(page);
+  expect(errors).toEqual([]);
+});
+
+test("keyboard users can pan, zoom, reset, and tab to a clipped block without selecting it", async ({ page }) => {
+  const { canvas, intake, farBlock, scale, position, fit, errors } = await openWideFlow(page);
+  await fit();
+
+  await page.getByRole("button", { name: "Zoom in", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await position(intake)).left).toBeLessThan(0);
+  const before = (await position(intake)).top;
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => (await position(intake)).top).toBeLessThan(before);
+  for (let i = 0; i < 10; i++) await page.keyboard.press("-");
+  await expect.poll(scale).toBeCloseTo(.3, 3);
+  for (let i = 0; i < 16; i++) await page.keyboard.press("+");
+  await expect.poll(scale).toBeCloseTo(1.6, 3);
+  await page.keyboard.press("Home");
+  await fit();
+
+  await page.keyboard.press("Tab");
+  await expect(intake).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+  await expect(farBlock).toBeFocused();
+  await expect.poll(async () => (await position(farBlock)).right).toBeLessThan(0);
+  await expect(farBlock).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Enter");
+  await expect(farBlock).toHaveAttribute("aria-pressed", "true");
+  await expectNoSideScroll(page);
+  expect(errors).toEqual([]);
+});
+
+test("dragging the canvas background pans without selecting a block", async ({ page }) => {
+  const { canvas, intake, position, fit } = await openWideFlow(page);
+  await fit();
+  const viewport = (await canvas.boundingBox())!;
+  const x = viewport.x + viewport.width * .8;
+  const y = viewport.y + viewport.height * .8;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 180, y - 100, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await position(intake)).left).toBeCloseTo(-168, 0);
+  await expect(canvas.getByRole("button", { pressed: true })).toHaveCount(0);
+});
+
 for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const) {
   test.describe(`Workstreams at ${width}px ${theme}`, () => {
     async function open(page: Page) {
@@ -32,6 +121,13 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
             - heading "Running now"
             - button /Planning.*working/
             - button /Plan approval.*needs you/
+          - group "Canvas navigation":
+            - button "Pan left"
+            - button "Pan up"
+            - button "Pan down"
+            - button "Pan right"
+            - button "Zoom out"
+            - button "Zoom in"
           - group "Workstream flow":
             - button "Stage 1 · Planning"
             - button "Plan approval"
@@ -52,6 +148,9 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
           - checkbox "Show runs" [checked=false]
           - complementary "Running now":
             - heading "Running now"
+          - group "Canvas navigation":
+            - button "Pan left"
+            - button "Zoom in"
           - group "Workstream flow":
             - button "Stage 1 · Planning"
       `);

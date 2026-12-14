@@ -6,7 +6,7 @@ import { flowFixtures } from "../dev/board-workstreams-fixtures";
 
 describe("workstream canvas", () => {
   it("renders saved blocks and live state as accessible controls", () => {
-    const html = renderToStaticMarkup(<FlowCanvas model={buildFlowModel(flowFixtures.development)} selectedId={null} onSelect={() => {}} onCross={() => {}} />);
+    const html = renderToStaticMarkup(<FlowCanvas model={buildFlowModel(flowFixtures.development)} fitKey={0} selectedId={null} onSelect={() => {}} onCross={() => {}} />);
     expect(html).toContain("Planning");
     expect(html).toContain("Stage 1");
     expect(html).toContain("1 item · working");
@@ -14,7 +14,7 @@ describe("workstream canvas", () => {
   });
 
   it("does not show live chips when runs are hidden", () => {
-    const html = renderToStaticMarkup(<FlowCanvas model={buildFlowModel({ ...flowFixtures.development, showRuns: false })} selectedId={null} onSelect={() => {}} onCross={() => {}} />);
+    const html = renderToStaticMarkup(<FlowCanvas model={buildFlowModel({ ...flowFixtures.development, showRuns: false })} fitKey={0} selectedId={null} onSelect={() => {}} onCross={() => {}} />);
     expect(html).not.toContain("1 item · working");
     expect(html).toContain("Planning");
   });
