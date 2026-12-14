@@ -12,7 +12,7 @@ export const INTAKE_SEND_MAX = 50;
 export const INTAKE_EXIT = { ok: 0, error: 1, noWork: 4 } as const;
 export type IntakeExitCode = (typeof INTAKE_EXIT)[keyof typeof INTAKE_EXIT];
 
-export const intakeRequestIdSchema = z.string().regex(/^I[0-9A-Fa-f]{8}$/);
+export const intakeRequestIdSchema = z.string().regex(/^I[0-9A-Fa-f]{8}$/i).transform((id) => id.toUpperCase());
 export const intakeAttemptIdSchema = z.string().trim().min(1).max(200);
 export const intakeIssueNumberSchema = z.number().int().positive();
 const timestamp = z.iso.datetime();
@@ -52,10 +52,11 @@ export const intakeRequestSchema = z.strictObject({
   projectId: z.string().min(1),
   projectName: z.string().min(1),
   issue: intakeIssueLinkSchema.nullable(),
+  issueLabels: z.array(z.string()).optional(),
   openIssue: z.strictObject({
     repository: z.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i),
     marker: z.string().min(1),
-    state: z.enum(["unattempted", "in-flight", "committed"]),
+    state: z.enum(["unattempted", "in-flight", "committed", "abandoned"]),
   }).nullable(),
   createdAt: timestamp,
   actor: z.literal("user"),
@@ -108,7 +109,8 @@ export function kindFromLabels(labels: readonly string[]): WorkItemKind {
 export type IntakeRequestResult = Pick<IntakeRequest, "id" | "title" | "kind" | "goesTo" | "issue" | "createdAt">;
 type IntakeAddIncomplete = { code: string; message: string; requestId: string };
 export type IntakeAddResult = { ok: true; request: IntakeRequestResult } | ({ ok: false } & IntakeAddIncomplete);
-export type IntakeAddOutcome = { state: "not-seen" } | ({ state: "incomplete" } & IntakeAddIncomplete)
+export type IntakeAbandonedOutcome = { state: "abandoned" } & IntakeAddIncomplete;
+export type IntakeAddOutcome = { state: "not-seen" } | ({ state: "incomplete" } & IntakeAddIncomplete) | IntakeAbandonedOutcome
   | { state: "committed"; request: IntakeRequestResult };
 
 export interface IntakeIssueRow extends IntakeIssueLink {
@@ -150,9 +152,9 @@ export interface IntakeAutomationRow {
   name: "Intake sweep" | "GitHub label trigger";
   trigger: string;
   precheck: string | null;
-  command: string;
+  command: string | null;
   runs: string;
-  status: "exists" | "missing" | "unknown" | "created";
+  status: "exists" | "missing" | "unknown" | "created" | "unconfigured";
 }
 
 export interface IntakeAutomationsResult { automations: IntakeAutomationRow[]; reason?: string }

@@ -90,11 +90,12 @@ export class IntakeSweep {
       const context = await intake.contextFor(project);
       // Check durable progress even when a scheduled run is not yet due.
       const previous = await intake.store.sweepState(projectId);
-      if (scheduled && (context.paused || (!context.settings.intake.manual.enabled && !context.settings.intake.github.enabled)
+      if (scheduled && (context.paused
         || (previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at)))) {
         record = false;
         return result;
       }
+      if (!context.paused) await intake.recoverProject(project);
       result.nextAt = nextSweepAt(result.at, context.settings);
       if (context.paused) result.skipped = "paused";
       else await this.process(context, result);
@@ -150,7 +151,7 @@ export class IntakeSweep {
         result.errors.push({ source: claim.source, ...intakeError(error) });
       }
     }
-    const sourcesOff = !context.settings.intake.manual.enabled && !context.settings.intake.github.enabled;
+    const sourcesOff = !intakeEligibility(context, "manual", "admission") && !intakeEligibility(context, "github", "admission");
     if (!receipt || sourcesOff) {
       if (result.errors.length === 0 && !local.requestAudits.length && !local.sendAudits.length && !local.claimAudits.length) result.skipped = sourcesOff ? "intake-off" : "receipt-unwired";
       else result.ran = true;
@@ -176,13 +177,15 @@ export class IntakeSweep {
     }
   }
 
-  private async advance(context: IntakeContext, { marker, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
+  private async advance(context: IntakeContext, { confirmCreate, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
     receipt: IntakeReceiptPort): Promise<void> {
     const { intake, items, writer, beforeRoute } = this.deps;
-    if (marker) await intake.confirmMarkedIssue(context, { ...candidate, marker });
     if (candidate.requestId) {
-      const request = await intake.store.getRequest(context.project.projectId, candidate.requestId);
+      const request = confirmCreate && candidate.issue
+        ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels)
+        : await intake.store.getRequest(context.project.projectId, candidate.requestId);
       if (!request) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
+      if (request.issueLabels) candidate.labels = request.issueLabels;
       await intake.auditRequest(request);
     }
     const claim = await intake.store.bindClaim({ ...candidate, at: result.at });

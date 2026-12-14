@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestSchema, intakeSendNumbersSchema,
-  intakeSweepStateSchema, kindFromLabels, sourceKeyOf,
+  intakeSweepStateSchema, intakeRequestIdSchema, kindFromLabels, sourceKeyOf,
 } from "../src/shared/intake";
 
 const at = "2026-12-10T09:00:00.000Z";
@@ -34,6 +34,10 @@ const queueRecord = {
 };
 
 describe("intake contracts", () => {
+  it("canonicalizes request ids regardless of input case", () => {
+    expect(intakeRequestIdSchema.parse("i12ab34cd")).toBe("I12AB34CD");
+  });
+
   it("preserves queued details, scoped routing and an unacknowledged audit", () => {
     expect(intakeRequestSchema.parse(queueRecord)).toEqual(queueRecord);
     expect(intakeRequestSchema.safeParse({ ...queueRecord, id: "../I12AB34CD" }).success).toBe(false);

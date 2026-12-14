@@ -54,16 +54,14 @@ function ghRunner(): GhRunner {
     const path = args[1] ?? "";
     const method = args[args.indexOf("--method") + 1] ?? "GET";
     const fields = args.filter((_arg, index) => args[index - 1] === "-f");
-    if (path === `repos/${repository}/issues` && method === "GET") {
-      const state = fields.find((field) => field.startsWith("state="))?.slice(6) ?? "open";
-      const label = fields.find((field) => field.startsWith("labels="))?.slice(7);
-      const rows = [...issues.values()]
-        .filter((row) => state === "all" || row.state === state)
-        .filter((row) => !label || row.labels.includes(label))
-        .map((row) => ({ number: row.number, title: row.title, body: row.body, state: row.state,
-          html_url: `https://github.com/${repository}/issues/${row.number}`, created_at: row.createdAt,
-          user: { login: "octocat" }, labels: row.labels.map((name) => ({ name })) }));
-      return JSON.stringify(rows);
+    if (path === "graphql") {
+      const label = fields.find((field) => field.startsWith("label="))?.slice(6);
+      const nodes = [...issues.values()]
+        .filter((row) => row.state === "open" && (!label || row.labels.includes(label)))
+        .map((row) => ({ ...row, id: `issue-${row.number}`, state: row.state.toUpperCase(),
+          url: `https://github.com/${repository}/issues/${row.number}`, author: { login: "octocat" },
+          labels: { nodes: row.labels.map((name) => ({ name })), pageInfo: { hasNextPage: false } } }));
+      return JSON.stringify({ data: { repository: { issues: { nodes, pageInfo: { hasNextPage: false } } } } });
     }
     const single = /^repos\/[^/]+\/[^/]+\/issues\/(\d+)$/.exec(path);
     if (single && method === "GET") {
@@ -142,6 +140,7 @@ beforeEach(async () => {
     intakeStatus: (input) => intakeService.status(input),
     intakeAdd: (input) => intakeService.add(input),
     intakeResume: (input) => intakeService.resume(input),
+    intakeAbandon: (input) => intakeService.abandon(input),
     intakeAddOutcome: (input) => intakeService.addOutcome(input),
     intakeIssues: (input) => intakeService.issues(input ?? {}),
     intakeSend: (input) => intakeService.send(input),
@@ -163,6 +162,23 @@ beforeEach(async () => {
 });
 
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
+
+it("allows explicit Add and Send and their audits during a valid pause, but fails closed on damaged pause state", async () => {
+  expect(await factoryState.setPaused(projectId, true, at)).toMatchObject({ ok: true });
+  issues.set(44, { number: 44, title: "Send me", body: "", state: "open", labels: [], createdAt: at });
+  expect(await run("add", "Record while paused")).toMatchObject({ exitCode: 0 });
+  expect(await run("send", "44")).toMatchObject({ exitCode: 0 });
+  expect((await store.listRequests(projectId))[0].outbox.acknowledged).toBe(true);
+  expect((await store.listSends(projectId))[0].rows[0].intent?.acknowledged).toBe(true);
+  expect(await run("sweep")).toMatchObject({ exitCode: 4 });
+  expect(receipt.route).not.toHaveBeenCalled();
+  await writeFile(join(root, "factory-state.json"), "{damaged");
+  expect(await run("add", "Never queue")).toMatchObject({ exitCode: 1 });
+  expect(await run("send", "44")).toMatchObject({ exitCode: 1 });
+  expect(await run("sweep")).toMatchObject({ exitCode: 1 });
+  expect(await store.listRequests(projectId)).toHaveLength(1);
+  expect(await store.listSends(projectId)).toHaveLength(1);
+});
 
 it("claims nothing while the factory is paused, exits the precheck non-zero, and takes the work on the first sweep after Resume", async () => {
   // A labelled issue and a manual request are waiting before the pause.

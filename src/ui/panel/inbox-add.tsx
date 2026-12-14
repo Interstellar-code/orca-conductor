@@ -32,7 +32,8 @@ function addSession(actions: InboxActions, projectId: string) {
     set({ busy: true, error: null, storage });
     try {
       const result = await write();
-      if (result?.state === "committed") set({ result, draft: { ...emptyDraft, target: result.target } });
+      if (result?.state === "abandoned") set({ result: null, draft: emptyDraft });
+      else if (result?.state === "committed") set({ result, draft: { ...emptyDraft, target: result.target } });
       else if (result) {
         const { title, details, kind, goesTo } = result.fields;
         // The current frame can retain the original input's whitespace; reload restores normalized fields.

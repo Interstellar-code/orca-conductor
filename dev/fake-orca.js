@@ -814,7 +814,7 @@
     if (name === "api.intakeAdd") {
       const request = { id: "I00000001", title: input.title, kind: input.kind, goesTo: input.goesTo, issue: null, createdAt: new Date().toISOString() };
       if (inbox === "add-pending") await new Promise((resolve) => { releaseInbox = resolve; });
-      if (["add-incomplete", "blocked-recovery"].includes(inbox)) {
+      if (["add-incomplete", "add-abandoned", "blocked-recovery"].includes(inbox)) {
         const incomplete = { code: "network", message: "GitHub create is incomplete.", requestId: request.id };
         storeInbox(input, input.attemptId, { state: "incomplete", ...incomplete });
         storeInbox(input, request.id, { attemptId: input.attemptId, request });
@@ -827,7 +827,9 @@
     }
     if (name === "api.intakeAddOutcome") {
       if (inbox === "add-lookup-error") throw new Error("Lookup did not answer.");
-      return readInbox(input, input.attemptId) ?? { state: "not-seen" };
+      const outcome = readInbox(input, input.attemptId);
+      if (inbox === "add-abandoned" && outcome?.state === "incomplete") return { ...outcome, state: "abandoned" };
+      return outcome ?? { state: "not-seen" };
     }
     if (name === "api.intakeResume") {
       const original = readInbox(input, input.requestId);

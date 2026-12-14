@@ -72,7 +72,7 @@ beforeEach(async () => {
     isPaused: (id) => state.isPaused(id),
     github: () => ({
       listIssues: async () => [...remote.values()].filter((row) => row.state === "open"),
-      findIssuesByMarker: async (marker) => [...remote.values()].filter((row) => row.body.split("\n").includes(marker)),
+      findIssuesByMarkers: async (markers) => new Map(markers.map((marker) => [marker, [...remote.values()].filter((row) => row.body.split("\n").includes(marker))])),
       getIssue: async (number) => remote.get(number) ?? null,
       ensureLabel: async () => {},
       addLabel: async (number, label) => { remote.get(number)!.labels.push(label); },
@@ -167,6 +167,95 @@ it("returns busy during a running sweep, and concurrent work stores deduplicate 
   )));
   expect(operations.map(({ created }) => created).sort()).toEqual([false, true]);
   expect(operations[0].item.id).toBe(operations[1].item.id);
+});
+
+it("retains GitHub labels on a confirmed manual issue without changing its kind or target", async () => {
+  const client = deps.github!(repository, projectPath);
+  const getIssue = vi.fn(async () => { throw new GithubError("network", "Issue lookup unavailable"); });
+  const intake = new IntakeService({ ...deps, github: () => ({ ...client, getIssue }) });
+  expect(await intake.add({ ...manual, openIssue: true })).toMatchObject({ ok: true });
+  expect(await new IntakeSweep({ intake, items, writer, receipt: { route: routed() } }).run(scope))
+    .toMatchObject({ claimed: [{ source: "manual", issue: { number: 44 } }], errors: [] });
+  expect(await items.all()).toMatchObject([{ kind: "chore", goesTo: target, labels: ["factory", "bug"] }]);
+  expect(getIssue).not.toHaveBeenCalled();
+});
+
+it("batches unresolved markers per bound repository, recovers closed issues and refuses a closed duplicate", async () => {
+  const first = deps.github!(repository, projectPath);
+  const oldRepo = "acme/previous";
+  const old = deps.github!(oldRepo, projectPath);
+  const byRepo = new Map<string, GithubIssue[]>([[repository, []], [oldRepo, []]]);
+  const scan = vi.fn(async (repo: string, markers: readonly string[]) =>
+    new Map(markers.map((marker) => [marker, byRepo.get(repo)!.filter((row) => row.body.split("\n").includes(marker))])));
+  const clientFor = (repo: string) => ({
+    ...(repo === repository ? first : old),
+    listIssues: async () => byRepo.get(repo)!.filter((row) => row.state === "open"),
+    findIssuesByMarkers: (markers: readonly string[]) => scan(repo, markers),
+    createIssue: async (title: string, body: string) => {
+      const rows = byRepo.get(repo)!;
+      const number = 44 + rows.length;
+      rows.push(issue(number, { title, body, state: "closed", url: `https://github.com/${repo}/issues/${number}` }));
+      throw new GithubError("network", "lost reply", true);
+    },
+  });
+  const switchRepo = (repo: string) => writeFile(settingsPath, JSON.stringify({
+    version: 1, intake: { github: { repository: repo } },
+  }));
+  const intake = new IntakeService({ ...deps, github: clientFor });
+  for (const [repo, attempt] of [[oldRepo, "old"], [repository, "unique"], [repository, "duplicate"]]) {
+    await switchRepo(repo);
+    expect(await intake.add({ ...manual, attemptId: attempt, title: attempt, openIssue: true })).toMatchObject({ ok: false });
+  }
+  const duplicated = byRepo.get(repository)![1];
+  byRepo.get(repository)!.push({ ...duplicated, number: 46, state: "open", url: issue(46).url });
+  const result = await new IntakeSweep({ intake, items, writer, receipt: { route: routed() } }).run(scope);
+  expect(result.errors).toEqual([]);
+  expect(result.claimed.map(({ title }) => title).sort()).toEqual(["old", "unique"]);
+  expect(scan.mock.calls.map(([repo, markers]) => [repo, markers.length]).sort()).toEqual([[repository, 2], [oldRepo, 1]]);
+  expect(await items.all()).toMatchObject([
+    expect.objectContaining({ source: "manual", labels: ["factory", "bug"] }),
+    expect.objectContaining({ source: "manual", labels: ["factory", "bug"] }),
+  ]);
+});
+
+it.each([true, false])("runs scheduled intake without a repository (manual enabled: %s)", async (manualEnabled) => {
+  if (!manualEnabled) {
+    const chunk = await store.bindSend(projectId, "audit-only", repository, "factory", [44]);
+    const intent = await store.reserveSend(chunk, 44, false, originalTime, 0);
+    if (!intent) throw new Error("Missing Send intent");
+    await store.recordSendResult(chunk, { number: 44, result: "labelled" }, intent.operationId);
+  }
+  await writeFile(settingsPath, JSON.stringify({ version: 1, intake: { manual: { enabled: manualEnabled } } }));
+  const github = vi.fn(deps.github!);
+  const intake = new IntakeService({ ...deps, github });
+  if (manualEnabled) await intake.add(manual);
+  const route = routed();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
+  const finished = gate();
+  const recordOnce = writer.recordOnce.bind(writer);
+  const record = vi.spyOn(writer, "recordOnce").mockImplementation(async (...args) => {
+    const event = await recordOnce(...args);
+    if (args[1].action === "sweep-ran") finished.open();
+    return event;
+  });
+  const off = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {});
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await finished.promise;
+    if (manualEnabled) {
+      expect(await store.sweepState(projectId)).toMatchObject({ result: "ran", reason: null });
+      expect(route).toHaveBeenCalledOnce();
+    } else {
+      expect(await audit("labeled")).toEqual([expect.objectContaining({ actor: "user" })]);
+      expect(route).not.toHaveBeenCalled();
+    }
+    expect(github).not.toHaveBeenCalled();
+  } finally {
+    off();
+    record.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it("binds a manually opened issue seen before local acknowledgement and does not claim it twice", async () => {
@@ -332,6 +421,36 @@ it("keeps the scheduled sweep off when the receipt is not wired", () => {
   } finally {
     timer.mockRestore();
   }
+});
+
+it("keeps a held route pending and routes the original item once after restart", async () => {
+  await installSupport();
+  remote.set(44, issue(44));
+  const held = new IntakeSweep({
+    intake: new IntakeService(deps), items, writer, receipt: intakeRoutingReceipt(realRoutes()),
+    beforeRoute: async () => "hold",
+  });
+  const first = await held.run(scope);
+  expect(first).toMatchObject({ claimed: [{ issue: { number: 44 } }], routed: 0, errors: [] });
+  const { itemId } = first.claimed[0];
+  expect(await store.listClaims(projectId)).toMatchObject([{ itemId, auditAcknowledged: true, routeAcknowledged: false }]);
+  expect(await items.get(itemId)).toMatchObject({ visits: [] });
+  expect(await audit("routed")).toEqual([]);
+
+  remote.get(44)!.state = "closed";
+  now = nextMonth;
+  const reopenedItems = new WorkItems(worker);
+  const reopenedStore = new IntakeStore(worker);
+  const sweep = new IntakeSweep({
+    intake: new IntakeService({ ...deps, store: reopenedStore }), items: reopenedItems, writer,
+    receipt: intakeRoutingReceipt(realRoutes(writer, reopenedItems)),
+  });
+  expect(await sweep.run(scope)).toMatchObject({ claimed: [], routed: 1, errors: [] });
+  expect(await sweep.run(scope)).toMatchObject({ claimed: [], routed: 0, errors: [] });
+  expect(await reopenedStore.listClaims(projectId)).toEqual([]);
+  expect(await reopenedItems.all()).toMatchObject([{ id: itemId, visits: [{ workstream: "support", stage: "in" }] }]);
+  expect(await audit("routed")).toEqual([expect.objectContaining({ itemId })]);
+  expect(await audit("labeled")).toEqual([expect.objectContaining({ itemId, at: originalTime })]);
 });
 
 it("completes real routed, needs and escalated handoffs with one receipt event each", async () => {

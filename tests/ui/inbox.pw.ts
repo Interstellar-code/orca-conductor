@@ -106,6 +106,21 @@ test("Add recovery reads a committed attempt or resumes the incomplete request e
   expect(await writes(page)).toHaveLength(1);
 });
 
+test("Checking an Add abandoned through the CLI releases recovery without creating another issue", async ({ page }) => {
+  await openInbox(page, "add-abandoned");
+  await fillAdd(page);
+  await issueSwitch(page).click();
+  await addButton(page).click();
+  await expect(addCard(page)).toContainText("The original request is incomplete");
+  await addCard(page).getByRole("button", { name: "Check status" }).click();
+  await expect(addCard(page).getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
+  await expect(addCard(page).getByRole("textbox", { name: "Title" })).toHaveValue("");
+  await expect(issueSwitch(page)).not.toBeChecked();
+  await fillAdd(page);
+  await expect(addButton(page)).toBeEnabled();
+  expect(await writes(page)).toHaveLength(1);
+});
+
 test("Add keeps opted-in fields on destination drift and permits explicit manual-only opt-out", async ({ page }) => {
   await openInbox(page, "add-drift");
   await fillAdd(page);

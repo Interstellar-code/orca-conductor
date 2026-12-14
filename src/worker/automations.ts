@@ -4,7 +4,7 @@ import type { IntakeAutomationRow, IntakeAutomationsResult } from "../shared/int
 export interface AutomationSettings {
   executable: string;
   project: string;
-  repository: string;
+  repository: string | null;
   label: string;
   sweepMinutes: number;
   runner: string;
@@ -49,22 +49,21 @@ export function automationSpecs(settings: AutomationSettings): AutomationSpec[] 
   if (!isAbsolute(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project = quote(settings.project);
-  return [
-    {
-      name: "Intake sweep",
-      trigger: `Every ${settings.sweepMinutes} min`,
-      precheck: `${cli} factory pending --project ${project}`,
-      command: `${cli} intake sweep --project ${project}`,
-      runs: settings.runner,
-    },
-    {
-      name: "GitHub label trigger",
-      trigger: `github.labeled repository=${settings.repository} label=${settings.label}`,
-      precheck: null,
-      command: `${cli} intake sweep --project ${project}`,
-      runs: settings.runner,
-    },
-  ];
+  const specs: AutomationSpec[] = [{
+    name: "Intake sweep",
+    trigger: `Every ${settings.sweepMinutes} min`,
+    precheck: `${cli} factory pending --project ${project}`,
+    command: `${cli} intake sweep --project ${project}`,
+    runs: settings.runner,
+  }];
+  if (settings.repository) specs.push({
+    name: "GitHub label trigger",
+    trigger: `github.labeled repository=${settings.repository} label=${settings.label}`,
+    precheck: null,
+    command: `${cli} intake sweep --project ${project}`,
+    runs: settings.runner,
+  });
+  return specs;
 }
 
 function ownerInstructions(settings: AutomationSettings, setup?: VerifiedOwnerSetup): string | undefined {
@@ -93,8 +92,11 @@ export async function ensureAutomations(
     ...spec,
     status: probe.kind === "supported" ? (probe.value.includes(spec.name) ? "exists" : "missing") : "unknown",
   }));
+  if (!settings.repository) rows.push({
+    name: "GitHub label trigger", trigger: "No GitHub repository", precheck: null, command: null, runs: settings.runner, status: "unconfigured",
+  });
   if (probe.kind === "error") return { automations: rows, reason: probe.message };
-  if (rows.every((row) => row.status === "exists")) return { automations: rows };
+  if (rows.every((row) => row.status === "exists" || row.status === "unconfigured")) return { automations: rows };
   if (!options.create) {
     return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
   }
@@ -109,9 +111,9 @@ export async function ensureAutomations(
     return { automations: rows, reason: ownerInstructions(settings, options.ownerSetup) ?? "Automation setup is unverified." };
   }
   for (const row of rows) {
-    if (row.status !== "exists" && creation.value.includes(row.name)) row.status = "created";
+    if (row.status !== "exists" && row.status !== "unconfigured" && creation.value.includes(row.name)) row.status = "created";
   }
-  if (rows.some((row) => row.status !== "exists" && row.status !== "created")) {
+  if (rows.some((row) => row.status !== "exists" && row.status !== "created" && row.status !== "unconfigured")) {
     return { automations: rows, reason: "Automation creation did not confirm every automation." };
   }
   return { automations: rows };
