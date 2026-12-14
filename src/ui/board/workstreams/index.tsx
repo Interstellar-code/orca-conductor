@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { call } from "../../orca";
@@ -23,9 +23,14 @@ export function WorkstreamsTab(props: Props) {
   const [teamName, setTeamName] = useState<string | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
-  const modal = useRef<HTMLDivElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
   const teamTrigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (teamName) modal.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [teamName]);
+  useLayoutEffect(() => { if (teamName) modal.current?.showModal(); }, [teamName]);
+  function closeTeam() {
+    modal.current?.close();
+    setTeamName(null);
+    teamTrigger.current?.focus();
+  }
   const update = (patch: Partial<ViewState>) => props.setViewState({ ...state, ...patch });
   const chosen = state.workstream ?? route?.workstream;
   const selected = state.block ?? route?.block;
@@ -38,7 +43,7 @@ export function WorkstreamsTab(props: Props) {
   const team = value?.teams.find((item) => item.title === teamName || item.file.split("/").pop()?.replace(/\.team\.json$/, "") === teamName);
   const usage = value?.live.teams.find((item) => item.teamKey === team?.file || item.teamKey === teamName);
   useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key !== "Escape") return; if (teamName) { setTeamName(null); teamTrigger.current?.focus(); } else if (selected) update({ block: "" }); };
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !teamName && selected) update({ block: "" }); };
     window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close);
   });
   if (!projectId) return <p>{t("app.noFocusedProject")}</p>;
@@ -90,7 +95,7 @@ export function WorkstreamsTab(props: Props) {
               <span>{model.summaryLine}</span>
             </div>
           </aside>
-          <div className="wf-content"><FlowCanvas model={model} fitKey={fitKey} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
+          <div className="wf-content"><FlowCanvas key={JSON.stringify([projectId, entry.id])} model={model} fitKey={fitKey} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
           {block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
             {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
@@ -105,7 +110,18 @@ export function WorkstreamsTab(props: Props) {
         </div>
       </>}
     </>}
-    {teamName && <div className="wf-modal-backdrop"><div ref={modal} className="wf-modal" role="dialog" aria-modal="true" aria-label={teamName}><h2>{teamName}</h2>{value?.teamsError && <p role="alert">{value.teamsError}</p>}{team?.team ? <><p>{text("mode")}: {team.team.mode}</p><p>{text("lead")}: {[team.team.lead.agent, team.team.lead.model, team.team.lead.effort].filter(Boolean).join(" · ")}</p><p>{text("usedBy")}: {usage?.stages.map((stage) => `${stage.workstream} › ${stage.stageTitle}`).join(", ") || text("noStage")}</p>{(usage?.stages.length ?? 0) > 1 && <p>{text("sharedBy", { count: usage!.stages.length })}</p>}<h3>{text("roles")}</h3>{team.team.roles.map((role) => <p key={role.name}>{role.name} · {[role.agent, role.model, role.effort].filter(Boolean).join(" · ")}</p>)}<p>{team.file}</p></> : <p>Team file not found: {teamName}</p>}
-      {openError && <p role="alert">{openError}</p>}<button type="button" onClick={() => { setTeamName(null); teamTrigger.current?.focus(); }}>{text("close")}</button>{props.hasTab("teams") && team ? <button type="button" onClick={() => props.go({ tab: "teams", team: team.file, projectId }, { from: "workstreams" })}>{text("editTeam")}</button> : !props.hasTab("teams") && team && value && <button type="button" onClick={() => { setOpenError(null); void call("openTeamFile", { root: value.flows.root, file: team.file }).then((result) => { if (!result.ok) setOpenError(result.error ?? team.file); }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason))); }}>{text("openTeamFile")}</button>}</div></div>}
+    {teamName && <dialog ref={modal} className="wf-modal-backdrop" aria-modal="true" aria-label={teamName}
+      onCancel={(event) => { event.preventDefault(); closeTeam(); }}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const buttons = event.currentTarget.querySelectorAll("button");
+        const first = buttons[0], last = buttons[buttons.length - 1];
+        if (event.target !== (event.shiftKey ? first : last)) return;
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }}>
+      <div className="wf-modal"><h2>{teamName}</h2>{value?.teamsError && <p role="alert">{value.teamsError}</p>}{team?.team ? <><p>{text("mode")}: {team.team.mode}</p><p>{text("lead")}: {[team.team.lead.agent, team.team.lead.model, team.team.lead.effort].filter(Boolean).join(" · ")}</p><p>{text("usedBy")}: {usage?.stages.map((stage) => `${stage.workstream} › ${stage.stageTitle}`).join(", ") || text("noStage")}</p>{(usage?.stages.length ?? 0) > 1 && <p>{text("sharedBy", { count: usage!.stages.length })}</p>}<h3>{text("roles")}</h3>{team.team.roles.map((role) => <p key={role.name}>{role.name} · {[role.agent, role.model, role.effort].filter(Boolean).join(" · ")}</p>)}<p>{team.file}</p></> : <p>Team file not found: {teamName}</p>}
+      {openError && <p role="alert">{openError}</p>}<button type="button" onClick={closeTeam}>{text("close")}</button>{props.hasTab("teams") && team ? <button type="button" onClick={() => props.go({ tab: "teams", team: team.file, projectId }, { from: "workstreams" })}>{text("editTeam")}</button> : !props.hasTab("teams") && team && value && <button type="button" onClick={() => { setOpenError(null); void call("openTeamFile", { root: value.flows.root, file: team.file }).then((result) => { if (!result.ok) setOpenError(result.error ?? team.file); }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason))); }}>{text("openTeamFile")}</button>}</div>
+    </dialog>}
   </section>;
 }
