@@ -16,7 +16,13 @@ import type { BoardScenario, OverviewScenario } from "./board-fixtures";
 
 declare global {
   interface Window {
-    __boardFixture: { scenario: BoardScenario | OverviewScenario; projects: BoardProjectView[]; navigate(route: BoardRoute): void };
+    __boardFixture: {
+      scenario: BoardScenario | OverviewScenario;
+      projects: BoardProjectView[];
+      navigate(route: BoardRoute): void;
+      routeTo(route: BoardRoute): void;
+      releaseArchiveSearch(): void;
+    };
   }
 }
 
