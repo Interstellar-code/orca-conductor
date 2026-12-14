@@ -36,7 +36,7 @@ The **Conductor sidebar** is live:
 
 See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 
-Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Workstreams and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, or draft a follow-up; drafting does not start a run. Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
+Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals, Workstreams and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
 ### What you get in Orca
 
