@@ -40,6 +40,9 @@ button.overview-node { cursor: pointer; }
 .overview-team-escalated { border-color: var(--flow-escalated); }
 .overview-team-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .overview-team-heading strong { color: var(--group-color); }
+.light .overview-automation-heading { color: #087486; }
+.light .overview-group strong, .light .overview-team-heading strong { color: color-mix(in srgb, var(--group-color) 45%, black); }
+.light .overview-team-idle { opacity: 1; }
 .overview-state { flex: none; border-radius: 8px; padding: 1px 6px; color: var(--flow-shared); background: color-mix(in srgb, currentColor 12%, transparent); }
 .overview-team-working .overview-state { color: var(--flow-working); }
 .overview-team-waiting .overview-state { color: var(--flow-automation); }

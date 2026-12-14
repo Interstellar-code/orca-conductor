@@ -177,6 +177,44 @@ export class EventLog {
     return count;
   }
 
+  async scan({ before, limit, budget, include }: {
+    before?: string;
+    limit: number;
+    budget: number;
+    include: (event: FactoryEvent) => boolean;
+  }): Promise<FactoryEventPage> {
+    if (before !== undefined && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
+    const months = await this.months();
+    const events: FactoryEvent[] = [];
+    let remaining = budget;
+    let pastCursor = before === undefined;
+    for (let m = 0; m < months.length; m++) {
+      const month = months[m];
+      if (!pastCursor && month > before!.slice(0, 7)) continue;
+      if (!pastCursor && month < before!.slice(0, 7)) break;
+      const { lines } = await this.lines(month);
+      let index = lines.length - 1;
+      if (!pastCursor) {
+        const slot = Number(before!.slice(8));
+        if (slot < 1 || slot > lines.length) break;
+        index = slot - 2;
+        pastCursor = true;
+      }
+      for (; index >= 0; index--) {
+        const event = this.record(month, index, lines[index]);
+        if (event && include(event)) {
+          delete event.dedupKey;
+          events.push(event);
+        }
+        if (--remaining === 0 || events.length === limit) {
+          return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
+        }
+      }
+    }
+    if (!pastCursor) throw new Error(`The before cursor ${before} was not found.`);
+    return { events, nextBefore: null };
+  }
+
   async list({ limit = 50, before, itemId, runId, kind, scope, since }: EventsQuery = {}): Promise<FactoryEventPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
     if (before !== undefined && (typeof before !== "string" || !EVENT_ID.test(before))) throw new Error("Invalid before cursor.");

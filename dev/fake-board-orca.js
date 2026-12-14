@@ -55,8 +55,14 @@
               throw new Error("The factory flow could not be read.");
             }
             const view = fixtureOverviewProject(OVERVIEW_FIXTURES[overviewScenario], fixture.projects.find(({ projectId }) => projectId === input.projectId));
-            return { ...view, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
+            const groups = params.get("shared-collision") === "yes"
+              ? view.groups.map((group) => group.id === "development" ? { ...group, id: "shared" } : group)
+              : view.groups;
+            return { ...view, groups, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
           }
+          case "api.openReport":
+            if (params.get("report") === "transport") throw new Error("Report transport failed.");
+            return params.get("report") === "error" ? { ok: false, error: "Report unavailable." } : { ok: true };
           case "api.factorySummary": {
             if (scenario === "refresh-held" && ++summaryCalls > 1) {
               await new Promise((resolve) => { releaseRefresh = resolve; });

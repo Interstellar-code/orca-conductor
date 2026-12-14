@@ -91,6 +91,22 @@ describe("factory event log", () => {
     expect((await later).map(({ text }) => text)).toEqual(["Late"]);
   });
 
+  it("resumes a bounded scan after an invalid record without skipping older events", async () => {
+    const rows = Array.from({ length: 201 }, (_, i) => JSON.stringify({
+      ...eventInput(), id: `2026-12-${String(i + 1).padStart(6, "0")}`, at: T1,
+    }));
+    rows[1] = "invalid";
+    await actual.mkdir(join(dir, "events"), { recursive: true });
+    await actual.writeFile(eventMonthFile(dir, "2026-12"), rows.join("\n") + "\n");
+    const options = { limit: 200, budget: 200, include: () => true };
+    const first = await events.scan(options);
+    expect(first.nextBefore).toBe("2026-12-000002");
+    expect(first.events).toHaveLength(199);
+    const second = await events.scan({ ...options, before: first.nextBefore! });
+    expect(second.events.map((event) => event.id)).toEqual(["2026-12-000001"]);
+    expect(second.nextBefore).toBeNull();
+  });
+
   it("accepts a valid cursor older than the since boundary", async () => {
     const old = await events.append(eventInput(), T1);
     await events.append(eventInput(), NEXT_MONTH);

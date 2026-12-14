@@ -26,6 +26,19 @@ test("Overview shows the chosen project's distinct diagram", async ({ page }) =>
   await expect(page.getByText("Showing api.", { exact: true })).toBeVisible();
   await expect(page.getByText("api-maintenance", { exact: true })).toBeVisible();
   await expect(page.getByText("plan-review", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "You: open Approvals" }).click();
+  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await expect(page.getByRole("combobox")).toHaveValue("api");
+  await expect(page.getByText("Showing api.", { exact: true })).toBeVisible();
+});
+
+test("A truncated mixed-event scan presents each sampled count as a lower bound", async ({ page }) => {
+  await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "truncated" });
+  const numbers = page.getByRole("list", { name: "Factory flow in numbers" });
+  await expect(numbers).toContainText("4,000+");
+  await expect(numbers).toContainText("1+");
+  await expect(numbers).toContainText("2+");
+  await expect(page.locator('[data-edge-id="intake-manual"] text')).toContainText("1+");
 });
 
 test("an expired hand-off does not become live again when Overview polls", async ({ page }) => {

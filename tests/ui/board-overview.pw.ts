@@ -21,6 +21,32 @@ test("Overview distinguishes a failed read from an empty factory", async ({ page
   expect(errors).toEqual([]);
 });
 
+test("A shared workstream and the shared group both render their own teams", async ({ page }) => {
+  await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample" });
+  const url = new URL(page.url()); url.searchParams.set("shared-collision", "yes");
+  await page.goto(url.href);
+  await expect(page.locator(".overview-group").filter({ hasText: "Development" })).toBeVisible();
+  await expect(page.locator(".overview-group").filter({ hasText: "Shared" })).toBeVisible();
+  await expect(page.locator(".overview-team-heading").filter({ hasText: "plan-review" })).toBeVisible();
+  await expect(page.locator(".overview-team-heading").filter({ hasText: "qa-live" })).toBeVisible();
+});
+
+for (const result of ["success", "error", "transport"] as const) test(`Overview standalone report without Runs: ${result}`, async ({ page }) => {
+  await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample" });
+  const url = new URL(page.url()); url.searchParams.set("runs", "off");
+  url.searchParams.set("report", result);
+  await page.goto(url.href);
+  await page.getByRole("button", { name: /plan-review.*#51/ }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const host = window as unknown as { __boardRequests: { name: string; input: unknown }[] };
+    return host.__boardRequests;
+  }))
+    .toContainEqual({ name: "api.openReport", input: { runId: "run-plan-review" } });
+  if (result === "error") await expect(page.getByRole("alert")).toContainText("Report unavailable.");
+  else if (result === "transport") await expect(page.getByRole("alert")).toContainText("Report transport failed.");
+  else await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 for (const width of BOARD_WIDTHS) {
   test(`Overview groups and scroll at ${width}px`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });

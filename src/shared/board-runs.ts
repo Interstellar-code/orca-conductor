@@ -1,8 +1,5 @@
-import { factoryParts } from "../ui/run/factory-text";
-import { age } from "../ui/panel/runs-model";
-import { t } from "../ui/i18n";
 import { ITEM_STATE_ICONS } from "./board-views";
-import type { RunDetail, RunFactory } from "./views";
+import type { RunDetail } from "./views";
 import type { WorkItemStatus } from "./work-items";
 
 export type BoardRunStatus = "needs" | "working" | "waiting" | "escalated" | "shipped" | "ended";
@@ -20,32 +17,6 @@ export function boardRunStatus(input: { itemStatus: WorkItemStatus | null; atten
   if (input.attention || input.briefWaiting) return "needs";
   if (input.itemStatus === "waiting") return "waiting";
   return input.closed ? "ended" : "working";
-}
-
-type MetaRow = {
-  kind: "run" | "starting";
-  team?: string | null;
-  factory: RunFactory | null;
-  meta: { where: string | null; detail: string | null };
-  tasks: { done: number; total: number };
-  endReason: string | null;
-  startedAt: string;
-  endedAt: string | null;
-};
-
-export function boardRunMeta(row: MetaRow, now: number): string {
-  if (row.kind === "starting") return [row.meta.detail, row.team].filter(Boolean).join(" · ");
-  const factory = row.factory && factoryParts(row.factory);
-  const endReason = row.endReason === "stopped" ? "Stopped by you" : row.endReason ? t(`runEnd.reason.${row.endReason}`) : null;
-  return [
-    row.meta.where || factory?.where || "One-off · no workstream",
-    factory?.round,
-    factory?.checks,
-    row.tasks.total ? `${row.tasks.done} of ${row.tasks.total} tasks` : null,
-    row.meta.detail,
-    row.endedAt ? endReason : null,
-    age(row.endedAt || row.startedAt, now),
-  ].filter(Boolean).join(" · ");
 }
 
 export function filterRows<T extends { status: BoardRunStatus }>(rows: readonly T[], filter: BoardRunFilter): T[] {

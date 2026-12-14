@@ -1,10 +1,10 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { ACTIVITY_FILTERS, activityFilterOf, activityKindsFor, targetOrderFor } from "../shared/board-activity";
+import { ACTIVITY_FILTERS, activityFilterOf, targetOrderFor } from "../shared/board-activity";
 import { BOARD_TABS, type ActivityPage, type ActivityQuery, type ActivityRow, type BoardRoute } from "../shared/board-views";
 import { WORK_ITEM_ID } from "../shared/factory-ids";
 import type { ProjectSelector } from "../shared/views";
-import { currentVisit, EVENT_ID, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import { currentVisit, EVENT_ID, itemLabel, type WorkItem } from "../shared/work-items";
 import type { EventLog } from "./event-log";
 
 const querySchema = z.strictObject({
@@ -15,7 +15,7 @@ const querySchema = z.strictObject({
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
 
 export interface ActivityDeps {
-  eventLog: Pick<EventLog, "list" | "countItem">;
+  eventLog: Pick<EventLog, "scan" | "countItem">;
   store: { get(id: string): { status: string } | undefined; archivedRuns(): { id: string }[] };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
@@ -47,24 +47,16 @@ export function boardActivity(deps: ActivityDeps) {
       : input.itemId ? { id: input.itemId, label: input.itemId, title: "" } : null;
     if (input.limit === 0) return { rows: [], nextBefore: null, count, item };
 
-    const events: FactoryEvent[] = [];
-    let before = input.before;
-    let nextBefore: string | null = null;
-    let scanned = 0;
-    while (scanned < 2000) {
-      const page = await deps.eventLog.list({ limit: 200, before, itemId: input.itemId, kind: activityKindsFor(input.filter), scope });
-      for (let index = 0; index < page.events.length; index++) {
-        const event = page.events[index];
-        scanned++;
-        if (activityFilterOf(event)) events.push(event);
-        if (events.length === input.limit || scanned === 2000) {
-          nextBefore = index < page.events.length - 1 || page.nextBefore ? event.id : null;
-          break;
-        }
-      }
-      if (events.length === input.limit || scanned === 2000 || !page.nextBefore) break;
-      before = page.nextBefore;
-    }
+    const { events, nextBefore } = await deps.eventLog.scan({
+      before: input.before,
+      limit: input.limit,
+      budget: 2000,
+      include(event) {
+        if ((input.itemId && event.itemId !== input.itemId) || (projectId !== undefined && event.projectId !== projectId)) return false;
+        const filter = activityFilterOf(event);
+        return filter !== null && (input.filter === "all" || input.filter === filter);
+      },
+    });
 
     const runs = new Map<string, BoardRoute | null>();
     let archived: Set<string> | undefined;

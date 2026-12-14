@@ -5,6 +5,7 @@ import { Button, Spinner } from "../../kit";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
+import { groupKey } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { useOverview } from "./use-overview";
 
@@ -15,16 +16,16 @@ type OverviewProps = BoardTabProps & {
 };
 
 export function OverviewTab(props: OverviewProps) {
-  const [picked, setPicked] = useState<string | null>(null);
+  const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as { picked?: string; tipDismissed?: boolean };
   const flowHeading = useRef<HTMLHeadingElement>(null);
   const { scope, projects } = props;
   const all = "allProjects" in scope;
-  const projectId = all ? projects.find((project) => project.projectId === picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
+  const projectId = all ? projects.find((project) => project.projectId === state.picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
   return <section className="stack">
-    {props.viewState !== "tip-dismissed" && <aside className="row wrap">
+    {!state.tipDismissed && <aside className="row wrap">
       <span>{t("board.overview.intro")} {props.hasTab("workstreams") && t("board.overview.introWorkstreams")}</span>
       <Button size="sm" variant="ghost" onClick={() => {
-        props.setViewState("tip-dismissed");
+        props.setViewState({ ...state, tipDismissed: true });
         flowHeading.current?.focus();
       }}>{t("board.overview.hideTip")}</Button>
     </aside>}
@@ -34,7 +35,7 @@ export function OverviewTab(props: OverviewProps) {
     </header>
     {all && projectId && <label className="row">
       {t("board.overview.project")}
-      <select value={projectId} onChange={(event) => setPicked(event.target.value)}>
+      <select value={projectId} onChange={(event) => props.setViewState({ ...state, picked: event.target.value })}>
         {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
       </select>
     </label>}
@@ -74,7 +75,7 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
     {view && <div className={error ? "fb-overview-stale" : undefined}>
       {"allProjects" in scope && view.scope.projectName && <p className="muted">{t("board.overview.showingProject", { project: view.scope.projectName })}</p>}
       <div className="row overview-legend">
-        {view.groups.map((group) => <span className="row overview-legend-item" key={group.id}>
+        {view.groups.map((group) => <span className="row overview-legend-item" key={groupKey(group)}>
           <span className="overview-swatch" style={{ color: group.shared ? flowColors.shared : group.color ?? flowColors.shared }} />
           {group.shared ? t("board.overview.shared") : group.name}
         </span>)}

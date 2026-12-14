@@ -8,7 +8,7 @@ export type FlowTarget = { to: "inbox" } | { to: "approvals"; id?: string } | { 
 type Rect = { x: number; y: number; width: number; height: number };
 type Navigation = { navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean };
 const pos = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, height: r.height });
-export const countText = (view: BoardOverviewView, count: number) => view.errors.events ? "–" : view.truncated && count >= 4000 ? "4,000+" : String(count);
+export const countText = (view: BoardOverviewView, count: number) => view.errors.events ? "–" : `${count.toLocaleString("en-US")}${view.truncated ? "+" : ""}`;
 
 function Node({ rect, className, target, label, navigate, canNavigate, children, style }: { rect: Rect; className: string; target?: FlowTarget; label?: string; children: ReactNode; style?: CSSProperties } & Navigation) {
   const props = { className: `overview-node ${className}`, style: { ...pos(rect), ...style } };
@@ -30,7 +30,7 @@ export function YouNode({ rect, view, ...nav }: { rect: Rect; view: BoardOvervie
 }
 
 export function ConductorNode({ rect, view, ...nav }: { rect: Rect; view: BoardOverviewView } & Navigation) {
-  const routed = view.errors.events ? "–" : view.truncated && view.conductor.routedToday >= 4000 ? "4,000+" : t("board.overview.routedItems", { count: view.conductor.routedToday });
+  const routed = view.errors.events ? "–" : t("board.overview.routedItems", { count: view.conductor.routedToday }).replace(String(view.conductor.routedToday), countText(view, view.conductor.routedToday));
   return <Node rect={rect} className="overview-conductor" {...nav}><div className="overview-conductor-title"><span className="overview-icon"><FlowIcon name="conductor" /></span><span className="overview-node-copy"><strong>{t("board.overview.conductor")}</strong><span>{view.scope.projectName}</span></span></div><div className="overview-metrics"><div><span>{t("board.overview.routedToday")}</span><b>{routed}</b></div><div><span>{t("board.overview.handoffsToday")}</span><b>{countText(view, view.conductor.handoffsToday)}</b></div><div><span>{t("board.overview.retryLimit")}</span><b>{t("board.overview.retryRounds", { count: view.conductor.reworkLimit })}</b></div><div className="overview-gate">{t("board.overview.yourGate")}</div></div></Node>;
 }
 

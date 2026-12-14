@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { BoardOverviewView, OverviewEdge } from "../../../shared/board-views";
 import { isLive } from "../../../shared/overview-edges";
 import { t } from "../../i18n";
-import { layoutFlow } from "./flow-layout";
+import { groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
 import { automationStatus, AutomationNode, ConductorNode, countText, GroupHeader, IntakeNode, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
@@ -22,7 +22,7 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
   }, []);
   const scale = Math.max(0.85, Math.min(1, width / layout.width));
   const nav = { navigate, canNavigate };
-  const groups = useMemo(() => new Map(view.groups.map((group) => [group.id, group])), [view.groups]);
+  const groups = useMemo(() => new Map(view.groups.map((group) => [groupKey(group), group])), [view.groups]);
   const teamGroups = useMemo(() => {
     const index = new Map<string, BoardOverviewView["groups"][number]>();
     for (const group of view.groups) for (const team of group.teams) index.set(`team:${team.name}`, group);
@@ -47,12 +47,12 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
       <li>{t("board.overview.conductor")}: {t("board.overview.routedToday")} {countText(view, view.conductor.routedToday)}, {t("board.overview.handoffsToday")} {countText(view, view.conductor.handoffsToday)}, {t("board.overview.retryLimit")} {view.conductor.reworkLimit}</li>
       <li>{t("board.overview.you")}: {view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting")}; {t("board.overview.approvedToday", { count: view.you.approvedToday })}</li>
       <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {t("board.overview.sweepsIntake")}, {automationStatus(view.automation, now)}</li>
-      {view.groups.flatMap((group) => group.teams.map((team) => <li key={`${group.id}:${team.name}`}>{team.name}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
+      {view.groups.flatMap((group) => group.teams.map((team) => <li key={`${groupKey(group)}:${team.name}`}>{team.name}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
     </ul>
     <div className="overview-diagram-scaled" style={{ width: layout.width * scale, height: layout.height * scale }}>
       <div className="overview-diagram-stage" style={{ width: layout.width, height: layout.height, transform: `scale(${scale})`, ...Object.fromEntries(Object.entries(flowColors).map(([name, color]) => [`--flow-${name}`, color])) } as CSSProperties}>
         <svg className="overview-flow-svg" width={layout.width} height={layout.height} aria-hidden="true">
-          {view.edges.map((edge) => layout.paths[edge.id] && !view.errors.events && <g key={edge.id} style={{ color: edgeColor(edge) }}><FlowEdge edge={edge} path={layout.paths[edge.id]} live={isLive(edge, now)} /></g>)}
+          {view.edges.map((edge) => layout.paths[edge.id] && !view.errors.events && <g key={edge.id} style={{ color: edgeColor(edge) }}><FlowEdge edge={edge} path={layout.paths[edge.id]} live={isLive(edge, now)} truncated={view.truncated} /></g>)}
         </svg>
         <IntakeNode kind="github" rect={layout.nodes.github} view={view} {...nav} />
         <IntakeNode kind="manual" rect={layout.nodes.manual} view={view} {...nav} />

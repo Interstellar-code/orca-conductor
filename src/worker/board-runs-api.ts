@@ -57,11 +57,13 @@ const infoSchema = z.strictObject({ ...selector, runId: z.string().min(1) })
 type Scope = { projectId?: string; allProjects?: boolean };
 
 export function createBoardRunsApi(deps: BoardRunsDeps) {
-  async function entries(query: RunListQuery, rows: RunListEntry[]) {
+  async function entries(query: RunListQuery, rows: Map<string, RunListEntry>) {
     let cursor: string | undefined;
     do {
       const page = await deps.runs({ ...query, limit: 200, cursor });
-      rows.push(...page.entries);
+      for (const row of page.entries) {
+        if (row.status === "closed" || !rows.has(row.id)) rows.set(row.id, row);
+      }
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
   }
@@ -72,13 +74,13 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
       const input = runsSchema.parse(query);
       const projectId = await projectOf(input);
       const endedAfter = new Date((deps.now?.() ?? Date.now()) - 24 * 60 * 60 * 1000).toISOString();
-      const rows: RunListEntry[] = [];
+      const rows = new Map<string, RunListEntry>();
       const [leads] = await Promise.all([
         deps.leadsWithoutRuns(),
         entries({ scope: "live", status: "active", projectId }, rows),
         entries({ scope: "all", status: "closed", projectId, endedAfter }, rows),
       ]);
-      const result: BoardRunRow[] = rows.map(row => {
+      const result: BoardRunRow[] = Array.from(rows.values(), row => {
         const factory = row.factory ?? null;
         return {
           id: row.id, kind: "run", team: row.team, title: factory ? `${factory.itemLabel} ${row.title}` : row.title,

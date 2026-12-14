@@ -36,6 +36,19 @@ function deps(events: FactoryEvent[] = []): OverviewDeps {
 }
 
 describe("board overview projection", () => {
+  it("retains a real shared workstream alongside the synthetic shared group", async () => {
+    const source = deps();
+    source.workstreams = async () => ({
+      ...streams,
+      workstreams: streams.workstreams.map((stream) => stream.id === "a" ? { ...stream, id: "shared" } : stream),
+      teams: streams.teams.map((team) => ({ ...team, stages: team.stages.map((stage) => stage.workstreamId === "a" ? { ...stage, workstreamId: "shared" } : stage) })),
+    });
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.groups.map((group) => [group.id, group.shared, group.teams.map((team) => team.name)])).toEqual([
+      ["shared", false, ["alpha"]], ["shared", true, ["shared"]],
+    ]);
+  });
+
   it("joins current counts, groups, run progress and automation", async () => {
     const view = await createOverviewApi(deps([event(1, "github", "labeled"), event(2, "conductor", "routed"), event(3, "conductor", "stage-started", { team: "alpha" })])).boardOverview({});
     expect(view.intake.github.today).toBe(1);

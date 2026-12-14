@@ -90,6 +90,7 @@ const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
 const initialRoute = tab ? { tab } : undefined;
 if (tab === "overview" && params.get("feature") === "overview" && registry.overview) {
   if (params.get("scenario") === "workstreams-off") delete registry.workstreams;
+  if (params.get("runs") === "off") delete registry.runs;
   registry.overview = { Component: (props) => <OverviewTab {...props} projects={projects}
     hasTab={(id) => registry[id] !== undefined}
     read={(selector) => orca().plugin.request("api.boardOverview", selector)} /> };

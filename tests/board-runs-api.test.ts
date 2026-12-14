@@ -51,6 +51,15 @@ describe("board runs reads", () => {
     expect((await api.boardRuns({ projectId: "A", filter: "needs" })).map(row => row.id)).toEqual(["lead:starting"]);
   });
 
+  it("shows a run once as ended when it closes between list reads", async () => {
+    const active = entry("closing", "A", null);
+    const closed = entry("closing", "A", "2026-12-08T16:00:00Z");
+    const api = setup([], [], {}, {
+      runs: async (query) => ({ entries: [query.status === "closed" ? closed : active], total: 1, nextCursor: null }),
+    });
+    expect((await api.boardRuns()).map(({ id, status }) => [id, status])).toEqual([["closing", "ended"]]);
+  });
+
   it("preserves project identity and reports oldest attention with its latest question", async () => {
     const run = entry("run", "B", null);
     const detail = { id: "run", status: "active", members: [

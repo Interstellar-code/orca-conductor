@@ -1,7 +1,10 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { EventLog } from "../src/worker/event-log";
 import { boardActivity } from "../src/worker/board-activity-api";
 import type { FactoryEvent, WorkItem } from "../src/shared/work-items";
-import type { EventsQuery } from "../src/shared/views";
 
 const itemId = "W12345678";
 const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
@@ -11,14 +14,15 @@ const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
 function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, runs: Record<string, "active" | "ended"> = {}, countOnly = false) {
   const ordered = [...events].reverse();
   return boardActivity({
-    eventLog: { async list(query: EventsQuery = {}) {
+    eventLog: { async scan({ before, budget, limit, include }) {
       if (countOnly) throw new Error("Count-only requests should not load an event page.");
-      let rows = ordered;
-      if (query.before) rows = rows.slice(rows.findIndex((e) => e.id === query.before) + 1);
-      rows = rows.filter((e) => (!query.itemId || e.itemId === query.itemId) && (!query.kind || query.kind.includes(e.kind))
-        && (!query.scope?.projectId || e.projectId === query.scope.projectId));
-      const page = rows.slice(0, query.limit);
-      return { events: page, nextBefore: rows.length > page.length ? page.at(-1)!.id : null };
+      const start = before ? ordered.findIndex((e) => e.id === before) + 1 : 0;
+      const events: FactoryEvent[] = [];
+      let index = start;
+      for (; index < ordered.length && index < start + budget && events.length < limit; index++) {
+        if (include(ordered[index])) events.push(ordered[index]);
+      }
+      return { events, nextBefore: index < ordered.length ? ordered[index - 1].id : null };
     },
     async countItem(id, scope, include) {
       return ordered.filter((row) => row.itemId === id && (!scope.projectId || scope.projectId === row.projectId) && include(row)).length;
@@ -36,6 +40,29 @@ const item = (status: WorkItem["status"], extra: Partial<WorkItem> = {}): WorkIt
 });
 
 describe("board activity", () => {
+  it("bounds sparse mixed-project scans and resumes without losing visible rows", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "activity-scan-"));
+    try {
+      const rows = Array.from({ length: 2102 }, (_, i) => event(i + 1,
+        i === 0 ? { itemId } : i === 1 ? { itemId, kind: "team" } :
+        i % 2 ? { projectId: "p2", itemId } : { itemId, kind: "team" }));
+      await mkdir(join(dir, "events"));
+      await writeFile(join(dir, "events", "2026-01.jsonl"), rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+      const read = boardActivity({
+        eventLog: new EventLog(dir), store: { get: () => undefined, archivedRuns: () => [] },
+        workItems: { get: async () => undefined }, resolveProject: async () => "p1",
+      });
+      const first = await read({ itemId, filter: "command", limit: 1 });
+      expect(first.rows).toEqual([]);
+      expect(first.nextBefore).toBe(event(103).id);
+      expect(first.count).toBe(1052);
+      const second = await read({ itemId, filter: "command", limit: 1, before: first.nextBefore! });
+      expect(second.rows.map((row) => row.id)).toEqual([event(1).id]);
+      expect(second.count).toBe(1052);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it("pages visible events without duplicates or losing the last page", async () => {
     const events = Array.from({ length: 500 }, (_, i) => event(i + 1, i % 5 < 2 ? { action: "held" } : {}));
     const read = fixture(events); const ids: string[] = []; let before: string | undefined;
@@ -91,7 +118,7 @@ describe("board activity", () => {
   it("isolates failed item and run lookups to affected rows", async () => {
     const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
     const read = boardActivity({
-      eventLog: { list: async () => ({ events, nextBefore: null }), countItem: async () => 0 },
+      eventLog: { scan: async () => ({ events, nextBefore: null }), countItem: async () => 0 },
       store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
       workItems: { get: async () => { throw new Error("broken item"); } },
       resolveProject: async () => "p1",
@@ -110,7 +137,7 @@ describe("board activity", () => {
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
     for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
-    const broken = boardActivity({ eventLog: { list: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
+    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1" });
     await expect(broken({})).rejects.toThrow("locked");
   });
 });

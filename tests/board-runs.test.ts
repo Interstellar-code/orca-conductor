@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { askedBy, boardRunMeta, boardRunStatus, countRows, filterRows, splitOrder } from "../src/shared/board-runs";
+import { askedBy, boardRunStatus, countRows, filterRows, splitOrder } from "../src/shared/board-runs";
+import { boardRunMeta } from "../src/ui/board/run-meta";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const now = Date.parse("2026-12-08T17:00:00Z");

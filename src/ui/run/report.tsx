@@ -1,6 +1,5 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { componentsOf } from "../../shared/flow";
-import type { BoardRoute } from "../../shared/board-views";
 import type { RunDetail } from "../../shared/views";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Empty, Icon, Spinner, TONE, useNow } from "../kit";
@@ -15,20 +14,11 @@ import { ComponentBody } from "./pages";
 import { PlanSignalsPanel } from "./plan-signals";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "./run-end";
 
-export interface RunReportProps {
-  runId: string;
-  boardHref?: (to: "where" | "team") => BoardRoute | null;
-  actions?: (run: RunDetail) => ReactNode;
-  answer?: (run: RunDetail) => ReactNode;
-  embedded?: boolean;
-}
-
 function focusAgent(terminalId: string) {
   call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
 }
 
-
-export function RunReport({ runId }: RunReportProps) {
+export function RunReport({ runId }: { runId: string }) {
   const { run, loading, error, refresh, loadedAt } = useRunDetail(runId);
   const now = useNow(2000);
   const box = useRef<HTMLDivElement>(null);
