@@ -62,7 +62,8 @@ test("an approval outside the first page opens only in its selected scope", asyn
   const card = page.getByRole("article", { name: target.title });
   await expect(card).toBeVisible();
   await expect(card).toBeFocused();
-  await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Open in the Conductor panel", exact: true })).toHaveCount(1);
   await page.evaluate((id) => {
     const host = window as unknown as { __boardFixture: { routeTo(route: { tab: string; card: string; projectId: string }): void } };
     host.__boardFixture.routeTo({ tab: "approvals", card: id, projectId: "api" });
