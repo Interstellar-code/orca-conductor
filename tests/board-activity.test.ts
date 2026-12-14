@@ -1,0 +1,62 @@
+import { expect, test } from "vitest";
+import { activityFilterOf, activityKindsFor, dayBucket, targetOrderFor } from "../src/shared/board-activity";
+import { FACTORY_EVENT_ACTIONS, type FactoryEventKind } from "../src/shared/work-items";
+
+const actions = {
+  conductor: {
+    item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
+    run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped"],
+    hidden: ["held", "approval-used", "approval-refused", "approval-expired"],
+  },
+  decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
+  command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
+  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned"], hidden: [] },
+  github: { item: ["labeled"], run: [], hidden: [] },
+  team: { item: [], run: ["finished", "plan-approved"], hidden: [] },
+  you: {
+    item: ["request-added", "undone"],
+    run: [
+      "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over", "paused", "resumed",
+      "settings-changed", "reopened", "follow-up-started", "returned-to-factory", "workstream-saved",
+      "workstream-renamed", "workstream-deleted",
+    ],
+    hidden: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
+  },
+} satisfies Record<FactoryEventKind, Record<"item" | "run" | "hidden", string[]>>;
+
+test.each(Object.keys(actions) as FactoryEventKind[])("classifies all canonical %s events", (kind) => {
+  const { item, run, hidden } = actions[kind];
+  expect([...item, ...run, ...hidden].sort()).toEqual([...FACTORY_EVENT_ACTIONS[kind]].sort());
+  const filter = kind === "decision" ? "conductor" : kind;
+  for (const [order, visible] of [["item", item], ["run", run]] as const) {
+    for (const action of visible) {
+      const event = { kind, action, actor: "conductor" };
+      expect(activityFilterOf(event), action).toBe(filter);
+      expect(targetOrderFor(event), action).toBe(order);
+    }
+  }
+  for (const action of hidden) expect(activityFilterOf({ kind, action, actor: "conductor" }), action).toBeNull();
+});
+
+test("keeps legacy actions visible but hides Jev events", () => {
+  expect(activityFilterOf({ kind: "team", action: "constructor", actor: "builder" })).toBe("team");
+  expect(targetOrderFor({ kind: "team", action: "constructor" })).toBe("run");
+  expect(targetOrderFor({ kind: "team", action: "routed" })).toBe("run");
+  expect(activityFilterOf({ kind: "decision", action: "decided", actor: "jev" })).toBeNull();
+});
+
+test("queries engine decision rows under Conductor and keeps the remaining filters separate", () => {
+  for (const actor of ["rule", "you"]) {
+    expect(activityFilterOf({ kind: "decision", action: "decided", actor })).toBe("conductor");
+  }
+  expect(activityKindsFor("conductor")).toEqual(["conductor", "decision"]);
+  expect(activityKindsFor("github")).toEqual(["github"]);
+  expect(activityKindsFor("all")).toEqual(["conductor", "decision", "command", "automation", "github", "team", "you"]);
+});
+
+test("groups at local midnight and not by elapsed time", () => {
+  const now = new Date(2026, 11, 14, 0, 5).getTime();
+  expect(dayBucket(new Date(2026, 11, 14).toISOString(), now)).toBe("today");
+  expect(dayBucket(new Date(2026, 11, 13, 23, 59).toISOString(), now)).toBe("earlier");
+  expect(dayBucket(new Date(2025, 11, 14).toISOString(), now)).toBe("earlier");
+});
