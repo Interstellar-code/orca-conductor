@@ -2,6 +2,41 @@ import { expect, test, type Page } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+test("Board Inbox can browse GitHub while the queue is locked", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "refresh-held" });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  await expect(inbox.getByText("The intake queue is locked. If Retry doesn’t help, see the Conductor README for lock recovery.")).toBeVisible();
+  await expect(inbox.getByText("Keep report filters after a refresh")).toBeVisible();
+  await expect(inbox.getByText("/private/example", { exact: false })).toHaveCount(0);
+  await inbox.getByRole("button", { name: "In factory (1)", exact: true }).click();
+  await expect(inbox.getByText("Handle spaces in the Windows launcher")).toBeVisible();
+  await expect(inbox.getByText("In factory · next sweep")).toBeVisible();
+  await inbox.getByRole("button", { name: "All open (3)", exact: true }).click();
+  await inbox.getByRole("textbox", { name: "Search open issues" }).fill("pin");
+  await expect(inbox.getByText("Pin an agent per role")).toBeVisible();
+  await expect(inbox.getByText("Keep report filters after a refresh")).toHaveCount(0);
+  await expect(inbox.getByRole("checkbox")).toHaveCount(0);
+  await expect(inbox.getByRole("button", { name: /send to factory|run sweep now|add request/i })).toHaveCount(0);
+  await inbox.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(inbox.getByText("Export the run report as Markdown")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const [width, theme] of [[1400, "dark"], [800, "light"]] as const) {
+  test(`Board Inbox presents the queue and issue browser at ${width}px ${theme}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", width, theme });
+    const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+    await expect(inbox.getByText("Export the run report as Markdown")).toBeVisible();
+    await expect(inbox.getByText("Keep report filters after a refresh")).toBeVisible();
+    await expect(inbox.getByText("enhancement", { exact: true })).toBeVisible();
+    await expect(inbox.getByText('orca-conductor intake add "<title>" --project "<id-or-path>"', { exact: true })).toBeVisible();
+    await expect(inbox.getByText(/use Inbox in the Conductor sidebar/i)).toHaveCount(0);
+    await expectLook(page, inbox, `board-polish-inbox-${theme}-${width}.png`);
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
+  });
+}
+
 // Look checks for the Board tabs restyled with kit controls (Archive, Settings). Archive has no fixture scenario of
 // its own, so these tests answer api.archiveRuns and api.archiveDetail with fixed rows, like the other archive tests.
 async function archiveData(page: Page) {

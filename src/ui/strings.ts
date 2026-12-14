@@ -1367,7 +1367,12 @@ export const STRINGS = {
     "noTeams": "No teams are used by this project's workstreams yet."
    },
    "inbox": {
-    "unavailable": "Adding requests, sending issues and running a sweep are unavailable here. Use Inbox in the sidebar.",
+    "intro": "See what’s waiting for the next sweep and browse open GitHub issues.",
+    "unavailable": "Inbox is read-only in Orca. Use the CLI to add requests, send issues, or run a sweep.",
+    "githubTitle": "GitHub issues",
+    "githubIntro": "Browse open issues and see which ones are already in the factory.",
+    "queueLocked": "The intake queue is locked. If Retry doesn’t help, see the Conductor README for lock recovery.",
+    "copied": "GitHub link copied.",
     "chooseProject": "Pick a project to see its GitHub issues.",
     "copyLink": "Copy link",
     "copyFailed": "Could not copy the link. Copy the URL shown above."
