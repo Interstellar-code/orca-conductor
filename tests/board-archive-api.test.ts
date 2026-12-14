@@ -49,7 +49,9 @@ describe("board archive", () => {
     let live: ReturnType<typeof createRun>[] = [];
     let workspaceExists = true;
     let unreadable = false;
+    const reopened: string[] = [];
     const api = createBoardArchiveApi({
+      reopen: async (target) => { reopened.push(target.runId); return { ok: true }; },
       rows: async () => [row], row: async () => row, journey: async () => [row],
       rawRun: async () => run, runDetail: async () => ({ members: [], tasks: [] }),
       lead: () => ({ agent: "claude-code", model: "opus", path: "/checkout", projectId: "project" }),
@@ -59,12 +61,16 @@ describe("board archive", () => {
     });
     const read = () => api.archiveDetail({ runId: run.id });
     expect(await read()).toMatchObject({ lead: { agent: "claude-code", model: "opus" }, followUp: { ok: true }, reopen: { ok: true } });
+    expect(await api.archiveReopen({ runId: run.id })).toEqual({ ok: true });
+    expect(reopened).toEqual([run.id]);
     workspaceExists = false;
     expect(await read()).toMatchObject({ followUp: { ok: false, reason: "workspace-gone" }, reopen: { ok: true } });
     workspaceExists = true;
     item = { ...item, status: "working" };
     live = [{ ...run, id: "next", status: "active" }];
     expect(await read()).toMatchObject({ now: { kind: "live", runId: "next" }, followUp: { ok: false, reason: "item-live" }, reopen: { ok: false, reason: "item-live" } });
+    expect(await api.archiveReopen({ runId: run.id })).toMatchObject({ ok: false, reason: "item-live" });
+    expect(reopened).toEqual([run.id]);
     live = [];
     item = { ...item, status: "ended", visits: [{ runId: "newer" }] } as WorkItem;
     expect(await read()).toMatchObject({ followUp: { ok: false, reason: "item-moved" }, reopen: { ok: false, reason: "item-moved" } });

@@ -2,6 +2,21 @@ import { expect, test } from "@playwright/test";
 import { APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { openBoardPage } from "./board-harness";
 
+test("Approvals describes the empty member-plans state", async ({ page }) => {
+  await openBoardPage(page, { production: true });
+  await page.evaluate((fixture) => {
+    const bridge = window.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = ((name: string, input: { projectId: string }) => name === "api.approvals"
+      ? Promise.resolve({ ...fixture, scope: { projectId: input.projectId, allProjects: false, reason: null } })
+      : request(name, input)) as typeof bridge.request;
+  }, APPROVALS_FIXTURES.empty);
+  await page.getByRole("navigation", { name: "Factory views" }).getByRole("button", { name: "Approvals" }).click();
+  await expect(page.getByRole("heading", { name: "Member plans" })).toBeVisible();
+  await expect(page.getByText("No active team runs")).toBeVisible();
+  await expect(page.getByText("Member plans appear here when a team run is active.")).toBeVisible();
+});
+
 test("taken-over work is read-only on the board", async ({ page }) => {
   await openBoardPage(page, { production: true });
   await page.evaluate(() => {

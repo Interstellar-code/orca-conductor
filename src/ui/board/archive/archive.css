@@ -12,6 +12,9 @@
 .ba-menu { position: absolute; z-index: 1; display: flex; flex-direction: column; min-width: 180px; background: var(--surface, #222); border: 1px solid var(--border, #666); }
 .ba-menu button { text-align: left; }
 .ba-export textarea { box-sizing: border-box; display: block; width: 100%; min-height: 12em; margin-top: 8px; }
+.ba-confirm { margin: 16px 0; padding: 16px; border: 1px solid var(--border, #666); overflow-wrap: anywhere; }
+.ba-confirm blockquote { white-space: pre-wrap; margin: 12px 0; }
+.ba-confirm button + button { margin-left: 8px; }
 .ba-back { display: none; }
 @media (max-width: 959px) {
   .ba-layout { display: block; }

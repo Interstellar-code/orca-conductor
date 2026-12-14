@@ -44,6 +44,13 @@ describe("planRetention", () => {
     expect(preview({ rows: [row("old")], closed: [...newest, row("bad", "invalid")] }).remove).toEqual([]);
   });
 
+  it("fails closed for an invalid archive timestamp or pass time", () => {
+    const candidates = [row("old"), row("bad", "invalid")];
+    const closed = [...newest, row("recent", cutoff)];
+    expect(preview({ rows: candidates, closed }).remove).toEqual([]);
+    expect(preview({ rows: [row("old")], closed, now: Infinity }).remove).toEqual([]);
+  });
+
   it("orders removals deterministically regardless of archive input order", () => {
     const earlier = row("earlier", "2026-11-01T00:00:00Z");
     const a = row("a", "2026-11-02T00:00:00Z");

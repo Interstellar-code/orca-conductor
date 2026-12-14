@@ -177,7 +177,7 @@ export function leadStartPrompt(team: Team, source: string, request: string, pen
     return [
       head,
       `The user's request:\n${request.trim()}`,
-      "An imported plan is already recorded. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Do not start members or record a new brief.",
+      `${pending.plan ? "An imported plan" : "A draft brief"} is already recorded. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Do not start members or record a new brief.`,
       briefText({ ...pending.brief, userConfirmation: "" }),
       "Task plan:",
       pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `\n   ${task.detail}` : ""}`).join("\n"),

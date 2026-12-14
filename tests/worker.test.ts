@@ -202,6 +202,29 @@ function factoryApi(runStore = store, adapter: OrcaAdapter = fake) {
   return { api, workItems, eventLog };
 }
 
+it("starts an Archive follow-up with a linked but unconfirmed brief and no copied approval", async () => {
+  const projectId = "follow-up-project";
+  const original = createRun({ id: "R00000001", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Original",
+    brief: { title: "Original", goal: "Keep the goal", requirements: ["Accessible"], acceptance: ["Works"], constraints: [], outOfScope: [], userConfirmation: "Old approval" },
+    approvalId: "old-approval", now: "2026-12-01T10:00:00Z" });
+  await store.setLead({ ...lead("team"), projectId });
+  await store.create({ ...addTasks(original, [{ title: "Remaining work", role: "writer" }], "lead", original.createdAt).run,
+    projectId, status: "closed", endedAt: "2026-12-02T10:00:00Z" });
+  vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", kind: "worktree", name: "test", projectId, path: root, branch: "main", hostId: "local" }]);
+  const { api, eventLog } = factoryApi();
+  const result = await api.archiveFollowUp({ runId: original.id, allProjects: true });
+  expect(result).toMatchObject({ ok: true, terminalId: "term_m1" });
+  const session = store.lead("term_m1");
+  expect(session).toMatchObject({ projectId, followUpOf: original.id, brief: { brief: { goal: "Keep the goal" }, tasks: [{ title: "Remaining work", role: "writer" }] } });
+  expect(session?.brief?.brief).not.toHaveProperty("userConfirmation");
+  expect(session?.brief).not.toHaveProperty("confirmedBy");
+  expect(session?.brief).not.toHaveProperty("plan");
+  expect(store.leadRun("term_m1", false)).toBeUndefined();
+  expect((await shim("term_m1", "kickoff", { userConfirmation: "Old approval" })).isError).toBe(true);
+  expect(fake.launched).toHaveLength(1);
+  expect((await eventLog.list()).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "follow-up-started", runId: original.id })]));
+});
+
 describe("approval reads and owner confirmation", () => {
   const projectId = "queue-project";
   const at = "2026-12-08T15:00:00.000Z";
@@ -2102,7 +2125,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       ...worker.host,
       call: async <T,>(method: string) => (method === "project.list"
         ? { projects: [{ id: projectId, name: "Intake fixture", hostId: "local", path: projectPath }] }
-        : {}) as T,
+        : method === "workspace.list" ? { workspaces: [] } : {}) as T,
     },
     panels: {
       ...worker.panels,
@@ -2141,6 +2164,16 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(commands.has("api.installFlowPreset")).toBe(false);
     const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000", panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(commands.get("api.archiveReopen")!({ projectId, runId: "R00000000" }, board)).resolves.toMatchObject({ ok: false, reason: "run-gone" });
+    const file = ".conductor/teams/copied-team.team.json";
+    const text = JSON.stringify({ ...team("team"), futureField: { keep: true } });
+    const create = { projectId, file, text, create: true };
+    await expect(commands.get("api.boardTeamSave")!(create)).rejects.toThrow("only available in the Factory Board");
+    expect(existsSync(join(projectPath, file))).toBe(false);
+    await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file });
+    await expect(commands.get("api.boardTeamSave")!({ ...create, text: JSON.stringify(team("team")) }, board)).resolves.toMatchObject({ ok: false, error: "exists" });
+    expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     const persisted = new WorkItems(namespace);

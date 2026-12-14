@@ -84,7 +84,7 @@ export const boardRunsFixture: BoardRunRow[] = [
 const buildTeamFile = ".conductor/teams/build.team.json";
 export const boardTeamsFixture = {
   files: [{ file: buildTeamFile, title: "Build", team: { ...PRESET_TEAMS[0]!.team, name: "Build" }, errors: [] }],
-  presets: [], usage: null,
+  presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }], usage: null,
 };
 
 export function boardRunDetail(id: string): RunDetail | null {

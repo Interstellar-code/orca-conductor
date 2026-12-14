@@ -26,6 +26,8 @@ export function planRetention<Row extends ClosedRun>({ rows, closed, openRunIds,
 }) {
   const result = { remove: [] as Row[], keptByMinimum: 0, keptByOpenItem: 0, keptByChain: 0 };
   if (settings.keepDays === null || !rows.length) return result;
+  const cutoff = now - settings.keepDays * 86_400_000;
+  if (!Number.isFinite(now) || !Number.isFinite(cutoff)) return result;
 
   const endTimes = new Map<string, number>();
   for (const list of [closed, rows]) {
@@ -37,7 +39,6 @@ export function planRetention<Row extends ClosedRun>({ rows, closed, openRunIds,
   }
   const newest = [...endTimes].sort(([a, first], [b, second]) => second - first || (a < b ? -1 : a > b ? 1 : 0));
   const minimum = new Set(newest.slice(0, settings.keepAtLeast).map(([id]) => id));
-  const cutoff = now - settings.keepDays * 86_400_000;
 
   for (const row of rows) {
     const { id } = row;

@@ -195,7 +195,7 @@ describe("archiving ended runs", () => {
     await expect(store.readArchived("")).resolves.toBeUndefined();
   });
 
-  it("deletes nothing from the archive", async () => {
+  it("archiving and mutation delete nothing from the archive", async () => {
     await store.create(closedRun(runId(1), T));
     await store.archiveRun(runId(1));
     const archived = join(root, ".data", "archive", `${runId(1)}.json`);
@@ -207,6 +207,41 @@ describe("archiving ended runs", () => {
 
     expect(existsSync(archived)).toBe(true);
     expect(readFileSync(archived, "utf8")).toBe(before);
+  });
+
+  it("removes only archived runs and repairs the index", async () => {
+    const id = runId(42);
+    await store.create(closedRun(id, T));
+    await expect(store.removeArchived(id)).rejects.toThrow();
+    await expect(store.removeArchived("../index")).rejects.toThrow();
+    await store.archiveRun(id);
+    const changed: (string | null)[] = [];
+    store.onChange = (run) => changed.push(run);
+    await store.removeArchived(id);
+    expect(existsSync(join(store.dir, "archive", `${id}.json`))).toBe(false);
+    expect(store.archivedRuns()).toEqual([]);
+    expect(changed).toEqual([id]);
+    const reopened = new Store(store.dir);
+    await reopened.load();
+    expect(reopened.archivedRuns()).toEqual([]);
+  });
+
+  it("serializes an archive move followed by retention removal", async () => {
+    const id = runId(44);
+    await store.create(closedRun(id, T));
+    await Promise.all([store.archiveRun(id), store.removeArchived(id)]);
+    expect(existsSync(join(store.dir, "runs", `${id}.json`))).toBe(false);
+    expect(existsSync(join(store.dir, "archive", `${id}.json`))).toBe(false);
+    expect(store.archivedRuns().some((row) => row.id === id)).toBe(false);
+  });
+
+  it("preserves the index when unlink fails", async () => {
+    const id = runId(43);
+    await store.create(closedRun(id, T));
+    await store.archiveRun(id);
+    rmSync(join(store.dir, "archive", `${id}.json`));
+    await expect(store.removeArchived(id)).rejects.toThrow();
+    expect(store.archivedRuns().map((row) => row.id)).toEqual([id]);
   });
 
   it("never writes a run back into runs/ when a change is queued while it is archived", async () => {

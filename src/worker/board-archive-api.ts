@@ -4,6 +4,28 @@ import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRo
 import type { Run } from "../shared/collab";
 import type { FactoryEvent, WorkItem } from "../shared/work-items";
 import type { RunDetail } from "../shared/views";
+import type { ReopenResult } from "./work-items";
+
+type ReopenTarget = { runId: string; projectId: string; itemId: string };
+type ReopenFailure = "run-gone" | Extract<ArchiveAction | ReopenResult, { ok: false }>["reason"];
+const reopenMessages = {
+  "run-gone": "The ended run is no longer available.",
+  "item-gone": "The work item is no longer available.",
+  "item-damaged": "The work item could not be read.",
+  "item-live": "The work item already has a live run.",
+  "item-moved": "The work item changed since this run ended.",
+  "item-shipped": "Shipped work cannot be reopened.",
+  "item-unavailable": "The work item's current state could not be checked.",
+  "no-item": "This run has no work item to reopen.",
+  "team-gone": "The original team is no longer available.",
+  "workspace-gone": "The original workspace is no longer available.",
+  "busy": "The work item is busy. Try again.",
+  "gate-pending": "The work item has a pending gate change.",
+} satisfies Record<ReopenFailure, string>;
+
+function cannotReopen(reason: ReopenFailure) {
+  return { ok: false as const, reason, message: reopenMessages[reason] };
+}
 
 export interface BoardArchiveDeps {
   rows(projectId?: string): Promise<ArchiveRow[]>;
@@ -17,6 +39,8 @@ export interface BoardArchiveDeps {
   events(runId: string): Promise<FactoryEvent[]>;
   liveRuns(): Promise<Run[]>;
   resolveProject(projectId?: string): Promise<string>;
+  reopen?(target: ReopenTarget): Promise<{ ok: true } | Extract<ReopenResult, { ok: false }>>;
+  followUp?(run: Run, projectId: string): Promise<{ ok: true; terminalId: string } | Extract<ArchiveAction, { ok: false }>>;
 }
 
 const querySchema = z.strictObject({
@@ -104,6 +128,27 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
   return {
     archiveRuns: list,
     archiveDetail: detail,
+    async archiveFollowUp(input: { runId: string } & Scope) {
+      const parsed = z.strictObject({ runId: z.string().min(1), projectId: z.string().optional(), allProjects: z.boolean().optional() }).parse(input);
+      const view = await detail(parsed);
+      if (!view) return cannotReopen("run-gone");
+      if (!view.followUp.ok) return cannotReopen(view.followUp.reason);
+      const run = await deps.rawRun(view.row.id);
+      if (!run || run.status !== "closed") return cannotReopen("run-gone");
+      if (!view.row.projectId || !deps.followUp) return cannotReopen("workspace-gone");
+      const result = await deps.followUp(run, view.row.projectId);
+      return result.ok ? result : cannotReopen(result.reason);
+    },
+    async archiveReopen(input: { runId: string } & Scope) {
+      const parsed = z.strictObject({ runId: z.string().min(1), projectId: z.string().optional(), allProjects: z.boolean().optional() }).parse(input);
+      const view = await detail(parsed);
+      if (!view) return cannotReopen("run-gone");
+      if (!view.reopen.ok) return cannotReopen(view.reopen.reason);
+      const { itemId, projectId } = view.row;
+      if (!itemId || !projectId || !deps.reopen) return cannotReopen("item-unavailable");
+      const result = await deps.reopen({ runId: view.row.id, itemId, projectId });
+      return result.ok ? { ok: true as const } : cannotReopen(result.reason);
+    },
     async archiveExport(input: { runId: string; format: "markdown" | "json" } & Scope) {
       const parsed = z.strictObject({ runId: z.string().min(1), format: z.enum(["markdown", "json"]), projectId: z.string().optional(), allProjects: z.boolean().optional() }).parse(input);
       const projectId = await projectFor(parsed);

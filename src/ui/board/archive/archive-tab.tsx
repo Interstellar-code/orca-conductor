@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow, BoardTab } from "../../../shared/board-views";
 import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
+import { REOPEN_NOTE_MAX, trimReopenNote } from "../../../shared/work-items";
 import { t } from "../../i18n";
 import { call, onChanged, orca } from "../../orca";
 import type { BoardTabProps } from "../tabs";
@@ -64,6 +65,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   const [more, setMore] = useState(false);
   const [reload, setReload] = useState(0);
   const [detailReload, setDetailReload] = useState(0);
+  const [reopenNotice, setReopenNotice] = useState<string | null>(null);
   const [narrowDetail, setNarrowDetail] = useState(!!selected);
   const generation = useRef(0);
   const loaded = useRef(50);
@@ -118,6 +120,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
     return () => { active = false; };
   }, [selected, detailReload, reload, refreshKey, scopeKey]);
   const select = (id: string) => {
+    setReopenNotice(null);
     setSelected(id);
     setNarrowDetail(true);
     setViewState({ scopeKey, selected: id });
@@ -153,12 +156,12 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
         {[...groups.entries()].map(([key, rows]) => <div key={key}>{group && rows[0].itemId && <h3>{rows[0].itemLabel} {rows[0].itemTitle} · {rows[0].itemRuns} runs</h3>}{rows.map(row => <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}><span><strong>{outcome(row)}</strong> <b title={row.itemTitle || row.title}>{row.itemTitle || row.title}</b></span><span>{date(row.endedAt ?? row.createdAt)} · {duration(row)}</span><span>{[row.itemLabel, location(row), row.team, row.tasks.total ? `tasks ${row.tasks.done}/${row.tasks.total}` : null, row.mode === "team" && row.rounds ? `review rounds ${row.round} of ${row.rounds}` : null].filter(Boolean).join(" · ")}</span></button>)}</div>)}
         {page.nextCursor && <button disabled={more} onClick={() => void loadMore()}>Load older runs</button>}{nextError && <p role="alert">Could not load more runs: {nextError} <button onClick={() => void loadMore()}>Retry</button></p>}</>}
     </div>
-    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} openActivity={openActivity} openLive={openLive} />}</div>
+    <div className="ba-detail"><button className="ba-back" onClick={() => setNarrowDetail(false)}>← Back to list</button>{reopenNotice && <p role="status">{reopenNotice}</p>}{selected && !detail && !detailError && <p role="status">Loading run…</p>}{detailError && <p role="alert">Could not load run: {detailError} <button onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}{detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={select} scopeKey={scopeKey} openActivity={openActivity} openLive={openLive} onReopened={() => { setReopenNotice("Item reopened in the Inbox."); setReload(value => value + 1); }} />}</div>
   </section>;
 }
 
-function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }: {
-  detail: ArchiveDetail; select(id: string): void; scopeKey: string; openActivity?: () => void; openLive?: () => void;
+function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, onReopened }: {
+  detail: ArchiveDetail; select(id: string): void; scopeKey: string; openActivity?: () => void; openLive?: () => void; onReopened(): void;
 }) {
   const [tab, setTab] = useState("Members");
   const [error, setError] = useState<string | null>(null);
@@ -167,6 +170,11 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }:
   const [savingExport, setSavingExport] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
+  const [followingUp, setFollowingUp] = useState(false);
+  const [confirmReopen, setConfirmReopen] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const reopenButton = useRef<HTMLButtonElement>(null);
   const exportGeneration = useRef(0);
   const [menu, setMenu] = useState(false);
   const exportControl = useRef<HTMLSpanElement>(null);
@@ -178,7 +186,22 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }:
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("mousedown", dismiss); document.removeEventListener("keydown", escape); };
   }, [menu]);
+  useEffect(() => {
+    if (confirmReopen) reopenButton.current?.focus();
+  }, [confirmReopen]);
   const row = detail.row;
+  async function reopenItem() {
+    if (!detail.reopen.ok || reopening) return;
+    setReopening(true); setReopenError(null);
+    try {
+      const result = await call("archiveReopen", {
+        runId: row.id, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }),
+      });
+      if (!result.ok) setReopenError(result.message);
+      else { setConfirmReopen(false); onReopened(); }
+    } catch (reason) { setReopenError(message(reason)); }
+    finally { setReopening(false); }
+  }
   async function openReport() { setError(null); try { const result = await call("openReport", { runId: row.id }); if (!result.ok) setError(result.error ?? "Could not open report."); } catch (reason) { setError(message(reason)); } }
   async function exportRun(format: "markdown" | "json") {
     const generation = ++exportGeneration.current;
@@ -187,6 +210,16 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }:
       const file = await request<{ filename: string; mime: string; text: string }>("archiveExport", { runId: row.id, format, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
       if (generation === exportGeneration.current) setExported(file);
     } catch (reason) { if (generation === exportGeneration.current) setError(message(reason)); }
+  }
+  async function startFollowUp() {
+    if (!detail.followUp.ok || followingUp) return;
+    setError(null); setNotice(null); setFollowingUp(true);
+    try {
+      const result = await call("archiveFollowUp", { runId: row.id, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
+      if (result.ok) setNotice("Follow-up lead opened. Review and confirm the brief there before members start.");
+      else setError(result.message);
+    } catch (reason) { setError(message(reason)); }
+    finally { setFollowingUp(false); }
   }
   async function prepareDraft() {
     setError(null); setDraft(null); setDraftBusy(true);
@@ -217,11 +250,21 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive }:
   }
   const tabs = ["Members", "Tasks", "Decisions and checks", "Changes", "Timeline"];
   return <><header><p>{outcome(row)} · {row.itemLabel} {location(row)} · {row.id}</p><h2>{row.itemTitle || row.title}</h2><p>{[row.team, detail.lead && [detail.lead.agent, detail.lead.model].filter(Boolean).join(" / "), row.mode, `${date(row.createdAt)} → ${date(row.endedAt ?? row.createdAt)} · ${duration(row)}`, row.rounds && `rounds ${row.round} of ${row.rounds}`].filter(Boolean).join(" · ")}</p>
-    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button disabled>Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div>
+    <div className="ba-actions"><button onClick={() => void openReport()}>Open full report</button><button disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button disabled={!detail.reopen.ok} onClick={() => { setReopenError(null); setConfirmReopen(true); }}>Reopen item</button><span ref={exportControl}><button aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span></div>
+    <button type="button" disabled={!detail.followUp.ok || followingUp} onClick={() => void startFollowUp()}>Follow-up run</button>
+    {row.followUpOf && <button type="button" onClick={() => select(row.followUpOf!)}>Original run · {row.followUpOf}</button>}
     {!detail.followUp.ok && (detail.reopen.ok || detail.reopen.reason !== detail.followUp.reason) && <p>Follow-up run: {archiveReason[detail.followUp.reason]}</p>}
-    <p>{detail.reopen.ok ? "Reopening is unavailable in this editor." : `Reopen item: ${archiveReason[detail.reopen.reason]}`}</p>
+    {!detail.reopen.ok && <p>Reopen item: {archiveReason[detail.reopen.reason]}</p>}
     {openLive && <button type="button" onClick={openLive}>Open its live run →</button>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</header>
+    {confirmReopen && <div className="ba-confirm" role="alertdialog" aria-labelledby="ba-reopen-title" onKeyDown={event => { if (event.key === "Escape" && !reopening) { event.stopPropagation(); setConfirmReopen(false); } }}>
+      <h3 id="ba-reopen-title">Reopen {row.itemLabel || "item"}?</h3>
+      <p>It goes back to the Inbox with this run's closing note (up to {REOPEN_NOTE_MAX} characters).</p>
+      <blockquote>{trimReopenNote(detail.closing.text)}</blockquote>
+      {reopenError && <p role="alert">{reopenError}</p>}
+      <button type="button" disabled={reopening} onClick={() => setConfirmReopen(false)}>Cancel</button>
+      <button type="button" ref={reopenButton} disabled={reopening || !detail.reopen.ok} onClick={() => void reopenItem()}>Reopen item</button>
+    </div>}
     {draft !== null && <section className="ba-export"><h3>Follow-up draft</h3><p>This draft does not start a run or link one to the original. Copy it to a new run and review it before confirming.</p><textarea aria-label="Follow-up draft" readOnly value={draft} onFocus={event => event.currentTarget.select()} /></section>}
     {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3>
       {orca().files ? <button type="button" disabled={savingExport} onClick={() => void saveExport()}>Save file</button> : <p>Copy the exported text and save it as a file.</p>}

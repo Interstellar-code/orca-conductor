@@ -64,14 +64,16 @@ export function SettingsTab({ scope, route, go, refreshKey }: BoardTabProps) {
         </nav>
         <div style={{ flex: "1 1 400px", minWidth: 0, overflowWrap: "anywhere" }}>
           {state.data.errors.map((error) => <p role="alert" key={error}>{error} <button type="button" onClick={() => setRefresh((n) => n + 1)}>Retry</button></p>)}
-          <SettingsSection section={selected} data={state.data} go={go} />
+          {selected === "archive"
+            ? <ArchiveSettings key={projectId} projectId={projectId} refreshKey={refreshKey} settings={state.data.settings.settings.archive} />
+            : <SettingsSection section={selected} data={state.data} go={go} />}
         </div>
       </div>
     </>}
   </section>;
 }
 
-function SettingsSection({ section, data, go }: { section: Section; data: Reads; go: BoardTabProps["go"] }) {
+function SettingsSection({ section, data, go }: { section: Exclude<Section, "archive">; data: Reads; go: BoardTabProps["go"] }) {
   const { settings, automations, summary, routing } = data;
   const values = settings.settings;
   if (section === "automations") {
@@ -87,10 +89,31 @@ function SettingsSection({ section, data, go }: { section: Section; data: Reads;
   }
   if (section === "gates") return <section aria-label="Gates and guardrails"><h3>Gates and guardrails</h3><p>What needs you, and when the factory stops and asks.</p><p>Plan approval: {values.gates.planApproval ? "On" : "Off"}</p>{!values.gates.planApproval && <p>Off: plans go straight to Build. Merge and release still wait for you.</p>}<p>Merge and release: Always on</p><p>Rework limit per stage: {values.gates.reworkLimit} rounds</p><p>Escalate after: {values.gates.escalateAfterHours} h</p><p>One item per worktree: Always on</p><p>Two limits can send an item to you, and the first one reached wins: the rework limit after {values.gates.reworkLimit} rounds, or {values.gates.escalateAfterHours} h in one stage.</p></section>;
   if (section === "decisions") return <section aria-label="Decisions"><h3>Decisions</h3><p>What the factory does when a rule cannot answer a question.</p><h4>Decisions are off</h4><p>No decision model is connected, so you and the team leads make every call. This is what the factory does at each point instead.</p>{settings.decisions.filter((point) => ["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].includes(point.id)).map((point) => <p key={point.id}>{point.name}: {point.fallback === "hold" ? "Hold the item for you" : point.fallback === "team-lead" ? "Team lead decides" : point.fallback === "escalate" ? "Escalate to you" : point.id === "route" ? "You pick in the Inbox" : "Sent to you"}</p>)}</section>;
-  const { keepDays, keepAtLeast } = values.archive;
+  return null;
+}
+
+type Preview = Awaited<ReturnType<typeof call<"archiveRetention">>>;
+function ArchiveSettings({ projectId, refreshKey, settings }: { projectId: string; refreshKey: BoardTabProps["refreshKey"]; settings: Ready["settings"]["archive"] }) {
+  const [preview, setPreview] = useState<Preview | string | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPreview(null);
+    void call("archiveRetention", { projectId }).then((result) => { if (active) setPreview(result); },
+      (error: unknown) => { if (active) setPreview(message(error)); });
+    return () => { active = false; };
+  }, [projectId, refreshKey, retry]);
+  const { keepDays, keepAtLeast } = settings;
   return <section aria-label="Archive"><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p>
     <dl><dt>Keep runs for</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd>
       <dt>Always keep at least</dt><dd>{keepAtLeast} runs</dd></dl>
-    <p>Automatic clean-up is not enabled. Runs are not deleted automatically.</p>
+    {keepDays === null && <p>Runs are not deleted automatically.</p>}
+    {preview === null ? <p role="status">Loading clean-up preview…</p>
+      : typeof preview === "string" || !preview.ok ? <p role="alert">Could not load clean-up preview: {typeof preview === "string" ? preview : preview.error.message} <button type="button" onClick={() => setRetry((count) => count + 1)}>Retry</button></p>
+      : <>
+        {keepDays !== null && <p>Next clean-up would remove {preview.wouldRemove} runs ({preview.wouldRemoveBytes.toLocaleString()} bytes). {preview.keptByOpenItem} kept for open items; {preview.keptByMinimum} kept by the minimum.</p>}
+        <p>Last clean-up: {preview.last ? `${new Date(preview.last.at).toLocaleString()} · ${preview.last.removed} removed` : "Never"}</p>
+        {preview.last?.error && <p role="alert">{preview.last.error}</p>}
+      </>}
   </section>;
 }

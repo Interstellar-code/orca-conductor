@@ -28,7 +28,7 @@ test("Settings shows resolved safety values without write controls", async ({ pa
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.getByText("45 days", { exact: true })).toBeVisible();
   await expect(page.getByText("150 runs", { exact: true })).toBeVisible();
-  await expect(page.getByText("Automatic clean-up is not enabled.", { exact: false })).toBeVisible();
+  await expect(page.getByText(/Next clean-up would remove 12 runs.*2 kept for open items; 4 kept by the minimum/)).toBeVisible();
   await page.getByRole("button", { name: "Gates and guardrails" }).click();
   await expect(page.getByText(/Rework limit per stage: 2 rounds/)).toBeVisible();
   await expect(page.getByText(/Escalate after: 4 h/)).toBeVisible();
@@ -51,4 +51,6 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.getByText("Forever", { exact: true })).toBeVisible();
   await expect(page.getByText("200 runs", { exact: true })).toBeVisible();
+  await expect(page.getByText("Runs are not deleted automatically.")).toBeVisible();
+  await expect(page.getByText("Last clean-up: Never", { exact: true })).toBeVisible();
 });

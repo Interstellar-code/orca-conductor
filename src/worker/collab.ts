@@ -161,7 +161,7 @@ async function userConfirmed(leadId: string, pending: PendingBrief & { confirmed
   const lead = store.lead(leadId);
   const after = Date.parse(pending.at);
   const transcript = lead ? await claudeTranscript(lead.path, lead.agentSessionId) : null;
-  const atLaunch = pending.plan?.source === "start-plan";
+  const atLaunch = pending.plan?.source === "start-plan" || !!lead?.followUpOf;
   if (transcript) {
     const shown = atLaunch ? transcript.findIndex((message) => message.role === "assistant" && message.at > after) : -1;
     const later = atLaunch ? (shown < 0 ? [] : transcript.slice(shown + 1)) : transcript;
@@ -1959,6 +1959,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         Object.assign(run, reservation ? { roleStart: reservation.run.roleStart } : snapshotRoleStarts(ctx.team));
         if (reservation && run.roleStart === undefined) delete run.roleStart;
         if (repo && !visit) run.projectId = repo;
+        if (ctx.lead.followUpOf && !visit) run.followUpOf = ctx.lead.followUpOf;
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
           if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;

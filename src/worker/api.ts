@@ -1,11 +1,12 @@
 // What the panel, the team editor and the run report ask the worker for (`plugin.request`).
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import type { ActivityQuery, ArchiveRow } from "../shared/board-views";
-import { excerpt, taskOf, type Run } from "../shared/collab";
+import { excerpt, taskOf, type PendingBrief, type Run } from "../shared/collab";
 import { resolveDecisionPoints, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { escalationWhy, reworkState } from "../shared/gates";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
@@ -54,9 +55,13 @@ import type { WorkItems } from "./work-items";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
+import { readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
+import { projectKey } from "./project-protection-lock";
+import type { createRetention } from "./retention";
 import { createWorkstreamEditApi } from "./workstream-edit";
 import { boardActivity } from "./board-activity-api";
 import { createBoardArchiveApi } from "./board-archive-api";
+import { reopenArchivedItem } from "./archive-reopen";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
 import { createOverviewApi } from "./board-overview";
 import { createOverviewHistory, overviewSweep } from "./board-overview-history";
@@ -72,10 +77,12 @@ export interface ApiDeps {
   workItems: WorkItems;
   eventLog: EventLog;
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
+  retention?: Pick<ReturnType<typeof createRetention>, "preview">;
   approvals?: ApprovalService;
   /** Optional so a caller that never serves intake need not stub it; handlers then reject. */
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
+  stateRoot?: string;
   factoryState?: FactoryState;
   intakeSweepRunning?: (projectId: string) => boolean;
   routing?: RoutingService;
@@ -694,7 +701,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Starts a lead in a workspace (existing, or a new worktree of a project) on a team, with the user's request. */
-  async function start(input: StartInput): Promise<{ terminalId: string; workspaceId: string | null; path: string }> {
+  async function start(input: StartInput, followUpOf?: string): Promise<{ terminalId: string; workspaceId: string | null; path: string }> {
     // Where the lead will run: a new worktree of the project, else the workspace (or the project) named.
     notInWsl(input.newWorkspace && input.projectPath ? input.projectPath : (input.workspacePath ?? input.projectPath));
     const picked = await resolveTeam(input.team);
@@ -713,7 +720,7 @@ export function createApi(deps: ApiDeps) {
       const projects = await orca.host.call<{ projects: { id: string; path: string; hostId: string }[] }>("project.list", {}).catch(() => ({ projects: [] }));
       projectId = projects.projects?.find((project) => project.hostId === "local" && project.path === input.projectPath)?.id ?? null;
     }
-    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null };
+    const base = { projectId, projectName: "", source, team, mode: override, locked: null, roles: [], brief: input.brief ?? null, ...(followUpOf && { followUpOf }) };
     const wanted = surfaceOf(team.lead);
     const model = team.lead.model && team.lead.agent === "pi" ? await resolveModel(team.lead.model) : team.lead.model;
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
@@ -1291,7 +1298,7 @@ export function createApi(deps: ApiDeps) {
     const rows: ArchiveRow[] = [];
     const live = store.allRuns();
 
-    async function add(entry: ReturnType<typeof runEntry>, summary?: ReturnType<typeof archiveSummary>) {
+    async function add(entry: ReturnType<typeof runEntry>, summary?: NonNullable<ReturnType<Store["archivedRuns"]>[number]["archiveSummary"]>) {
       const itemId = summary?.itemId ?? null;
       if (selector && ("runId" in selector ? selector.runId !== entry.id : selector.itemId !== itemId)) return;
       const candidate = itemId ? itemIndex.get(itemId) : undefined;
@@ -1303,7 +1310,7 @@ export function createApi(deps: ApiDeps) {
         itemTitle: item?.title ?? null, itemRuns: 0,
         workstream: summary?.workstream ? { id: summary.workstream, name: summary.workstreamName ?? flow?.name ?? summary.workstream, color: flow?.color ?? "" } : null,
         stage: summary?.blockTitle ?? flow?.blocks.find(({ id }) => id === summary?.block)?.title ?? summary?.block ?? null,
-        followUpOf: null, notes: summary?.notes ?? "", round: summary?.round ?? 1, rounds: summary?.rounds ?? 1 });
+        followUpOf: summary?.followUpOf ?? null, notes: summary?.notes ?? "", round: summary?.round ?? 1, rounds: summary?.rounds ?? 1 });
     }
     const ids = new Set(live.map((run) => run.id));
     await Promise.all([
@@ -1362,6 +1369,15 @@ export function createApi(deps: ApiDeps) {
         return (await openWorktree({ path })).ok;
       },
     }),
+    async archiveRetention(selector: ProjectSelector = {}) {
+      const input = factorySelectorSchema.parse(selector);
+      if (!deps.retention) return routingFailure("unavailable", "Archive clean-up preview is not available.");
+      try { return { ok: true as const, ...(await deps.retention.preview(input)) }; }
+      catch (error) {
+        const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "preview_failed";
+        return routingFailure(code, error instanceof Error ? error.message : String(error));
+      }
+    },
     ...createBoardArchiveApi({
       rows: (projectId) => archiveRows(projectId),
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
@@ -1376,6 +1392,40 @@ export function createApi(deps: ApiDeps) {
       events: (runId) => history(undefined, runId),
       liveRuns: async () => { await store.load(); return store.allRuns().filter((run) => run.status === "active"); },
       resolveProject: (projectId) => resolveProject({ projectId }),
+      async followUp(run, projectId) {
+        const original = store.lead(run.leadAgentId);
+        if (!original?.team.roles.length) return { ok: false, reason: "team-gone" };
+        const workspace = (await adapter.listWorkspaces()).find(({ path, projectId: owner, hostId }) =>
+          path === original.path && owner === projectId && (hostId === "local" || hostId === null));
+        if (!workspace || !existsSync(workspace.path)) return { ok: false, reason: "workspace-gone" };
+        const at = new Date().toISOString();
+        const { userConfirmation: _oldConfirmation, ...brief } = run.brief ?? {
+          title: run.title, goal: run.reason || run.title, requirements: [], acceptance: [], constraints: [], outOfScope: [],
+        };
+        const roles = original.team.roles.map(({ name }) => name);
+        const remaining = run.tasks.filter(({ state }) => state !== "done" && state !== "dropped");
+        const positions = new Map(remaining.map(({ id }, index) => [id, index + 1]));
+        const tasks = remaining.map(({ title, detail, role, files, deps }) => ({
+          title, detail, files, role: role && roles.includes(role) ? role : null,
+          after: deps.flatMap((id) => positions.get(id) ?? []),
+        }));
+        const request = `Follow up on ${run.id}: ${run.title}`;
+        const pending: PendingBrief = { brief, roles, tasks, rounds: run.rounds, reason: request, planApproval: run.planApproval, seq: 0, at };
+        const launched = await start({ workspacePath: workspace.path, team: { kind: "inline", team: original.team }, mode: "team", request, brief: pending }, run.id);
+        await eventLog.append({ kind: "you", action: "follow-up-started", actor: "user", projectId, runId: run.id,
+          itemId: run.itemId ?? undefined, text: `Started a follow-up to ${run.id}`, data: { terminalId: launched.terminalId } }, at)
+          .catch((error) => orca.log(`Follow-up to ${run.id} started, but its event could not be recorded: ${String(error)}`));
+        return { ok: true, terminalId: launched.terminalId };
+      },
+      async reopen({ runId, itemId, projectId }) {
+        if (!deps.stateRoot || !deps.factoryWriter) return { ok: false, reason: "item-damaged" };
+        const project = await factoryRoot(adapter, { projectId });
+        if (!project.ok) return { ok: false, reason: "item-moved" };
+        const snapshot = await workItems.routeSnapshot(itemId);
+        if (!snapshot) return { ok: false, reason: "item-gone" };
+        return reopenArchivedItem({ store, items: workItems, writer: deps.factoryWriter, stateRoot: deps.stateRoot, log: (message) => orca.log(message) },
+          { runId, itemId, projectId, projectRoot: project.root, expectedRevision: snapshot.revision, operationId: randomUUID(), now: new Date().toISOString() });
+      },
     }),
     boardActivity: async (query?: ActivityQuery) => {
       await store.load();
@@ -1418,6 +1468,26 @@ export function createApi(deps: ApiDeps) {
       const usage = streams && Object.fromEntries(streams.teams.map(({ teamKey, stages }) => [teamKey,
         stages.map(({ workstreamId, blockId, workstream }) => ({ workstreamId, blockId, label: workstream }))]));
       return { files, presets, usage };
+    },
+    async boardTeamRead(input: { projectId: string; file: string }) {
+      const { projectId, file } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1) }).parse(input);
+      return readBoardTeamFile(await requireProject({ projectId }), file);
+    },
+    async boardTeamSave(input: { projectId: string; file: string; text: string; create?: boolean; baseDigest?: string }) {
+      const { projectId, ...save } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1), text: z.string(),
+        create: z.boolean().optional(), baseDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(input);
+      if (save.create && (!save.file.startsWith(`${TEAMS_DIR}/`) || !save.file.endsWith(TEAM_SUFFIX)
+        || !/^[a-z0-9][a-z0-9-]*$/.test(save.file.slice(TEAMS_DIR.length + 1, -TEAM_SUFFIX.length)))) {
+        return { ok: false as const, error: "outside-teams-dir" as const };
+      }
+      const stateRoot = deps.stateRoot;
+      if (!stateRoot) throw new Error("Team file writes are not available.");
+      const project = await requireProject({ projectId });
+      const result = await saveBoardTeamFile({ project, lockDir: join(stateRoot, `team-files-${await projectKey(project.root)}`), lockOptions: { stateRoot } }, save);
+      if (result.ok) {
+        try { orca.panels.post("changed", { runs: [] }); } catch { /* No frame open. */ }
+      }
+      return result;
     },
     async openBoardTeam({ projectId, file }: { projectId: string; file: string }) {
       const { root } = await requireProject({ projectId });

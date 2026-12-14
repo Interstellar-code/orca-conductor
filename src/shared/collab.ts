@@ -226,6 +226,7 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   outcomeNote: string;
   closingNote?: string;
   criteria?: { index: number; met: boolean | null; evidence: string }[];
+  followUpOf?: string | null;
   /** The run that replaced this one, when it ended with endReason "replaced". */
   supersededBy?: string | null;
   /** The Orca Run this team run rides on (Orca's orchestration), when it has one. */
@@ -366,6 +367,7 @@ export function normalizeRun(run: Run): Run {
     outcomeNote: run.outcomeNote ?? "",
     closingNote: run.closingNote ?? "",
     criteria: run.criteria ?? [],
+    followUpOf: run.followUpOf ?? null,
     supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
     roleStart: run.roleStart ?? {},

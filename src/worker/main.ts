@@ -50,6 +50,7 @@ import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
+import { createRetention } from "./retention";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
@@ -282,7 +283,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
-    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
+    const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
     }, commands, intakePorts);
     closers.push(attached.stop);
@@ -404,7 +405,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 }
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
-  factoryWriter: FactoryWriter, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
+  factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, intakePorts?: ActivateOptions["intakePorts"]) {
@@ -529,16 +530,23 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   // ----- Panels: one request handler per API method; changes are pushed so panels refresh.
   const overviewHistory = createOverviewHistory(eventLog);
+  const retention = createRetention({
+    store, workItems, eventLog,
+    projects: { factoryRoot: (selector) => factoryRoot(adapter, selector), readFactorySettings },
+    clock: () => new Date().toISOString(), log: (message) => orca.log(message), stateDir: store.dir, stateRoot,
+  });
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, factoryState, approvals, routing, intake: intakeApi, settings,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings,
     approvalReads: approvalQueue.reads,
+    retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
   });
   const boardMethods = new Set<string>([
-    "approvals", "archiveDetail", "archiveExport", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
-    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver", "boardTeams",
+    "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
+    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
+    "boardTeamRead", "boardTeamSave", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
@@ -549,9 +557,11 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
       const caller: unknown = context?.panel;
-      if (caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
-        && "contributionId" in caller && caller.contributionId === "factory-board" && !boardMethods.has(name)) {
-        throw new Error("This operation is not available in the Factory Board.");
+      const fromBoard = caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
+        && "contributionId" in caller && caller.contributionId === "factory-board";
+      if (fromBoard && !boardMethods.has(name)) throw new Error("This operation is not available in the Factory Board.");
+      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave") && !fromBoard) {
+        throw new Error("This operation is only available in the Factory Board.");
       }
       if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");
       // Generic requests do not get host authority; only these frame-only settings methods do.
@@ -698,6 +708,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     return handleShim(request, caller);
   };
   const stopSweep = startSweep(() => engine.tick());
+  retention.start();
   const stopIntakeSweep = intakeSweep.startScheduled(listProjects, (message) => orca.log(message));
 
   // Leads whose terminal is gone end; checked now and then, not on every view.
@@ -734,6 +745,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       owner.dispose();
       stopIntakeSweep();
       stopSweep();
+      retention.stop();
       stopLiveness();
       runChanges.stop();
     },
