@@ -42825,6 +42825,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "runDetail",
     "runs",
     "teamFiles",
+    "workstreamEditContext",
     "workstreams"
   ]);
   for (const [name2, handler] of Object.entries(api)) {
