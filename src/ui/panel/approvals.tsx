@@ -202,7 +202,7 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
     </Empty>}
     {cards.map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={direct}
       targetRef={handled?.card?.id === card.id ? target : undefined} onOpen={(link) => void open(card, link)} openBusy={!!opening}
-      renderActions={(policy, links) => <ApprovalActions card={card} scope={scope} policy={policy} onResult={acceptResult} open={links} />} />)}
+      renderActions={(policy, links) => <ApprovalActions ownerControls="owner" card={card} scope={scope} policy={policy} onResult={acceptResult} open={links} />} />)}
     {view && <ComingUpList {...view.comingUp} open={comingUp} onToggle={() => setComingUp((open) => !open)} />}
     <TakenOver scope={scope} owner refresh={refresh} />
   </section>;

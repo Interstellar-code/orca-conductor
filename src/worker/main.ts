@@ -551,16 +551,22 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "panelScope", "routing", "runDetail", "runs", "teamFiles", "workstreamEditContext", "workstreams",
   ] satisfies (keyof Api)[]);
+  const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
+    && "contributionId" in caller && caller.contributionId === "factory-board";
+  // The host exposes sidebar navigation through `orca plugin open`, not the frame API.
+  orca.panels.handle("api.openConductorPanel", async (_input, context) => {
+    if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
+    await adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+    return null;
+  });
   for (const [name, handler] of Object.entries(api)) {
     // Preset installation is a CLI operation, not a frame capability.
     if (name === "installFlowPreset") continue;
     const settingsWrite = name === "saveFactorySettings" || name === "routingAdd" || name === "routingRemove" || name === "routingMove";
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
-      const caller: unknown = context?.panel;
-      const fromBoard = caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
-        && "contributionId" in caller && caller.contributionId === "factory-board";
-      if (fromBoard && !boardMethods.has(name)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave") && !fromBoard) {
+      const board = fromBoard(context?.panel);
+      if (board && !boardMethods.has(name)) throw new Error("This operation is not available in the Factory Board.");
+      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");

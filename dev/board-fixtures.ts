@@ -1,13 +1,13 @@
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import type { BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
-import type { FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
+import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
-  "tabs-all", "approvals-only", "no-tabs", "leave-guard",
+  "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard",
   "board", "older", "runs-board", "runs-starting", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
@@ -63,7 +63,40 @@ export function fixtureFor(scenario: BoardScenario) {
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings, paused: state.ok && state.paused,
       pausedSince: state.ok ? state.pausedSince : null, decisions: resolveDecisionPoints(settings) };
   }
-  return { allProjects, projects, link, summary, status, settings };
+  function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string }): ApprovalsView {
+    const cards: ApprovalCard[] = [];
+    if (scenario === "approvals-loaded" && (input.allProjects || input.projectId === projectId)) {
+      const base = {
+        revision: "1", project: { id: projectId, name: "web", path: null }, where: { workstream: null, stage: null, text: "" },
+        item: null, since: ago(5), waitingSeconds: 300, continuation: null, escalation: null, decision: null, route: null,
+        evidence: null, advice: null, run: null, worktreePath: null, links: [], retryModel: null,
+      };
+      cards.push({
+        ...base, id: "brief", kind: "brief", title: "Confirm the migration brief", summary: "", plan: null,
+        brief: { goal: "Keep Sidebar approval working", acceptance: 2, roles: ["fixer"], tasks: 3 },
+        actions: [{ name: "confirm-brief", enabled: true, label: "Confirm and start", why: null, needsNote: false }],
+      }, {
+        ...base, id: "gate", kind: "plan-gate", title: "Review the migration plan", summary: "Check the proposed rollout.", brief: null,
+        plan: { path: "docs/plans/migration.md", digest: "sha256:example", phase: null, review: null },
+        actions: [
+          { name: "approve", enabled: true, label: "Approve", why: null, needsNote: false },
+          { name: "send-back", enabled: true, label: "Send back", why: null, needsNote: true },
+        ],
+      });
+    }
+    const each = cards.length ? 1 : 0;
+    const byKind = { brief: each, "plan-gate": each, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0 };
+    const byFilter = { all: cards.length, plans: each, ui: 0, escalations: 0 };
+    return {
+      scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },
+      filter: "all", cards: input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards,
+      counts: { waitingOnYou: cards.length, byKind, byFilter, actionableByKind: byKind, actionableByFilter: byFilter,
+        escalated: 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
+      last: null, comingUp: { entries: [], total: 0 },
+      memberPlans: [], problems: [], at: ago(0),
+    };
+  }
+  return { allProjects, projects, link, summary, status, settings, approvals };
 }
 
 export const boardRunsFixture: BoardRunRow[] = [

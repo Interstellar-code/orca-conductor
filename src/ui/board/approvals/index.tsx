@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalCard as Card, ApprovalLink, MemberPlanRun } from "../../../shared/views";
 import { t } from "../../i18n";
 import { Banner, Button, Empty, Spinner, useNow } from "../../kit";
-import { call } from "../../orca";
+import { call, orca } from "../../orca";
 import { agoText } from "../../run/common";
 import { ApprovalActions } from "../../panel/approval-actions";
 import { ApprovalCard, type ApprovalPolicy } from "../../panel/approval-card";
@@ -44,6 +44,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
   const [comingUp, setComingUp] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [openingPanel, setOpeningPanel] = useState(false);
   const [endedTitle, setEndedTitle] = useState<string | null>(null);
   const previousRuns = useRef(new Map<string, string>());
   const active = useRef(true);
@@ -79,6 +80,17 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
       }
     } catch (reason) { if (active.current) setOpenError(t("approvals.openFailed", { error: reason instanceof Error ? reason.message : String(reason) })); }
   };
+  const openPanel = async () => {
+    setOpenError(null);
+    setOpeningPanel(true);
+    try {
+      await orca().plugin.request("api.openConductorPanel", {});
+    } catch (reason) {
+      if (active.current) setOpenError(t("board.approvals.openPanelFailed", { error: reason instanceof Error ? reason.message : String(reason) }));
+    } finally {
+      if (active.current) setOpeningPanel(false);
+    }
+  };
   const tiles = view && !error && !view.problems.length ? statTiles(view.counts) : null;
   const labels = [t("board.approvals.waitingOnYou"), t("board.approvals.waitingOnLead"), t("board.approvals.escalated"), t("board.approvals.approvedToday", { byYou: "–", byLeads: "–" })];
   return <section className="stack board-approvals">
@@ -99,7 +111,7 @@ function Approvals({ scope, selector, cardId, targetProject, pickedId, onPick }:
         {cardId && (outsideScope || target.value && !target.error && !target.value.problems.length && !targetCard) && <p role="status">Approval not found in this scope.</p>}
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <Empty icon="clipboard">{t("approvals.emptyHint")}</Empty>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
-          renderActions={(p, links) => <ApprovalActions card={card} scope={scope} policy={p} onResult={() => {}} open={links} />} />)}
+          renderActions={(_, links) => <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />} />)}
         <TakenOver scope={scope} owner={false} />
         {view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}

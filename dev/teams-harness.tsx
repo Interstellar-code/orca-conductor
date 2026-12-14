@@ -208,7 +208,7 @@ function PolicyExample({ card, scope, onResult }: { card: ApprovalCard; scope: P
     : { kind: "disabled", reason: "Unavailable in this example" };
   return <>
     <ApprovalCardView card={card} now={Date.now()} policy={policy}
-      renderActions={(policy) => <ApprovalActions card={card} scope={scope} policy={policy} onResult={onResult} />} />
+      renderActions={(policy) => <ApprovalActions ownerControls="owner" card={card} scope={scope} policy={policy} onResult={onResult} open={null} />} />
     {handedOff && <p role="status">Handed off to Approvals</p>}
   </>;
 }

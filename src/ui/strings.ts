@@ -1453,6 +1453,8 @@ export const STRINGS = {
     "noPlans": "No member plans",
     "noPlansHint": "Submitted plans will appear here.",
     "runEnded": "{{title}} ended.",
+    "openPanel": "Open in the Conductor panel",
+    "openPanelFailed": "Could not open the Conductor panel: {{error}}",
     "unavailable": "Undo is available in sidebar Approvals."
    }
   }

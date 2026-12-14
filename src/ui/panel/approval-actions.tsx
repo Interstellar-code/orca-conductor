@@ -9,13 +9,24 @@ import { ScopeLease } from "./use-polled";
 
 export type ActionOutcome = ApprovalResult | { ok: false; error: "unknown"; message: string };
 
-export function ApprovalActions({ card, scope, policy, onResult, open }: {
+type OwnerApprovalActionsProps = {
   card: ApprovalCard;
   scope: PanelScope;
   policy: ApprovalPolicy;
   onResult(result: ActionOutcome): void;
   open: ReactNode;
-}) {
+};
+
+export function ApprovalActions(props: ({ ownerControls: "owner" } & OwnerApprovalActionsProps)
+  | { ownerControls: "view"; openPanel(): void; opening: boolean; open: ReactNode }) {
+  if (props.ownerControls === "view") return <div className="row wrap">
+    <Button size="sm" icon="external" onClick={props.openPanel} disabled={props.opening}>{t("board.approvals.openPanel")}</Button>
+    {props.open}
+  </div>;
+  return <OwnerApprovalActions {...props} />;
+}
+
+function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerApprovalActionsProps) {
   const lease = useContext(ScopeLease);
   const [sendBack, setSendBack] = useState(false);
   const [note, setNote] = useState("");

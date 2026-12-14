@@ -1,0 +1,26 @@
+- heading "Approvals" [level=2]
+- strong: "2"
+- text: Waiting on you
+- strong: "0"
+- text: Waiting on a team lead
+- strong: "0"
+- text: Escalated
+- strong: "0"
+- text: "Approved today: 0 by you, 0 by team leads"
+- heading "Waiting on you · 2" [level=3]
+- article "Confirm the migration brief":
+  - strong: Brief to confirm
+  - text: waiting 5 min
+  - strong: Confirm the migration brief
+  - text: "Goal: Keep Sidebar approval working. 2 acceptance criteria · roles fixer · 3 tasks."
+  - button "Open in the Conductor panel"
+- article "Review the migration plan":
+  - strong: Plan approval
+  - text: waiting 5 min
+  - strong: Review the migration plan
+  - text: Check the proposed rollout.
+  - code: docs/plans/migration.md
+  - button "Open in the Conductor panel"
+- heading "Member plans" [level=3]
+- strong: No active team runs
+- paragraph: Member plans appear here when a team run is active.

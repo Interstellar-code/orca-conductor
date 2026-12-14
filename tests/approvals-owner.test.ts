@@ -9,7 +9,7 @@ import type { ShimResponse } from "../src/shared/ipc";
 import { dataDir, socketPath } from "../src/shared/paths";
 import { checkTeam } from "../src/shared/team";
 import type { ApprovalsView, GrantRequestView } from "../src/shared/views";
-import type { OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import type { Api } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, OWNER_ACTION_NAMES, OWNER_PANEL_NAMES } from "../src/worker/approval-grants";
 import type { ClientDeps } from "../src/worker/client";
@@ -117,6 +117,25 @@ async function admit(title: string, kind: "chore" | "bug") {
 }
 
 describe("approvals owner boundary on the activated worker", () => {
+  it("only opens the fixed Conductor dashboard for the Factory Board", async () => {
+    const run = vi.spyOn(OrcaAdapter.prototype, "runCli").mockResolvedValue(null);
+    const board = { panel: { surface: "editor", contributionId: "factory-board" } };
+    try {
+      await expect(panel("openConductorPanel")).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, { panel: { surface: "panel", contributionId: "factory-board" } })).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, { panel: { surface: "editor", contributionId: "other-editor" } })).rejects.toThrow("only available in the Factory Board");
+      await expect(panel("openConductorPanel", {}, null)).rejects.toThrow("only available in the Factory Board");
+      expect(run).not.toHaveBeenCalled();
+
+      await expect(panel("openConductorPanel", { panelId: "not-dashboard" }, board)).resolves.toBeNull();
+      expect(run).toHaveBeenCalledExactlyOnceWith(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+
+      run.mockRejectedValueOnce(new Error("Sidebar unavailable."));
+      await expect(panel("openConductorPanel", {}, board)).rejects.toThrow("Sidebar unavailable.");
+    } finally {
+      run.mockRestore();
+    }
+  });
   it("refuses every registry name over the real socket and denies unverified panel callers", async () => {
     expect(separated).toEqual({});
     for (const name of OWNER_ACTION_NAMES) {
