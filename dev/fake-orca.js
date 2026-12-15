@@ -1082,7 +1082,7 @@
           const detail = fixtures[input.runId];
           if (!detail) return null;
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
-            projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
+            projectId: params.has("boardHarness") ? "web" : ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
             team: { title: "web", file: ".conductor/teams/web.team.json" },
             ...(detail.factory?.workstreamId && detail.factory?.blockId ? {
               where: { workstream: detail.factory.workstreamId, block: detail.factory.blockId },
@@ -1094,6 +1094,13 @@
         if (name === "api.openBoard") {
           window.__boardOpenRequests.push(input);
           if (params.get("reportLinks") === "transport") throw new Error("Transport failed");
+          const harness = params.get("boardHarness");
+          if (harness && input.projectId === "web") {
+            const board = new URL(harness);
+            board.searchParams.set("route", JSON.stringify(input.route));
+            window.open(board.href);
+            return { ok: true };
+          }
           if (params.get("boardOpen") === "ready") return { ok: true };
           return { ok: false, error: { code: "host_failed", path: "/project/b", message: "Board refused" } };
         }

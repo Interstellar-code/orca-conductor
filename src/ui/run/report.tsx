@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { addressedTo } from "../../shared/collab";
 import { componentsOf } from "../../shared/flow";
 import type { RunDetail } from "../../shared/views";
 import type { BoardRoute } from "../../shared/board-views";
 import type { BoardScope } from "../board/tabs";
 import { t } from "../i18n";
-import { AgentAvatar, Badge, Button, Empty, Icon, Spinner, TONE, useNow } from "../kit";
+import { AgentAvatar, Badge, Button, Chip, Empty, Icon, Spinner, TONE, useNow } from "../kit";
 import { call } from "../orca";
 import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, memberTone, overviewOf, pageIcon, pageName, PartyTag, SectionTitle, timeText, tint, useWidth, type ComponentPage } from "./common";
 import { useRunDetail } from "./data";
@@ -18,6 +19,21 @@ import { RunEndTime, RunOutcomeBadge, RunOverride } from "./run-end";
 
 function focusAgent(terminalId: string) {
   call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
+}
+
+// Board posts have no reply IDs; only a later answer addressed to the question's author counts.
+function pendingQuestion(run: RunDetail) {
+  if (run.mode !== "team" || run.status !== "active" || run.archived) return;
+  const answers: RunDetail["posts"] = [];
+  for (let index = run.posts.length - 1; index >= 0; index--) {
+    const post = run.posts[index]!;
+    if (post.kind === "answer") answers.push(post);
+    if (post.kind !== "question") continue;
+    const member = run.members.find(({ agentId, retired }) => agentId === post.agentId && !retired);
+    if (member && !answers.some((answer) => answer.agentId !== member.agentId && addressedTo(answer, member))) {
+      return { title: member.title, seq: post.seq };
+    }
+  }
 }
 
 export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavigate }: {
@@ -34,9 +50,11 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const tabs = useRef<HTMLDivElement>(null);
   const width = useWidth(box);
   const [page, setPage] = useState<ComponentPage | null>(null);
+  const [questionJump, setQuestionJump] = useState<{ seq: number; visit: number }>();
   const [refreshing, setRefreshing] = useState(false);
   const view = useMemo(() => (run ? overviewOf(run) : null), [run]);
   const live = useMemo(() => Object.fromEntries((run?.members ?? []).map((member) => [member.agentId, member.live])), [run]);
+  const question = useMemo(() => run && pendingQuestion(run), [run]);
 
   const failure = error && <div role="alert" className="r-callout" style={{ "--tone": "var(--bad)", maxWidth: 520 } as CSSProperties}>
     <Icon name="alert" size={15} />
@@ -56,8 +74,12 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const pages: ComponentPage[] = [...componentsOf(run.mode), "flow"];
   const current = page && pages.includes(page) ? page : pages[0]!;
   const leadId = leadIdOf(run);
-  const open = (next: ComponentPage) => {
+  const selectPage = (next: ComponentPage) => {
     setPage(next);
+    setQuestionJump(undefined);
+  };
+  const open = (next: ComponentPage) => {
+    selectPage(next);
     // Bring the page into view when it is below the fold.
     const node = tabs.current;
     if (node && node.getBoundingClientRect().top > window.innerHeight - 160) node.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -71,11 +93,15 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const countOf = (entry: ComponentPage) => (entry === "flow" ? run.events.length : run.events.filter((event) => event.component === entry).length);
   const where = boardHref?.("where", run);
   const teamRoute = boardHref?.("team", run);
+  const answer = question && <Chip on color="var(--warn)" onClick={() => {
+    setPage("board");
+    setQuestionJump((previous) => ({ seq: question.seq, visit: (previous?.visit ?? 0) + 1 }));
+  }}>{t("report.answerMember", { member: question.title })}</Chip>;
 
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
       {failure}
-      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team ?? run.boardLocator?.team?.title} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
+      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} team={team ?? run.boardLocator?.team?.title} answer={answer} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <Members run={run} />
       <PlanSignalsPanel run={run} />
@@ -104,19 +130,19 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
       </section>
       <nav ref={tabs} className="r-tabs" role="tablist">
         {pages.map((entry) => (
-          <button key={entry} type="button" role="tab" aria-selected={entry === current} className={entry === current ? "on" : ""} style={tint(entry === "flow" ? "var(--flow)" : componentColor(entry))} onClick={() => setPage(entry)}>
+          <button key={entry} type="button" role="tab" aria-selected={entry === current} className={entry === current ? "on" : ""} style={tint(entry === "flow" ? "var(--flow)" : componentColor(entry))} onClick={() => selectPage(entry)}>
             <Icon name={pageIcon(entry)} size={14} />
             <span>{pageName(entry, run.mode)}</span>
             <span className="r-tab-count">{countOf(entry)}</span>
           </button>
         ))}
       </nav>
-      <ComponentBody run={run} page={current} now={now} wide={width >= 760} onFocusAgent={focusAgent} />
+      <ComponentBody run={run} page={current} now={now} wide={width >= 760} onFocusAgent={focusAgent} questionJump={questionJump} />
     </div>
   );
 }
 
-function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, team, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; team?: string | null; onWhere?: () => void; onTeam?: () => void }) {
+function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, team, answer, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; team?: string | null; answer?: ReactNode; onWhere?: () => void; onTeam?: () => void }) {
   const active = run.status === "active";
   const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
   const factory = !run.archived && run.factory ? factoryParts(run.factory) : null;
@@ -136,6 +162,7 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, t
             {run.planApproval ? <Badge tone="var(--c-plans)"><Icon name="clipboard" size={11} />{t("session.planApprovalOn")}</Badge> : null}
             {active ? null : <RunOutcomeBadge outcome={run.outcome} />}
             {run.archived ? <Badge>{t("report.archivedBadge")}</Badge> : null}
+            {answer}
             {trigger}
           </div>
         </div>

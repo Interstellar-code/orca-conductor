@@ -324,6 +324,16 @@ for (const [name, run] of Object.entries(factoryReports)) {
   fixtures[id] = { ...run, id };
 }
 
+const question: RunDetail["posts"][number] = { seq: (active.posts.at(-1)?.seq ?? 0) + 1, at: active.updatedAt, round: active.round,
+  kind: "question", author: "ui", agentId: "term_ui", text: "Which dark-mode tokens should the toggle label use?", to: ["lead"], files: [] };
+const answer: RunDetail["posts"][number] = { ...question, seq: question.seq + 1, kind: "answer", author: "lead", agentId: "term_lead",
+  text: "Use the existing token names.", to: ["api"] };
+const questionPosts = [...active.posts, question, answer];
+fixtures["question-pending"] = { ...active, id: "question-pending", posts: questionPosts };
+fixtures["question-answered"] = { ...active, id: "question-answered", posts: [...active.posts, question, { ...answer, to: ["UI 2"] }] };
+fixtures["question-archived"] = { ...closed, id: "question-archived", archived: true, posts: questionPosts };
+fixtures["question-closed"] = { ...closed, id: "question-closed", posts: questionPosts };
+
 if (process.argv.slice(2).includes("--real-runs")) {
   const root = conductorStateRoot();
   const stores = [];
