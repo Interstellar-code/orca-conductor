@@ -15,6 +15,7 @@
 .board-runs-row:hover { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
 .board-runs-row[aria-current] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, var(--card)); }
 .board-runs-row:is(.shipped, .ended):not([aria-current]) { opacity: .8; }
+html.light .board-runs-row:is(.shipped, .ended):not([aria-current]) { opacity: 1; }
 .board-runs-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .board-runs-row-head .mono { font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
 .board-runs-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
@@ -32,7 +33,7 @@
 .board-runs-detail .r-head-facts .r-link { text-align: left; overflow-wrap: anywhere; }
 .board-runs-detail .r-center.full { min-height: 180px; }
 .board-runs-detail .board-runs-toolbar .btn svg { color: var(--primary); }
-.board-runs-detail .board-runs-toolbar .btn:nth-last-child(2) svg { color: var(--warn); }
+.board-runs-detail .board-runs-toolbar .board-runs-approvals svg { color: var(--warn); }
 .board-run-embedded.r-root, .board-run-embedded.r-root.narrow { padding: 0; max-width: none; }
 .board-runs-lite, .board-runs-starting { min-width: 0; overflow-wrap: anywhere; }
 .board-runs-starting { display: flex; flex-direction: column; gap: 10px; }

@@ -51,7 +51,7 @@ export function RunDetail({ row, scope, go, hasTab, refreshKey }: {
   const actions = <div className="board-runs-toolbar" role="toolbar" aria-label={t("board.runs.runActions")}>
     <RunWorktreeAction runId={row.id} scope={scope} />
     <span className="grow" />
-    {approvalCount > 0 && <Button size="sm" icon="check" onClick={() => go({ tab: "approvals", run: row.id, projectId: row.projectId ?? undefined }, { from: "runs" })}>{t("board.runs.approvals", { count: approvalCount })}</Button>}
+    {approvalCount > 0 && <span className="board-runs-approvals"><Button size="sm" icon="check" onClick={() => go({ tab: "approvals", run: row.id, projectId: row.projectId ?? undefined }, { from: "runs" })}>{t("board.runs.approvals", { count: approvalCount })}</Button></span>}
     {factory?.itemId && hasTab("activity") && <RunActivity itemId={factory.itemId} runId={row.id} scope={scope} go={go} refreshKey={refreshKey} />}
   </div>;
   return <>
