@@ -29,6 +29,14 @@
       "x": 2960,
       "y": 1000
     },
+    "FactoryWorkstreamsEditStates.dc.html": {
+      "h": 2500,
+      "page": "factory",
+      "title": "Factory · Workstreams editor states",
+      "w": 1400,
+      "x": 2960,
+      "y": 2600
+    },
     "FactoryActivityStates.dc.html": {
       "h": 900,
       "page": "factory",
@@ -271,6 +279,7 @@
     "DesignSystem.dc.html",
     "Factory.dc.html",
     "FactoryWorkstreamsStates.dc.html",
+    "FactoryWorkstreamsEditStates.dc.html",
     "FactoryActivityStates.dc.html",
     "FactoryArchiveStates.dc.html",
     "SidebarOverview.dc.html",

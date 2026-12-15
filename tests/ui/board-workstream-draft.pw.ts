@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { editDigest, editFixture } from "../../dev/board-workstream-edit-fixtures";
 import type { WorkstreamDraft, WorkstreamDraftRequest } from "../../src/shared/workstream-draft";
+import type { OrcaAdapter, OrcaWorker } from "../../src/worker/adapter";
+import { registerWorkstreamDrafts } from "../../src/worker/workstream-draft";
 import { openBoardPage } from "./board-harness";
 
 type DraftHarnessWindow = Window & {
@@ -106,6 +108,78 @@ test("Board restores exact invalid edits after remount and leaves discarded edit
   expect(await committedFlows(page)).toEqual(committed);
   await expectNoMutationRequests(page);
   expect(errors).toEqual([]);
+});
+
+test("only the Board frame that recovered a worker checkpoint can replace or discard it", async ({ page }) => {
+  const other = await page.context().newPage();
+  const storage = new Map<string, { draft: WorkstreamDraft | null }>();
+  let requestDraft!: Parameters<OrcaWorker["panels"]["handle"]>[1];
+  registerWorkstreamDrafts({ orca: {
+    host: { call: async () => ({ projects: [{ id: projectId, path: "/fixtures/web", hostId: "local" }] }) },
+    storage: {
+      get: async (key: string) => storage.get(key),
+      set: async (key: string, value: { draft: WorkstreamDraft | null }) => { storage.set(key, value); },
+    },
+    panels: {
+      handle(_name: string, handler: typeof requestDraft) {
+        requestDraft = handler;
+        return { dispose() {} };
+      },
+    },
+  } } as unknown as OrcaAdapter, (panel) => !!panel && typeof panel === "object" && "surface" in panel && panel.surface === "editor"
+    && "contributionId" in panel && panel.contributionId === "factory-board");
+  const scenario = { tab: "workstreams", scenario: "edit-clean", production: true } as const;
+  const checkpoint = () => storage.values().next().value?.draft;
+  const bind = (frame: Page, id: string) => frame.exposeFunction("__requestWorkstreamDraft", (input: unknown) => {
+    const panel = { id, surface: "editor", contributionId: "factory-board" };
+    return requestDraft(input, { panel: panel as unknown as string });
+  });
+  const name = (frame: Page) => frame.getByRole("textbox", { name: "Workstream name" });
+  const edit = (frame: Page) => frame.getByRole("button", { name: "Edit local draft", exact: true });
+  const discard = async (frame: Page) => {
+    await frame.getByRole("button", { name: "Discard", exact: true }).click();
+    await frame.getByRole("group", { name: "Discard your changes to Development?" })
+      .getByRole("button", { name: "Discard", exact: true }).click();
+  };
+  await bind(page, "initial-board");
+  const errors = await openBoardPage(page, scenario);
+  const committed = await committedFlows(page);
+  await edit(page).click();
+  await page.getByRole("complementary", { name: "Blocks" }).getByRole("button", { name: /Team stage/ }).click();
+  await name(page).fill("");
+  await expect.poll(checkpoint).toMatchObject({
+    id: "development", baseDigest: editDigest, originalName: "Development",
+    flow: { name: "", blocks: expect.arrayContaining([expect.objectContaining({ title: "New stage", team: "" })]) },
+  });
+  const original = checkpoint()!;
+  await page.reload();
+  await expect(name(page)).toHaveValue("");
+
+  await bind(other, "reopened-board");
+  const otherErrors = await openBoardPage(other, scenario);
+  await expect(name(other)).toHaveValue("");
+  await expect(other.getByRole("group", { name: "Workstream draft canvas" }).getByLabel("New stage", { exact: true })).toBeVisible();
+  expect(await readDraft(other)).toEqual(original);
+  await name(other).fill("Newer edits");
+  const newer = { ...original, flow: { ...original.flow, name: "Newer edits" } };
+  await expect.poll(checkpoint).toEqual(newer);
+
+  await name(page).fill("Stale edits");
+  await expect(page.getByRole("alert").filter({ hasText: /Could not back up.*another Board tab/ })).toBeVisible();
+  await discard(page);
+  await expect(page.getByRole("alert").filter({ hasText: /Could not clear.*another Board tab/ })).toBeVisible();
+  expect(checkpoint()).toEqual(newer);
+  await expect(name(other)).toHaveValue("Newer edits");
+
+  await discard(other);
+  await expect(edit(other)).toBeVisible();
+  expect(checkpoint()).toBeNull();
+  await page.reload();
+  await expect(edit(page)).toBeVisible();
+  expect(await readDraft(page)).toBeNull();
+  expect(await committedFlows(page)).toEqual(committed);
+  await expectNoMutationRequests(other);
+  expect([...errors, ...otherErrors]).toEqual([]);
 });
 
 test("Board backs up a new workstream after its name changes", async ({ page }) => {

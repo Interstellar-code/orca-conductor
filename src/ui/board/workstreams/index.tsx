@@ -140,20 +140,22 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     {value && <>
       <header className="wf-header">
         {projectPicker}
-        <nav className="wf-ws" aria-label="Workstreams">
-          {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
-          {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
-        </nav>
-        <div className="wf-header-actions">
+        <div className="wf-picker">
+          <nav className="wf-ws" aria-label="Workstreams">
+            {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
+            {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
+          </nav>
+          {entry && <button ref={draftTrigger} className="btn sm" type="button" onClick={() => openDraft(entry.id, entry.flow, entry.digest)}>{text("edit.openDraft")}</button>}
+          {value.settings && <button className="btn sm" type="button" onClick={() => startNew(newDraft(occupied))}>{text("edit.new")}</button>}
+        </div>
+        {(entry || props.headerActions) && <div className="wf-header-actions">
           {entry && <>
             <span className="wf-saved muted">{text("savedPath", { path: entry.path })}</span>
             <label className="wf-toggle"><input type="checkbox" checked={state.showRuns !== false} onChange={(event) => update({ showRuns: event.target.checked })} /> {text("showRuns")}</label>
             <button className="btn sm" type="button" onClick={() => setFitKey((key) => key + 1)}>Fit</button>
-            <button ref={draftTrigger} className="btn sm" type="button" onClick={() => openDraft(entry.id, entry.flow, entry.digest)}>{text("edit.openDraft")}</button>
           </>}
-          {value.settings && <button className="btn sm" type="button" onClick={() => startNew(newDraft(occupied))}>{text("edit.new")}</button>}
           {props.headerActions}
-        </div>
+        </div>}
       </header>
       {!entry && !bad && (chosen ? <p role="status">Workstream not found in this project.</p> : <p>{text("noFiles")} <code>orca-conductor workstreams install development</code></p>)}
       {bad && <div role="alert">{bad.code}: {bad.message}<p>{bad.path}</p>{bad.issuePath && <p>{bad.issuePath}</p>}</div>}

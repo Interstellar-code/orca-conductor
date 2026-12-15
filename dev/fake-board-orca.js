@@ -233,6 +233,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
         }
         switch (name) {
           case "api.workstreamDraft": {
+            if (window.__requestWorkstreamDraft) return window.__requestWorkstreamDraft(input);
             const key = `fake.workstreamDraft/${input.projectId}`;
             const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
             const draft = saved?.draft ?? null;

@@ -30,7 +30,6 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 import type { Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
-import { registerWorkstreamReview } from "../src/worker/workstream-review";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -2302,18 +2301,10 @@ describe("live workstream approval", () => {
     return { result, review };
   }
 
-  it("offers only impact previews and draft recovery on the default host", async () => {
+  it("enables sidebar review by default and leaves files intact until the dashboard approves each save or delete", async () => {
     await activateWorker(host, { scheduledIntake: false });
-    expect(commands.get("api.workstreamReview")).toBeUndefined();
-    expect(commands.get("api.answerWorkstream")).toBeUndefined();
-    expect(commands.get("api.workstreamDraft")).toBeTypeOf("function");
     await expect(Promise.resolve(commands.get("api.workstreamEditContext")!({ projectId }, board)))
-      .resolves.toMatchObject({ ok: true, reviewAvailable: false });
-    expect(existsSync(file)).toBe(false);
-  });
-
-  it("leaves files intact until the dashboard approves each save or delete", async () => {
-    await activateWorker(host, { scheduledIntake: false, registerWorkstreamReview });
+      .resolves.toMatchObject({ ok: true, reviewAvailable: true });
     for (const name of ["saveWorkstream", "deleteWorkstream", "boardWorkstreamSave", "boardWorkstreamDelete"]) {
       expect(commands.has(`api.${name}`), name).toBe(false);
     }
@@ -2341,7 +2332,7 @@ describe("live workstream approval", () => {
   });
 
   it.each(["saved digest", "routing impact"] as const)("refuses confirmation when the %s changed after review", async (changed) => {
-    await activateWorker(host, { scheduledIntake: false, registerWorkstreamReview });
+    await activateWorker(host, { scheduledIntake: false });
     const original = JSON.stringify(flow);
     writeFileSync(file, original);
     const { result, review } = await propose({ kind: "delete", id });

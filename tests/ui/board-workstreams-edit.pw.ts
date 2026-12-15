@@ -238,7 +238,7 @@ function fixtureRequest(page: Page, name: string, input: unknown) {
   }, { name, input });
 }
 
-test("unverified sidebar provenance leaves a read-only impact preview", async ({ page }) => {
+test("an unavailable review handler leaves a read-only impact preview", async ({ page }) => {
   await openDraft(page, "edit-review-unavailable", 1100, true);
   await page.getByRole("button", { name: "Preview delete impact" }).click();
   const dialog = page.getByRole("dialog", { name: "Preview delete impact" });

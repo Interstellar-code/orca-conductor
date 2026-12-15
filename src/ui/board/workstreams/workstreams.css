@@ -1,5 +1,5 @@
 .wf-host { --wf-command: #fb923c; --wf-info: #60a5fa; min-width: 0; }
-.wf-header, .wf-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wf-header, .wf-picker, .wf-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wf-header { padding: 12px; border: 1px solid var(--border); border-radius: 8px 8px 0 0; }
 .wf-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .wf-main { display: flex; min-width: 0; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 8px 8px; overflow: hidden; }

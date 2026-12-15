@@ -25146,13 +25146,13 @@ async function acquireWorkLock(dir, options = {}) {
         continue;
       }
       const existing = await readOwner(dir, stateRoot);
-      const busy3 = new WorkLockBusyError(lockPath, existing?.pid ?? null);
+      const busy4 = new WorkLockBusyError(lockPath, existing?.pid ?? null);
       const key5 = existing ? `${lockPath}\0${existing.token}` : lockPath;
       if (!loggedBusy?.has(key5)) {
         loggedBusy?.add(key5);
-        log(busy3.message);
+        log(busy4.message);
       }
-      throw busy3;
+      throw busy4;
     }
     const owner = {
       pid: process.pid,
@@ -25534,6 +25534,14 @@ var boards = {
     w: 1400,
     x: 2960,
     y: 1e3
+  },
+  "FactoryWorkstreamsEditStates.dc.html": {
+    h: 2500,
+    page: "factory",
+    title: "Factory · Workstreams editor states",
+    w: 1400,
+    x: 2960,
+    y: 2600
   },
   "FactoryActivityStates.dc.html": {
     h: 900,
@@ -26471,7 +26479,7 @@ async function readPlan(root, path) {
 async function readPlanDigest(root, path) {
   return (await readPlan(await realpath2(root), path)).digest;
 }
-async function reviewIssues(root, path, digest5) {
+async function reviewIssues(root, path, digest6) {
   const issue3 = (code, message2, line = null) => ({ path, code, message: message2, line });
   let bytes;
   try {
@@ -26499,7 +26507,7 @@ async function reviewIssues(root, path, digest5) {
         errors.push(issue3("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
         continue;
       }
-      if (evidenceDigest !== digest5) continue;
+      if (evidenceDigest !== digest6) continue;
       if (verdicts.has(reviewer)) errors.push(issue3("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
       else {
         verdicts.add(reviewer);
@@ -31512,14 +31520,14 @@ async function reusableMember(leadId, spec) {
   const lead = store.lead(leadId);
   const mine = store.members().filter((member) => member.leadTerminalId === leadId && key3(member.role) === key3(spec.name) && sameRuntime(member, spec)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const run = store.leadRun(leadId, false);
-  let busy3 = false;
+  let busy4 = false;
   for (const member of mine) {
     if (closingMembers.has(member.terminalId) || run && memberOf(run, member.terminalId)?.closedAt) continue;
     if (!await agentAlive(member.terminalId, lead?.workspaceId ?? null)) continue;
     if (await isIdleAgent(member.terminalId, lead?.workspaceId ?? null)) return member.terminalId;
-    busy3 = true;
+    busy4 = true;
   }
-  return busy3 ? "busy" : null;
+  return busy4 ? "busy" : null;
 }
 async function dispatch(ctx, leadId, spec, prompt) {
   const existing = await reusableMember(leadId, spec);
@@ -31828,13 +31836,13 @@ async function materializeApprovalKickoff(runs, intent, deps) {
         return refuse("APPROVAL_SCOPE_MISMATCH", true);
       }
     }
-    let digest5;
+    let digest6;
     try {
-      digest5 = await readPlanDigest(workspaceRoot, run.plan.path);
+      digest6 = await readPlanDigest(workspaceRoot, run.plan.path);
     } catch {
       return refuse("APPROVAL_PLAN_UNREADABLE", true);
     }
-    if (digest5 !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH", true);
+    if (digest6 !== run.plan.digest) return refuse("APPROVAL_DIGEST_MISMATCH", true);
     const closing = await closeActive(run.leadAgentId, runs);
     if (closing.error) return refuse("APPROVAL_SCOPE_MISMATCH", true);
     persisted = await runs.create(signedScope && lead ? recoverInitialStaffing(run, lead) : run);
@@ -32111,13 +32119,13 @@ async function moveAlong(runId, depth) {
       };
       const sent2 = await sendWhenIdle(agentId, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
       if (sent2) continue;
-      const stale3 = !valid();
+      const stale4 = !valid();
       await store.mutate(runId, (current) => {
         if (!sameAssignment(current)) return current;
         const released = releaseTask(current, agentId, task.id, now()).run;
-        return stale3 ? updateMember(released, agentId, { state: "done" }, now()) : released;
+        return stale4 ? updateMember(released, agentId, { state: "done" }, now()) : released;
       });
-      if (!stale3) await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
+      if (!stale4) await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
     }
     await advance(runId, depth + 1);
     return;
@@ -32247,15 +32255,15 @@ async function reconcile(runId) {
           continue;
         }
         const gone = /exit|unverifi/i.test(dispatch2.liveness ?? "");
-        const stale3 = Date.now() - Date.parse(member.dispatchedAt) > 6e5;
-        if (gone || stale3) {
+        const stale4 = Date.now() - Date.parse(member.dispatchedAt) > 6e5;
+        if (gone || stale4) {
           if (!await agentAlive(member.agentId, workspaceId)) {
             await finishIfCurrent(runId, member, Date.now(), "failed", "(the member's agent stopped or its terminal was closed)");
             continue;
           }
           const state2 = orca().stateOf(member.agentId);
           const turn = await memberTurnEnded(member.agentId, member);
-          const ended = state2 === "done" || state2 === "waiting" ? turn.ended || stale3 : turn.ended;
+          const ended = state2 === "done" || state2 === "waiting" ? turn.ended || stale4 : turn.ended;
           if (ended) {
             const message2 = reports.get(member.agentId) ?? turn.text ?? await lastMessage(member.agentId);
             reports.delete(member.agentId);
@@ -32627,10 +32635,10 @@ function buildTools() {
       if (ctx.team.candidates.some((entry) => key3(entry.name) === key3(roleName))) return fail(`"${roleName}" is a candidate's name, not a job; name the role after its job, such as api or tester.`);
       const existing = ctx.sessionRoles.find((role3) => key3(role3.name) === key3(roleName));
       const active = store.leadRun(agent.id, true);
-      const busy3 = active?.members.some((member) => !member.retired && key3(member.role) === key3(roleName) && (member.state === "working" || member.state === "attention"));
+      const busy4 = active?.members.some((member) => !member.retired && key3(member.role) === key3(roleName) && (member.state === "working" || member.state === "attention"));
       if (remove) {
         if (!existing) return fail(`There is no role "${roleName}" you formed.`);
-        if (busy3) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
+        if (busy4) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
         await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role3) => role3 !== existing));
         if (active) await store.mutate(active.id, (current) => retireRole(current, roleName, now()));
         return leadMail(agent.id, ok(`Removed ${roleName}.`));
@@ -32639,7 +32647,7 @@ function buildTools() {
       const list = ctx.team.candidates.map((entry) => `${entry.name} (${runtimeLabel(entry)})`).join(", ");
       if (!pick2) return fail(candidate ? `There is no candidate "${candidate}". Candidates: ${list}.` : `Pick a candidate for the new role. Candidates: ${list}.`);
       const moved2 = existing !== void 0 && (existing.agent !== pick2.agent || existing.model !== pick2.model || existing.effort !== pick2.effort);
-      if (moved2 && busy3) return fail(`A member of ${roleName} is still working on ${existing.candidate}: end your turn, and change it once the plugin tells you it reported.`);
+      if (moved2 && busy4) return fail(`A member of ${roleName} is still working on ${existing.candidate}: end your turn, and change it once the plugin tells you it reported.`);
       const role2 = {
         name: existing?.name ?? roleName,
         candidate: pick2.name,
@@ -32717,8 +32725,8 @@ function buildTools() {
         run = void 0;
       }
       if (run) {
-        const busy3 = [...byRole.values()].filter((group) => run.members.some((member) => key3(member.role) === key3(group.spec.name) && (member.state === "working" || member.state === "attention")));
-        if (busy3.length) return fail(`${busy3.map((group) => group.spec.name).join(", ")} still work on run ${run.id}: end your turn until they report (the plugin tells you), or use ${L.send} to change their task.`);
+        const busy4 = [...byRole.values()].filter((group) => run.members.some((member) => key3(member.role) === key3(group.spec.name) && (member.state === "working" || member.state === "attention")));
+        if (busy4.length) return fail(`${busy4.map((group) => group.spec.name).join(", ")} still work on run ${run.id}: end your turn until they report (the plugin tells you), or use ${L.send} to change their task.`);
       }
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       await lockIfAuto(ctx, agent.id, "delegation");
@@ -32929,9 +32937,9 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         }
         if (pending.plan) {
           if (selectedId === void 0 && !mark) {
-            const digest5 = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
-            if (digest5 !== pending.plan.digest) {
-              if (authorized) return refuseKickoff(digest5 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
+            const digest6 = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+            if (digest6 !== pending.plan.digest) {
+              if (authorized) return refuseKickoff(digest6 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
               return fail(`The plan changed or could not be read: ${pending.plan.path}. Import it again, show the new brief, and get fresh confirmation.`);
             }
           }
@@ -33039,8 +33047,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             run = materialized;
           } else {
             if (mark && pending.plan) {
-              const digest5 = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
-              if (digest5 !== pending.plan.digest) return refuseKickoff(digest5 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
+              const digest6 = await readPlanDigest(ctx.lead.path, pending.plan.path).catch(() => null);
+              if (digest6 !== pending.plan.digest) return refuseKickoff(digest6 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
             run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
@@ -35520,9 +35528,9 @@ function duplicateCandidates(issues) {
       if (original.number >= number4) continue;
       const right = words.get(original.number);
       if (right.size < 3) continue;
-      let common2 = 0;
-      for (const word of left) if (right.has(word)) common2++;
-      const score = 2 * common2 / (left.size + right.size);
+      let common3 = 0;
+      for (const word of left) if (right.has(word)) common3++;
+      const score = 2 * common3 / (left.size + right.size);
       if (score >= 0.85) candidates.push({ number: original.number, title: original.title, score: Math.round(score * 100) });
     }
     candidates.sort((a, b) => b.score - a.score || a.number - b.number);
@@ -36724,14 +36732,14 @@ async function readFlow(path, id9, onSource) {
     return unreadable(id9, path);
   }
 }
-async function readConfirmedFlowSource(root, id9, digest5) {
+async function readConfirmedFlowSource(root, id9, digest6) {
   const directory2 = await flowDirectory(root);
   if (!directory2.present || !workstreamIdSchema.safeParse(id9).success) return null;
   let source = null;
   const entry = await readFlow(join17(directory2.path, `${id9}${SUFFIX}`), id9, (text2) => {
     source = text2;
   });
-  return entry && "digest" in entry && entry.digest === digest5 ? source : null;
+  return entry && "digest" in entry && entry.digest === digest6 ? source : null;
 }
 async function readWorkstreamCatalog(root) {
   const directory2 = await flowDirectory(root);
@@ -36891,24 +36899,24 @@ async function writeFlow(project4, id9, input2, resolveTeam, createOnly, confirm
         if (latest && "code" in latest) return { ok: false, error: latest };
         if (!confirmed) await writeAtomic(path, body);
         else {
-          const stale3 = new Error("Workstream changed before replacement.");
-          if (!latest || latest.digest !== confirmed.baseDigest) return failure4("write_failed", path, stale3.message);
+          const stale4 = new Error("Workstream changed before replacement.");
+          if (!latest || latest.digest !== confirmed.baseDigest) return failure4("write_failed", path, stale4.message);
           if (isDeepStrictEqual5(latest.flow, flow)) return { ...project4, ...flowView(latest, context) };
           try {
             await writeAtomic(path, body, async () => {
               const actual = await readFlow(path, id9);
-              if (!actual || "code" in actual || actual.digest !== confirmed.baseDigest) throw stale3;
+              if (!actual || "code" in actual || actual.digest !== confirmed.baseDigest) throw stale4;
               confirmed.admit?.();
             }, true);
           } catch (error62) {
-            if (error62 === stale3) return failure4("write_failed", path, stale3.message);
+            if (error62 === stale4) return failure4("write_failed", path, stale4.message);
             throw error62;
           }
         }
       }
       const modifiedAt = (await lstat5(path)).mtime.toISOString();
-      const digest5 = createHash6("sha256").update(body).digest("hex");
-      return { ...project4, ...flowView({ id: id9, path, flow, modifiedAt, digest: digest5 }, context) };
+      const digest6 = createHash6("sha256").update(body).digest("hex");
+      return { ...project4, ...flowView({ id: id9, path, flow, modifiedAt, digest: digest6 }, context) };
     } catch {
       return failure4("write_failed", path, "Could not write this workstream file.");
     }
@@ -37490,9 +37498,9 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
       const damaged = bad.find((entry) => entry.id === id9);
       if (damaged) return { ok: false, code: "damaged", message: damaged.message };
       const current = files.find((entry) => entry.id === id9);
-      const digest5 = current?.digest ?? null;
+      const digest6 = current?.digest ?? null;
       if (baseDigest === null && current) return { ok: false, code: "exists", message: `A workstream called ${id9} already exists.` };
-      if (baseDigest !== void 0 && baseDigest !== digest5) return { ok: false, code: "stale", digest: digest5 };
+      if (baseDigest !== void 0 && baseDigest !== digest6) return { ok: false, code: "stale", digest: digest6 };
       const settings = await readFactorySettings(root);
       if (!settings.ok) return settings;
       const rules = settings.settings.routing.rules;
@@ -37525,11 +37533,11 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
       return {
         ok: true,
         ...impact,
-        baseDigest: digest5,
+        baseDigest: digest6,
         root,
         name: draft?.name ?? current.flow.name,
         draft,
-        token: digestBrief({ scope: scope2, id: id9, kind: op.kind, digest: digest5, draft, impact: impact.token })
+        token: digestBrief({ scope: scope2, id: id9, kind: op.kind, digest: digest6, draft, impact: impact.token })
       };
     } catch {
       return { ok: false, error: { code: "read_failed", path, message: "Could not read the workstream or its dependencies." } };
@@ -37673,7 +37681,7 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
         ];
         return {
           ...project4,
-          flows: Object.fromEntries(catalog2.files.map(({ id: id9, flow, digest: digest5, modifiedAt }) => [id9, { flow, digest: digest5, modifiedAt }])),
+          flows: Object.fromEntries(catalog2.files.map(({ id: id9, flow, digest: digest6, modifiedAt }) => [id9, { flow, digest: digest6, modifiedAt }])),
           bad: catalog2.bad,
           teams,
           commands: settings.settings.commands.map((command) => ({ ...command, kind: "terminal", last: null })),
@@ -38091,7 +38099,7 @@ function createBoardInboxApprovalsReads(deps) {
         const lands = block2 && !invalid ? "block" : "inbox";
         let related = projectItems.get(projectId2);
         if (!related) projectItems.set(projectId2, related = items.filter((candidate) => candidate.projectId === projectId2));
-        const busy3 = lands === "block" && workstreamBusy(flow.workstream, related, item2.id);
+        const busy4 = lands === "block" && workstreamBusy(flow.workstream, related, item2.id);
         const available = !!project4 && !!item2.projectId && !!flow.workstream && !!flow.block;
         const cleaning = marker.cleanup && !marker.cleanup.finished;
         rows.push({
@@ -38106,8 +38114,8 @@ function createBoardInboxApprovalsReads(deps) {
           worktreePath: marker.worktreePath,
           workspaceId: marker.cleanup?.workspaceId ?? item2.workspaceId,
           seq: flow.seq,
-          canReturn: available && !busy3 && !cleaning,
-          why: cleaning ? "Take over has not finished closing the old run." : !available ? "The workstream is unavailable." : busy3 ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
+          canReturn: available && !busy4 && !cleaning,
+          why: cleaning ? "Take over has not finished closing the old run." : !available ? "The workstream is unavailable." : busy4 ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
           lands
         });
       }
@@ -40487,10 +40495,10 @@ function row2(at3, operationId, action2, scope2) {
 }
 function project3(record2) {
   const { scope: scope2 } = record2;
-  const common2 = { approvalId: record2.id, kind: record2.kind, repo: scope2.repo };
-  if (record2.kind === "plan") return { ...common2, planPath: record2.scope.planPath, phase: record2.scope.phase, ...record2.factoryGrant };
-  if (record2.kind === "gate") return { ...common2, itemId: record2.scope.itemId, blockId: record2.scope.blockId, visitAt: record2.scope.visitAt };
-  return { ...common2, itemId: record2.scope.itemId };
+  const common3 = { approvalId: record2.id, kind: record2.kind, repo: scope2.repo };
+  if (record2.kind === "plan") return { ...common3, planPath: record2.scope.planPath, phase: record2.scope.phase, ...record2.factoryGrant };
+  if (record2.kind === "gate") return { ...common3, itemId: record2.scope.itemId, blockId: record2.scope.blockId, visitAt: record2.scope.visitAt };
+  return { ...common3, itemId: record2.scope.itemId };
 }
 function eventFor(audit) {
   const { action: action2, operationId, scope: { repo, itemId, runId, ...detail } } = audit;
@@ -44406,7 +44414,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
     if (!stat4.isSocket()) return fail3(new Error("not a socket; not serving it"));
     const uid = process.getuid?.();
     if (uid !== void 0 && stat4.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
-    const stale3 = stat4;
+    const stale4 = stat4;
     const pending = probe = connect(path);
     pending.once("connect", () => {
       pending.destroy();
@@ -44421,7 +44429,7 @@ function listenWhenFree(server, path, log, attempts = 60, delayMs = 1e3, options
       if (error62.code === "ECONNREFUSED") {
         try {
           const current = lstatSync4(path, { throwIfNoEntry: false });
-          if (current?.isSocket() && current.uid === stale3.uid && current.dev === stale3.dev && current.ino === stale3.ino) unlinkSync4(path);
+          if (current?.isSocket() && current.uid === stale4.uid && current.dev === stale4.dev && current.ino === stale4.ino) unlinkSync4(path);
         } catch (error63) {
           if (error63.code !== "ENOENT") return fail3(error63);
         }
@@ -45098,6 +45106,130 @@ function registerWorkstreamDrafts(adapter, fromBoard) {
   });
 }
 
+// src/worker/workstream-review.ts
+import { randomUUID as randomUUID17 } from "node:crypto";
+
+// src/shared/workstream-review.ts
+var common2 = {
+  projectId: external_exports.string().min(1),
+  id: workstreamIdSchema,
+  operationId: external_exports.uuid(),
+  expect: external_exports.string().regex(/^sha256:[a-f0-9]{64}$/)
+};
+var digest5 = external_exports.string().regex(/^[a-f0-9]{64}$/);
+var workstreamProposal = external_exports.discriminatedUnion("kind", [
+  external_exports.strictObject({ ...common2, kind: external_exports.literal("save"), baseDigest: digest5.nullable(), flow: FlowSchema }),
+  external_exports.strictObject({ ...common2, kind: external_exports.literal("delete"), baseDigest: digest5 })
+]);
+
+// src/worker/workstream-review.ts
+var answerSchema = external_exports.strictObject({ token: external_exports.uuid(), projectId: external_exports.string().min(1), approve: external_exports.boolean() });
+var readSchema = external_exports.strictObject({});
+var stale3 = "This workstream review expired or changed. Review the action again.";
+var busy3 = "Review the pending workstream change in the Conductor sidebar first.";
+var lifetime2 = 6e4;
+function dashboard2(context) {
+  const panel = context?.panel;
+  if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar to review workstream changes.");
+  return panel.id;
+}
+function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute) {
+  let pending;
+  let active = false;
+  let stopped = false;
+  const notify = () => {
+    try {
+      panels.post("workstream-review-changed", null);
+    } catch {
+    }
+  };
+  const cancel = (entry) => {
+    if (pending !== entry) return;
+    entry.clear();
+    entry.reject(new Error(stale3));
+  };
+  const read = panels.handle("api.workstreamReview", async (input2, context) => {
+    if (fromBoard(context?.panel)) {
+      const command = workstreamProposal.parse(input2);
+      if (active) throw new Error(busy3);
+      active = true;
+      try {
+        const snapshot = toJson(await inspect2(command));
+        const signal = context.signal;
+        if (stopped || signal?.aborted) throw new Error(stale3);
+        return await new Promise((resolve5, reject) => {
+          const abort = () => cancel(entry2);
+          const timer = setTimeout(abort, lifetime2);
+          timer.unref?.();
+          const entry2 = {
+            snapshot,
+            expiresAt: Date.now() + lifetime2,
+            tokens: /* @__PURE__ */ new Map(),
+            signal,
+            resolve: resolve5,
+            reject,
+            clear() {
+              pending = void 0;
+              clearTimeout(timer);
+              signal?.removeEventListener("abort", abort);
+              notify();
+            }
+          };
+          pending = entry2;
+          signal?.addEventListener("abort", abort, { once: true });
+          notify();
+        });
+      } finally {
+        active = false;
+      }
+    }
+    const id9 = dashboard2(context);
+    readSchema.parse(input2);
+    const entry = pending;
+    if (!entry || entry.expiresAt <= Date.now() || !await inScope3(entry.snapshot) || pending !== entry || entry.expiresAt <= Date.now()) return false;
+    const token = entry.tokens.get(id9) ?? randomUUID17();
+    entry.tokens.set(id9, token);
+    panels.post("workstream-review", toJson({ ...entry.snapshot, token, expiresAt: entry.expiresAt }), { panel: id9 });
+    return true;
+  });
+  const answer = panels.handle("api.answerWorkstream", async (input2, context) => {
+    const id9 = dashboard2(context);
+    const { token, projectId: projectId2, approve } = answerSchema.parse(input2);
+    const entry = pending;
+    if (!entry || entry.expiresAt <= Date.now() || entry.tokens.get(id9) !== token || entry.snapshot.command.projectId !== projectId2) throw new Error(stale3);
+    entry.clear();
+    if (!approve) {
+      entry.reject(new Error("Workstream change declined in the sidebar."));
+      return null;
+    }
+    const admit = () => {
+      if (stopped || entry.signal?.aborted || context.signal?.aborted || entry.expiresAt <= Date.now()) throw new Error(stale3);
+    };
+    const recheck = async () => {
+      admit();
+      if (!await inScope3(entry.snapshot)) throw new Error(stale3);
+      admit();
+    };
+    try {
+      await recheck();
+      const applied = await execute(entry.snapshot, { root: entry.snapshot.root, recheck, admit });
+      entry.resolve(applied);
+      return applied;
+    } catch (error62) {
+      entry.reject(error62);
+      throw error62;
+    }
+  });
+  return {
+    stop() {
+      stopped = true;
+      if (pending) cancel(pending);
+      read.dispose();
+      answer.dispose();
+    }
+  };
+}
+
 // src/worker/main.ts
 var pluginRoot = (() => {
   const here = dirname9(fileURLToPath(import.meta.url));
@@ -45109,12 +45241,7 @@ var pluginRoot = (() => {
 })();
 var debugStatus = false;
 var SCHEDULED_INTAKE_VERIFIED = true;
-async function activate(orca2, {
-  cliPath,
-  intakePorts,
-  scheduledIntake = SCHEDULED_INTAKE_VERIFIED,
-  registerWorkstreamReview: registerReview
-} = {}) {
+async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED } = {}) {
   const home2 = homedir5();
   const root = conductorStateRoot(home2);
   mkdirSync6(root, { recursive: true, mode: 448 });
@@ -45371,7 +45498,7 @@ async function activate(orca2, {
       } }
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
-    const workstreamEdits = registerReview && createBoardWorkstreamEditApi(adapter, workItems, {
+    const workstreamEdits = createBoardWorkstreamEditApi(adapter, workItems, {
       items: workItems,
       deletes: workstreamDeletes,
       events: eventLog,
@@ -45392,7 +45519,7 @@ async function activate(orca2, {
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, intakePorts, registerReview && workstreamEdits ? { register: registerReview, edits: workstreamEdits } : void 0);
+    }, commands, workstreamEdits, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error62) => log(`Factory recovery: ${String(error62)}`));
@@ -45526,7 +45653,7 @@ async function archiveFactoryRuns(store2, items, now2) {
   for (const { id: id9, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id9);
   await store2.archiveEnded(now2, (run) => !!run.itemId && openItems.has(run.itemId));
 }
-async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, intakePorts, workstreamReview) {
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, workstreamEdits, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute12(path) ? [{ projectId: id9, projectPath: path, projectName: name2 || baseName(path) }] : []);
@@ -45680,7 +45807,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     problems: () => problems,
     projectProblems,
     authorizeFactoryWrite: async ({ action: action2 }, context) => action2 !== "saveFlow" && fromPanel(context),
-    workstreamReviewAvailable: workstreamReview !== void 0
+    workstreamReviewAvailable: true
   });
   const boardMethods = /* @__PURE__ */ new Set([
     "approvals",
@@ -45729,10 +45856,10 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   ]);
   const fromBoard = (caller) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
   const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
-  const workstreamReviews = workstreamReview && workstreamReview.register(orca2.panels, fromBoard, async (command) => {
+  const workstreamReviews = registerWorkstreamReview(orca2.panels, fromBoard, async (command) => {
     const { projectId: projectId2, baseDigest, id: id9, kind: kind2 } = command;
     const op = kind2 === "save" ? { kind: kind2, id: id9, flow: command.flow } : { kind: kind2, id: id9 };
-    const impact = await workstreamReview.edits.inspectWorkstream({ projectId: projectId2, baseDigest, op });
+    const impact = await workstreamEdits.inspectWorkstream({ projectId: projectId2, baseDigest, op });
     if (!impact.ok) {
       if ("error" in impact) throw new Error(impact.error.message);
       if ("message" in impact) throw new Error(impact.message);
@@ -45753,7 +45880,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     return project4.ok && !project4.stateError && project4.projectId === command.projectId && project4.root === root && !await api.panelScope({});
   }, async ({ command }, review) => {
     const { kind: _kind, ...input2 } = command;
-    const result2 = command.kind === "save" ? await workstreamReview.edits.saveWorkstream({ ...input2, flow: command.flow }, review) : await workstreamReview.edits.deleteWorkstream({ ...input2, baseDigest: command.baseDigest }, review);
+    const result2 = command.kind === "save" ? await workstreamEdits.saveWorkstream({ ...input2, flow: command.flow }, review) : await workstreamEdits.deleteWorkstream({ ...input2, baseDigest: command.baseDigest }, review);
     if (result2.ok) postChanged();
     return toJson(result2);
   });
@@ -46007,7 +46134,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     serve,
     stop: () => {
       reviews.stop();
-      workstreamReviews?.stop();
+      workstreamReviews.stop();
       workstreamDrafts.dispose();
       owner.dispose();
       stopSweep();
