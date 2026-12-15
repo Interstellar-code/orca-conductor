@@ -1,6 +1,6 @@
 # M4 S1: Board host, React Flow and MCP limits spike
 Template: conductor-plan v1
-Status: findings [recorded](./M4S1-BoardSpike.findings.md); editor tab go only. B2, B7–B11, M1–M6, N2 and N4 were not run; B4–B6, F1–F6, N1/N3 and A1 retain documented limits or open checks. No renderer go recorded.
+Status: findings [recorded](./M4S1-BoardSpike.findings.md); no overall editor-tab or renderer verdict. B4 observed frame-local state loss on the tested tab switch. B2, B7–B11, M1–M6, N2 and N4 were not run; B4–B6, F1–F6, N1/N3 and A1 retain documented limits or open checks.
 Review: egm-required
 Mode: team
 Rounds: 2
