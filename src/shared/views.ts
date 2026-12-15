@@ -361,6 +361,7 @@ type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" 
 
 export interface RunView extends RunEndFields {
   id: string;
+  stopCleanup?: StopSummary;
   itemId: string | null;
   factory?: RunFactory;
   mode: CollabMode;

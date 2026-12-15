@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { AppState } from "../../shared/views";
+import type { StopReview } from "../../worker/board-owner";
 import { t } from "../i18n";
 import { Banner, Button, Icon, Spinner, TabBar } from "../kit";
 import { call, onPanelScope, orca } from "../orca";
@@ -11,6 +12,7 @@ import { useFactoryHeader } from "./header-state";
 import { InboxReviewPanel } from "./inbox-review";
 import { OpenFactory } from "./open-factory";
 import { inWorkspace } from "./runs";
+import { StopReviewCard } from "./stop-run";
 import { DEFAULT_TAB, TAB_IDS, TABS, type GoToHint, type PanelScope, type TabBadge, type TabId } from "./tabs";
 import { reloadTeamFiles } from "./team-files";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
@@ -99,6 +101,19 @@ export function StagedSidebar() {
   const [epoch, setEpoch] = useState(0);
   const [tab, setTab] = useState<TabId>(DEFAULT_TAB);
   const [selected, setSelected] = useState(false);
+  const [stopReview, setStopReview] = useState<StopReview | null>(null);
+  useEffect(() => {
+    const { plugin } = orca();
+    const read = () => { void plugin.request("api.readStopReview", {}).catch(() => undefined); };
+    const selection = plugin.on("stop-review", (review: StopReview) => {
+      setStopReview(review);
+      setSelected(true);
+      setTab("runs");
+    });
+    const wake = plugin.on("stop-review-ready", read);
+    read();
+    return () => { selection.dispose(); wake.dispose(); };
+  }, []);
   if (!selected && scope.ready) {
     setSelected(true);
     const lead = focused && state?.leads.find((lead) => !lead.ended && inWorkspace(focused, lead));
@@ -169,8 +184,10 @@ export function StagedSidebar() {
             {error ? <Banner tone="error" action={<Button size="sm" onClick={refresh}>{t("app.retry")}</Button>}>{t("app.error", { error })}</Banner> : null}
             {pending ? <div className="empty row" role="status"><Spinner />{t("app.loading")}</div> : null}
             {state && runsMounted ? <div id={showingRuns ? PANEL_ID : undefined} role="tabpanel" aria-labelledby={`${PANEL_ID}-runs`} hidden={!showingRuns}>
-              <Runs scope={scope} state={state} refresh={refresh} goTo={goTo} visible={showingRuns} hint={showingRuns ? delivered?.value ?? null : null}
-                hintId={showingRuns ? delivered?.id ?? null : null} consumeHint={consumeHint} />
+              {stopReview ? <StopReviewCard key={stopReview.runId} review={stopReview} enabled={showingRuns && scope.ready}
+                refresh={refresh} dismiss={() => setStopReview(null)} /> : null}
+              <div hidden={!!stopReview}><Runs scope={scope} state={state} refresh={refresh} goTo={goTo} visible={showingRuns && !stopReview} hint={showingRuns ? delivered?.value ?? null : null}
+                hintId={showingRuns ? delivered?.id ?? null : null} consumeHint={consumeHint} /></div>
             </div> : null}
             {tab !== "runs" && (state || tab === "approvals") ? <div id={PANEL_ID} role="tabpanel" aria-labelledby={`${PANEL_ID}-${tab}`}
               className={tab === "approvals" ? "stack" : undefined}>

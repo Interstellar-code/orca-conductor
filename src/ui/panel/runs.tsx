@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RunListEntry, RunListQuery } from "../../shared/views";
+import type { LeadView, RunListEntry, RunListQuery } from "../../shared/views";
 import { t } from "../i18n";
 import { Badge, Banner, Button, Empty, Field, Icon, ListRow, SectionHeader, Spinner, useNow } from "../kit";
 import { call } from "../orca";
@@ -50,6 +50,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
   }
   const origin = focus.current;
   const [pin, setPin] = useState<RunPin | null>(null);
+  const [stopPin, setStopPin] = useState<LeadView | null>(null);
   const [allRuns, setAllRuns] = useState(false);
   const [showEnded, setShowEnded] = useState(false);
   const openLeads = state.leads.filter((lead) => !lead.ended);
@@ -72,14 +73,17 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
       setPin({ ...pin, source: atDestination ? null : pin.source, seen: pin.seen || !!pinnedLead });
     }
   }
-  const lead = pinValid ? pinnedLead : localLeads[0];
-  if (!scope.ready) return null;
+  const stoppedHere = focused && state.leads.find((entry) => entry.run?.stopCleanup && inWorkspace(focused, entry));
+  const lead = stopPin ? state.leads.find((entry) => entry.terminalId === stopPin.terminalId && entry.run?.id === stopPin.run?.id) ?? stopPin
+    : pinValid ? pinnedLead : localLeads[0] ?? (stoppedHere || undefined);
+  if (!scope.ready && !stopPin) return null;
   const selector = selectorOf(scope);
 
   const onLaunched = (launch: LaunchIdentity) => {
     const latest = focus.current;
     const moved = latest.generation - origin.generation;
     if (moved === 0 || (moved === 1 && inWorkspace(latest.workspace, launch))) {
+      setStopPin(null);
       setPin({ launch, source: inWorkspace(latest.workspace, launch) ? null : origin.workspace, seen: false });
     }
     refresh();
@@ -89,19 +93,23 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
     <div className="stack sidebar-runs">
       <StartCard key={focused?.path ?? focused?.workspaceId ?? "no-workspace"} focused={focused} presets={state.presets} onLaunched={onLaunched}
         hintId={hint === "start-run" ? hintId : null} consumeHint={consumeHint} />
-      {!selector ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : (
+      {!selector && !stopPin ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : (
         <section className="stack" aria-label={t("runs.workspace")}>
           <SectionHeader label={t("runs.workspace")} />
-          {localLeads.length > 1 ? <Field label={t("runs.pinned.picker")}>
+          {localLeads.length > 1 || (stopPin && localLeads.some((entry) => entry.terminalId !== stopPin.terminalId)) ? <Field label={t("runs.pinned.picker")}>
             <select className="select" value={lead?.terminalId ?? ""} onChange={(event) => {
               const selected = localLeads.find((entry) => entry.terminalId === event.target.value);
-              if (selected) setPin({ launch: { terminalId: selected.terminalId, workspaceId: selected.workspaceId, path: selected.path }, source: null, seen: true });
+              if (selected) {
+                setStopPin(null);
+                setPin({ launch: { terminalId: selected.terminalId, workspaceId: selected.workspaceId, path: selected.path }, source: null, seen: true });
+              }
             }}>
               {!localLeads.some((entry) => entry.terminalId === lead?.terminalId) ? <option value={lead?.terminalId ?? ""} disabled>{lead?.teamTitle ?? t("runs.locating")}</option> : null}
               {localLeads.map((entry) => <option key={entry.terminalId} value={entry.terminalId}>{entry.run?.title ?? entry.teamTitle}</option>)}
             </select>
           </Field> : null}
-          {lead ? <PinnedRun key={lead.terminalId} lead={lead} refresh={refresh} onEnd={() => setPin(null)} />
+          {lead ? <PinnedRun key={lead.terminalId} lead={lead} refresh={refresh} onEnd={() => setPin(null)}
+            stopEnabled={visible && scope.ready && inWorkspace(focused, lead)} stopRetained={!!stopPin} onStop={() => setStopPin(lead)} />
             : <Empty icon="users">{t(pinValid ? "runs.locating" : "runs.pinned.empty")}</Empty>}
         </section>
       )}

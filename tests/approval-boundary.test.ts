@@ -4,14 +4,14 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRun } from "../src/shared/collab";
-import { dataDir } from "../src/shared/paths";
+import { dataDir, socketPath } from "../src/shared/paths";
 import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam } from "../src/shared/team";
 import type { GrantRequestView, OwnerResult } from "../src/shared/views";
@@ -672,18 +672,20 @@ describe("the registry holds the owner actions", () => {
   });
 });
 
-it("does not register Stop in an activated worker, even for the genuine dashboard, and issues no CLI challenge", async () => {
-  const active = new Map<string, unknown>();
+it("activates Stop only for the dashboard; Board review selects the exact run without stopping it", async () => {
+  const active = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
+  const board = { ...panelCaller, panel: { ...panelCaller.panel, surface: "editor", contributionId: "factory-board" } };
+  const post = vi.fn();
   const register = () => ({ dispose() {} });
   const host = {
     api: { major: 1, minor: 9 },
     host: { has: () => true, call: vi.fn(async (method: string) => {
       if (method === "project.list") return { projects: [] };
-      if (method === "workspace.list") return { workspaces: [] };
+      if (method === "workspace.list") return { workspaces: [{ id: "ws", path: workspace, projectId: "repo", hostId: "local", kind: "worktree" }] };
       if (method === "settings.get") return { settings: {} };
       return null;
     }) },
-    panels: { post() {}, handle(name: string, handler: unknown) { active.set(name, handler); return register(); } },
+    panels: { post, handle(name: string, handler: (input: unknown, context: unknown) => Promise<unknown>) { active.set(name, handler); return register(); } },
     storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
     hooks: { on: register }, events: { on: register }, commands: { register }, log() {},
   };
@@ -695,21 +697,52 @@ it("does not register Stop in an activated worker, even for the genuine dashboar
     await mkdir(join(home, ".orca-conductor"), { mode: 0o700 });
     const activationStore = new Store(dataDir(workerRoot, process.platform, home));
     const input = { runId: "R00000001" };
+    await activationStore.setLead({ terminalId: "lead", projectId: "repo", projectName: "Repo", workspaceId: "ws", path: workspace,
+      team, source: { kind: "inline" }, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null,
+      createdAt: startedAt, endedAt: null, launchId: "dedicated" });
     await activationStore.create({ ...createRun({ id: input.runId, leadAgentId: "lead", workspaceId: "ws",
-      mode: "team", title: "Not recoverable in production", now: startedAt }),
-      stop: { operationId: "isolated-stop", approvedAt: startedAt, phase: "claimed", targets: [],
-        binding: { runId: input.runId, runCreatedAt: startedAt, leadId: "lead", leadCreatedAt: startedAt, leadSessionId: null,
-          projectId: "repo", workspaceId: "ws", worktreePath: workspace } },
-    });
-    await activate(host as unknown as OrcaWorker, { cliPath: join(root, "no-orca"), scheduledIntake: false });
-    expect(active.has("api.pendingGrants")).toBe(true);
-    expect(active.has("api.stopRun")).toBe(false);
+      mode: "team", title: "Exact run", now: startedAt }), leadCreatedAt: startedAt });
+    const cliPath = join(root, "fake-orca");
+    await writeFile(cliPath, "#!/bin/sh\n[ \"$*\" = 'plugin open interstellar-code.conductor --panel dashboard --json' ] || exit 1\nprintf '%s\\n' '{\"ok\":true,\"result\":{}}'\n", { mode: 0o700 });
+    await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false });
+    const stop = active.get("api.stopRun")!;
     expect(OWNER_ACTION_NAMES).not.toContain("stopRun");
-    expect((await activationStore.readReservedRun(input.runId))?.stop?.phase).toBe("claimed");
-    await expect(registry.request({ action: "stopRun", input })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-    await expect(pending()).resolves.toEqual([]);
+    for (const context of [undefined, foreignCaller, editorCaller, board]) {
+      await expect(stop(input, context)).resolves.toMatchObject({ ok: false, code: "refused" });
+    }
+    await expect(stop({ ...input, projectId: "repo" }, panelCaller)).resolves.toMatchObject({ ok: false, code: "refused" });
+    await expect(active.get("api.pause")!({}, board)).rejects.toThrow("not available in the Factory Board");
+    await expect(active.get("api.canReviewStop")!(input, board)).resolves.toBe(true);
+    await expect(active.get("api.canReviewStop")!({ runId: "R00000002" }, board)).resolves.toBe(false);
+    await expect(active.get("api.reviewStopInConductor")!(input, board)).resolves.toBeNull();
+    expect(() => active.get("api.readStopReview")!({}, board)).toThrow("sidebar");
+    await active.get("api.readStopReview")!({}, panelCaller);
+    await active.get("api.readStopReview")!({}, panelCaller);
+    expect(post.mock.calls.filter(([name]) => name === "stop-review")).toEqual([
+      ["stop-review", { ...input, project: "Repo", title: "Exact run", worktreePath: workspace }, { panel: panelCaller.panel.id }],
+    ]);
+    const challenge = await new Promise<{ isError: boolean }>((resolve, reject) => {
+      const socket = createConnection(socketPath(workerRoot, process.platform, home));
+      socket.setEncoding("utf8");
+      socket.once("error", reject);
+      socket.once("connect", () => socket.write(`${JSON.stringify({
+        command: "owner-action-request", client: true, input: { action: "stopRun", input }, terminalId: null, cwd: workspace,
+      })}\n`));
+      let reply = "";
+      socket.on("data", (chunk: string) => { reply += chunk; });
+      socket.on("end", () => resolve(JSON.parse(reply)));
+    });
+    expect(challenge.isError).toBe(true);
+    await expect(active.get("api.pendingGrants")!({}, panelCaller)).resolves.toEqual([]);
+    expect(Object.values(LEAD_TOOLS)).not.toContain("stopRun");
+    expect(Object.values(MEMBER_TOOLS)).not.toContain("stopRun");
     const command = await handleShim({ command: "stopRun", terminalId: "lead", input, workspaceId: null, userDataPath: null, cwd: workspace });
     expect(command.isError).toBe(true);
+    await expect(active.get("api.runDetail")!(input, panelCaller)).resolves.toMatchObject({ status: "active" });
+    await expect(stop(input, panelCaller)).resolves.toMatchObject({ ok: true, closed: 0, failed: [{ kind: "terminal", name: "Team lead" }] });
+    await expect(active.get("api.runDetail")!(input, panelCaller)).resolves.toMatchObject({
+      status: "closed", endReason: "stopped", stopCleanup: { failed: [{ kind: "terminal", name: "Team lead" }] },
+    });
     expect(host.host.call.mock.calls.map(([method]) => method)).not.toContain("terminal.close");
   } finally {
     deactivate();

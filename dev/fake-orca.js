@@ -127,6 +127,11 @@
   const sidebarFaults = new Set();
   const launched = [];
   const endedLeads = new Set();
+  const stoppedRuns = new Map();
+  let releaseStop;
+  let releaseStopRead;
+  window.__releaseStop = () => releaseStop?.();
+  window.__releaseStopRead = () => releaseStopRead?.();
   let confirmed = false;
   const modes = new Map();
   let releaseLaunch;
@@ -489,6 +494,7 @@
       const lead = (terminalId, workspaceId, path, title, run, projectId = "project") => {
         const endedAt = closedSidebarLeads.get(terminalId);
         if (run && endedAt) run = { ...closedRun(run, endedAt), derivedOutcome: "done" };
+        if (run && stoppedRuns.has(run.id)) run = stoppedRuns.get(run.id);
         return {
           ...fixtureLead, terminalId, workspaceId, workspaceName: workspaceId, path, teamTitle: title, projectId, run, runCount: run ? 1 : 0,
           state: run && endedAt ? "done" : fixtureLead.state, team: sidebarTeam, ended: endedLeads.has(terminalId),
@@ -618,6 +624,7 @@
   window.__inboxRequests = inboxRequests;
   const reviewListeners = new Map();
   if (params.get("review") === "inbox") window.__wakeInboxReview = () => reviewListeners.get("inbox-review-changed")?.();
+  let stopReviewPending = params.get("review") === "stop";
   let releaseInbox;
   window.__releaseInbox = () => releaseInbox?.();
   window.__resolveInboxSend = () => sessionStorage.setItem(`fake.inbox/${inbox}/resolved`, "1");
@@ -908,6 +915,13 @@
           return !!review;
         }
         if (name === "api.answerInbox" && params.get("review") === "inbox") return window.__answerInboxReview(input);
+        if (name === "api.readStopReview") {
+          if (stopReviewPending) {
+            stopReviewPending = false;
+            reviewListeners.get("stop-review")?.({ runId: otherRow.id, title: otherRow.title, project: "support", worktreePath: otherRow.projectPath });
+          }
+          return null;
+        }
         const method = name.startsWith("api.") ? name.slice(4) : "";
         if (method === "boardTakenOver") {
           const scope = scopeOf(input);
@@ -1032,6 +1046,29 @@
           if (name === "api.confirmBrief") { confirmed = true; changed(); return { ok: true, notified: true }; }
           if (name === "api.setMode") { modes.set(input.terminalId, input.mode); changed(); return { ok: true }; }
           if (name === "api.endSession") { endedLeads.add(input.terminalId); changed(); return { ok: true }; }
+          if (name === "api.stopRun") {
+            sidebarActions.push({ name, input });
+            const outcome = params.get("stop");
+            if (outcome === "held") await new Promise((resolve) => { releaseStop = resolve; });
+            if (outcome === "refused") return { ok: false, code: "refused", error: "The workspace binding changed." };
+            if (outcome === "unknown") throw new Error("Stop reply was lost.");
+            const index = sidebarRows.findIndex((row) => row.id === input.runId);
+            const row = sidebarRows[index];
+            if (!row || row.status !== "active") return { ok: false, code: "refused", error: "Not an active run." };
+            const failed = outcome === "lost" ? [
+              { kind: "terminal", name: "Team lead", reason: "Terminal exit was not confirmed." },
+              { kind: "chat", name: "Reviewer", reason: "Scoped chat interruption is unavailable." },
+            ] : [];
+            const stopCleanup = { worktreePath: row.projectPath, closed: failed.length ? 0 : 1, failed };
+            const ended = { ...closedRun(row, new Date().toISOString()), endReason: "stopped", outcome: "cancelled",
+              outcomeBy: "lead", outcomeNote: "Stopped by you", stopCleanup };
+            sidebarRows[index] = ended;
+            stoppedRuns.set(row.id, sidebarRun(ended));
+            endedLeads.add(row.leadAgentId);
+            changed();
+            if (outcome === "lost") throw new Error("Stop reply was lost.");
+            return { ok: true, ...stopCleanup };
+          }
           if (name === "api.openReport" && !input.runId.startsWith("RARC")) {
             if (overview) {
               overviewRequests.push({ name, input });
@@ -1079,7 +1116,10 @@
         }
         if (name === "api.runDetail") {
           detailRequests.push({ ...input });
-          const detail = fixtures[input.runId];
+          if (sidebar && params.get("stop") === "held") await new Promise((resolve) => { releaseStopRead = resolve; });
+          if (sidebar && params.get("stop") === "unknown") throw new Error("Run detail did not answer.");
+          const row = sidebar && sidebarRows.find(({ id }) => id === input.runId);
+          const detail = stoppedRuns.get(input.runId) ?? (row ? sidebarRun(row) : fixtures[input.runId]);
           if (!detail) return null;
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
             projectId: params.has("boardHarness") ? "web" : ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
@@ -1123,7 +1163,7 @@
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {
-        if (event.startsWith("inbox-review")) {
+        if (event.startsWith("inbox-review") || event.startsWith("stop-review")) {
           reviewListeners.set(event, listener);
           return { dispose() { reviewListeners.delete(event); } };
         }

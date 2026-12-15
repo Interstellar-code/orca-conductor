@@ -1,10 +1,11 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { ApprovalError } from "../shared/approvals";
 import { boardInboxCommand } from "../shared/board-inbox";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
@@ -41,7 +42,7 @@ import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
-import { createBoardOwner, type StopCleanupPort } from "./board-owner";
+import { createBoardOwner, StopRefused, type BoardOwner, type StopCleanupPort, type StopResult, type StopReview } from "./board-owner";
 import { registerInboxReview } from "./inbox-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
@@ -76,7 +77,7 @@ const debugStatus = false;
 // The worker activation and restart tests are the enablement gate for the original receipt port.
 const SCHEDULED_INTAKE_VERIFIED = true;
 type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
-  /** Isolated recovery seam. Production supplies neither this port nor a Stop request handler. */
+  /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
   stopCleanup?: StopCleanupPort };
 
 export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
@@ -139,9 +140,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
     const clock = () => new Date().toISOString();
-    const stop = stopCleanup && createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup,
-      workspaces: () => adapter.listWorkspaces() });
-    await stop?.recover();
+    const stop = createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup, workspaces: () => adapter.listWorkspaces() });
+    await stop.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
@@ -295,7 +295,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, intakePorts);
+    }, commands, stop, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -443,7 +443,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
-  checkActive: () => void, commands: CommandRunner, intakePorts?: ActivateOptions["intakePorts"]) {
+  checkActive: () => void, commands: CommandRunner, stop: BoardOwner, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -641,9 +641,64 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     return reviews.propose(command, context.signal);
   });
   // The host exposes sidebar navigation through `orca plugin open`, not the frame API.
-  orca.panels.handle("api.openConductorPanel", async (_input, context) => {
+  const openDashboard = () => adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+  const requireBoard = (context: { panel?: unknown }) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
-    await adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+  };
+  orca.panels.handle("api.openConductorPanel", async (_input, context) => {
+    requireBoard(context);
+    await openDashboard();
+    return null;
+  });
+  // Frame-only; never enter the CLI owner-action schema or generic API router.
+  const stopHandler = orca.panels.handle("api.stopRun", async (input, context): Promise<StopResult> => {
+    if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
+    try {
+      const prepared = await stop.prepare(input);
+      if (context.signal?.aborted) return { ok: false, code: "refused", error: "The sidebar request expired." };
+      return await stop.execute(prepared, { projectId: prepared.binding.projectId, operationId: randomUUID(),
+        principal: { type: "owner", via: "panel", osUser: userInfo().username } });
+    } catch (error) {
+      if (error instanceof StopRefused) return { ok: false, code: "refused", error: error.message };
+      orca.log(`Stop preparation: ${String(error)}`);
+      return { ok: false, code: "refused", error: "Could not verify the run for Stop." };
+    }
+  });
+  const eligible = orca.panels.handle("api.canReviewStop", async (input, context) => {
+    requireBoard(context);
+    try { await stop.prepare(input); return true; }
+    catch (error) { if (error instanceof StopRefused) return false; throw error; }
+  });
+  // A short-lived, addressed navigation message. It carries no authority to stop a run.
+  let stopReview: { review: StopReview; expiresAt: number } | null = null;
+  let openingReview = false;
+  const proposeStop = orca.panels.handle("api.reviewStopInConductor", async (input, context) => {
+    requireBoard(context);
+    if (openingReview || (stopReview && stopReview.expiresAt > Date.now())) {
+      throw new Error("A run is already waiting to be reviewed in Conductor.");
+    }
+    openingReview = true;
+    try {
+      const { binding } = await stop.prepare(input);
+      await openDashboard();
+      checkActive();
+      if (context.signal?.aborted) throw new Error("The Stop review expired.");
+      const { runId, leadId, projectId, worktreePath } = binding;
+      const run = store.get(runId);
+      if (!run || run.status !== "active" || run.stop) throw new Error("The run is no longer available for Stop.");
+      stopReview = { review: { runId, title: run.title, project: store.lead(leadId)?.projectName || projectId, worktreePath },
+        expiresAt: Date.now() + 30_000 };
+      try { orca.panels.post("stop-review-ready", null); } catch { /* The sidebar also checks on mount. */ }
+      return null;
+    } finally { openingReview = false; }
+  });
+  const readStopReview = orca.panels.handle("api.readStopReview", (_input, context) => {
+    const panel = context?.panel as unknown as { id?: unknown } | undefined;
+    if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar.");
+    const pending = stopReview;
+    if (!pending || pending.expiresAt <= Date.now()) { stopReview = null; return null; }
+    orca.panels.post("stop-review", pending.review, { panel: panel.id });
+    stopReview = null;
     return null;
   });
   for (const [name, handler] of Object.entries(api)) {
@@ -828,6 +883,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
       }
     }
+    await stop.recover();
     await endOrphanedRuns();
     await archiveFactoryRuns(store, workItems, new Date().toISOString());
   });
@@ -836,6 +892,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     serve,
     stop: () => {
       reviews.stop();
+      stopHandler.dispose();
+      eligible.dispose();
+      proposeStop.dispose();
+      readStopReview.dispose();
       owner.dispose();
       stopSweep();
       retention.stop();

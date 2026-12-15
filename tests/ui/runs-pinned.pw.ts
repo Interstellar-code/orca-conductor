@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_WIDTHS } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_NOW, SIDEBAR_WIDTHS } from "./harness";
+
+declare global {
+  interface Window {
+    __releaseStop(): void;
+    __releaseStopRead(): void;
+    __runDetailRequests: { runId: string }[];
+  }
+}
 
 const pinned = (page: Page) => page.getByRole("region", { name: "This workspace" });
 const actions = (page: Page) => page.evaluate(() => {
@@ -100,10 +108,120 @@ for (const width of SIDEBAR_WIDTHS) {
     });
     await expect(region.getByText("Done", { exact: true })).toBeVisible();
     await expect(choice).toHaveValue("sidebar-second");
+    await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await choice.selectOption("sidebar-lead");
-    await region.getByRole("button", { name: "End", exact: true }).click();
-    await expect(region).toContainText("Second team's run");
-    await expect(choice).toHaveCount(0);
-    expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
+    await expect(region.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   });
 }
+
+test("Stop disarms on Escape, button blur, window blur, expiry, run change, and scope change", async ({ page }) => {
+  await page.clock.install({ time: SIDEBAR_NOW });
+  await openSidebar(page, { scenario: "runs-multi-lead", clock: null });
+  const region = pinned(page);
+  const stop = region.getByRole("button", { name: "Stop", exact: true });
+  const confirm = region.getByRole("button", { name: "Stop this run? Click again", exact: true });
+  await stop.click();
+  await expect(region.getByRole("status")).toContainText("The worktree stays.");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await region.getByRole("button", { name: "Open full report" }).focus();
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await page.clock.fastForward(6_001);
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await region.getByRole("combobox", { name: "Lead session" }).selectOption("sidebar-second");
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(stop).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await stop.click();
+  await setFocus(page, "other");
+  await expect(confirm).toHaveCount(0);
+  expect(await actions(page)).toEqual([]);
+});
+
+test("Stop locks through exact-run readback; keyboard confirmation never forgets the session", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-multi-lead", params: { stop: "held" }, width: 400 });
+  const region = pinned(page);
+  const stop = region.getByRole("button", { name: "Stop", exact: true });
+  await stop.focus();
+  await page.keyboard.down("Enter");
+  const confirm = region.getByRole("button", { name: "Stop this run? Click again" });
+  await expect(confirm).toBeFocused();
+  await page.keyboard.down("Enter");
+  await expect(confirm).toBeFocused();
+  expect(await actions(page)).toEqual([]);
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "outcome-active" } }]);
+  await expect(stop).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => window.__releaseStop());
+  await expect.poll(() => page.evaluate(() => window.__runDetailRequests)).toEqual([{ runId: "outcome-active" }]);
+  await expect(region.getByText("Checking whether the run stopped…")).toBeVisible();
+  await expect(region.getByText("Stopped. Its worktree stays.")).toHaveCount(0);
+  await page.evaluate(() => window.__releaseStopRead());
+  await expect(region.getByText("Stopped. Its worktree stays.")).toBeVisible();
+  await expect(region.getByRole("heading", { name: "Keyboard shortcuts help" })).toBeVisible();
+  await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "outcome-active" } }]);
+});
+
+for (const [stop, message] of [
+  ["lost", "Run ended; cleanup incomplete"], ["refused", "Stop refused: The workspace binding changed."],
+  ["unknown", "Could not confirm Stop. Check the run again; do not resubmit it."],
+]) {
+  test(`Stop reads exact run after ${stop} and never falls back to End`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: stop! } });
+    const region = pinned(page);
+    await region.getByRole("button", { name: "Stop", exact: true }).click();
+    await region.getByRole("button", { name: "Stop this run? Click again" }).click();
+    await expect(region.getByText(message!)).toBeVisible();
+    expect(await page.evaluate(() => window.__runDetailRequests)).toEqual([{ runId: "outcome-active" }]);
+    if (stop === "lost") {
+      await expect(region.getByText("Team lead: Terminal exit was not confirmed.")).toBeVisible();
+      await expect(region.getByText("Reviewer: Scoped chat interruption is unavailable.")).toBeVisible();
+      await snapshot(page, "stop-incomplete", 400);
+    }
+    if (stop === "unknown") {
+      await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+      await region.getByRole("button", { name: "Check run status" }).click();
+      await expect(region.getByText(message!)).toBeVisible();
+      expect(await page.evaluate(() => window.__runDetailRequests)).toHaveLength(2);
+    }
+    await expect(region.getByRole("button", { name: "End", exact: true })).toHaveCount(0);
+    expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "outcome-active" } }]);
+  });
+}
+
+test("Board review selects its run and worktree even when another project is focused", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { review: "stop" } });
+  const review = page.getByRole("region", { name: "Review Stop" });
+  await expect(review.getByRole("heading", { name: "Triage login reports" })).toBeVisible();
+  await expect(review).toContainText("Run sidebar-other · support");
+  await expect(review).toContainText("/project/other");
+  await expect(pinned(page)).toBeHidden();
+  await expectNoSideScroll(page);
+  await expectLook(page, review, "runs-stop-review-400.png");
+  await expect(review).toMatchAriaSnapshot({ name: "runs-stop-review-400.aria.yml" });
+  await review.getByRole("button", { name: "Stop", exact: true }).click();
+  await review.getByRole("button", { name: "Stop this run? Click again" }).click();
+  await expect(review.getByText("Stopped. Its worktree stays.")).toBeVisible();
+  expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "sidebar-other" } }]);
+});
+
+test("a lead without a run still ends its session, and an archived run never offers Stop", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-brief" });
+  await pinned(page).getByRole("button", { name: "End", exact: true }).click();
+  await expect(pinned(page).getByText("No team run in this workspace.")).toBeVisible();
+  expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
+  await openSidebar(page, { scenario: "runs-all", params: { run: "outcome-archived" } });
+  await expect(pinned(page).getByRole("progressbar")).toBeVisible();
+  await expect(pinned(page).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+});

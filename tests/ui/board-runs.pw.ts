@@ -145,6 +145,22 @@ test("Runs links to Archive and hands off operations to the existing Conductor p
   await expect(page.getByRole("button", { name: /Back to Runs/ })).toBeVisible();
 });
 
+for (const width of [800, 1100, 1400]) {
+  test(`Board routes only the eligible selected run at ${width}px`, async ({ page }) => {
+    await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true, width, params: { "stop-review": "second", "open-panel": "error" } });
+    const review = page.getByRole("button", { name: "Review Stop in Conductor" });
+    await expect(review).toHaveCount(0);
+    await page.getByRole("button", { name: /Second live run/ }).click();
+    await review.click();
+    await expect(page.getByRole("alert")).toContainText("Sidebar unavailable.");
+    await expectNoSideScroll(page);
+    await page.getByRole("button", { name: /Ended run/ }).click();
+    await expect(review).toHaveCount(0);
+    const writes = await page.evaluate(() => window.__boardRequests.filter(({ name }) => name === "api.reviewStopInConductor" || name === "api.stopRun"));
+    expect(writes).toEqual([{ name: "api.reviewStopInConductor", input: { runId: "second" } }]);
+  });
+}
+
 test("Runs does not read a requested report that is outside its list scope", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true });
   await expect(page.getByRole("heading", { name: "First live run" })).toBeVisible();

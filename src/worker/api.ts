@@ -136,6 +136,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     derivedOutcome: run.derivedOutcome,
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
+    ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);

@@ -7,6 +7,7 @@ var __export = (target4, all) => {
 
 // src/worker/main.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
+import { randomUUID as randomUUID16 } from "node:crypto";
 
 // src/shared/approvals.ts
 import { createHash } from "node:crypto";
@@ -22414,7 +22415,7 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 // src/worker/main.ts
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
-import { homedir as homedir5 } from "node:os";
+import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
 import { dirname as dirname8, isAbsolute as isAbsolute12, join as join30 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38558,8 +38559,7 @@ function createBoardRunsApi(deps) {
         worktreePath,
         worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
         ask,
-        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title: title2 }) => ({ agentId, title: title2 })) : [],
-        canStop: detail.status === "active" && !detail.archived
+        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title: title2 }) => ({ agentId, title: title2 })) : []
       };
     }
   };
@@ -38597,6 +38597,7 @@ function runView(run, memberOf2 = () => void 0, factory, size = "full") {
     derivedOutcome: run.derivedOutcome,
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
+    ...run.stop && { stopCleanup: stopSummary(run.stop) },
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record2 = memberOf2(member.agentId);
@@ -44043,6 +44044,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     if (target4.id === binding.leadId && liveLead && !sameStopLead(liveLead, binding)) {
       return { reason: "This handle now belongs to a different lead session." };
     }
+    if (!cleanup) return { reason: target4.failure ?? "Orca has not verified scoped interruption for this endpoint." };
     const state = await cleanup.probe(target4, binding);
     if (state === "gone" || typeof state === "object") return state;
     if (target4.kind === "terminal" && target4.launchId && state === "live") return cleanup.interrupt(target4, binding);
@@ -44071,10 +44073,12 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       if (target4.receipt) continue;
       const key4 = stopTargetKey(target4);
       const result2 = await attempt(target4, run.stop).catch((error62) => ({ reason: error62 instanceof Error ? error62.message : String(error62) }));
-      run = await update(run.id, operationId, (stop) => ({ ...stop, targets: stop.targets.map((entry) => {
-        if (stopTargetKey(entry) !== key4 || entry.receipt) return entry;
-        return result2 === "closed" || result2 === "gone" || result2 === "settled" ? { ...entry, receipt: result2, failure: void 0 } : { ...entry, failure: result2?.reason || "Orca did not confirm the endpoint's state." };
-      }) }));
+      run = await update(run.id, operationId, (stop) => {
+        const entry = stop.targets.find((candidate) => stopTargetKey(candidate) === key4);
+        if (!entry || entry.receipt) return stop;
+        const next = result2 === "closed" || result2 === "gone" || result2 === "settled" ? { ...entry, receipt: result2, failure: void 0 } : { ...entry, failure: result2?.reason || "Orca did not confirm the endpoint's state." };
+        return next.failure && next.failure === entry.failure ? stop : { ...stop, targets: stop.targets.map((candidate) => candidate === entry ? next : candidate) };
+      });
     }
     if (run.stop.targets.some((target4) => !target4.receipt)) return run;
     if (binding.item) await items.withFlowLock(async (save) => {
@@ -45104,15 +45108,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       readFlows: (project4) => listWorkstreamFlows(project4, async (name2) => !!await resolveNamedTeam(orca2, project4.root, name2, ""))
     });
     const clock = () => (/* @__PURE__ */ new Date()).toISOString();
-    const stop = stopCleanup && createBoardOwner({
-      store: store2,
-      items: workItems,
-      clock,
-      log,
-      cleanup: stopCleanup,
-      workspaces: () => adapter.listWorkspaces()
-    });
-    await stop?.recover();
+    const stop = createBoardOwner({ store: store2, items: workItems, clock, log, cleanup: stopCleanup, workspaces: () => adapter.listWorkspaces() });
+    await stop.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store: store2, clock });
     const commands = new CommandRunner(adapter);
@@ -45302,7 +45299,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     writeCurrent(home2, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, intakePorts);
+    }, commands, stop, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error62) => log(`Factory recovery: ${String(error62)}`));
@@ -45436,7 +45433,7 @@ async function archiveFactoryRuns(store2, items, now2) {
   for (const { id: id9, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id9);
   await store2.archiveEnded(now2, (run) => !!run.itemId && openItems.has(run.itemId));
 }
-async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, intakePorts) {
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, stop, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute12(path) ? [{ projectId: id9, projectPath: path, projectName: name2 || baseName(path) }] : []);
@@ -45707,9 +45704,80 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     if (command.action === "checkSend") return toJson(await inbox.checkSend(selector2));
     return reviews.propose(command, context.signal);
   });
-  orca2.panels.handle("api.openConductorPanel", async (_input, context) => {
+  const openDashboard = () => adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+  const requireBoard = (context) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
-    await adapter.runCli(["plugin", "open", "interstellar-code.conductor", "--panel", "dashboard"]);
+  };
+  orca2.panels.handle("api.openConductorPanel", async (_input, context) => {
+    requireBoard(context);
+    await openDashboard();
+    return null;
+  });
+  const stopHandler = orca2.panels.handle("api.stopRun", async (input3, context) => {
+    if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
+    try {
+      const prepared = await stop.prepare(input3);
+      if (context.signal?.aborted) return { ok: false, code: "refused", error: "The sidebar request expired." };
+      return await stop.execute(prepared, {
+        projectId: prepared.binding.projectId,
+        operationId: randomUUID16(),
+        principal: { type: "owner", via: "panel", osUser: userInfo2().username }
+      });
+    } catch (error62) {
+      if (error62 instanceof StopRefused) return { ok: false, code: "refused", error: error62.message };
+      orca2.log(`Stop preparation: ${String(error62)}`);
+      return { ok: false, code: "refused", error: "Could not verify the run for Stop." };
+    }
+  });
+  const eligible = orca2.panels.handle("api.canReviewStop", async (input3, context) => {
+    requireBoard(context);
+    try {
+      await stop.prepare(input3);
+      return true;
+    } catch (error62) {
+      if (error62 instanceof StopRefused) return false;
+      throw error62;
+    }
+  });
+  let stopReview = null;
+  let openingReview = false;
+  const proposeStop = orca2.panels.handle("api.reviewStopInConductor", async (input3, context) => {
+    requireBoard(context);
+    if (openingReview || stopReview && stopReview.expiresAt > Date.now()) {
+      throw new Error("A run is already waiting to be reviewed in Conductor.");
+    }
+    openingReview = true;
+    try {
+      const { binding } = await stop.prepare(input3);
+      await openDashboard();
+      checkActive();
+      if (context.signal?.aborted) throw new Error("The Stop review expired.");
+      const { runId, leadId, projectId, worktreePath } = binding;
+      const run = store2.get(runId);
+      if (!run || run.status !== "active" || run.stop) throw new Error("The run is no longer available for Stop.");
+      stopReview = {
+        review: { runId, title: run.title, project: store2.lead(leadId)?.projectName || projectId, worktreePath },
+        expiresAt: Date.now() + 3e4
+      };
+      try {
+        orca2.panels.post("stop-review-ready", null);
+      } catch {
+      }
+      return null;
+    } finally {
+      openingReview = false;
+    }
+  });
+  const readStopReview = orca2.panels.handle("api.readStopReview", (_input, context) => {
+    const panel = context?.panel;
+    if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar.");
+    const pending = stopReview;
+    if (!pending || pending.expiresAt <= Date.now()) {
+      stopReview = null;
+      return null;
+    }
+    orca2.panels.post("stop-review", pending.review, { panel: panel.id });
+    stopReview = null;
     return null;
   });
   for (const [name2, handler] of Object.entries(api)) {
@@ -45880,6 +45948,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
         await store2.patchLead(lead.terminalId, { endedAt: (/* @__PURE__ */ new Date()).toISOString() });
       }
     }
+    await stop.recover();
     await endOrphanedRuns();
     await archiveFactoryRuns(store2, workItems, (/* @__PURE__ */ new Date()).toISOString());
   });
@@ -45887,6 +45956,10 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     serve,
     stop: () => {
       reviews.stop();
+      stopHandler.dispose();
+      eligible.dispose();
+      proposeStop.dispose();
+      readStopReview.dispose();
       owner.dispose();
       stopSweep();
       retention.stop();

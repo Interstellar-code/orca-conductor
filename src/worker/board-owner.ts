@@ -11,9 +11,15 @@ import type { FlowSave, RouteSnapshot, WorkItems } from "./work-items";
 
 const input = z.strictObject({ runId: z.string().regex(REOPEN_RUN_ID) });
 type PreparedStop = { binding: StopBinding; revision?: number };
-type StopResult = (StopSummary & { ok: true }) | { ok: false; code: "refused" | "status-unknown"; error: string };
+export interface BoardOwner {
+  prepare(input: unknown): Promise<PreparedStop>;
+  execute(prepared: PreparedStop, owner: ApprovalOwnerOperation): Promise<StopResult>;
+  recover(): Promise<void>;
+}
+export type StopResult = (StopSummary & { ok: true }) | { ok: false; code: "refused" | "status-unknown"; error: string };
+export type StopReview = { runId: string; title: string; project: string; worktreePath: string };
 
-class StopRefused extends Error {}
+export class StopRefused extends Error {}
 
 /** No native implementation is installed until Orca's scoped identity and interruption receipts are proven. */
 export interface StopCleanupPort {
@@ -28,7 +34,7 @@ type StopDeps = {
   store: Store;
   items: Pick<WorkItems, "routeSnapshot" | "withFlowLock">;
   workspaces(): Promise<readonly WorkspaceRow[]>;
-  cleanup: StopCleanupPort;
+  cleanup?: StopCleanupPort;
   clock(): string;
   log?(message: string): void;
 };
@@ -67,7 +73,7 @@ function exactPark(snapshot: RouteSnapshot, stop: StopCheckpoint): boolean {
     && cleanup.runId === runId && cleanup.leadId === leadId && cleanup.workspaceId === workspaceId;
 }
 
-export function createBoardOwner({ store, items, workspaces, cleanup, clock, log }: StopDeps) {
+export function createBoardOwner({ store, items, workspaces, cleanup, clock, log }: StopDeps): BoardOwner {
   const draining = new Map<string, Promise<Run>>();
   function targets(run: Run, lead: LeadSession): StopEndpoint[] {
     const selected = new Map<string, StopEndpoint>();
@@ -169,6 +175,8 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     if (target.id === binding.leadId && liveLead && !sameStopLead(liveLead, binding)) {
       return { reason: "This handle now belongs to a different lead session." };
     }
+    // Do not infer native generation identity from a terminal handle or a capped inventory.
+    if (!cleanup) return { reason: target.failure ?? "Orca has not verified scoped interruption for this endpoint." };
     const state = await cleanup.probe(target, binding);
     if (state === "gone" || typeof state === "object") return state;
     if (target.kind === "terminal" && target.launchId && state === "live") return cleanup.interrupt(target, binding);
@@ -201,11 +209,14 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
       if (target.receipt) continue;
       const key = stopTargetKey(target);
       const result = await attempt(target, run.stop!).catch((error: unknown) => ({ reason: error instanceof Error ? error.message : String(error) }));
-      run = await update(run.id, operationId, (stop) => ({ ...stop, targets: stop.targets.map((entry) => {
-        if (stopTargetKey(entry) !== key || entry.receipt) return entry;
-        return result === "closed" || result === "gone" || result === "settled" ? { ...entry, receipt: result, failure: undefined }
+      run = await update(run.id, operationId, (stop) => {
+        const entry = stop.targets.find((candidate) => stopTargetKey(candidate) === key);
+        if (!entry || entry.receipt) return stop;
+        const next = result === "closed" || result === "gone" || result === "settled" ? { ...entry, receipt: result, failure: undefined }
           : { ...entry, failure: result?.reason || "Orca did not confirm the endpoint's state." };
-      }) }));
+        return next.failure && next.failure === entry.failure ? stop
+          : { ...stop, targets: stop.targets.map((candidate) => candidate === entry ? next : candidate) };
+      });
     }
     if (run.stop!.targets.some((target) => !target.receipt)) return run;
     if (binding.item) await items.withFlowLock(async (save) => {

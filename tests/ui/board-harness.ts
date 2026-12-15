@@ -11,8 +11,9 @@ const harnessFiles = new Map<boolean, string>();
 const clock = new Date("2026-12-08T17:00:00Z");
 export const BOARD_WIDTHS = [1400, 1100, 800] as const;
 
-export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature, production = false, archive }: {
+export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature, production = false, archive, params }: {
   tab?: BoardTab; scenario?: BoardScenario | OverviewScenario; width?: number; theme?: "dark" | "light"; feature?: BoardTab; production?: boolean; archive?: ArchiveScenario;
+  params?: Record<string, string>;
 } = {}): Promise<string[]> {
   let harnessFile = harnessFiles.get(production);
   if (!harnessFile) {
@@ -29,11 +30,11 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
   await page.clock.setFixedTime(clock);
   await page.setViewportSize({ width, height: 900 });
   const url = pathToFileURL(harnessFile);
-  const params = new URLSearchParams({ scenario, theme });
-  if (tab) params.set("tab", tab);
-  if (feature) params.set("feature", feature);
-  if (archive) params.set("archive", archive);
-  url.search = params.toString();
+  const query = new URLSearchParams({ ...params, scenario, theme });
+  if (tab) query.set("tab", tab);
+  if (feature) query.set("feature", feature);
+  if (archive) query.set("archive", archive);
+  url.search = query.toString();
   await page.goto(url.href);
   if (scenario === "bad-file" || scenario === "missing-file") {
     await expect(page.getByText("This file doesn't point to a software factory.")).toBeVisible();

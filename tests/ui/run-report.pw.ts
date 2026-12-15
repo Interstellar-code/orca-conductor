@@ -76,6 +76,17 @@ test.describe("Run outcome and archive (F2)", () => {
     });
   }
 
+  test("a stopped report shows the reason without a Stop control", async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 1000 });
+    await openRun(page, "outcome-stopped");
+    const header = page.getByRole("banner");
+    await expect(header.getByText("Stopped by you").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Stop|Review Stop)/ })).toHaveCount(0);
+    await expectNoSideScroll(page);
+    await expectLook(page, header, "outcome-stopped.png");
+    await expect(header).toMatchAriaSnapshot({ name: "outcome-stopped.aria.yml" });
+  });
+
   test("an archived run is marked read only", async ({ page }) => {
     await openRun(page, "outcome-archived");
     await expect(page.getByRole("banner")).toContainText("Archived · read only");
