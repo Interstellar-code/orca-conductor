@@ -126,8 +126,11 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
       }).catch((error: unknown) => { if (!state.conflict) throw error; });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    return { ok: true, file: input.file, digest: createHash("sha256").update(input.text).digest("hex"),
-      entry: { file: input.file, title: teamTitle(parsed.team, input.file), team: parsed.team, errors: [] } };
+    // The file holds exactly input.text (lossless UTF-8 was checked above), so this digest is the revision the
+    // next save or delete must carry, and the entry reports it too.
+    const digest = createHash("sha256").update(input.text).digest("hex");
+    return { ok: true, file: input.file, digest,
+      entry: { file: input.file, title: teamTitle(parsed.team, input.file), team: parsed.team, errors: [], digest } };
   } finally {
     await lock.release();
   }

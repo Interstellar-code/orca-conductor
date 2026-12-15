@@ -157,10 +157,10 @@ export const boardTeamsFixture: TeamsView = {
       goal: "Implement the requested change.", roles: [
         { ...planBuildPreset.team.roles[0]!, folders: ["src/"], instructions: "Build the approved change." },
         { ...planBuildPreset.team.roles[2]!, instructions: "Check correctness and regression coverage." },
-      ] }, errors: [] },
+      ] }, errors: [], digest: "fixture" },
     { file: ".conductor/teams/qa-unused.team.json", title: "QA spare", team: { ...planBuildPreset.team, name: "QA spare",
-      goal: "Verify the delivered change.", roles: [] }, errors: [] },
-    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."] },
+      goal: "Verify the delivered change.", roles: [] }, errors: [], digest: "fixture" },
+    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."], digest: "fixture" },
   ],
   presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }],
   usage: {

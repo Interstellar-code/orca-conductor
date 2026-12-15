@@ -188,6 +188,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   const deletedTeams = new Set();
   const savedTeams = new Map();
+  const revisions = new Map();
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
@@ -210,6 +211,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     releaseArchiveSearch: () => releaseArchiveSearch?.(),
     failTeamOperation: () => failTeamOperation?.(),
     restoreTeamUsage: () => { teamUsageUnavailable = false; },
+    changeTeam: (file) => { revisions.set(file, "changed-digest"); const entry = savedTeams.get(file) ?? boardTeamsFixture.files.find((item) => item.file === file); if (entry?.team) savedTeams.set(file, { ...entry, team: { ...entry.team, goal: "Changed outside." } }); emit("changed", { runs: [] }); },
   };
   window.orca = {
     locale: "en",
@@ -429,11 +431,15 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.start": return { terminalId: "lead-session-1", workspaceId: "ws-1", path: input.workspacePath ?? `/checkouts/web/${input.newWorkspace?.name}` };
           case "api.savePreset": return { ok: true };
           case "api.deletePreset": deletedPresets.add(input.id); return { ok: true };
-          case "api.boardTeamDelete": deletedTeams.add(input.file); return { ok: true };
+          case "api.boardTeamDelete": {
+            const digest = revisions.get(input.file) ?? "fixture";
+            if (input.baseDigest !== digest) return { ok: false, error: "changed-outside", digest };
+            deletedTeams.add(input.file); return { ok: true };
+          }
           case "api.boardTeamSave": {
             if (scenario === "teams-changed-outside" && input.baseDigest !== "a".repeat(64)) return { ok: false, error: "changed-outside", digest: "a".repeat(64) };
             const team = JSON.parse(input.text);
-            const entry = { file: input.file, title: team.name, team, errors: [] };
+            const entry = { file: input.file, title: team.name, team, errors: [], digest: "fixture" };
             savedTeams.set(input.file, entry);
             return { ok: true, file: input.file, digest: "fixture", entry };
           }
@@ -447,7 +453,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }
             if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
             return { ...boardTeamsFixture, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...boardTeamsFixture.presets, { ...boardTeamsFixture.presets[0], id: "saved-preset", team: { ...boardTeamsFixture.presets[0].team, name: "Saved preset" } }] : boardTeamsFixture.presets,
-              files: boardTeamsFixture.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => savedTeams.get(entry.file) ?? entry), usage: teamUsageUnavailable ? null : boardTeamsFixture.usage };
+              files: boardTeamsFixture.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => ({ ...(savedTeams.get(entry.file) ?? entry), digest: revisions.get(entry.file) ?? "fixture" })), usage: teamUsageUnavailable ? null : boardTeamsFixture.usage };
           }
           case "api.openBoardTeam": {
             if (scenario !== "teams-open-error") return { ok: true };
@@ -459,7 +465,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (input.projectId !== "web") return { ok: false, error: "missing" };
             if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
             const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
-            return file?.team ? { ok: true, text: JSON.stringify(file.team), digest: "fixture" } : { ok: false, error: "missing" };
+            if (!file?.team) return { ok: false, error: "missing" };
+            const { version, ...other } = file.team;
+            return { ok: true, text: JSON.stringify({ unknownField: "kept", ...other }), digest: revisions.get(input.file) ?? "fixture" };
           }
           case "api.runs": {
             if (!activityScene || scenario === "activity-empty" || (input.projectId && input.projectId !== "web")) return { entries: [], total: 0, nextCursor: null };

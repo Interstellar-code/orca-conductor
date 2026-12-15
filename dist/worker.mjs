@@ -25517,7 +25517,7 @@ function factoryStaffingAllowed(items, state, run, now2) {
 
 // src/worker/plan-import.ts
 import { execFile as execFile2 } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { lstat as lstat3, open as open4, realpath as realpath2 } from "node:fs/promises";
 import { join as join7, relative as relative2, sep as sep2 } from "node:path";
@@ -26213,6 +26213,7 @@ none
 `;
 
 // src/worker/teams.ts
+import { createHash as createHash4 } from "node:crypto";
 import { mkdir as mkdir3, readdir as readdir2, readFile as readFile3, writeFile } from "node:fs/promises";
 import { join as join6 } from "node:path";
 var TeamDirectoryReadError = class extends Error {
@@ -26230,16 +26231,19 @@ async function teamFiles(root) {
     const file2 = `${TEAMS_DIR}/${name2}`;
     const title2 = name2.slice(0, -TEAM_SUFFIX.length);
     let text2;
+    let digest6;
     try {
       if (!entry.isFile()) throw new Error("Not a regular file.");
-      text2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile3(join6(dir, name2)));
+      const bytes = await readFile3(join6(dir, name2));
+      digest6 = createHash4("sha256").update(bytes).digest("hex");
+      text2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch (reason2) {
       const error62 = reason2;
-      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true });
+      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true, digest: null });
       continue;
     }
     const parsed = parseTeam(text2);
-    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [] } : { file: file2, title: title2, team: null, errors: parsed.errors });
+    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [], digest: digest6 } : { file: file2, title: title2, team: null, errors: parsed.errors, digest: digest6 });
   }
   return files;
 }
@@ -26491,7 +26495,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
 async function readPlan(root, path) {
   if (!path.endsWith(".md")) throw new Error("A plan must be a .md file.");
   const file2 = await readWorkspaceFile(root, path, MAX_PLAN_BYTES);
-  return { ...file2, digest: `sha256:${createHash4("sha256").update(file2.bytes).digest("hex")}` };
+  return { ...file2, digest: `sha256:${createHash5("sha256").update(file2.bytes).digest("hex")}` };
 }
 async function readPlanDigest(root, path) {
   return (await readPlan(await realpath2(root), path)).digest;
@@ -35194,7 +35198,7 @@ function createGithubClient(options) {
 }
 
 // src/worker/intake-store.ts
-import { createHash as createHash5, randomBytes as randomBytes2, randomUUID as randomUUID7 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID7 } from "node:crypto";
 import { lstat as lstat4, mkdir as mkdir6, readFile as readFile11, readdir as readdir6, rename as rename3, unlink as unlink5 } from "node:fs/promises";
 import { join as join16 } from "node:path";
 var nonempty = external_exports.string().min(1);
@@ -35283,7 +35287,7 @@ var IntakeStoreError = class extends Error {
     this.name = "IntakeStoreError";
   }
 };
-var digest3 = (key5) => createHash5("sha256").update(key5).digest("hex");
+var digest3 = (key5) => createHash6("sha256").update(key5).digest("hex");
 var sendFile = (projectId2, sendId) => `send-${digest3(JSON.stringify([projectId2, sendId]))}.json`;
 var claimFile = (key5) => `claim-${digest3(key5)}.json`;
 var attemptFile = (projectId2, attemptId) => `attempt-${digest3(JSON.stringify([projectId2, attemptId]))}.json`;
@@ -36927,7 +36931,7 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
 }
 
 // src/worker/workstream-flows.ts
-import { createHash as createHash6, randomUUID as randomUUID8 } from "node:crypto";
+import { createHash as createHash7, randomUUID as randomUUID8 } from "node:crypto";
 import { constants as constants4 } from "node:fs";
 import { link, lstat as lstat5, mkdir as mkdir7, open as open6, readdir as readdir7, realpath as realpath3, unlink as unlink6 } from "node:fs/promises";
 import { join as join17 } from "node:path";
@@ -37115,7 +37119,7 @@ async function readFlow(path, id9, onSource) {
     const result2 = parseFlow(text2);
     if (!result2.ok) return { id: id9, path, code: result2.code, message: result2.message, ...result2.path && { issuePath: result2.path } };
     onSource?.(text2);
-    return { id: id9, path, flow: result2.flow, digest: createHash6("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
+    return { id: id9, path, flow: result2.flow, digest: createHash7("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
   } catch {
     return unreadable(id9, path);
   }
@@ -37303,7 +37307,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
         }
       }
       const modifiedAt = (await lstat5(path)).mtime.toISOString();
-      const digest6 = createHash6("sha256").update(body).digest("hex");
+      const digest6 = createHash7("sha256").update(body).digest("hex");
       return { ...project4, ...flowView({ id: id9, path, flow, modifiedAt, digest: digest6 }, context) };
     } catch {
       return failure5("write_failed", path, "Could not write this workstream file.");
@@ -37611,7 +37615,7 @@ function createBoardApi({ adapter, changed }) {
 }
 
 // src/worker/team-board-files.ts
-import { createHash as createHash7, randomUUID as randomUUID9 } from "node:crypto";
+import { createHash as createHash8, randomUUID as randomUUID9 } from "node:crypto";
 import { constants as constants5 } from "node:fs";
 import { chmod, link as link2, lstat as lstat6, mkdir as mkdir9, open as open7, realpath as realpath4, unlink as unlink7, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join19 } from "node:path";
@@ -37655,7 +37659,7 @@ async function readFileAt(path) {
   try {
     if (!(await handle.stat()).isFile()) throw new Error("Unsafe team file.");
     const bytes = await handle.readFile();
-    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash7("sha256").update(bytes).digest("hex") };
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash8("sha256").update(bytes).digest("hex") };
   } finally {
     await handle.close();
   }
@@ -37725,11 +37729,12 @@ async function saveBoardTeamFile(context, input3) {
       });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
+    const digest6 = createHash8("sha256").update(input3.text).digest("hex");
     return {
       ok: true,
       file: input3.file,
-      digest: createHash7("sha256").update(input3.text).digest("hex"),
-      entry: { file: input3.file, title: teamTitle(parsed.team, input3.file), team: parsed.team, errors: [] }
+      digest: digest6,
+      entry: { file: input3.file, title: teamTitle(parsed.team, input3.file), team: parsed.team, errors: [], digest: digest6 }
     };
   } finally {
     await lock.release();
@@ -37766,13 +37771,13 @@ async function deleteBoardTeamFile(context, input3, usageOf) {
 }
 
 // src/worker/project-protection-lock.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 import { realpath as realpath5 } from "node:fs/promises";
 import { isAbsolute as isAbsolute6, join as join20 } from "node:path";
 async function projectKey(root) {
   if (!isAbsolute6(root)) throw new Error("Project root must be an absolute path.");
   const canonical = await realpath5(root);
-  return createHash8("sha256").update(canonical).digest("hex");
+  return createHash9("sha256").update(canonical).digest("hex");
 }
 async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
   const key5 = await projectKey(root);
@@ -38265,7 +38270,7 @@ function boardActivity(deps) {
 }
 
 // src/worker/board-archive-api.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 var reopenMessages = {
   "run-gone": "The ended run is no longer available.",
   "item-gone": "The work item is no longer available.",
@@ -38330,7 +38335,7 @@ function createBoardArchiveApi(deps) {
     }
     const q = input3.q?.trim().toLocaleLowerCase() || void 0;
     const direction = input3.sort === "oldest" ? 1 : -1;
-    const queryKey = createHash9("sha256").update(JSON.stringify([
+    const queryKey = createHash10("sha256").update(JSON.stringify([
       projectId2,
       q,
       input3.workstream,
@@ -44288,7 +44293,7 @@ async function gatePass({ items, writer, project: project4, state, clock, log })
 }
 
 // src/worker/board-inbox-actions.ts
-import { createHash as createHash10, randomUUID as randomUUID14 } from "node:crypto";
+import { createHash as createHash11, randomUUID as randomUUID14 } from "node:crypto";
 import { closeSync as closeSync2, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync2, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join28, resolve as resolve4 } from "node:path";
 var queues2 = /* @__PURE__ */ new Map();
@@ -44307,7 +44312,7 @@ function syncDirectory2(dir) {
 function createBoardInboxActions(dir, api, stateRoot, store2) {
   const root = resolve4(dir, "board-inbox-journal");
   const file2 = (key5) => {
-    const name2 = createHash10("sha256").update(key5).digest("hex") + ".json";
+    const name2 = createHash11("sha256").update(key5).digest("hex") + ".json";
     validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name2);
     return join28(root, name2);
   };

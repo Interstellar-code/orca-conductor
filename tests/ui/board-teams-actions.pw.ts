@@ -126,7 +126,33 @@ test("Delete confirms, reports the deleted file, and stays off while a stage use
   expect(calls).toMatchObject([{ input: { file: spareFile, baseDigest: "fixture" } }]);
 });
 
+test("a stale delete refuses, refreshes the shown digest, then deletes after confirmation", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", production: true });
+  await page.getByRole("button", { name: /qa-unused.*QA spare/ }).click();
+  await page.getByRole("button", { name: "Delete team" }).click();
+  await page.evaluate((file) => (window as unknown as { __boardFixture: { changeTeam(file: string): void } }).__boardFixture.changeTeam(file), spareFile);
+  await page.getByRole("alert").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The team file changed" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Team" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete team" }).click();
+  await page.getByRole("alert").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Deleted the team file" })).toBeVisible();
+  const calls = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input: { baseDigest: string } }[] }).__boardRequests.filter(({ name }) => name === "api.boardTeamDelete"));
+  expect(calls.map(({ input }) => input.baseDigest)).toEqual(["fixture", "changed-digest"]);
+});
+
 test("an outside change keeps the draft and Overwrite saves it", async ({ page }) => {
+  await page.addInitScript(() => {
+    let bridge: typeof window.orca;
+    let attempts = 0;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = (name: string, input: unknown) => name === "api.boardTeamSave" && (input as { baseDigest?: string }).baseDigest === "a".repeat(64)
+        ? new Promise((resolve, reject) => { attempts += 1; (window as unknown as { overwriteAttempts: number }).overwriteAttempts = attempts; (window as unknown as { releaseOverwrite(): void }).releaseOverwrite = () => { void request(name, input).then(resolve, reject); }; })
+        : request(name, input);
+    } });
+  });
   await openBoardPage(page, { tab: "teams", scenario: "teams-changed-outside", production: true });
   await page.getByRole("button", { name: /plan-build.*Build/ }).click();
   await page.getByRole("button", { name: "Edit team" }).click();
@@ -139,11 +165,16 @@ test("an outside change keeps the draft and Overwrite saves it", async ({ page }
   await page.getByRole("button", { name: /Name$/ }).click();
   await page.getByLabel("Team name").fill("Later edit");
   await bar.getByRole("button", { name: "Overwrite" }).dblclick({ force: true });
+  await expect(bar.getByRole("button", { name: "Overwrite" })).toBeDisabled();
+  expect(await page.evaluate(() => (window as unknown as { overwriteAttempts: number }).overwriteAttempts)).toBe(1);
+  await page.evaluate(() => (window as unknown as { releaseOverwrite(): void }).releaseOverwrite());
   await expect(page.getByRole("status").filter({ hasText: "runs already going keep the old team" })).toHaveCount(1);
   const saves = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input: { file: string; baseDigest?: string } }[] }).__boardRequests.filter(({ name }) => name === "api.boardTeamSave"));
   expect(saves).toHaveLength(2);
   expect(saves).toMatchObject([{ input: { file: buildFile } }, { input: { file: buildFile, baseDigest: "a".repeat(64) } }]);
   await expect(page.getByText("Later edit", { exact: true })).toBeVisible();
+  await page.evaluate((file) => (window as unknown as { __boardFixture: { changeTeam(file: string): void } }).__boardFixture.changeTeam(file), buildFile);
+  await expect(page.getByText("Changed outside.", { exact: true })).toBeVisible();
 });
 
 for (const destination of ["tab", "project"] as const) {

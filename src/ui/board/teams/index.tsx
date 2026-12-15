@@ -67,23 +67,23 @@ function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onSta
   </div>;
   return <div className="tm-page">
     <header className="tm-bar">
-      <button type="button" className="tm-back" onClick={onBack}>← Teams</button>
+      <button type="button" className="tm-back" onClick={onBack}>{t("board.teams.back")}</button>
       <span className="tm-crumb" aria-hidden>›</span>
-      <select className="select tm-picker" aria-label="Team" value={entry.file} onChange={(event) => onPick(event.target.value)}>{files.some((file) => file.file === entry.file) ? null : <option value={entry.file}>{entry.title} · {stem(entry.file)}</option>}{files.map((file) => <option key={file.file} value={file.file}>{file.title} · {stem(file.file)}</option>)}</select>
+      <select className="select tm-picker" aria-label={t("board.teams.teamPicker")} value={entry.file} onChange={(event) => onPick(event.target.value)}>{files.some((file) => file.file === entry.file) ? null : <option value={entry.file}>{entry.title} · {stem(entry.file)}</option>}{files.map((file) => <option key={file.file} value={file.file}>{file.title} · {stem(file.file)}</option>)}</select>
       {usage !== null && <span className={`tm-used${usage.length ? "" : " tm-unused"}`}>{usedText(usage)}</span>}
       <span className="tm-bar-spacer" />
       {validity}
-      {team ? <><Button onClick={() => onEdit("start")}>Edit team</Button><Button disabled={!!check?.errors} onClick={onPreset}>Save as preset</Button><button ref={startRef} className="btn primary" disabled={!!check?.errors} onClick={() => onStart(startRef.current!)}>Start a session</button></> : !entry.unreadable &&
-        <button className="btn" type="button" onClick={onOpen} aria-expanded={source !== null}>{source === null ? "View source" : "Hide source"}</button>}
+      {team ? <><button type="button" className="btn" data-team-edit onClick={() => onEdit("start")}>{t("board.teams.editTeam")}</button><Button disabled={!!check?.errors} onClick={onPreset}>{t("board.teams.saveAsPreset")}</Button><button ref={startRef} className="btn primary" disabled={!!check?.errors} onClick={() => onStart(startRef.current!)}>{t("board.teams.startSession")}</button></> : !entry.unreadable &&
+        <button className="btn" type="button" onClick={onOpen} aria-expanded={source !== null}>{t(source === null ? "board.teams.viewSource" : "board.teams.hideSource")}</button>}
     </header>
     {presetForm}
     {!team ? <div className="tm-body">
       <section className="tm-section">
-        <h3>{entry.unreadable ? "Could not read team file" : "Invalid team file"}</h3>
+        <h3>{entry.unreadable ? t("board.teams.unreadableFile") : t("board.teams.invalidFile")}</h3>
         <code>{entry.file}</code>
         <ul className="tm-errors">{entry.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>
         {usedBy}
-        {source !== null && <pre className="tm-pre tm-source" tabIndex={0} aria-label="Team file source">{source}</pre>}
+        {source !== null && <pre className="tm-pre tm-source" tabIndex={0} aria-label={t("board.teams.fileSource")}>{source}</pre>}
       </section>
     </div> : <div className="tm-body">
       {usedBy}
@@ -91,9 +91,9 @@ function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onSta
       {check?.issues.map((issue, index) => <p className={issue.level === "error" ? "tm-invalid" : "tm-warning"} key={index}>{issue.message}</p>)}
       {check?.errors ? <p className="tm-invalid">{t("board.teams.startInvalid")}</p> : null}
       <TeamBlocks team={toDraft(team as unknown as Record<string, unknown>).team} name={entry.title} file={entry.file} onEdit={onEdit} />
-      <div className="row"><Button onClick={onCopy}>Copy as new team</Button><button ref={deleteRef} className="btn" disabled={deleting || usage === null || usage.length > 0} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onPrepareDelete().then(setConfirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); }); }}>Delete team</button></div>
+      <div className="row"><Button onClick={onCopy}>{t("board.teams.copyTeam")}</Button><button ref={deleteRef} className="btn" disabled={deleting || usage === null || usage.length > 0} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onPrepareDelete().then(setConfirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); }); }}>{t("board.teams.deleteTeam")}</button></div>
       {usage === null ? <p>{t("board.teams.deleteUsageUnavailable")}</p> : usage.length ? <p>{t("board.teams.deleteUsed")} {usage.map((ref) => onStage ? <button className="tm-link" type="button" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage(ref)}>{ref.label}</button> : <span key={`${ref.workstreamId}:${ref.blockId}`}>{ref.label}</span>)} {t("board.teams.deleteUsedEnd")}</p> : null}
-      {confirmDelete ? <div role="alert"><span>{t("board.teams.deleteConfirm", { file: entry.file })}</span> <button ref={keepRef} className="btn" disabled={deleting} onClick={() => { setConfirmDelete(null); deleteRef.current?.focus(); }}>Keep it</button> <Button variant="danger" disabled={deleting} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onDelete(confirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); setConfirmDelete(null); }); }}>Delete</Button></div> : null}
+      {confirmDelete ? <div role="alert"><span>{t("board.teams.deleteConfirm", { file: entry.file })}</span> <button ref={keepRef} className="btn" disabled={deleting} onClick={() => { setConfirmDelete(null); deleteRef.current?.focus(); }}>{t("board.teams.keepIt")}</button> <Button variant="danger" disabled={deleting} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onDelete(confirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); setConfirmDelete(null); }); }}>{t("board.teams.delete")}</Button></div> : null}
       <p className="tm-preset-origin">{t("board.teams.runsKeepTeam")}</p>
     </div>}
   </div>;
@@ -120,6 +120,9 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
   const listHeading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [focusList, setFocusList] = useState(false);
+  const [focusEdit, setFocusEdit] = useState(false);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const noticeProject = useRef<string | null>(null);
   const presetFlight = useRef(false);
   const [deletePreset, setDeletePreset] = useState<string | null>(null);
   const [destination, setDestination] = useState<string | null>(null);
@@ -129,7 +132,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
   const allProjects = "allProjects" in scope;
   const operation = useRef(0);
   const closeWizard = () => { ++operation.current; setWizard(null); setWizardDirty(false); setConflict(null); };
-  const closeWizardAndRestore = () => { closeWizard(); opener.current?.focus(); };
+  const closeWizardAndRestore = () => { closeWizard(); setFocusEdit(true); };
   useLeaveGuard(!!wizard && wizardDirty, "Discard your changes to this team?", closeWizardAndRestore);
   // A committed save starts a new poll so a read started before the write cannot replace the receipt.
   const key = projectId ? JSON.stringify([projectId, created?.projectId === projectId ? created.revision : 0]) : null;
@@ -143,7 +146,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     setStartedRun(null);
     setPresetName(null);
     setPresetError("");
-    setNotice((old) => !selected && old === t("board.teams.deleted") ? old : "");
+    setNotice((old) => !selected && noticeProject.current === projectId && old === t("board.teams.deleted") ? old : "");
     return () => { ++operation.current; };
   }, [projectId, selected, allProjects]);
   useEffect(() => {
@@ -158,7 +161,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     }
   }, [destination, wizard, projectId, go]);
   useEffect(() => { if (previousRefresh.current !== refreshKey) { previousRefresh.current = refreshKey; retry(); } }, [refreshKey, retry]);
-  useLayoutEffect(() => { if (focusList && listHeading.current) { listHeading.current.focus(); setFocusList(false); } }, [focusList]);
+  useLayoutEffect(() => { if (focusList && listHeading.current) { listHeading.current.focus(); setFocusList(false); } if (focusEdit && !wizard && pageRef.current) { pageRef.current.querySelector<HTMLButtonElement>('[data-team-edit]')?.focus(); setFocusEdit(false); } });
   const entry = value ? value.files.find((file) => file.file === selected)
     : created && created.projectId === projectId && created.entry.file === selected ? created.entry : undefined;
   const runAction = (action: (isCurrent: () => boolean) => Promise<void>) => {
@@ -196,20 +199,14 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
       const result = await call("boardTeamRead", { projectId, file });
       if (!result.ok) throw new Error(result.error === "missing" ? t("board.teams.editMissing") : t("board.teams.editFailed"));
       const decoded = decodeTeam({ kind: "text", text: result.text });
-      if (decoded.kind !== "team") throw new Error("The team file cannot be edited without losing fields.");
+      if (decoded.kind !== "team") throw new Error(t("board.teams.editUnsafe"));
       if (isCurrent()) { setWizardDirty(false); setConflict(null); setWizardKey((key) => key + 1); setWizard({ projectId, initial: decoded.team, fileName: stem(file), file, digest: result.digest, step }); }
     });
   };
   const prepareDelete = async (file: TeamFile): Promise<string | null> => {
-    if (!projectId) return null;
-    try {
-      const result = await call("boardTeamRead", { projectId, file: file.file });
-      const decoded = result.ok ? decodeTeam({ kind: "text", text: result.text }) : null;
-      if (!result.ok || !decoded || decoded.kind !== "team" || JSON.stringify(decoded.team) !== JSON.stringify(toDraft(file.team as unknown as Record<string, unknown>).team)) {
-        setOpenError(t("board.teams.deleteChanged")); retry(); return null;
-      }
-      return result.digest;
-    } catch { setOpenError(t("board.teams.deleteChanged")); retry(); return null; }
+    setOpenError(null);
+    if (!file.digest) { setOpenError(t("board.teams.deleteChanged")); retry(); return null; }
+    return file.digest;
   };
   const removeTeam = async (file: string, digest: string) => {
     if (!projectId) return;
@@ -217,7 +214,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     try {
       const result = await call("boardTeamDelete", { projectId, file, baseDigest: digest });
       if (!result.ok) throw new Error(result.error === "team-in-use" ? t("board.teams.deleteUsedRefusal") : result.error === "usage-unavailable" ? t("board.teams.deleteUsageUnavailable") : t("board.teams.deleteChanged"));
-      if (operation.current === revision) { setCreated(null); setNotice(t("board.teams.deleted")); setFocusList(true); retry(); go({ tab: "teams", projectId }); }
+      if (operation.current === revision) { setCreated(null); noticeProject.current = projectId; setNotice(t("board.teams.deleted")); setFocusList(true); retry(); go({ tab: "teams", projectId }); }
     } catch (reason) { if (operation.current === revision) { setOpenError(reason instanceof Error ? reason.message : String(reason)); retry(); } }
   };
   const save = async (team: TeamDraft, fileName: string, acknowledgedDigest?: string) => {
@@ -225,6 +222,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     const revision = ++operation.current;
     const file = wizard.file ?? `.conductor/teams/${fileName}${TEAM_SUFFIX}`;
     const result = await call("boardTeamSave", { projectId, file, text: encodeTeam({ kind: "team", team }).text, ...(wizard.file ? { baseDigest: acknowledgedDigest ?? wizard.digest } : { create: true }) });
+    if (operation.current !== revision) return;
     if (!result.ok) {
       if (result.error === "changed-outside" && result.digest) { setConflict(result.digest); return; }
       if (result.error === "invalid" && result.errors?.length) throw new Error(result.errors.join("; "));
@@ -266,7 +264,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
         if (!entry?.team) return;
         const { preset: _preset, ...team } = entry.team;
         const result = await call("savePreset", { preset: { team: { ...team, name } }, createOnly: true });
-        if (!result.ok) throw new Error(result.errors.join("; "));
+        if (!result.ok) throw new Error(result.errors.some((error) => /^name: another preset is also called /.test(error)) ? t("board.teams.presetExists") : result.errors.join("; "));
         if (isCurrent()) { setNotice(t("board.teams.presetSaved", { name })); setPresetName(null); retry(); }
       } catch (reason) { if (isCurrent()) setPresetError(reason instanceof Error ? reason.message : String(reason)); }
       finally { presetFlight.current = false; setPresetBusy(false); }
@@ -276,37 +274,37 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
     <label className="tm-preset-field">{t("board.teams.presetName")}<input className="input" value={presetName} autoFocus onChange={(event) => setPresetName(event.target.value)} /></label>
     {presetError ? <p className="tm-invalid" role="alert">{presetError}</p> : null}
     <span className="tm-head-spacer" />
-    <Button onClick={() => { setPresetName(null); setPresetError(""); }}>Cancel</Button>
-    <Button variant="primary" disabled={presetBusy} onClick={savePreset}>Save preset</Button>
+    <Button onClick={() => { setPresetName(null); setPresetError(""); }}>{t("board.teams.cancel")}</Button>
+    <Button variant="primary" disabled={presetBusy} onClick={savePreset}>{t("board.teams.savePreset")}</Button>
   </form> : null;
   const counts = (team: Team): string => `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"} · ${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}`;
   /** A preset row leaves a zero count out: "2 roles", not "2 roles · 0 candidates". */
   const presetCounts = (team: Team): string => [team.roles.length ? `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"}` : "", team.candidates.length ? `${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}` : ""].filter(Boolean).join(" · ");
-  return <div className="tm-root">
+  return <div className="tm-root" ref={pageRef}>
     {"allProjects" in scope && projects.length > 0 && <label className="row tm-project">Project <select className="select" value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
       {!projectId && <option value="" disabled>Select a project</option>}
       {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
     </select></label>}
     {!projectId ? <p>Select a project to see its teams.</p> : <>
-      {error && <div role="alert" className="fb-error">Could not load teams: {error} <Button size="sm" onClick={retry}>Retry</Button></div>}
+      {error && <div role="alert" className="fb-error">{t("board.teams.loadFailed", { error })} <Button size="sm" onClick={retry}>{t("board.teams.retry")}</Button></div>}
       {openError && <p role="alert" className="fb-error">{openError}</p>}
       {notice && <p role="status">{notice} {startedRun && <button type="button" className="tm-link" onClick={() => go({ tab: "runs", run: startedRun }, { from: "teams" })}>{t("board.teams.openSession")}</button>}</p>}
       {starting && entry?.team && projectId ? <StartModal team={toDraft(entry.team as unknown as Record<string, unknown>).team} check={problemsOf(toDraft(entry.team as unknown as Record<string, unknown>).team)} boardProjectId={projectId} onClose={() => { setStarting(false); opener.current?.focus(); }} onStarted={(_path, terminalId) => { setStarting(false); setStartedRun(null); setNotice(t("board.teams.sessionStarted", { name: entry.title })); runAction(async (isCurrent) => { const rows = await call("boardRuns", { projectId }); if (isCurrent()) setStartedRun(rows.find((row) => row.leadId === terminalId)?.id ?? null); }); }} /> : null}
       {!value && !entry && !error && <div role="status" className="row"><Spinner /> Loading teams…</div>}
-      {!wizard && value?.usage === null && <p className="tm-usage-note" role="status">Workstream usage is unavailable. <Button size="sm" onClick={retry}>Retry usage</Button></p>}
+      {!wizard && value?.usage === null && <p className="tm-usage-note" role="status">Workstream usage is unavailable. <Button size="sm" onClick={retry}>{t("board.teams.retryUsage")}</Button></p>}
       {value && wizard && wizard.projectId === projectId ? <Wizard key={wizardKey} initial={wizard.initial} saved={wizard.file ? wizard.initial : undefined} initialStep={wizard.step} fileName={wizard.fileName} presets={value.presets}
         copy={wizard.copy} presetId={wizard.presetId} taken={value.files.map((file) => stem(file.file))} facts={facts} outside={!!conflict} onReload={() => wizard.file && startEdit(wizard.file, wizard.step ?? "start")} onOverwrite={(team, fileName) => save(team, fileName, conflict ?? undefined)} onDirtyChange={setWizardDirty} onCancel={closeWizardAndRestore} onSave={save} />
         : selected ? entry ? <TeamDetail key={entry.file} entry={entry} files={value?.files ?? [entry]} usage={!value?.usage ? null : value.usage[entry.file] ?? []}
           source={source} onBack={() => go({ tab: "teams", projectId })} onOpen={() => open(entry)} onCopy={() => startCopy(entry.file)} onPick={(file) => { setCreated(null); go({ tab: "teams", projectId, team: file }); }}
           presetForm={presetForm} onEdit={(step) => startEdit(entry.file, step)} onPreset={() => { setPresetName(entry.title); setPresetError(""); }} onStart={(button) => { opener.current = button; setStarting(true); }} onPrepareDelete={() => prepareDelete(entry)} onDelete={(digest) => removeTeam(entry.file, digest)}
           onStage={hasWorkstreams ? (ref) => go({ tab: "workstreams", projectId, workstream: ref.workstreamId, block: ref.blockId }, { from: "teams" }) : undefined} />
-          : value && <p>Team not found. <button type="button" className="tm-link" onClick={() => go({ tab: "teams", projectId })}>Back to Teams</button></p>
+          : value && <p>Team not found. <button type="button" className="tm-link" onClick={() => go({ tab: "teams", projectId })}>{t("board.teams.backToTeams")}</button></p>
         : value && <>
         <header className="tm-head">
           <span className="tm-head-icon"><Icon name="users" size={18} /></span>
           <span className="tm-head-t"><h2 ref={listHeading} tabIndex={-1}>Teams</h2><small>{t("board.teams.listIntroBefore")} <code>{t("board.teams.teamsPath")}</code>. {t("board.teams.listIntroAfter")}</small></span>
           <span className="tm-head-spacer" />
-          <Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>+ New team</Button>
+          <Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>{t("board.teams.newTeam")}</Button>
         </header>
         {value.files.length ? <div className="tm-grid">{value.files.map((file) => {
           const usage = value.usage === null ? null : value.usage[file.file] ?? [];
@@ -333,8 +331,8 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
             <small>{metaLine(preset.team)}{presetCounts(preset.team) ? ` · ${presetCounts(preset.team)}` : ""} · {PRESET_TEAMS.some(({ id }) => id === preset.id) ? t("board.teams.builtIn") : t("board.teams.savedByYou")}</small>
           </span>
           <span className="tm-preset-spacer" />
-          <Button onClick={() => { const initial = fromPreset(preset); setWizard({ projectId, initial: initial.team, fileName: initial.fileName, presetId: preset.id }); }}>Copy to project</Button>
-          {!PRESET_TEAMS.some(({ id }) => id === preset.id) ? deletePreset === preset.id ? <><Button onClick={() => setDeletePreset(null)}>Keep it</Button><Button onClick={() => runAction(async (isCurrent) => { const result = await call("deletePreset", { id: preset.id }); if (!result.ok) throw new Error("Could not delete the preset."); if (isCurrent()) { setDeletePreset(null); retry(); } })}>Confirm delete</Button></> : <Button onClick={() => setDeletePreset(preset.id)}>Delete</Button> : null}
+          <Button onClick={() => { const initial = fromPreset(preset); setWizard({ projectId, initial: initial.team, fileName: initial.fileName, presetId: preset.id }); }}>{t("board.teams.copyToProject")}</Button>
+          {!PRESET_TEAMS.some(({ id }) => id === preset.id) ? deletePreset === preset.id ? <><Button onClick={() => setDeletePreset(null)}>{t("board.teams.keepIt")}</Button><Button onClick={() => runAction(async (isCurrent) => { const result = await call("deletePreset", { id: preset.id }); if (!result.ok) throw new Error(t("board.teams.presetDeleteFailed")); if (isCurrent()) { setDeletePreset(null); retry(); } })}>{t("board.teams.confirmDelete")}</Button></> : <Button onClick={() => setDeletePreset(preset.id)}>{t("board.teams.delete")}</Button> : null}
         </div>)}</div> : <p>No presets available.</p>}
       </>}
     </>}
