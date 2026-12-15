@@ -1155,10 +1155,17 @@ export const STRINGS = {
     "pauseAll": "Pause all projects",
     "resumeAll": "Resume all projects",
     "mixed": "Paused {{paused}} of {{total}}",
-    "failedOne": "Could not {{action}} {{project}}: {{error}}",
-    "failedAll": "Could not {{action}} these projects: {{errors}}",
     "resumeUnavailable": "Resume is unavailable here.",
-    "resumeAllUnavailable": "Resume all is unavailable here."
+    "review": "Review factory changes",
+    "reviewSidebar": "Review this action in the Conductor sidebar.",
+    "approve": "Approve",
+    "decline": "Decline",
+    "applying": "Applying changes and reading factory status…",
+    "unconfirmed": "Some project changes could not be confirmed.",
+    "catalogChanged": "The project list changed. Refresh to see the current factory state.",
+    "resumeIndividually": "Resume each remaining project individually from its Conductor sidebar.",
+    "writeError": "Change failed: {{error}}",
+    "readError": "Status: {{error}}"
    },
    "banner": {
     "paused": "Factory paused.",

@@ -45,7 +45,7 @@ import type { EventLog } from "./event-log";
 import { readPlanDigest } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
-import { FactoryState, factoryHeldCount } from "./factory-state";
+import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
 import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
@@ -508,13 +508,17 @@ export function createApi(deps: ApiDeps) {
     });
   }
 
-  async function factoryControl(selector: ProjectSelector, pause = false, source: "panel" | "cli" | "socket" = "socket"): Promise<FactoryStatusResult> {
+  async function factoryControl(selector: ProjectSelector, pause = false, source: "panel" | "cli" | "socket" = "socket",
+    reviewed?: ReviewedFactoryControl): Promise<FactoryStatusResult> {
     if (!factorySelectorSchema.safeParse(selector).success) {
       return { ok: false, error: { code: "invalid_selector", path: "", message: "Select one factory project." } };
     }
     const project = await factoryRoot(adapter, selector);
     if (!project.ok) return project;
     const { projectId, root } = project;
+    if (reviewed && root !== reviewed.path) {
+      return { ok: false, error: { code: "invalid_selector", path: root, message: "The project root changed after review." } };
+    }
     const before = await factoryState.isPaused(projectId);
     if (!before.ok) return { ok: false, error: before.error };
     const config = await readFactorySettings(root);
@@ -531,7 +535,7 @@ export function createApi(deps: ApiDeps) {
       };
       const recovered = await replay();
       if (!recovered.ok) return recovered;
-      const result = await factoryState.setPaused(projectId, true, new Date().toISOString(), source);
+      const result = await factoryState.setPaused(projectId, true, new Date().toISOString(), source, reviewed?.guard);
       if (!result.ok) return result;
       change = { changed: result.changed };
       const audited = await replay();
@@ -1075,7 +1079,8 @@ export function createApi(deps: ApiDeps) {
       return { ok: false, error: "There is no accessible factory.json file in this project." };
     },
     factoryStatus: (selector: ProjectSelector = {}) => factoryControl(selector),
-    pause: (selector: ProjectSelector = {}, source: "panel" | "cli" | "socket" = "socket") => factoryControl(selector, true, source),
+    pause: (selector: ProjectSelector = {}, source: "panel" | "cli" | "socket" = "socket", reviewed?: ReviewedFactoryControl) =>
+      factoryControl(selector, true, source, reviewed),
     saveFactorySettings: (input: ProjectSelector & { settings: unknown; expectedRevision: string }, ownerContext?: unknown): Promise<FactorySettingsView> => {
       const { settings, expectedRevision } = input;
       return writeSettings(input, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) =>

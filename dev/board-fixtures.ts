@@ -10,7 +10,7 @@ import type { TeamsView } from "../src/ui/board/teams";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 
 export const scenarios = [
-  "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
+  "running", "quiet", "paused", "all-projects", "all-paused", "bulk-open-error", "bulk-scope-unresolved", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard", "inbox-duplicate", "inbox-resume", "inbox-recovery", "inbox-review",
   "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
@@ -26,7 +26,7 @@ const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const projectId = "web";
 
 export function fixtureFor(scenario: BoardScenario) {
-  const allProjects = scenario === "all-projects" || scenario === "all-paused";
+  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error";
   const quiet = scenario === "quiet";
   const long = scenario === "long-text";
   const projects: BoardProjectView[] = [

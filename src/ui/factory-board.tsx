@@ -7,6 +7,7 @@ import { BoardShell } from "./board/shell";
 import { BoardStrip } from "./board/strip";
 import type { BoardScope } from "./board/tabs";
 import { useBoardData, type BoardReads } from "./board/use-board-data";
+import { useBulkFactory } from "./board/use-bulk-factory";
 import { readWorkstreamDraft } from "./board/workstreams/edit-canvas";
 import { t } from "./i18n";
 import { Button, Empty, Spinner, useNow } from "./kit";
@@ -36,6 +37,21 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     [selection, project, projectId]);
   const registry = useMemo(() => projects && boardRegistry(projects, projectId), [projects, projectId]);
   const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects ?? noProjects);
+  const [readingCatalog, setReadingCatalog] = useState(false);
+  const refreshScope = async () => {
+    if (selection === "all") {
+      setReadingCatalog(true);
+      try {
+        setProjects(await call("boardProjects"));
+        setError(undefined);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+        return;
+      } finally { setReadingCatalog(false); }
+    }
+    refresh();
+  };
+  const bulk = useBulkFactory(selection === "all", projects ?? noProjects, data, loading || readingCatalog, refreshKey, refreshScope);
   const now = useNow();
   useEffect(() => {
     if (projects || error) return;
@@ -86,11 +102,12 @@ function FactoryBoard({ projectId }: { projectId: string }) {
         scope={selection ?? "project"} selectScope={(choice) => {
           if (choice !== selection) changeScope(() => selectScope(choice), choice === "project" ? projectId : undefined);
         }}
-        data={data} now={now} loading={loading} refresh={refresh}
+        data={bulk.data} now={now} loading={loading || readingCatalog} refresh={refreshScope} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })} />
+      {bulk.notice}
       {error && <p role="alert">{error}</p>}
       {draftError && <p role="alert">{t("board.workstreams.edit.recoveryReadFailed", { message: draftError })}</p>}
-    </>} overview={<BoardStrip data={data} allProjects={selection === "all"} now={now} />} />;
+    </>} overview={<BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} />} />;
 }
 
 const noProjects: BoardProjectView[] = [];

@@ -621,6 +621,7 @@
   const reviewListeners = new Map();
   if (params.get("review") === "inbox") window.__wakeInboxReview = () => reviewListeners.get("inbox-review-changed")?.();
   if (workstreamReview) window.__wakeWorkstreamReview = () => reviewListeners.get("workstream-review-changed")?.();
+  if (params.get("review") === "factory") window.__wakeBulkFactory = () => reviewListeners.get("bulk-factory-review-changed")?.();
   let releaseInbox;
   window.__releaseInbox = () => releaseInbox?.();
   window.__resolveInboxSend = () => sessionStorage.setItem(`fake.inbox/${inbox}/resolved`, "1");
@@ -919,6 +920,13 @@
         }
         if (name === "api.answerWorkstream" && workstreamReview) return window.__answerWorkstreamReview(input);
         if (workstreamReview && input?.projectId === "web") input = { ...input, projectId: "project" };
+        if (name === "api.bulkFactoryReview") {
+          if (params.get("review") !== "factory") return false;
+          const review = await window.__readBulkFactory();
+          if (review) reviewListeners.get("bulk-factory-review")?.(review);
+          return !!review;
+        }
+        if (name === "api.answerBulkFactory" && params.get("review") === "factory") return window.__answerBulkFactory(input);
         const method = name.startsWith("api.") ? name.slice(4) : "";
         if (method === "boardTakenOver") {
           const scope = scopeOf(input);
@@ -1134,7 +1142,7 @@
         throw new Error(`fake orca: no handler for ${name}`);
       },
       on: (event, listener) => {
-        if (event.startsWith("inbox-review") || event.startsWith("workstream-review")) {
+        if (event.startsWith("inbox-review") || event.startsWith("workstream-review") || event.startsWith("bulk-factory-review")) {
           reviewListeners.set(event, listener);
           return { dispose() { reviewListeners.delete(event); } };
         }

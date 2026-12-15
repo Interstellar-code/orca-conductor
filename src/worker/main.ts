@@ -42,6 +42,7 @@ import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
 import { registerInboxReview } from "./inbox-review";
+import { registerBulkFactoryReview } from "./bulk-factory-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
 import { createGateService } from "./gates";
@@ -288,12 +289,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         void engine.tick().catch((error) => log(`Factory return dispatch: ${String(error)}`));
         return { lands: result.lands };
       } },
-      resume: { execute: async (_, { projectId, operationId, principal }) => {
+      resume: { execute: async (_, { projectId, operationId, principal, reviewed }) => {
         await recoverFactoryAudit();
         const current = await factoryState.isPaused(projectId);
         if (!current.ok) throw new ApprovalError("APPROVAL_UNREADABLE", current.error.message);
-        if (!current.paused) return { projectId, changed: false };
-        const result = await engine.resume(projectId, operationId, true, principal.via);
+        if (!current.paused && !reviewed) return { projectId, changed: false };
+        const result = await engine.resume(projectId, operationId, true, principal.via, reviewed?.guard);
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
         if (result.changed) void resumeFactoryStaffing(projectId);
         return { projectId, changed: result.changed };
@@ -707,6 +708,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");
+      if (name === "panelScope" && input?.allProjects === false) bulkFactoryReview.leaveAllProjects();
       // Generic requests do not get host authority; only these frame-only settings methods do.
       return toJson(await (handler as (input: unknown, context?: unknown) => unknown)(input ?? {},
         name === "pause" ? (fromPanel(context) ? "panel" : "socket") : settingsWrite ? context : undefined));
@@ -722,8 +724,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       previewRules: routing.previewRules },
     actions: {
       ...factoryActions,
-      pauseAsOwner: { execute: async (_, { projectId, principal }) => {
-        const result = await api.pause({ projectId }, principal.via);
+      pauseAsOwner: { execute: async (_, { projectId, principal, reviewed }) => {
+        const result = await api.pause({ projectId }, principal.via, reviewed);
         if (!result.ok) throw new ApprovalError("APPROVAL_UNREADABLE", result.error.message);
         return { ...result };
       } },
@@ -736,6 +738,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     changed: postChanged,
     lockout: lockoutFile(store.dir, orca.log), log: (message) => orca.log(message),
   });
+  const bulkFactoryReview = registerBulkFactoryReview(orca, factoryState, owner, api, fromBoard);
   await owner.recoverQueueBriefs();
   owner.registerPanels(orca.panels);
   const runChanges = publishRunChanges(store, workItems, (runs) => {
@@ -887,6 +890,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       reviews.stop();
       workstreamReviews.stop();
       workstreamDrafts.dispose();
+      bulkFactoryReview.stop();
       owner.dispose();
       stopSweep();
       retention.stop();
