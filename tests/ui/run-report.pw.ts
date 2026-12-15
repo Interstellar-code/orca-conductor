@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openRun, SIDEBAR_NOW } from "./harness";
+import { openBoardPage } from "./board-harness";
+
+declare global {
+  interface Window {
+    __focused: string[];
+  }
+}
 
 // Browser checks of the run report on the static harness (fake Orca, sample runs from dev/make-fixtures.ts).
 // Structure is checked with ARIA snapshots and the look with screenshots; both live in tests/ui/__snapshots__ and are
@@ -129,6 +136,52 @@ test.describe("Factory report header (F11.5)", () => {
       await expectLook(page, header, `${name}.png`);
     });
   }
+});
+
+test("Answer opens the question in the existing Team board inbox", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 900 });
+  await openRun(page, "question-pending");
+  const header = page.locator(".r-head");
+  const answer = header.getByRole("button", { name: "Answer ui 2 →" });
+  await expect(answer).toBeVisible();
+  await expect(header).toMatchAriaSnapshot({ name: "run-answer-pending.aria.yml" });
+  await expectLook(page, header, "run-answer-pending.png");
+
+  await answer.press("Enter");
+  await expect(page.getByRole("tab", { name: /Team board/ })).toHaveAttribute("aria-selected", "true");
+  const question = page.locator(".r-post").filter({ hasText: "Which dark-mode tokens should the toggle label use?" });
+  await expect(question).toBeFocused();
+  await expect(question).toBeInViewport();
+  await expectLook(page, question, "run-answer-question.png");
+  await expectNoSideScroll(page);
+
+  const focused = () => page.evaluate(() => window.__focused);
+  expect(await focused()).toEqual([]);
+  await page.locator(".r-inbox").getByRole("button", { name: "ui 2", exact: true }).click();
+  await expect.poll(focused).toEqual(["term_ui"]);
+});
+
+for (const run of ["question-answered", "question-archived", "question-closed"]) {
+  test(`${run} does not offer a reply shortcut`, async ({ page }) => {
+    await openRun(page, run);
+    const header = page.locator(".r-head");
+    await expect(header.getByRole("heading", { name: "Dark mode for the settings page" })).toBeVisible();
+    await expect(header.getByRole("button", { name: /^Answer / })).toHaveCount(0);
+  });
+}
+
+test("standalone Where opens Support QA in the board editor", async ({ page }) => {
+  await openBoardPage(page, { production: true });
+  const boardHarness = page.url();
+  await openRun(page, "factory-round-1");
+  await page.goto(`${page.url()}&reportLinks=ready&boardHarness=${encodeURIComponent(boardHarness)}`);
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Support › QA →" }).click();
+  const board = await popup;
+  const stage = board.getByRole("complementary", { name: "QA" });
+  await expect(stage.getByText("Check patch")).toBeVisible();
+  await expect(board.getByRole("button", { name: /Back to Runs/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Reviewer effort not passed to the OMP agent" })).toBeVisible();
 });
 
 test("standalone links open the run's trusted project and show host rejection", async ({ page }) => {

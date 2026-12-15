@@ -23,6 +23,19 @@ test("Runs filters and selects a live or ended report", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("embedded Where opens Support QA in place and preserves the selected run", async ({ page, context }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-stage-link", production: true });
+  await page.getByRole("button", { name: /Second live run/ }).click();
+  const report = page.getByRole("region", { name: "Run report" });
+  await report.getByRole("button", { name: "Support › QA →" }).click();
+  await expect(page.getByRole("complementary", { name: "QA" }).getByText("Check patch")).toBeVisible();
+  expect(context.pages()).toEqual([page]);
+  expect(await page.evaluate(() => window.__boardRequests.some(({ name }) => name === "api.openBoard"))).toBe(false);
+  await page.getByRole("button", { name: /Back to Runs/ }).click();
+  await expect(report.getByRole("heading", { name: "Second live run" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Second live run/ })).toHaveAttribute("aria-current", "true");
+});
+
 test("embedded report opens the run's Teams entry and returns to the selected run", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-board", production: true });
   await page.getByRole("button", { name: /Second live run/ }).click();
