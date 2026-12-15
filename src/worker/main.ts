@@ -611,7 +611,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     && "contributionId" in caller && caller.contributionId === "factory-board";
   const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
   // Only the review protocol is registered; the raw writers have no panel or socket entry point.
-  const workstreamReviews = registerWorkstreamReview(orca.panels, fromBoard, async (command) => {
+  const workstreamReviews = registerWorkstreamReview(orca.panels, fromBoard, async (command, panel) => {
     const { projectId, baseDigest, id, kind } = command;
     const op = kind === "save" ? { kind, id, flow: command.flow } : { kind, id };
     const impact = await workstreamEdits.inspectWorkstream({ projectId, baseDigest, op });
@@ -623,6 +623,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     }
     if (impact.token !== command.expect) throw new Error("The affected items changed. Review the new list before confirming.");
     const { root, name, items, rules, crossLinks, token, draft } = impact;
+    await workstreamDrafts.assertProposalOwner(projectId, root, panel);
     return { command: command.kind === "save" && draft ? { ...command, flow: draft } : command,
       root, name, file: `.conductor/workstreams/${id}.flow.json`, impact: { items, rules, crossLinks, token } };
   }, async ({ command, root }) => {

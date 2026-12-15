@@ -242,7 +242,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               if (saved && saved.frame !== draftFrame) persist({ ...saved, frame: draftFrame });
               return draft;
             }
-            if (saved && saved.frame !== draftFrame) throw new Error("This draft is open in another Board tab.");
+            if (saved && saved.frame !== draftFrame) {
+              if (input.action === "discard") return null;
+              throw new Error("This draft is open in another Board tab.");
+            }
             switch (input.action) {
               case "store": {
                 const next = input.draft;

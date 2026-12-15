@@ -75,17 +75,31 @@ it("only lets the recovering frame update or discard when two Board frames share
   const recovered = request(read, otherFrame);
   const updated = request({ ...store, draft: newer }, otherFrame);
   const lateStore = expect(request(store, board)).rejects.toThrow(/another Board tab/i);
-  const lateDiscard = expect(request(discard, board)).rejects.toThrow(/another Board tab/i);
+  const lateDiscard = expect(request(discard, board)).resolves.toBeNull();
   await expect(recovered).resolves.toEqual(draft);
   await Promise.all([updated, lateStore, lateDiscard]);
   await expect(fixture.boot()(read, otherFrame)).resolves.toEqual(newer);
   // An old frame can explicitly recover again, but gets the newer content before taking ownership.
   await expect(request(read, board)).resolves.toEqual(newer);
-  await expect(request(discard, otherFrame)).rejects.toThrow(/another Board tab/i);
+  fixture.set.mockClear();
+  await expect(request(discard, otherFrame)).resolves.toBeNull();
+  expect(fixture.set).not.toHaveBeenCalled();
+  await expect(request(read, board)).resolves.toEqual(newer);
   await request(discard, board);
   await expect(request({ ...store, draft: newer }, otherFrame)).rejects.toThrow(/another Board tab/i);
   await expect(request(store, board)).rejects.toThrow(/was discarded/i);
   await expect(request(read, board)).resolves.toBeNull();
+});
+
+it("rejects an owner's discard when storage cannot clear it and preserves the checkpoint", async () => {
+  const fixture = setup();
+  const request = fixture.boot();
+  await request(store);
+  fixture.set.mockRejectedValueOnce(new Error("Draft storage unavailable"));
+  await expect(request(discard)).rejects.toThrow("Draft storage unavailable");
+  await expect(request(read)).resolves.toEqual(draft);
+  await expect(request(discard)).resolves.toBeNull();
+  await expect(request(read)).resolves.toBeNull();
 });
 
 it("oversize edits preserve the last backup and a queued discard wins over a slow checkpoint", async () => {

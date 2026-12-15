@@ -13,31 +13,51 @@ const moved = "This draft is open in another Board tab. Reopen Workstreams to re
 export function registerWorkstreamDrafts(adapter: OrcaAdapter, fromBoard: (panel: unknown) => boolean) {
   const { storage, panels } = adapter.orca;
   const running = new Map<string, Promise<unknown>>();
-  return panels.handle("api.workstreamDraft", async (input, context) => {
-    const panel = context?.panel as { id?: unknown } | undefined;
-    const frame = panel?.id;
-    if (!fromBoard(panel) || typeof frame !== "string" || !frame) throw new Error("Open the Workstreams editor to recover a draft.");
+  function boardFrame(panel: unknown): string {
+    if (!fromBoard(panel) || !panel || typeof panel !== "object" || !("id" in panel) || typeof panel.id !== "string" || !panel.id) {
+      throw new Error("Open the Workstreams editor to recover a draft.");
+    }
+    return panel.id;
+  }
+
+  async function serialize<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
+    // Queue before resolving the root, so a slow checkpoint cannot complete after Discard.
+    const next = (running.get(projectId) ?? Promise.resolve()).catch(() => undefined).then(operation);
+    running.set(projectId, next);
+    try { return await next; }
+    finally { if (running.get(projectId) === next) running.delete(projectId); }
+  }
+
+  async function readCheckpoint(projectId: string, root: string) {
+    const key = `workstreams.draft.${digestBrief([projectId, root]).slice(7)}`;
+    const stored = await storage.get(key);
+    const parsed = stored == null ? null : checkpoint.safeParse(stored);
+    if (parsed && !parsed.success) throw new Error("The saved draft cannot be read.");
+    return { key, current: parsed?.data };
+  }
+
+  const registration = panels.handle("api.workstreamDraft", async (input, context) => {
+    const frame = boardFrame(context?.panel);
     const request = workstreamDraftRequest.parse(input);
     const { projectId } = request;
     if (request.action === "store" && Buffer.byteLength(JSON.stringify(request.draft.flow)) > MAX_FLOW_BYTES) {
       throw new Error("The unsaved draft is too large to back up.");
     }
-    // Queue before resolving the root, so a slow checkpoint cannot complete after Discard.
-    const next = (running.get(projectId) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    return serialize(projectId, async () => {
       const project = await factoryRoot(adapter, { projectId });
       if (!project.ok) throw new Error(project.error.message);
-      const key = `workstreams.draft.${digestBrief([projectId, project.root]).slice(7)}`;
-      const stored = await storage.get(key);
-      const parsed = stored == null ? null : checkpoint.safeParse(stored);
-      if (parsed && !parsed.success) throw new Error("The saved draft cannot be read.");
-      const current = parsed?.data;
+      const { key, current } = await readCheckpoint(projectId, project.root);
       const draft = current?.draft ?? null;
       if (request.action === "read") {
         // Recovery transfers write ownership to the frame that actually received the latest checkpoint.
         if (current && current.frame !== frame) await storage.set(key, { ...current, frame });
         return draft;
       }
-      if (current && current.frame !== frame) throw new Error(moved);
+      if (current && current.frame !== frame) {
+        // A stale frame can leave locally without touching the current checkpoint.
+        if (request.action === "discard") return null;
+        throw new Error(moved);
+      }
       if (request.action === "discard") {
         if (draft?.sessionId === request.sessionId) {
           // Keep the frame binding after discard so a late store cannot resurrect the draft.
@@ -53,8 +73,15 @@ export function registerWorkstreamDrafts(adapter: OrcaAdapter, fromBoard: (panel
       }
       return null;
     });
-    running.set(projectId, next);
-    try { return await next; }
-    finally { if (running.get(projectId) === next) running.delete(projectId); }
   });
+  return {
+    dispose: () => registration.dispose(),
+    assertProposalOwner(projectId: string, root: string, panel: unknown) {
+      const frame = boardFrame(panel);
+      return serialize(projectId, async () => {
+        const { current } = await readCheckpoint(projectId, root);
+        if (current && current.frame !== frame) throw new Error(moved);
+      });
+    },
+  };
 }

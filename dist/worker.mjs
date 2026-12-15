@@ -45061,29 +45061,48 @@ var moved = "This draft is open in another Board tab. Reopen Workstreams to reco
 function registerWorkstreamDrafts(adapter, fromBoard) {
   const { storage, panels } = adapter.orca;
   const running = /* @__PURE__ */ new Map();
-  return panels.handle("api.workstreamDraft", async (input2, context) => {
-    const panel = context?.panel;
-    const frame = panel?.id;
-    if (!fromBoard(panel) || typeof frame !== "string" || !frame) throw new Error("Open the Workstreams editor to recover a draft.");
+  function boardFrame(panel) {
+    if (!fromBoard(panel) || !panel || typeof panel !== "object" || !("id" in panel) || typeof panel.id !== "string" || !panel.id) {
+      throw new Error("Open the Workstreams editor to recover a draft.");
+    }
+    return panel.id;
+  }
+  async function serialize(projectId2, operation2) {
+    const next = (running.get(projectId2) ?? Promise.resolve()).catch(() => void 0).then(operation2);
+    running.set(projectId2, next);
+    try {
+      return await next;
+    } finally {
+      if (running.get(projectId2) === next) running.delete(projectId2);
+    }
+  }
+  async function readCheckpoint(projectId2, root) {
+    const key5 = `workstreams.draft.${digestBrief([projectId2, root]).slice(7)}`;
+    const stored = await storage.get(key5);
+    const parsed = stored == null ? null : checkpoint.safeParse(stored);
+    if (parsed && !parsed.success) throw new Error("The saved draft cannot be read.");
+    return { key: key5, current: parsed?.data };
+  }
+  const registration = panels.handle("api.workstreamDraft", async (input2, context) => {
+    const frame = boardFrame(context?.panel);
     const request2 = workstreamDraftRequest.parse(input2);
     const { projectId: projectId2 } = request2;
     if (request2.action === "store" && Buffer.byteLength(JSON.stringify(request2.draft.flow)) > MAX_FLOW_BYTES) {
       throw new Error("The unsaved draft is too large to back up.");
     }
-    const next = (running.get(projectId2) ?? Promise.resolve()).catch(() => void 0).then(async () => {
+    return serialize(projectId2, async () => {
       const project4 = await factoryRoot(adapter, { projectId: projectId2 });
       if (!project4.ok) throw new Error(project4.error.message);
-      const key5 = `workstreams.draft.${digestBrief([projectId2, project4.root]).slice(7)}`;
-      const stored = await storage.get(key5);
-      const parsed = stored == null ? null : checkpoint.safeParse(stored);
-      if (parsed && !parsed.success) throw new Error("The saved draft cannot be read.");
-      const current = parsed?.data;
+      const { key: key5, current } = await readCheckpoint(projectId2, project4.root);
       const draft = current?.draft ?? null;
       if (request2.action === "read") {
         if (current && current.frame !== frame) await storage.set(key5, { ...current, frame });
         return draft;
       }
-      if (current && current.frame !== frame) throw new Error(moved);
+      if (current && current.frame !== frame) {
+        if (request2.action === "discard") return null;
+        throw new Error(moved);
+      }
       if (request2.action === "discard") {
         if (draft?.sessionId === request2.sessionId) {
           await storage.set(key5, { frame, draft: null, discardedSession: request2.sessionId });
@@ -45097,13 +45116,17 @@ function registerWorkstreamDrafts(adapter, fromBoard) {
       }
       return null;
     });
-    running.set(projectId2, next);
-    try {
-      return await next;
-    } finally {
-      if (running.get(projectId2) === next) running.delete(projectId2);
-    }
   });
+  return {
+    dispose: () => registration.dispose(),
+    assertProposalOwner(projectId2, root, panel) {
+      const frame = boardFrame(panel);
+      return serialize(projectId2, async () => {
+        const { current } = await readCheckpoint(projectId2, root);
+        if (current && current.frame !== frame) throw new Error(moved);
+      });
+    }
+  };
 }
 
 // src/worker/workstream-review.ts
@@ -45154,7 +45177,7 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
       if (active) throw new Error(busy3);
       active = true;
       try {
-        const snapshot = toJson(await inspect2(command));
+        const snapshot = toJson(await inspect2(command, context.panel));
         const signal = context.signal;
         if (stopped || signal?.aborted) throw new Error(stale3);
         return await new Promise((resolve5, reject) => {
@@ -45856,7 +45879,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   ]);
   const fromBoard = (caller) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
   const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
-  const workstreamReviews = registerWorkstreamReview(orca2.panels, fromBoard, async (command) => {
+  const workstreamReviews = registerWorkstreamReview(orca2.panels, fromBoard, async (command, panel) => {
     const { projectId: projectId2, baseDigest, id: id9, kind: kind2 } = command;
     const op = kind2 === "save" ? { kind: kind2, id: id9, flow: command.flow } : { kind: kind2, id: id9 };
     const impact = await workstreamEdits.inspectWorkstream({ projectId: projectId2, baseDigest, op });
@@ -45868,6 +45891,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     }
     if (impact.token !== command.expect) throw new Error("The affected items changed. Review the new list before confirming.");
     const { root, name: name2, items, rules, crossLinks, token, draft } = impact;
+    await workstreamDrafts.assertProposalOwner(projectId2, root, panel);
     return {
       command: command.kind === "save" && draft ? { ...command, flow: draft } : command,
       root,

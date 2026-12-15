@@ -2258,8 +2258,13 @@ describe("live workstream approval", () => {
     writeFileSync(settingsFile, JSON.stringify({ version: 1 }));
     vi.stubEnv("HOME", fakeHome);
     vi.stubEnv("USERPROFILE", fakeHome);
+    const storage = new Map<string, unknown>();
     host = {
       ...worker,
+      storage: {
+        get: async (key) => storage.get(key),
+        set: async (key, value) => { storage.set(key, value); },
+      },
       host: {
         ...worker.host,
         call: async <T,>(method: string) => (method === "project.list"
@@ -2285,14 +2290,14 @@ describe("live workstream approval", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function propose(op: { kind: "save"; id: string; flow: Flow } | { kind: "delete"; id: string }) {
-    const impact = await commands.get("api.workstreamImpact")!({ projectId, op }, board);
+  async function propose(op: { kind: "save"; id: string; flow: Flow } | { kind: "delete"; id: string }, frame = board) {
+    const impact = await commands.get("api.workstreamImpact")!({ projectId, op }, frame);
     expect(impact).toMatchObject({ ok: true, items: [] });
     const { token: expectToken, baseDigest } = impact as { token: string; baseDigest: string | null };
     const command = { projectId, ...op, baseDigest, expect: expectToken, operationId: randomUUID() };
     const read = commands.get("api.workstreamReview")!;
     post.mockClear();
-    const result = Promise.resolve(read(command, board));
+    const result = Promise.resolve(read(command, frame));
     void result.catch(() => {}); // Deactivation cancels an unanswered proposal on failure.
     await vi.waitFor(async () => expect(await read({}, dashboard)).toBe(true));
     const delivery = post.mock.calls.findLast(([name]) => name === "workstream-review");
@@ -2329,6 +2334,41 @@ describe("live workstream approval", () => {
     expect(existsSync(file)).toBe(false);
     const { keptAt } = deleteResult as { keptAt: string };
     expect(readFileSync(keptAt, "utf8")).toBe(bytes);
+  });
+
+  it("refuses a stale Board proposal even when its file digest and impact still match", async () => {
+    await activateWorker(host, { scheduledIntake: false });
+    const original = JSON.stringify(flow);
+    writeFileSync(file, original);
+    const staleFlow = { ...flow, name: "Older edits" };
+    const op = { kind: "save", id, flow: staleFlow } as const;
+    const impact = commands.get("api.workstreamImpact")!;
+    const before = await impact({ projectId, op }, board) as { ok: boolean; token: string; baseDigest: string };
+    expect(before).toMatchObject({ ok: true, baseDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const draft = { sessionId: randomUUID(), id, baseDigest: before.baseDigest, originalName: flow.name, flow: staleFlow };
+    const draftRequest = commands.get("api.workstreamDraft")!;
+    const recoverer = { panel: { id: "recovered-board", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+    await draftRequest({ action: "store", projectId, draft }, board);
+    await expect(Promise.resolve(draftRequest({ action: "read", projectId }, recoverer))).resolves.toEqual(draft);
+    const newer = { ...draft, flow: { ...flow, name: "Newer edits" } };
+    await draftRequest({ action: "store", projectId, draft: newer }, recoverer);
+    expect(await impact({ projectId, op, baseDigest: draft.baseDigest }, board)).toEqual(before);
+
+    const review = commands.get("api.workstreamReview")!;
+    const published = new Promise<string>(resolve => {
+      post.mockImplementation(event => { if (event === "workstream-review-changed") resolve("Stale proposal reached sidebar review"); });
+    });
+    try {
+      const result = Promise.resolve(review({ ...op, projectId, baseDigest: draft.baseDigest,
+        expect: before.token, operationId: randomUUID() }, board)).catch((reason: Error) => reason.message);
+      await expect(Promise.race([published, result])).resolves.toMatch(/Reopen Workstreams to recover the latest edits/);
+      expect(await review({}, dashboard)).toBe(false);
+    } finally { post.mockReset(); }
+    const accepted = await propose({ ...op, flow: newer.flow }, recoverer);
+    expect(accepted.review.command).toMatchObject({ flow: newer.flow });
+    await commands.get("api.answerWorkstream")!({ projectId, token: accepted.review.token, approve: false }, dashboard);
+    await expect(accepted.result).rejects.toThrow("declined");
+    expect(readFileSync(file, "utf8")).toBe(original);
   });
 
   it.each(["saved digest", "routing impact"] as const)("refuses confirmation when the %s changed after review", async (changed) => {

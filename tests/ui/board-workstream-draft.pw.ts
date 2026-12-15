@@ -110,15 +110,19 @@ test("Board restores exact invalid edits after remount and leaves discarded edit
   expect(errors).toEqual([]);
 });
 
-test("only the Board frame that recovered a worker checkpoint can replace or discard it", async ({ page }) => {
+test("a stale Board can leave without clearing another frame's exact checkpoint", async ({ page }) => {
   const other = await page.context().newPage();
   const storage = new Map<string, { draft: WorkstreamDraft | null }>();
+  let refuseClear = false;
   let requestDraft!: Parameters<OrcaWorker["panels"]["handle"]>[1];
   registerWorkstreamDrafts({ orca: {
     host: { call: async () => ({ projects: [{ id: projectId, path: "/fixtures/web", hostId: "local" }] }) },
     storage: {
       get: async (key: string) => storage.get(key),
-      set: async (key: string, value: { draft: WorkstreamDraft | null }) => { storage.set(key, value); },
+      set: async (key: string, value: { draft: WorkstreamDraft | null }) => {
+        if (refuseClear && value.draft === null) throw new Error("Draft storage unavailable");
+        storage.set(key, value);
+      },
     },
     panels: {
       handle(_name: string, handler: typeof requestDraft) {
@@ -166,15 +170,26 @@ test("only the Board frame that recovered a worker checkpoint can replace or dis
 
   await name(page).fill("Stale edits");
   await expect(page.getByRole("alert").filter({ hasText: /Could not back up.*another Board tab/ })).toBeVisible();
-  await discard(page);
-  await expect(page.getByRole("alert").filter({ hasText: /Could not clear.*another Board tab/ })).toBeVisible();
+  async function leaveDraft(frame: Page) {
+    await frame.getByRole("button", { name: "Inbox", exact: true }).click();
+    await frame.getByRole("dialog", { name: "Discard your changes to Development?" })
+      .getByRole("button", { name: "Discard", exact: true }).click();
+  }
+  await leaveDraft(page);
+  await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeVisible();
   expect(checkpoint()).toEqual(newer);
   await expect(name(other)).toHaveValue("Newer edits");
 
+  refuseClear = true;
+  await leaveDraft(other);
+  await expect(other.getByRole("alert").filter({ hasText: /Could not clear.*Draft storage unavailable/ })).toBeVisible();
+  await expect(name(other)).toHaveValue("Newer edits");
+  expect(checkpoint()).toEqual(newer);
+  refuseClear = false;
   await discard(other);
   await expect(edit(other)).toBeVisible();
   expect(checkpoint()).toBeNull();
-  await page.reload();
+  await page.getByRole("button", { name: "Workstreams", exact: true }).click();
   await expect(edit(page)).toBeVisible();
   expect(await readDraft(page)).toBeNull();
   expect(await committedFlows(page)).toEqual(committed);

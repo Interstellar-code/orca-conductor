@@ -28,7 +28,7 @@ function dashboard(context: unknown): string {
 }
 
 export function registerWorkstreamReview(panels: OrcaWorker["panels"], fromBoard: (panel: unknown) => boolean,
-  inspect: (command: WorkstreamProposal) => Promise<Snapshot>, inScope: (snapshot: Snapshot) => Promise<boolean>,
+  inspect: (command: WorkstreamProposal, panel: unknown) => Promise<Snapshot>, inScope: (snapshot: Snapshot) => Promise<boolean>,
   execute: (snapshot: Snapshot, review: { root: string; recheck(): Promise<void>; admit(): void }) => Promise<unknown>) {
   let pending: Pending | undefined;
   let active = false;
@@ -47,7 +47,7 @@ export function registerWorkstreamReview(panels: OrcaWorker["panels"], fromBoard
       if (active) throw new Error(busy);
       active = true;
       try {
-        const snapshot = toJson(await inspect(command));
+        const snapshot = toJson(await inspect(command, context.panel));
         const signal = context.signal;
         if (stopped || signal?.aborted) throw new Error(stale);
         return await new Promise<unknown>((resolve, reject) => {
