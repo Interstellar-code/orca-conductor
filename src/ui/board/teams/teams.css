@@ -1,41 +1,74 @@
-.tm-root, .tm-page { min-width: 0; overflow-wrap: anywhere; }
-.tm-root h2 { margin: 0; }
-.tm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
-.tm-card, .tm-preset, .tm-section { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 14px; }
-.tm-card { display: grid; gap: 8px; text-align: left; color: var(--fg); cursor: pointer; overflow-wrap: anywhere; }
-.tm-card:hover, .tm-card:focus-visible { border-color: var(--primary); }
-.tm-card-top, .tm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.tm-card-top { justify-content: space-between; }
-.tm-meta { color: var(--muted-fg); font-size: 12px; }
-.tm-used, .tm-valid { color: var(--ok); font-size: 12px; }
-.tm-used { border: 1px solid currentColor; border-radius: 999px; padding: 1px 7px; }
-.tm-invalid { color: var(--bad); }
-.tm-unused, .tm-warning, .tm-usage-note { color: var(--warn); }
-.tm-usage-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
-.tm-presets { display: grid; gap: 8px; }
-.tm-preset { display: grid; gap: 4px; }
-.tm-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; align-items: start; }
-.tm-section { display: grid; gap: 14px; }
-.tm-section h3 { margin: 0 0 5px; font-size: 14px; }
-.tm-section p, .tm-section ul { margin: 0; }
-.tm-section ul { padding-inline-start: 18px; }
-.tm-member + .tm-member { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
-.tm-pre { white-space: pre-wrap; }
-.tm-source { max-height: 50vh; overflow: auto; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
-.tm-link { border: 0; padding: 0; background: none; color: var(--primary); cursor: pointer; text-align: left; }
-.tm-root { display: flex; flex-direction: column; gap: 12px; }
-.tm-root h2 { font-size: 15px; font-weight: 700; }
-.tm-root > h3 { margin: 8px 0 0; font-size: 13px; font-weight: 650; }
-.tm-root > h3 + p { margin: -8px 0 0; font-size: 12px; }
-.tm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
-.tm-head > h2 { flex: 1 0 100%; }
-.tm-head > p { flex: 1 1 320px; margin: 0; font-size: 12px; }
-.tm-head code, .tm-root > p code { padding: 1px 6px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 3px); background: var(--bg); font-size: 11px; }
-.tm-grid, .tm-presets { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
-.tm-presets { display: grid; gap: 10px; }
-.tm-card { gap: 6px; padding: 12px 14px; }
-.tm-card-top strong { font-size: 13px; }
-.tm-preset { gap: 6px; align-content: start; padding: 12px 14px; }
-.tm-preset > .btn { justify-self: start; margin-top: 4px; }
+/* The Teams tab (tm-*): the team list and the read-only team page. The page's cards are shared with the wizard's
+   Review step, so their rules live under tz- in team.css. Tokens only, light and dark. */
+.tm-root { display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+.tm-root h2 { margin: 0; font-size: 15px; font-weight: 700; }
+
+/* List header: a 32 px tinted people tile, the title and text beside it, "+ New team" at the right. */
+.tm-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tm-head-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: calc(var(--radius) - 2px); color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.tm-head-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tm-head-t small { color: var(--muted-fg); font-size: 12px; }
+.tm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: inherit; font-weight: 700; }
+.tm-card-spacer { flex: 1 1 auto; min-width: 0; }
+.tm-head code, .tm-root > p code { padding: 1px 5px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 3px); background: var(--muted); font-size: 11px; }
+.tm-head-spacer, .tm-bar-spacer, .tm-preset-spacer { flex: 1 1 auto; min-width: 0; }
+
+/* Team cards: the stem in mono, then the display name and one line per fact. */
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
+.tm-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--fg); text-align: left; cursor: pointer; transition: border-color .12s; }
+.tm-card:hover, .tm-card:focus-visible { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+.tm-card-top { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.tm-stem { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.tm-disp { font-size: 12.5px; color: var(--fg); }
+.tm-meta { color: var(--muted-fg); font-size: 11.5px; }
+.tm-where { color: var(--fg); font-size: 11.5px; overflow-wrap: anywhere; }
+.tm-invalid { color: var(--bad); font-size: 12px; }
+.tm-invalid-pill { flex: none; padding: 0 7px; border-radius: 999px; background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); font-size: 11px; font-weight: 600; }
+
+/* Usage pills: "1 stage" is a quiet filled grey, "unused" a filled amber. */
+.tm-used { display: inline-flex; align-items: center; flex: none; height: 19px; padding: 0 7px; border-radius: 999px; background: var(--muted); color: var(--muted-fg); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.tm-used.unused, .tm-unused { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.tm-usage-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--warn); }
 .tm-project { --gap: 8px; font-size: 12px; color: var(--muted-fg); }
 .tm-project .select { width: auto; min-width: min(140px, 100%); max-width: 100%; height: 28px; padding-block: 0; font-size: 12px; color: var(--fg); }
+
+/* Presets: an uppercase heading with its hint, then one compact row each, two per line when wide. */
+.tm-presets-heading { margin: 4px 0 0; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-fg); }
+.tm-presets-heading small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.tm-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tm-preset { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.tm-preset-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tm-preset-text > b { font-size: 13px; }
+.tm-preset-text small { font-size: 11px; color: var(--muted-fg); }
+@media (width < 720px) { .tm-presets { grid-template-columns: minmax(0, 1fr); } }
+
+/* Team page: a bar, then one column of cards no wider than 880 px. */
+.tm-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.tm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.tm-back { border: 0; padding: 0; background: none; color: var(--primary); font-weight: 600; cursor: pointer; }
+.tm-crumb { color: var(--muted-fg); }
+.tm-bar-title { margin: 0; font-size: 14px; font-weight: 700; }
+.tm-bar-stem { color: var(--muted-fg); font-size: 12px; }
+.tm-valid { display: inline-flex; align-items: center; flex: none; height: 24px; padding: 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.tm-valid-bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+.tm-valid-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.tm-body { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 880px; min-width: 0; }
+.tm-usedby { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
+.tm-usedby-label { font-size: 12px; font-weight: 400; color: var(--muted-fg); }
+.tm-preset-origin { margin: 0; color: var(--muted-fg); font-size: 12px; }
+/* Lead and member rows inside a card are plain: the card is the only border. */
+.tm-page .tz-row { padding: 0; border: 0; background: none; }
+.tm-usedby-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.tm-link { border: 0; padding: 0; background: none; color: var(--primary); font-size: 12px; cursor: pointer; text-align: left; }
+.tm-link:hover { text-decoration: underline; }
+.tm-none { margin: 0; color: var(--muted-fg); font-style: italic; font-size: 12px; }
+.tm-invalid, .tm-warning { color: var(--bad); font-size: 12px; }
+.tm-warning { color: var(--warn); }
+.tm-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 1px); background: var(--card); }
+.tm-section h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+.tm-section p, .tm-section ul { margin: 0; font-size: 12.5px; }
+.tm-section ul { padding-inline-start: 18px; }
+.tm-errors { color: var(--bad); }
+.tm-pre { white-space: pre-wrap; }
+.tm-source { max-height: 50vh; overflow: auto; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-size: 11.5px; }
+.mono, .tm-bar-stem.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

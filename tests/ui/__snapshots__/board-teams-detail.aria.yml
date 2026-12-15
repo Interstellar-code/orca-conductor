@@ -1,30 +1,31 @@
 - button "← Teams"
 - heading "Build" [level=2]
-- text: ✓ Valid
+- text: plan-build 1 stage ✓ Valid
 - button "Open team editor"
 - button "Copy as new team"
-- paragraph:
-  - text: Read-only overview ·
-  - code: .conductor/teams/plan-build.team.json
-- heading "Used by" [level=3]
-- list:
-  - listitem:
-    - button "Development › Build"
+- text: Used by
+- button "Development › Build"
 - heading "Name" [level=3]
-- paragraph: Build
+- paragraph:
+  - strong: Build
+  - text: ·
+  - code: .conductor/teams/plan-build.team.json
 - heading "Goal" [level=3]
 - paragraph: Implement the requested change.
 - heading "Collaboration" [level=3]
 - paragraph: Team
 - heading "Lead" [level=3]
-- paragraph: claude/claude-opus-5-5 · medium
+- img
+- strong: lead
+- text: claude/claude-opus-5-5 · medium Chat
 - heading "Fixed roles · 2" [level=3]
+- img
 - strong: builder
-- text: · codex/gpt-5.5-codex · medium
-- paragraph: "Folders: src/"
+- text: codex/gpt-5.5-codex · medium src/
 - paragraph: Build the approved change.
+- img
 - strong: reviewer
-- text: · claude/claude-fable-5-2 · max
+- text: claude/claude-fable-5-2 · max
 - paragraph: Check correctness and regression coverage.
 - heading "Candidates · 0" [level=3]
 - paragraph: None.

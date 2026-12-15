@@ -137,8 +137,8 @@ describe("team and preset names", () => {
 
   it("starts with an unnamed blank draft and offers only available start sources", () => {
     const draft = blankDraft();
-    expect(draft).toMatchObject({ name: "", goal: "", mode: "auto", roles: [] });
-    expect(problemsOf(draft).errors).toBe(0);
+    expect(draft).toMatchObject({ name: "", goal: "", mode: "auto", roles: [], candidates: [] });
+    expect(problemsOf(draft).errors).toBe(1);
     const preset = { id: "p-example", team };
     expect(startCards([preset], { stem: "release", team }).map(({ kind, title }) => [kind, title])).toEqual([
       ["blank", "Blank team"], ["preset", "Delivery"], ["copy", "Copy of release"],

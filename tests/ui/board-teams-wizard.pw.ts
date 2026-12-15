@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { saveBoardTeamFile } from "../../src/worker/team-board-files";
+import { parseTeam } from "../../src/shared/team";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
@@ -73,7 +74,10 @@ test("a blank team is written only on Create and a refusal preserves the draft",
   await page.getByLabel("Team name").fill("Review crew");
   await page.getByRole("button", { name: "Next →" }).click();
   await page.getByLabel("Goal", { exact: true }).fill("Review changes");
-  while (await page.getByRole("button", { name: "Next →" }).count()) await page.getByRole("button", { name: "Next →" }).click();
+  for (let step = 0; step < 4; step++) await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "+ Add candidate" }).click();
+  await page.getByRole("dialog", { name: "Edit candidate" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
   expect(await page.evaluate(() => {
     const state = window as unknown as { __teamWrites?: unknown[] };
     return state.__teamWrites ?? [];
@@ -88,6 +92,53 @@ test("a blank team is written only on Create and a refusal preserves the draft",
   expect(writes[0]).toMatchObject({ file: ".conductor/teams/review-crew.team.json", create: true });
   expect(JSON.parse(writes[0].text)).toMatchObject({ name: "Review crew", goal: "Review changes" });
   await expect(page.getByText("Review changes")).toBeVisible();
+});
+
+test("a solo team saves a valid dormant candidate without changing the draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    let bridge: typeof window.orca;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = (name: string, input: unknown) => {
+        if (name === "api.boardTeamSave") {
+          if (!input || typeof input !== "object" || !("text" in input) || typeof input.text !== "string") throw new Error("Missing team text");
+          const state = window as unknown as { __soloText: string };
+          state.__soloText = input.text;
+          return Promise.resolve({ ok: false, error: "exists" });
+        }
+        return request(name, input);
+      };
+    } });
+  });
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await page.getByLabel("Team name").fill("Solo");
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByLabel("Goal", { exact: true }).fill("Work alone.");
+  await page.getByRole("button", { name: "Next →" }).click();
+  const modes = page.getByRole("radiogroup", { name: "Collaboration mode" });
+  await modes.getByRole("radio", { name: /^None/ }).check();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(page.getByText(/The file also keeps one candidate, claude/)).toBeVisible();
+  await expect(page.getByText(/None starts no members, so the fixed roles are not used/)).toHaveCount(0);
+  await expect(page.locator(".tz-bar-title")).toHaveCSS("font-size", "14px");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("alert")).toContainText(/exists/i);
+  const text = await page.evaluate(() => {
+    const state = window as unknown as { __soloText: string };
+    return state.__soloText;
+  });
+  const parsed = parseTeam(text);
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) expect(parsed.team.candidates).toMatchObject([{ name: "claude", agent: "claude" }]);
+  await page.getByRole("button", { name: "Collaboration", exact: true }).click();
+  await modes.getByRole("radio", { name: /^Auto/ }).check();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(page.getByText("None yet. A team needs at least one role or one candidate.")).toBeVisible();
 });
 
 test("creating a team from a preset preserves its edited role dependency", async ({ page }, testInfo) => {
@@ -126,17 +177,17 @@ test("creating a team from a preset preserves its edited role dependency", async
   });
   await openBoardPage(page, { tab: "teams", feature: "teams" });
   await page.getByRole("button", { name: "Copy to project" }).first().click();
-  await expect(page.getByRole("heading", { name: "New team" })).toBeVisible();
+  await expect(page.getByText("New team", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Plan review team/, pressed: true })).toBeVisible();
   await expect(page.getByLabel("Team name")).not.toHaveValue("");
   await expect(page.getByLabel("File name")).not.toHaveValue("");
   await page.getByLabel("File name").fill("preset-with-dependency");
   const next = page.getByRole("button", { name: "Next →" });
   for (let step = 0; step < 4; step++) await next.click();
-  await page.getByText("reviewer", { exact: true }).locator("..").getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Edit reviewer" }).click();
   const role = page.getByRole("dialog", { name: "Edit role" });
-  await role.getByLabel("Starts when").selectOption("after");
-  await role.getByLabel("Wait for role").selectOption("planner");
+  await role.getByRole("radiogroup", { name: "Starts when" }).getByRole("button", { name: "After another role" }).click();
+  await role.getByRole("button", { name: "planner" }).click();
   await role.getByRole("button", { name: "Apply" }).click();
   while (await next.count()) await next.click();
   await expect(readFile(join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
@@ -152,7 +203,7 @@ test("creating a team from a preset preserves its edited role dependency", async
   await expect(error).toBeVisible();
   await expect(created).toBeVisible();
   await error.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("heading", { name: "Used by" })).toBeVisible();
+  await expect(page.getByText("Used by", { exact: true })).toBeVisible();
   await expect(page.getByText("Not used by any stage")).toBeVisible();
   await expect(error).toHaveCount(0);
   await expect.poll(async () => readFile(join(root, file), "utf8").then(JSON.parse, () => null)).toMatchObject({
@@ -170,7 +221,7 @@ test("narrow role drawer contains keyboard focus and restores it after discardin
   await expect(page.getByRole("button", { name: /Copy of plan-build/, pressed: true })).toBeVisible();
   const next = page.getByRole("button", { name: "Next →" });
   for (let step = 0; step < 4; step++) await next.click();
-  const edit = page.getByText("reviewer", { exact: true }).locator("..").getByRole("button", { name: "Edit" });
+  const edit = page.getByRole("button", { name: "Edit reviewer" });
   await edit.click();
   const dialog = page.getByRole("dialog", { name: "Edit role" });
   const name = dialog.getByLabel("Name", { exact: true });
@@ -229,7 +280,7 @@ test("source changes respect draft confirmation and Review can edit individual s
   await expect(page.getByRole("button", { name: /Blank team/, pressed: true })).toBeVisible();
   await page.getByLabel("Team name").fill("My team");
   await page.getByRole("button", { name: /Plan review team/ }).click();
-  await page.getByRole("button", { name: "Keep editing" }).click();
+  await page.getByRole("button", { name: "Keep mine" }).click();
   await expect(page.getByLabel("Team name")).toHaveValue("My team");
 
   const next = page.getByRole("button", { name: "Next →" });
@@ -237,9 +288,9 @@ test("source changes respect draft confirmation and Review can edit individual s
   await page.getByLabel("Goal", { exact: true }).fill("Original goal");
   await next.click();
   const modes = page.getByRole("radiogroup", { name: "Collaboration mode" });
-  await expect(modes).toContainText("members work alone and report only to it");
+  await expect(modes).toContainText("members work alone and report only to the lead");
   await modes.getByRole("radio", { name: /^None/ }).check();
-  await expect(page.getByText("Fixed roles and Candidates are skipped in this mode.")).toBeVisible();
+  await expect(page.getByText(/Fixed roles and Candidates are skipped in this mode/)).toBeVisible();
   await next.click();
   await next.click();
   await expect(page.getByRole("heading", { name: "Review" })).toBeVisible();
@@ -247,6 +298,6 @@ test("source changes respect draft confirmation and Review can edit individual s
   await page.getByRole("button", { name: "Edit Goal" }).click();
   await expect(page.getByRole("heading", { name: "Goal", exact: true })).toBeFocused();
   await page.getByRole("textbox", { name: "Goal", exact: true }).fill("Revised goal");
-  await page.getByRole("button", { name: /\d\. Review/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText("Revised goal", { exact: true })).toBeVisible();
 });
