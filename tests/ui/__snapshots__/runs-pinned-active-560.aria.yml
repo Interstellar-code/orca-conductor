@@ -21,4 +21,5 @@
   - text: Tasks 2 in progress · 1 to do · 2 done
   - progressbar "Tasks"
   - button "Open full report"
-  - button "Stop"
+  - button "End"
+  - text: Forgets the session; agents keep running.

@@ -916,7 +916,12 @@
           return !!review;
         }
         if (name === "api.answerInbox" && params.get("review") === "inbox") return window.__answerInboxReview(input);
-        if (name === "api.stopReady") return params.get("stop") !== "unavailable";
+        if (name === "api.stopReady") {
+          const stop = params.get("stop");
+          if (stop === "ready-error") throw new Error("Stop readiness unavailable.");
+          if (stop === "ready-held") return new Promise((resolve) => { window.__releaseStopReady = () => resolve(true); });
+          return stop !== null && stop !== "unavailable";
+        }
         if (name === "api.readStopReview") {
           if (stopReviewPending) {
             stopReviewPending = false;

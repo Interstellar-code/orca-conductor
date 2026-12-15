@@ -102,7 +102,7 @@ test("board shortcuts retarget on focus changes and display host refusal", async
 });
 
 test("arming Stop leaves the active run pinned", async ({ page }) => {
-  await openSidebar(page, { scenario: "runs" });
+  await openSidebar(page, { scenario: "runs", params: { stop: "available" } });
   const workspace = page.getByRole("region", { name: "This workspace" });
   await expect(workspace).toContainText("Keyboard shortcuts help");
   await page.getByRole("button", { name: "All runs", exact: true }).click();

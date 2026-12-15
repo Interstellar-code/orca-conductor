@@ -105,12 +105,16 @@ export function StagedSidebar() {
   const [stopReview, setStopReview] = useState<StopReview | null>(null);
   const [stopReady, setStopReady] = useState<boolean | null>(null);
   useEffect(() => {
-    const { plugin } = orca();
     let mounted = true;
-    const read = () => { void plugin.request("api.readStopReview", {}).catch(() => undefined); };
-    void plugin.request<boolean>("api.stopReady", {}).then((ready) => {
+    void orca().plugin.request<boolean>("api.stopReady", {}).then((ready) => {
       if (mounted) setStopReady(ready === true);
     }, () => { if (mounted) setStopReady(false); });
+    return () => { mounted = false; };
+  }, []);
+  useEffect(() => {
+    if (stopReady !== true) return;
+    const { plugin } = orca();
+    const read = () => { void plugin.request("api.readStopReview", {}).catch(() => undefined); };
     const selection = plugin.on("stop-review", (review: StopReview) => {
       setStopReview(review);
       setSelected(true);
@@ -118,8 +122,8 @@ export function StagedSidebar() {
     });
     const wake = plugin.on("stop-review-ready", read);
     read();
-    return () => { mounted = false; selection.dispose(); wake.dispose(); };
-  }, []);
+    return () => { selection.dispose(); wake.dispose(); };
+  }, [stopReady]);
   if (!selected && scope.ready) {
     setSelected(true);
     const lead = focused && state?.leads.find((lead) => !lead.ended && inWorkspace(focused, lead));

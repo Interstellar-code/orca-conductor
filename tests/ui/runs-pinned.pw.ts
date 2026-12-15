@@ -4,6 +4,7 @@ import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_NOW, SID
 declare global {
   interface Window {
     __releaseStop(): void;
+    __releaseStopReady(): void;
     __releaseStopRead(): void;
     __runDetailRequests: { runId: string }[];
   }
@@ -95,7 +96,7 @@ for (const width of SIDEBAR_WIDTHS) {
   });
 
   test(`${width}px locked mode and explicit lead pin survive run closure`, async ({ page }) => {
-    await openSidebar(page, { scenario: "runs-multi-lead", width, params: { locked: "true" } });
+    await openSidebar(page, { scenario: "runs-multi-lead", width, params: { locked: "true", stop: "available" } });
     const region = pinned(page);
     const choice = region.getByRole("combobox", { name: "Lead session" });
     await expect(region.getByRole("tab", { name: "Delegation" })).toBeDisabled();
@@ -116,7 +117,7 @@ for (const width of SIDEBAR_WIDTHS) {
 
 test("Stop disarms on Escape, button blur, window blur, expiry, run change, and scope change", async ({ page }) => {
   await page.clock.install({ time: SIDEBAR_NOW });
-  await openSidebar(page, { scenario: "runs-multi-lead", clock: null });
+  await openSidebar(page, { scenario: "runs-multi-lead", clock: null, params: { stop: "available" } });
   const region = pinned(page);
   const stop = region.getByRole("button", { name: "Stop", exact: true });
   const confirm = region.getByRole("button", { name: "Stop this run? Click again", exact: true });
@@ -150,6 +151,8 @@ test("Stop locks through exact-run readback; keyboard confirmation never forgets
   await openSidebar(page, { scenario: "runs-multi-lead", params: { stop: "held" }, width: 400 });
   const region = pinned(page);
   const stop = region.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  await expect(region.getByRole("button", { name: "End", exact: true })).toHaveCount(0);
   await stop.focus();
   await page.keyboard.down("Enter");
   const confirm = region.getByRole("button", { name: "Stop this run? Click again" });
@@ -201,7 +204,7 @@ for (const [stop, message] of [
 }
 
 test("Board review selects its run and worktree even when another project is focused", async ({ page }) => {
-  await openSidebar(page, { scenario: "runs-all", width: 400, params: { review: "stop" } });
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { review: "stop", stop: "available" } });
   const review = page.getByRole("region", { name: "Review Stop" });
   await expect(review.getByRole("heading", { name: "Triage login reports" })).toBeVisible();
   await expect(review).toContainText("Run sidebar-other · support");
@@ -216,14 +219,34 @@ test("Board review selects its run and worktree even when another project is foc
   expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "sidebar-other" } }]);
 });
 
-test("Stop is unavailable before the host can verify cleanup", async ({ page }) => {
-  await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "unavailable" } });
+for (const stop of ["unavailable", "ready-error"]) {
+  test(`active run keeps End when Stop readiness is ${stop}`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop, review: "stop" } });
+    const region = pinned(page);
+    const end = region.getByRole("button", { name: "End", exact: true });
+    await expect(end).toBeEnabled();
+    await expect(region.getByText("Forgets the session; agents keep running.")).toBeVisible();
+    await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Review Stop" })).toHaveCount(0);
+    await expectNoSideScroll(page);
+    expect(await actions(page)).toEqual([]);
+    await end.click();
+    await expect(region.getByText("No team run in this workspace.")).toBeVisible();
+    expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
+  });
+}
+
+test("active run keeps End until Stop readiness is confirmed", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "ready-held" } });
   const region = pinned(page);
-  await expect(region.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
-  await expect(region.getByText("Stop is unavailable until Orca can verify agent cleanup.")).toBeVisible();
-  await expect(region.getByRole("button", { name: "End", exact: true })).toHaveCount(0);
+  const end = region.getByRole("button", { name: "End", exact: true });
+  const stop = region.getByRole("button", { name: "Stop", exact: true });
+  await expect(end).toBeEnabled();
+  await expect(stop).toHaveCount(0);
+  await page.evaluate(() => window.__releaseStopReady());
+  await expect(stop).toBeEnabled();
+  await expect(end).toHaveCount(0);
   expect(await actions(page)).toEqual([]);
-  await snapshot(page, "stop-unavailable", 400);
 });
 
 test("a lead without a run still ends its session, and an archived run never offers Stop", async ({ page }) => {
