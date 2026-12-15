@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardProjectView } from "../../../shared/board-views";
 import type { CapabilityFacts } from "../../../shared/capabilities";
 import { PRESET_TEAMS } from "../../../shared/preset-teams";
-import { runtimeLabel, TEAM_SUFFIX, type Preset, type Team } from "../../../shared/team";
+import { TEAM_SUFFIX, type Preset, type Team } from "../../../shared/team";
 import type { TeamFile } from "../../../worker/teams";
 import { t } from "../../i18n";
-import { Button, Spinner } from "../../kit";
+import { AgentAvatar, Button, Icon, Spinner } from "../../kit";
 import { call } from "../../orca";
 import { decodeTeam, encodeTeam, toDraft, type TeamDraft } from "../../team/draft";
+import { TeamBlocks, modeLabel, runtimeMono } from "../../team/TeamBlocks";
 import { Wizard } from "../../team/Wizard";
 import { blankDraft, fromPreset, problemsOf, usedLine, usedText } from "../../team/wizard-model";
 import { useLeaveGuard } from "../leave-guard";
@@ -40,47 +41,45 @@ async function loadFacts() {
   return { skills, mcp };
 }
 
-function Summary({ team }: { team: Team }) {
-  return <span className="tm-meta">{team.mode} · {runtimeLabel(team.lead)} · {team.roles.length} {team.roles.length === 1 ? "role" : "roles"} · {team.candidates.length} {team.candidates.length === 1 ? "candidate" : "candidates"}</span>;
-}
-
+/** The read-only team page: a top bar, then the same cards the wizard's Review step draws. */
 function TeamDetail({ entry, usage, source, onBack, onOpen, onCopy, onStage }: {
   entry: TeamFile; usage: TeamUsage[] | null; source: string | null;
   onBack(): void; onOpen(): void; onCopy?(): void; onStage?: (ref: TeamUsage) => void;
 }) {
   const team = entry.team;
   const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team) : null;
-  const usedBy = usage !== null && <div><h3>Used by</h3>{usage.length ? <ul>{usage.map((ref) => <li key={`${ref.workstreamId}:${ref.blockId}`}>{onStage ? <button className="tm-link" onClick={() => onStage(ref)}>{ref.label}</button> : ref.label}</li>)}</ul> : <p>Not used by any stage</p>}</div>;
+  const validity = check && <span className={`tm-valid${check.errors ? " tm-valid-bad" : check.warnings ? " tm-valid-warn" : ""}`}>{check.errors ? `${check.errors} ${check.errors === 1 ? "problem" : "problems"}` : `${t("board.teams.valid")}${check.warnings ? ` · ${check.warnings} ${check.warnings === 1 ? "warning" : "warnings"}` : ""}`}</span>;
+  const usedBy = usage !== null && <div className="tm-usedby">
+    <h2 className="tm-usedby-label">{t("board.teams.usedBy")}</h2>
+    {usage.length
+      ? <span className="tm-usedby-links">{usage.map((ref) => <button type="button" className="tm-link" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage?.(ref)}>{ref.label}</button>)}</span>
+      : <span className="tm-none">{t("board.teams.notUsed")}</span>}
+  </div>;
   return <div className="tm-page">
-    <header className="tm-toolbar"><Button onClick={onBack}>← Teams</Button><h2>{entry.title}</h2>
-      {check && <span className={check.errors ? "tm-invalid" : check.warnings ? "tm-warning" : "tm-valid"}>{check.errors ? `${check.errors} ${check.errors === 1 ? "problem" : "problems"}` : `✓ Valid${check.warnings ? ` · ${check.warnings} ${check.warnings === 1 ? "warning" : "warnings"}` : ""}`}</span>}
+    <header className="tm-bar">
+      <button type="button" className="tm-back" onClick={onBack}>← Teams</button>
+      <span className="tm-crumb" aria-hidden>›</span>
+      <h2 className="tm-bar-title">{entry.title}</h2>
+      <span className="tm-bar-stem mono">{stem(entry.file)}</span>
+      {usage !== null && <span className={`tm-used${usage.length ? "" : " tm-unused"}`}>{usedText(usage)}</span>}
+      <span className="tm-bar-spacer" />
+      {validity}
       {team ? <Button onClick={onOpen}>Open team editor</Button> : !entry.unreadable &&
         <button className="btn" type="button" onClick={onOpen} aria-expanded={source !== null}>{source === null ? "View source" : "Hide source"}</button>}
       {team && onCopy && <Button onClick={onCopy}>Copy as new team</Button>}
     </header>
-    <p className="muted">Read-only overview · <code>{entry.file}</code></p>
-    {!team ? <div className="tm-section">
-      <h3>{entry.unreadable ? "Could not read team file" : "Invalid team file"}</h3>
-      <ul>{entry.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>
+    {!team ? <div className="tm-body">
+      <section className="tm-section">
+        <h3>{entry.unreadable ? "Could not read team file" : "Invalid team file"}</h3>
+        <ul className="tm-errors">{entry.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>
+        {usedBy}
+        {source !== null && <pre className="tm-pre tm-source" tabIndex={0} aria-label="Team file source">{source}</pre>}
+      </section>
+    </div> : <div className="tm-body">
       {usedBy}
-      {source !== null && <pre className="tm-pre tm-source" tabIndex={0} aria-label="Team file source">{source}</pre>}
-    </div> : <>
-      {team.preset && <p>Made from the preset {team.preset.name}</p>}
       {check?.issues.map((issue, index) => <p className={issue.level === "error" ? "tm-invalid" : "tm-warning"} key={index}>{issue.message}</p>)}
-      <div className="tm-detail-grid">
-        <div className="tm-section">
-          {usedBy}
-          <div><h3>Name</h3><p>{entry.title}</p></div>
-          <div><h3>Goal</h3><p className="tm-pre">{team.goal || "(empty)"}</p></div>
-        </div>
-        <div className="tm-section">
-          <div><h3>Collaboration</h3><p>{t(`mode.${team.mode}`)}</p></div>
-          <div><h3>Lead</h3><p>{runtimeLabel(team.lead)}</p></div>
-          <div><h3>Fixed roles · {team.roles.length}</h3>{team.roles.length ? team.roles.map((role, index) => <div className="tm-member" key={index}><strong>{role.name}</strong> · {runtimeLabel(role)}{role.folders.length > 0 && <p>Folders: {role.folders.join(", ")}</p>}{role.instructions && <p className="tm-pre">{role.instructions}</p>}</div>) : <p>None.</p>}</div>
-          <div><h3>Candidates · {team.candidates.length}</h3>{team.candidates.length ? team.candidates.map((candidate, index) => <div className="tm-member" key={index}><strong>{candidate.name}</strong> · {runtimeLabel(candidate)}{candidate.notes && <p className="tm-pre">{candidate.notes}</p>}</div>) : <p>None.</p>}</div>
-        </div>
-      </div>
-    </>}
+      <TeamBlocks team={toDraft(team as unknown as Record<string, unknown>).team} name={entry.title} file={entry.file} />
+    </div>}
   </div>;
 }
 
@@ -160,8 +159,8 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
       if (raw && typeof raw === "object" && "preset" in raw && JSON.stringify(raw.preset) !== JSON.stringify(decoded.team.preset)) {
         throw new Error("This team cannot be copied without losing preset fields.");
       }
-      const source = { stem: stem(file), team: decoded.team };
-      setWizard({ projectId, copy: source, initial: { ...decoded.team, name: `${decoded.team.name.trim() || source.stem} copy` }, fileName: `${source.stem}-copy` });
+      const copy = { stem: stem(file), team: decoded.team };
+      setWizard({ projectId, copy, initial: { ...decoded.team, name: `${decoded.team.name.trim() || copy.stem} copy` }, fileName: `${copy.stem}-copy` });
     });
   };
   const save = async (team: TeamDraft, fileName: string) => {
@@ -188,6 +187,12 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
       }
     });
   };
+  /** A team's mode, agent and model, with the model in bold monospace; the list and its presets share it. */
+  const metaLine = (team: Team) => <>{modeLabel(team.mode)} · <b className="tm-mono">{runtimeMono(team.lead)}</b>{team.lead.effort ? ` · ${team.lead.effort}` : ""}</>;
+  /** The card line, always both counts: "2 roles · 0 candidates". */
+  const counts = (team: Team): string => `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"} · ${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}`;
+  /** A preset row leaves a zero count out: "2 roles", not "2 roles · 0 candidates". */
+  const presetCounts = (team: Team): string => [team.roles.length ? `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"}` : "", team.candidates.length ? `${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}` : ""].filter(Boolean).join(" · ");
   return <div className="tm-root">
     {"allProjects" in scope && projects.length > 0 && <label className="row tm-project">Project <select className="select" value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
       {!projectId && <option value="" disabled>Select a project</option>}
@@ -203,19 +208,41 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTea
         : selected ? entry ? <TeamDetail entry={entry} usage={!value?.usage ? null : value.usage[entry.file] ?? []}
           source={source} onBack={() => go({ tab: "teams", projectId })} onOpen={() => open(entry)} onCopy={value ? () => startCopy(entry.file) : undefined}
           onStage={hasWorkstreams ? (ref) => go({ tab: "workstreams", projectId, workstream: ref.workstreamId, block: ref.blockId }, { from: "teams" }) : undefined} />
-          : value && <p>Team not found. <button className="tm-link" onClick={() => go({ tab: "teams", projectId })}>Back to Teams</button></p>
+          : value && <p>Team not found. <button type="button" className="tm-link" onClick={() => go({ tab: "teams", projectId })}>Back to Teams</button></p>
         : value && <>
-        <header className="tm-head"><h2>Teams</h2><p className="muted">The Conductor teams in <code>.conductor/teams/</code>. Workstream stages pick from these.</p><Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>+ New team</Button></header>
+        <header className="tm-head">
+          <span className="tm-head-icon"><Icon name="users" size={18} /></span>
+          <span className="tm-head-t"><h2>Teams</h2><small>The Conductor teams in <code>.conductor/teams/</code>. Workstream stages pick from these. Open one to see it.</small></span>
+          <span className="tm-head-spacer" />
+          <Button onClick={() => setWizard({ projectId, initial: blankDraft(), fileName: "" })}>+ New team</Button>
+        </header>
         {value.files.length ? <div className="tm-grid">{value.files.map((file) => {
           const usage = value.usage === null ? null : value.usage[file.file] ?? [];
-          return <button className="tm-card" key={file.file} onClick={() => go({ tab: "teams", projectId, team: file.file })}>
-            <span className="tm-card-top"><strong>{stem(file.file)}</strong>{usage !== null && <span className={`tm-used${usage.length ? "" : " tm-unused"}`}>{usedText(usage)}</span>}</span>
-            <span>{file.title}</span>{file.team ? <Summary team={file.team} /> : <span className="tm-invalid">{file.unreadable ? "Unreadable" : "Invalid"} · {file.errors[0]}</span>}
-            {usage !== null && <span className="tm-meta">{usedLine(usage)}</span>}
+          return <button type="button" className="tm-card" key={file.file} onClick={() => go({ tab: "teams", projectId, team: file.file })}>
+            <span className="tm-card-top">
+              <b className="tm-stem">{stem(file.file)}</b>
+              <span className="tm-card-spacer" />
+              {!file.team && <span className="tm-invalid-pill">invalid</span>}
+              {usage !== null && <span className={`tm-used${usage.length ? "" : " tm-unused"}`}>{usedText(usage)}</span>}
+            </span>
+            <span className="tm-disp">{file.team?.name || file.title}</span>
+            {file.team ? <>
+              <span className="tm-meta">{metaLine(file.team)}</span>
+              {counts(file.team) ? <span className="tm-meta">{counts(file.team)}</span> : null}
+            </> : <span className="tm-invalid">{file.unreadable ? "Unreadable" : file.errors[0]}</span>}
+            {usage !== null && <span className="tm-where">{usedLine(usage)}</span>}
           </button>;
         })}</div> : <p>No teams in <code>.conductor/teams/</code> yet.</p>}
-        <h3>Presets</h3><p className="muted">Available across projects.</p>
-        {value.presets.length ? <div className="tm-presets">{value.presets.map((preset) => <div className="tm-preset" key={preset.id}><strong>{preset.team.name || preset.id}</strong><span className="tm-meta">{PRESET_TEAMS.some(({ id }) => id === preset.id) ? "Built in" : "Saved by you"}</span><Summary team={preset.team} /><Button onClick={() => { const initial = fromPreset(preset); setWizard({ projectId, initial: initial.team, fileName: initial.fileName, presetId: preset.id }); }}>Copy to project</Button></div>)}</div> : <p>No presets available.</p>}
+        <h3 className="tm-presets-heading">Presets <small>{t("board.teams.presetsHint")}</small></h3>
+        {value.presets.length ? <div className="tm-presets">{value.presets.map((preset) => <div className="tm-preset" key={preset.id}>
+          <AgentAvatar agent={preset.team.lead.agent} model={preset.team.lead.model} size={30} />
+          <span className="tm-preset-text">
+            <b>{preset.team.name || preset.id}</b>
+            <small>{metaLine(preset.team)}{presetCounts(preset.team) ? ` · ${presetCounts(preset.team)}` : ""} · {PRESET_TEAMS.some(({ id }) => id === preset.id) ? t("board.teams.builtIn") : t("board.teams.savedByYou")}</small>
+          </span>
+          <span className="tm-preset-spacer" />
+          <Button onClick={() => { const initial = fromPreset(preset); setWizard({ projectId, initial: initial.team, fileName: initial.fileName, presetId: preset.id }); }}>Copy to project</Button>
+        </div>)}</div> : <p>No presets available.</p>}
       </>}
     </>}
   </div>;

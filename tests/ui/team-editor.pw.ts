@@ -68,10 +68,13 @@ test("a pending save disables edits and navigation", async ({ page }) => {
   await openEditor(page, "file=rich&holdsave=1");
   await page.getByRole("button", { name: "Edit team" }).click();
   await page.getByLabel("Team name").fill("Release crew");
+  await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByLabel("Goal", { exact: true }).fill("Ship it.");
+  for (let i = 0; i < 6 && await page.getByRole("button", { name: /Next/ }).count(); i++) await page.getByRole("button", { name: /Next/ }).click();
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByLabel("Team name")).toBeDisabled();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /Next/ })).toBeDisabled();
+  await expect(page.getByRole("list", { name: "Team setup steps" }).getByRole("button", { name: "Name" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
   await page.evaluate(() => {
     if ("__finishSave" in window && typeof window.__finishSave === "function") window.__finishSave();
     else throw new Error("Missing held save");
@@ -83,11 +86,11 @@ test("candidate guidance and template remain available", async ({ page }) => {
   await openEditor(page);
   await page.getByRole("button", { name: "Edit team" }).click();
   for (let i = 0; i < 5; i++) await page.getByRole("button", { name: /Next/ }).click();
-  await page.getByRole("button", { name: "Edit", exact: true }).nth(1).click();
+  await page.getByRole("button", { name: "Edit scout" }).click();
   const panel = page.getByRole("dialog", { name: "Edit candidate" });
   await expect(panel.getByText(/Empty:.*from its model/)).toBeVisible();
   await panel.getByRole("button", { name: "Use the template" }).click();
-  await expect(panel.getByLabel("Description (optional)")).toHaveValue(/Good at/);
+  await expect(panel.getByLabel("When to add it")).toHaveValue(/Good at/);
 });
 
 test("wizard discard keeps the document unchanged", async ({ page }) => {
@@ -117,7 +120,7 @@ test("validation prevents saving a removed goal", async ({ page }) => {
   await openEditor(page);
   await page.getByRole("button", { name: "Edit team" }).click();
   await page.getByRole("button", { name: /Next/ }).click();
-  await page.getByLabel("Goal").fill("");
+  await page.getByLabel("Goal", { exact: true }).fill("");
   await expect(page.getByRole("button", { name: /Next/ })).toBeDisabled();
   await page.keyboard.press("Control+s");
   expect(await lastTeam(page)).toBeNull();
@@ -135,15 +138,15 @@ test("role panel preserves capabilities and start dependencies in the saved docu
   await openEditor(page, "file=rich&catalogue=mcp");
   await page.getByRole("button", { name: "Edit team" }).click();
   for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /Next/ }).click();
-  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await page.getByRole("button", { name: "Edit frontend" }).click();
   const panel = page.getByRole("dialog", { name: "Edit role" });
   await panel.getByRole("switch", { name: "Assign skills" }).click();
   await panel.getByLabel("Skill name").fill("codegraph");
   await panel.getByRole("button", { name: "Add skill", exact: true }).click();
   await panel.getByRole("switch", { name: "Assign MCP servers" }).click();
-  await panel.getByRole("combobox", { name: "+ server", exact: true }).selectOption("codegraph");
-  await panel.getByLabel("Starts when").selectOption("after");
-  await panel.getByLabel("Wait for role").selectOption({ label: "backend" });
+  await panel.getByRole("combobox", { name: "+ MCP server", exact: true }).selectOption("codegraph");
+  await panel.getByRole("radiogroup", { name: "Starts when" }).getByRole("button", { name: "After another role" }).click();
+  await panel.getByRole("button", { name: "backend" }).click();
   await panel.getByRole("button", { name: "Apply" }).click();
   await page.getByRole("button", { name: /Next/ }).click();
   await page.getByRole("button", { name: /Next/ }).click();

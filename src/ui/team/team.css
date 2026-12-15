@@ -271,25 +271,146 @@
 html.light .te-avatar, html.light .te-facet.pattern, html.light .te-section-icon, html.light .te-mode-icon, html.light .te-chip > svg { color: color-mix(in srgb, var(--tone, var(--primary)) 62%, #000); }
 html.light .te-avatar, html.light .te-section-icon, html.light .te-mode-icon { background: color-mix(in srgb, var(--tone) 20%, transparent); }
 
-.tz-wizard { width: min(100%, 1000px); margin: auto; padding: clamp(8px, 2.5vw, 24px); overflow-wrap: anywhere; }
-.tz-wizard-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
-.tz-wizard header, .tz-wizard footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.tz-wizard nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
-.tz-wizard section { min-width: 0; padding: clamp(12px, 2.5vw, 20px); margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
-.tz-wizard label { display: block; margin: 12px 0; }
-.tz-wizard input, .tz-wizard textarea, .tz-wizard select { max-width: 100%; }
-.tz-wizard textarea { display: block; width: 100%; min-height: 100px; }
-.tz-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
-.tz-wizard .tz-choice { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 10px 12px; text-align: left; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
-.tz-wizard .tz-choice[aria-pressed="true"], .tz-wizard .tz-choice:has(:checked) { border-color: var(--primary); }
-.tz-choice:focus-visible, .tz-choice:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
-.tz-choice small { color: var(--muted-fg); }
-.tz-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
-.tz-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; overflow-wrap: anywhere; }
-.tz-review > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
-.tz-review header { justify-content: space-between; margin-block-end: 6px; }
-.tz-review h4, .tz-review ul { margin: 0; }
-.tz-review ul { padding-inline-start: 18px; }
-.tz-review-goal { white-space: pre-wrap; }
-.tz-drawer { position: fixed; inset: 0 0 0 auto; width: min(420px, 100%); max-width: 100%; max-height: 100%; height: 100%; overflow: auto; margin: 0; padding: 20px; color: var(--fg); background: var(--card); border: 0; border-inline-start: 1px solid var(--border); }
-.tz-drawer::backdrop { background: #0008; }
+/* ----- Team wizard and member panel (tz-*). One bordered frame across the tab: bar, steps, body, footer. */
+.tz-wizard { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--fg); overflow-wrap: anywhere; }
+.tz-wizard-fields { display: flex; flex: 1; flex-direction: column; min-width: 0; margin: 0; padding: 0; border: 0; }
+.tz-bar, .tz-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.tz-foot { border-bottom: 0; border-top: 1px solid var(--border); }
+.tz-bar-title { font-size: 14px; }
+.tz-bar-spacer, .tz-panel-spacer, .tz-head-spacer { flex: 1 1 auto; min-width: 0; }
+.tz-back { border: 0; padding: 0; background: none; color: var(--primary); font-weight: 600; cursor: pointer; }
+.tz-crumb { color: var(--muted-fg); }
+.tz-file, .tz-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 3px); background: var(--muted); color: var(--muted-fg); overflow-wrap: anywhere; }
+.tz-pill-amber { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
+.tz-of { font-size: 11.5px; color: var(--muted-fg); }
+.tz-bad { font-size: 12px; color: var(--bad); }
+.tz-warn { padding: 7px 10px; border-radius: calc(var(--radius) - 1px); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); font-size: 12px; }
+.tz-err { font-size: 11px; color: var(--bad); }
+.tz-hint { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--muted-fg); }
+.tz-hint-warn { color: var(--warn); }
+.tz-none { margin: 0; font-size: 12px; font-style: italic; color: var(--muted-fg); }
+.tz-leave { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); font-size: 12.5px; color: var(--warn); }
+
+/* Step strip: a number circle and a label; the current step is a primary pill, done steps a tick. */
+.tz-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 8px 12px; list-style: none; border-bottom: 1px solid var(--border); }
+.tz-step { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--muted-fg); cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+.tz-step:disabled { opacity: .5; cursor: default; }
+.tz-step.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--fg); font-weight: 650; }
+.tz-step small { font-size: 11px; color: var(--muted-fg); }
+.tz-num { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--muted); color: var(--muted-fg); font-size: 11px; font-weight: 700; }
+.tz-step.on .tz-num { background: var(--primary); color: var(--primary-fg); }
+.tz-step.done { color: var(--fg); }
+.tz-step.done .tz-num { background: var(--ok); color: var(--primary-fg); }
+.tz-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.tz-chg { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
+
+/* Body: one column of at most 880 px, left aligned, with no card around it. */
+.tz-body { display: flex; flex: 1; flex-direction: column; gap: 14px; min-width: 0; padding: 16px 18px 24px; }
+.tz-sec { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 880px; min-width: 0; }
+.tz-step-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 700; }
+.tz-step-title:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: 4px; }
+.tz-sec-hint { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted-fg); }
+.tz-sec-h { display: flex; align-items: flex-start; gap: 12px; }
+.tz-sec-h > span { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.tz-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-fg); font-size: 11px; font-weight: 700; }
+.tz-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* Fields: the kit's look, label above, help under. */
+.tz-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.tz-label { font-size: 11.5px; font-weight: 600; color: var(--muted-fg); }
+.tz-input, .tz-textarea, .tz-select { width: 100%; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); background: var(--bg); color: var(--fg); padding: 6px 9px; outline: none; transition: border-color .12s, box-shadow .12s; }
+.tz-input, .tz-select { height: 32px; padding-block: 0; }
+.tz-input:focus, .tz-textarea:focus, .tz-select:focus { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 25%, transparent); }
+.tz-textarea { resize: vertical; line-height: 1.5; }
+.tz-goal { min-height: 190px; }
+.tz-input:disabled, .tz-textarea:disabled { opacity: .75; cursor: default; }
+
+/* Start from: three cards per line. */
+.tz-from { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tz-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 1px); background: var(--card); color: var(--fg); text-align: left; cursor: pointer; }
+.tz-card small { font-size: 11px; line-height: 1.45; color: var(--muted-fg); }
+.tz-card small .mono { font-size: inherit; }
+.tz-card[aria-pressed="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.tz-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Collaboration: three cards per line, the radio at the top right. */
+.tz-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tz-mode { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 1px); background: var(--card); cursor: pointer; }
+.tz-mode:has(:checked) { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.tz-mode:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+.tz-mode-top { display: flex; align-items: center; gap: 8px; }
+.tz-mode-top b { font-size: 13px; }
+.tz-mode-icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
+.tz-radio { flex: none; width: 16px; height: 16px; margin: 0 0 0 auto; padding: 0; appearance: none; -webkit-appearance: none; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--fg) 30%, var(--border)); background: var(--bg); cursor: pointer; }
+.tz-radio:checked { border: 4px solid var(--primary); background: var(--bg); }
+.tz-radio:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.tz-mode-text { font-size: 11.5px; line-height: 1.45; color: var(--muted-fg); }
+.tz-mode-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tz-mode-chips > span { padding: 1px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-fg); font-size: 11px; font-weight: 600; }
+
+/* Member rows: the lead, each role and each candidate as one clickable row. */
+.tz-rows { display: flex; flex-direction: column; gap: 6px; }
+.tz-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 1px); background: var(--card); color: var(--fg); text-align: left; }
+.tz-row-click { cursor: pointer; }
+.tz-row-click:hover, .tz-row-click:focus-visible { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+.tz-row-name { font-size: 13px; }
+.tz-row-runtime { font-size: 11.5px; color: var(--muted-fg); }
+.tz-row-note { flex: 1 1 100%; font-size: 11.5px; color: var(--muted-fg); white-space: pre-wrap; }
+.tz-chev { margin-left: auto; color: var(--muted-fg); font-size: 18px; line-height: 1; }
+.tz-mono, .tz-row .mono, .tz-input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tz-mono { font-weight: 700; }
+.tz-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--muted); color: var(--fg); font-size: 11.5px; overflow-wrap: anywhere; }
+.tz-chip button { border: 0; padding: 0; background: none; color: inherit; cursor: pointer; }
+.tz-chip-skill { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 45%, transparent); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.tz-chip-mcp { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); background: color-mix(in srgb, var(--info) 12%, transparent); font-family: ui-monospace, Menlo, monospace; }
+.tz-chip-folder { color: var(--muted-fg); }
+.tz-chip-surface { color: var(--muted-fg); }
+.tz-chip-bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.tz-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.tz-chip-input { flex: 1 1 140px; min-width: 0; height: 24px; border: 1px solid var(--input); border-radius: calc(var(--radius) - 3px); background: var(--bg); padding: 0 7px; font-size: 11.5px; outline: none; }
+.tz-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.tz-empty { padding: 10px 12px; border: 1px dashed var(--border); border-radius: calc(var(--radius) - 1px); font-size: 12px; color: var(--muted-fg); }
+
+/* Review: the same stacked cards as the team page, with an Edit link each. */
+.tz-sums { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.tz-sum { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 1px); background: var(--card); }
+.tz-sum-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tz-sum-title { margin: 0; font-size: 13.5px; font-weight: 650; }
+.tz-edit { margin-left: auto; border: 0; padding: 0; background: none; color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; }
+.tz-sum-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tz-sum-body .tz-row { padding: 0; border: 0; background: none; }
+.tz-sum-body p { margin: 0; font-size: 12.5px; }
+.tz-name-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tz-goal-text { white-space: pre-wrap; line-height: 1.5; }
+.tz-members { display: flex; flex-direction: column; gap: 10px; }
+.tz-member + .tz-member { padding-top: 10px; border-top: 1px solid var(--border); }
+.tz-member-note { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted-fg); white-space: pre-wrap; }
+
+/* The member panel: a modal dialog, 420 px on the side, full width under 900 px. */
+.tz-drawer { position: fixed; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(420px, 100%); max-width: 100%; max-height: 100%; height: 100%; margin: 0; padding: 0; color: var(--fg); background: var(--card); border: 0; border-inline-start: 1px solid var(--border); overflow: hidden; }
+.tz-drawer::backdrop { background: rgb(0 0 0 / .45); }
+.tz-panel-head { display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.tz-panel-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tz-panel-title b { font-size: 14px; overflow-wrap: anywhere; }
+.tz-panel-kind { font-size: 10.5px; font-weight: 650; letter-spacing: .04em; color: var(--muted-fg); }
+.tz-x { border: 0; padding: 2px; background: none; color: var(--muted-fg); cursor: pointer; border-radius: 4px; }
+.tz-x:hover { color: var(--fg); }
+.tz-panel-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 12px 14px; }
+.tz-panel-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--muted) 40%, transparent); }
+.tz-remove { border: 0; padding: 0; background: none; color: var(--bad); font-weight: 600; cursor: pointer; }
+.tz-cap-top { display: flex; align-items: center; gap: 8px; }
+.tz-cap-state { margin-left: auto; font-size: 11px; color: var(--muted-fg); }
+.tz-wizard .field > .label, .tz-drawer .field > .label, .tz-drawer .te-label, .tz-drawer .te-surface-label, .tz-label { font-size: 11.5px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--muted-fg); }
+.tz-leave-panel { border-top: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-bottom: 0; }
+
+@media (width < 900px) {
+  .tz-drawer { inset: 0; width: 100%; border-inline-start: 0; }
+}
+@media (width < 760px) {
+  .tz-from, .tz-modes, .tz-two { grid-template-columns: minmax(0, 1fr); }
+  .tz-body { padding: 14px; }
+  .tz-step-label { display: none; }
+  .tz-step { padding: 0 6px; }
+  .tz-step.on .tz-step-label { display: inline; }
+}
+

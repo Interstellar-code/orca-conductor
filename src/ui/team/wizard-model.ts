@@ -97,6 +97,7 @@ export function stepProblem(step: WizardStep, team: TeamDraft, { fileName, taken
     if (duplicate) return "Two roles have the same name.";
   }
   return issues.find((issue) => issue.level === "error"
+    && !(step === "roles" && issue.field === "roles" && !team.roles.length && !team.candidates.length)
     && (step === "review" || FIELD_STEP[issue.field.split(".", 1)[0]] === step))?.message ?? "";
 }
 
@@ -159,7 +160,7 @@ export function removeMember(team: TeamDraft, member: Member): TeamDraft {
 }
 
 export function blankDraft(): TeamDraft {
-  return blankTeam();
+  return { ...blankTeam(), candidates: [] };
 }
 
 export function fromPreset(preset: PresetSource): { fileName: string; team: TeamDraft } {

@@ -63,7 +63,7 @@ test("invalid teams reveal the literal source without opening an editor", async 
   await openBoardPage(page, { tab: "teams", width: 400, production: true });
   await page.getByRole("button", { name: /broken.*Invalid/ }).click();
   await expect(page.getByRole("heading", { name: "Invalid team file" })).toBeVisible();
-  await expect(page.getByText(brokenTeamFile, { exact: true })).toBeVisible();
+  await expect(page.getByText("broken", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Open team editor" })).toHaveCount(0);
   await page.getByRole("button", { name: "View source" }).click();
   const source = page.getByLabel("Team file source");

@@ -258,8 +258,11 @@ function useAgentSuggestions(): readonly string[] {
   return list;
 }
 
-/** The agent CLI, model and effort an agent runs on, and for an agent Orca can open as a chat, chat or terminal. */
-export function RuntimeEditor({ runtime, field, onChange }: { runtime: RuntimeDraft; field: string; onChange(runtime: RuntimeDraft, group: string): void }) {
+/**
+ * The agent CLI, model and effort an agent runs on, and for an agent Orca can open as a chat, chat or terminal.
+ * `hideSurface` leaves "Opens as" out, for a caller that draws its own.
+ */
+export function RuntimeEditor({ runtime, field, onChange, hideSurface }: { runtime: RuntimeDraft; field: string; onChange(runtime: RuntimeDraft, group: string): void; hideSurface?: boolean }) {
   const models = useModelChoices(runtime.agent);
   const agentSuggestions = useAgentSuggestions();
   const agentIssues = useIssues(`${field}.agent`);
@@ -290,7 +293,7 @@ export function RuntimeEditor({ runtime, field, onChange }: { runtime: RuntimeDr
       <Slot field={`${field}.effort`} label={t("editor.runtime.effort")}>
         <Select value={effort} label={t("editor.runtime.effort")} onChange={(value) => onChange({ ...runtime, effort: value || undefined }, `${field}.effort`)} options={[{ value: "", label: t("editor.runtime.effortDefault") }, ...efforts.map((item) => ({ value: item, label: item }))]} />
       </Slot>
-      {CHAT_OFFERED.has(runtime.agent.trim()) ? (
+      {!hideSurface && CHAT_OFFERED.has(runtime.agent.trim()) ? (
         <div className="te-surface" data-field={`${field}.surface`}>
           <span className="te-surface-label">{t("editor.runtime.surface")}</span>
           <Segmented<Surface>

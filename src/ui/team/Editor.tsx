@@ -411,7 +411,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   }, 30);
 
   if (wizard && !isPreset) {
-    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} outside={outside}
+    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} outside={outside} back={false}
       onReload={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onCancel={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onSave={async (next) => {
