@@ -28,7 +28,7 @@ test("A shared workstream and the shared group both render their own teams", asy
   await expect(page.locator(".overview-group").filter({ hasText: "Development" })).toBeVisible();
   await expect(page.locator(".overview-group").filter({ hasText: "Shared" })).toBeVisible();
   await expect(page.locator(".overview-team-heading").filter({ hasText: "plan-review" })).toBeVisible();
-  await expect(page.locator(".overview-team-heading").filter({ hasText: "qa-live" })).toBeVisible();
+  await expect(page.getByText("qa-live", { exact: true })).toBeVisible();
 });
 
 for (const result of ["success", "error", "transport"] as const) test(`Overview standalone report without Runs: ${result}`, async ({ page }) => {

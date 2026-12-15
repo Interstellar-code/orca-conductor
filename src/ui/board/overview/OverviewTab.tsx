@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { Button, Icon, Spinner } from "../../kit";
@@ -78,11 +78,12 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
     {view && <div className={error ? "fb-overview-stale" : undefined}>
       {"allProjects" in scope && view.scope.projectName && <p className="muted">{t("board.overview.showingProject", { project: view.scope.projectName })}</p>}
       <div className="row overview-legend">
-        {view.groups.map((group) => <span className="row overview-legend-item" key={groupKey(group)}>
-          <span className="overview-swatch" style={{ color: group.shared ? flowColors.shared : group.color ?? flowColors.shared }} />
+        {view.groups.map((group) => <span className="row overview-legend-item" key={groupKey(group)}
+          style={{ "--legend-tone": group.shared ? flowColors.shared : group.color ?? flowColors.shared } as CSSProperties}>
+          <span className="overview-swatch" />
           {group.shared ? t("board.overview.shared") : group.name}
         </span>)}
-        <span className="row overview-legend-item"><span className="overview-swatch" style={{ color: flowColors.gate }} />{t("board.overview.gate")}</span>
+        <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.gate } as CSSProperties}><span className="overview-swatch" />{t("board.overview.gate")}</span>
       </div>
       <FlowDiagram view={view} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)} />
     </div>}
