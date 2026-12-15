@@ -166,8 +166,54 @@ export interface NewTask {
 
 export const RUN_OUTCOMES = ["done", "partial", "failed", "cancelled"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
-export const END_REASONS = ["lead-closed", "replaced", "lead-gone", "taken-over"] as const;
+export const END_REASONS = ["lead-closed", "replaced", "lead-gone", "taken-over", "stopped"] as const;
 export type EndReason = (typeof END_REASONS)[number];
+
+export interface StopBinding {
+  runId: string;
+  runCreatedAt: string;
+  leadId: string;
+  leadCreatedAt: string;
+  leadSessionId: string | null;
+  projectId: string;
+  workspaceId: string;
+  worktreePath: string;
+  item?: { id: string; ordinal: number; workstream: string; block: string; visit: string; visitAt: string; effectId: string };
+}
+
+export type StopEndpoint =
+  | { kind: "terminal"; id: string; name: string; createdAt?: string; launchId?: string; sessionId?: string | null }
+  | { kind: "chat"; id: string; name: string; createdAt?: string; launchId?: string; sessionId?: string | null }
+  | { kind: "dispatch"; id: string; name: string; orcaRunId: string; taskId?: string; agentId: string; followUpOf?: string }
+  | { kind: "launch"; id: string; name: string }
+  | { kind: "role-check"; id: string; name: string; token?: string };
+
+export type StopReceipt = "closed" | "gone" | "settled";
+export type StopTarget = StopEndpoint & { receipt?: StopReceipt; failure?: string };
+
+export interface StopCheckpoint {
+  operationId: string;
+  approvedAt: string;
+  binding: StopBinding;
+  phase: "claimed" | "closed" | "lead-ended" | "complete";
+  targets: StopTarget[];
+}
+
+type StopFailure = { kind: StopEndpoint["kind"] | "park" | "lead"; name: string; reason: string };
+export type StopSummary = { worktreePath: string; closed: number; failed: StopFailure[] };
+
+export function stopSummary(stop: StopCheckpoint): StopSummary {
+  const failed: StopFailure[] = [];
+  if (stop.phase === "claimed") failed.push({ kind: "park", name: stop.binding.runId, reason: "Run closure is pending." });
+  if (stop.phase === "closed") failed.push({ kind: "lead", name: "Team lead", reason: "Lead session closure is pending." });
+  let closed = 0;
+  for (const target of stop.targets) {
+    if (target.receipt === "closed") closed++;
+    if (!target.receipt) failed.push({ kind: target.kind, name: target.name, reason: target.failure ?? "Cleanup is pending." });
+  }
+  if (stop.phase === "lead-ended" && !failed.length) failed.push({ kind: "park", name: stop.binding.runId, reason: "Cleanup acknowledgement is pending." });
+  return { worktreePath: stop.binding.worktreePath, closed, failed };
+}
 
 /** Exact imported revision and the mapping from board positions to global task numbers. */
 export interface PlanProvenance {
@@ -254,6 +300,11 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   /** Members submit a plan for each task and wait for the lead's approval before they do it. */
   planApproval: boolean;
   planVoteOutbox?: PlanVoteIntent[];
+  /** Lead generation captured by the worker at run creation, never inferred for legacy runs. */
+  leadCreatedAt?: string;
+  /** Host work admitted by this run but not yet reconciled with a worker-held receipt. */
+  pendingAgentEffects?: StopEndpoint[];
+  stop?: StopCheckpoint;
   /**
    * Roles that share a tab with another role (lower-cased name -> the role whose member serves it), fixed at kickoff
    * from the team file. A task for such a role goes to the member of the role it maps to. Absent: one tab per role.

@@ -205,9 +205,22 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
     member = launch?.kind === "member";
     if (launch) {
       systemPrompt = launch.systemPrompt;
-      if (launch.kind === "member" && launch.member) await deps.store.setMember({ terminalId: event.terminalId, ...launch.member, createdAt: new Date().toISOString() });
+      if (launch.kind === "member" && launch.member) {
+        const { launchedFor, leadTerminalId } = launch.member;
+        await deps.store.bindMemberLaunch({ terminalId: event.terminalId, ...launch.member, createdAt: new Date().toISOString() });
+        if (launchedFor) {
+          const run = deps.store.get(launchedFor.runId);
+          if (run?.status !== "active" || run.stop || run.createdAt !== launchedFor.runCreatedAt
+            || deps.store.lead(leadTerminalId)?.createdAt !== launchedFor.leadCreatedAt) {
+            prompt = "This collaboration run is no longer active. Do not start any work.";
+            systemPrompt = "";
+            member = false;
+          }
+        }
+      }
       // Preserve a preloaded brief's confirmation cutoff; it was set when the plan was imported.
-      if (!launch.factory && launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
+      if (!launch.factory && launch.kind === "lead" && launch.lead) await deps.store.setLead({ terminalId: event.terminalId, ...launch.lead,
+        workspaceId: launch.lead.workspaceId ?? event.workspaceId ?? null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null });
       if (launch.kind === "planner" && launch.planner) await deps.store.setPlanner({ terminalId: event.terminalId, ...launch.planner, status: "planning", errors: [], startedAt: new Date().toISOString(), endedAt: null });
     }
   } else {

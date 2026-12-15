@@ -31,6 +31,7 @@ describe("run list", () => {
   it("shows starting and ended information", () => {
     expect(boardRunMeta({ ...row, kind: "starting", team: "web", meta: { where: null, detail: "Waiting for the brief" } }, now)).toBe("Waiting for the brief · web");
     expect(boardRunMeta({ ...row, endReason: "taken-over", endedAt: "2026-12-08T16:50:00Z" }, now)).toBe("One-off · no workstream · Taken over by you · 10 min");
+    expect(boardRunMeta({ ...row, endReason: "stopped", endedAt: "2026-12-08T16:50:00Z" }, now)).toBe("One-off · no workstream · Stopped by you · 10 min");
   });
   it("counts and filters the same statuses", () => {
     const rows = [row, { ...row, id: "wait", status: "waiting" }, { ...row, id: "need", status: "needs" }, { ...row, id: "escalated", status: "escalated" }, { ...row, id: "end", status: "ended" }] as const;

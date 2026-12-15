@@ -8,7 +8,7 @@ type Location = { path: string; projectRoot?: string };
 type Check = NonNullable<Run["startChecks"]>[string];
 type Receipt = { handle?: CommandHandle; done: string[]; lastPost?: string; previous?: Check };
 type Dependencies = {
-  store: Pick<Store, "mutate">;
+  store: Pick<Store, "get" | "mutate">;
   commands: Pick<CommandRunner, "start" | "poll" | "close">;
   settings: typeof readFactorySettings;
   advance: (runId: string) => Promise<void>;
@@ -92,6 +92,24 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
       const claimed = claim.check;
       if (!claimed) return;
       const commandId = claim.commandId;
+      const recordLaunch = async (handle?: CommandHandle) => {
+        const record = (current: Run): Run => {
+          const check = current.startChecks?.[role];
+          if (!check || check.state !== "running" || check.tries !== claimed.tries || check.at !== claimed.at) return current;
+          const token = handle && JSON.stringify({ ...receipt(check.token), handle });
+          const next = token ? { ...current, startChecks: { ...current.startChecks, [role]: { ...check, detail: "Command running", token } } } : current;
+          const stop = current.stop;
+          if (!stop) return next;
+          const id = `${role}:${check.at}:${check.tries}`;
+          return { ...next, stop: { ...stop, targets: stop.targets.map((target) =>
+            target.kind === "role-check" && target.id === id ? token ? { ...target, token } : { ...target, receipt: "gone", failure: undefined } : target) } };
+        };
+        const operationId = store.get(run.id)?.stop?.operationId;
+        const recorded = await store.mutate(run.id, record, { stopOperationId: operationId });
+        if (recorded.stop && recorded.stop.operationId !== operationId) {
+          await store.mutate(run.id, record, { stopOperationId: recorded.stop.operationId });
+        }
+      };
       try {
         if (!location.projectRoot) {
           await finish(run.id, role, claimed, "unclear", "Project root unavailable", undefined);
@@ -118,16 +136,17 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
           });
           return allowed;
         };
-        if (!await valid()) return;
+        if (!await valid()) {
+          await recordLaunch();
+          return;
+        }
         const handle = await commands.start({ path: location.path, projectRoot: location.projectRoot, commandId, ...(run.workstream ? { workstream: run.workstream } : {}), beforeLaunch: valid });
-        const attempt = claimed;
-        await store.mutate(run.id, (current) => {
-          const check = current.startChecks?.[role];
-          if (!check || check.state !== "running" || check.tries !== attempt.tries || check.at !== attempt.at) return current;
-          return { ...current, startChecks: { ...current.startChecks, [role]: { ...check, detail: "Command running", token: JSON.stringify({ ...receipt(check.token), handle }) } } };
-        });
+        await recordLaunch(handle);
       } catch (error) {
-        if (error instanceof CommandRefused && error.code === "launch-cancelled") return;
+        if (error instanceof CommandRefused && error.code === "launch-cancelled") {
+          await recordLaunch();
+          return;
+        }
         const detail = error instanceof CommandRefused && error.code === "unknown-command" ? `Unknown command ${commandId}` : `Command could not start: ${error instanceof Error ? error.message : String(error)}`;
         await finish(run.id, role, claimed, "unclear", detail, location.projectRoot);
       }

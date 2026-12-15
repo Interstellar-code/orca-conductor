@@ -267,6 +267,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             throw new Error(`Unknown workstream draft action: ${input.action}`);
           }
           case "api.approvals": return fixture.approvals(input);
+          case "api.canReviewStop": return input.runId === params.get("stop-review");
+          case "api.reviewStopInConductor":
+            if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
+            if (input.runId !== params.get("stop-review")) throw new Error("Run is no longer eligible.");
+            return null;
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error" || scenario === "bulk-open-error") throw new Error("Sidebar unavailable.");
             return null;

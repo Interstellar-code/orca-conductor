@@ -32,7 +32,6 @@ export interface BoardRunInfo {
   worktreeExists: boolean;
   ask: { agentId: string; title: string; role: string; question: string | null; since: string } | null;
   others: { agentId: string; title: string }[];
-  canStop: boolean;
 }
 
 export interface BoardRunsDeps {
@@ -145,7 +144,6 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
         worktreePath, worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
         ask, others: detail.status === "active" ? detail.members.filter(member => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId)
           .sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title }) => ({ agentId, title })) : [],
-        canStop: detail.status === "active" && !detail.archived,
       };
     },
   };

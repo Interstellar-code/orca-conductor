@@ -101,16 +101,17 @@ test("board shortcuts retarget on focus changes and display host refusal", async
   await expectNoSideScroll(page);
 });
 
-test("End unpins the session without closing the active run", async ({ page }) => {
-  await openSidebar(page, { scenario: "runs" });
+test("arming Stop leaves the active run pinned", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs", params: { stop: "available" } });
   const workspace = page.getByRole("region", { name: "This workspace" });
   await expect(workspace).toContainText("Keyboard shortcuts help");
   await page.getByRole("button", { name: "All runs", exact: true }).click();
   const active = page.getByRole("region", { name: "All runs" });
   await expect(active.getByRole("link", { name: /Keyboard shortcuts help/ })).toHaveCount(0);
-  await workspace.getByRole("button", { name: "End", exact: true }).click();
-  await expect(workspace.getByText("No team run in this workspace.")).toBeVisible();
-  await expect(active.getByRole("link", { name: /Keyboard shortcuts help/ })).toBeVisible();
+  await workspace.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(workspace.getByRole("button", { name: "Stop this run? Click again" })).toBeVisible();
+  await expect(workspace).toContainText("Keyboard shortcuts help");
+  await expect(active.getByRole("link", { name: /Keyboard shortcuts help/ })).toHaveCount(0);
 });
 
 test("the minute refresh rolls Ended today over at local midnight", async ({ page }) => {

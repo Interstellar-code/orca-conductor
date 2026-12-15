@@ -469,7 +469,8 @@ export const STRINGS = {
     "lead-closed": "Closed by the lead",
     "lead-gone": "The lead is gone",
     "replaced": "Replaced by a new run",
-    "taken-over": "Taken over by you"
+    "taken-over": "Taken over by you",
+    "stopped": "Stopped by you",
    },
    "override": "(set by the lead)",
    "noteLabel": "Note from the lead",
@@ -707,6 +708,23 @@ export const STRINGS = {
     "taskCounts": "{{doing}} in progress · {{todo}} to do · {{done}} done",
     "end": "End",
     "endHint": "Forgets the session; agents keep running."
+   },
+   "stop": {
+    "button": "Stop",
+    "confirm": "Stop this run? Click again",
+    "worktreeStays": "The worktree stays.",
+    "checking": "Checking whether the run stopped…",
+    "stopped": "Stopped. Its worktree stays.",
+    "incomplete": "Run ended; cleanup incomplete",
+    "pending": "Stop was recorded. Run closure is pending.",
+    "unknown": "Could not confirm Stop. Check the run again; do not resubmit it.",
+    "refused": "Stop refused: {{error}}",
+    "readAgain": "Check run status",
+    "review": "Review Stop",
+    "dismiss": "Dismiss review",
+    "reviewTarget": "Run {{runId}} · {{project}}",
+    "notAvailable": "This run is no longer available for Stop.",
+    "unavailable": "Stop is unavailable until Orca can verify agent cleanup."
    },
    "start": {
     "title": "Start a run",
@@ -1627,6 +1645,7 @@ export const STRINGS = {
     "description": "Running teams and runs ended in the last 24 hours.",
     "olderInArchive": "Find older runs in Archive",
     "unavailable": "Starting, stopping and replying are unavailable here.",
+    "reviewStop": "Review Stop in Conductor",
     "error": "Could not load runs: {{message}}",
     "loading": "Loading runs…",
     "show": "Show",

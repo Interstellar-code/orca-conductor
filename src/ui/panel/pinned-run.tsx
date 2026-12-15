@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { runtimeLabel } from "../../shared/team";
 import type { LeadView, PendingBriefView } from "../../shared/views";
@@ -8,6 +8,7 @@ import { call } from "../orca";
 import { agoText } from "../run/common";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "../run/run-end";
 import { PlanApproval } from "./grant-card";
+import { StopAvailability, StopRunControl } from "./stop-run";
 
 function chipState(state: string): "working" | "needs" | "idle" {
   return state === "working" ? "working" : state === "blocked" || state === "attention" || state === "failed" ? "needs" : "idle";
@@ -55,11 +56,14 @@ function Brief({ lead, pending, refresh }: { lead: LeadView; pending: PendingBri
   );
 }
 
-export function PinnedRun({ lead, refresh, onEnd }: { lead: LeadView; refresh(): void; onEnd(): void }) {
+export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onStop }: {
+  lead: LeadView; refresh(): void; onEnd(): void; stopEnabled: boolean; stopRetained: boolean; onStop(): void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const run = lead.run;
   const active = run?.status === "active";
+  const stopAvailable = useContext(StopAvailability) === true;
   const state = chipState(lead.state);
   let done = 0;
   let doing = 0;
@@ -102,6 +106,7 @@ export function PinnedRun({ lead, refresh, onEnd }: { lead: LeadView; refresh():
     }, (reason: unknown) => setError(String(reason)));
   };
 
+  const report = run ? <Button icon="external" size="sm" onClick={() => openReport(run.id)}>{t("app.openReport")}</Button> : null;
   return (
     <div className="card stack sidebar-pinned">
       <div className="row between">
@@ -150,11 +155,14 @@ export function PinnedRun({ lead, refresh, onEnd }: { lead: LeadView; refresh():
         {total ? <div className="progress" role="progressbar" aria-label={t("runs.pinned.tasks")} aria-valuenow={done} aria-valuemax={total}><div style={{ width: `${done / total * 100}%` }} /></div> : null}
       </div> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
-      <div className="row wrap">
-        {run ? <Button icon="external" size="sm" onClick={() => openReport(run.id)}>{t("app.openReport")}</Button> : null}
-        <Button variant="danger" size="sm" disabled={busy} onClick={() => void end()}>{t("runs.pinned.end")}</Button>
-        <span className="tiny muted">{t("runs.pinned.endHint")}</span>
-      </div>
+      {run && (run.stopCleanup || stopRetained || (active && stopAvailable)) ? <StopRunControl key={run.id} run={run} enabled={stopEnabled && !busy && !lead.ended}
+        onSubmitted={onStop} refresh={refresh} actions={report} /> : <div className="row wrap">
+        {report}
+        {!lead.ended ? <>
+          <Button variant="danger" size="sm" disabled={busy} onClick={() => void end()}>{t("runs.pinned.end")}</Button>
+          <span className="tiny muted">{t("runs.pinned.endHint")}</span>
+        </> : null}
+      </div>}
     </div>
   );
 }

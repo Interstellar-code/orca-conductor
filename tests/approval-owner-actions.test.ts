@@ -146,6 +146,20 @@ describe("scoped owner mutations", () => {
     expect((await items.get(item.id))?.flow?.awaiting?.code).toBe("stage-time");
   });
 
+  it("leaves a durable Stop marker to Stop recovery, not Take over's less restrictive terminal cleanup", async () => {
+    const item = await seed("development", "qa", { kind: "escalation", code: "stage-time", reason: "Slow stage", at }, "escalated");
+    const flow = item.flow!;
+    await items.setFlowState(item.id, { ...flow, takenOver: { at, reason: "stopped", worktreePath: worktree,
+      cleanup: { operationId: "stop-op", runId: "R00000001", leadId: "lead", workspaceId: "ws",
+        terminals: ["legacy-shared-terminal"], closed: [], finished: false },
+    } }, "needs", at);
+    const { actions, terminals } = services();
+    await actions.recover();
+    expect(terminals.alive).not.toHaveBeenCalled();
+    expect(terminals.close).not.toHaveBeenCalled();
+    expect((await items.get(item.id))?.flow?.takenOver?.cleanup?.finished).toBe(false);
+  });
+
   it("commits the stop marker before closure, resumes cleanup once and does not touch worktree files", async () => {
     const runId = "R00000001";
     await mkdir(worktree);

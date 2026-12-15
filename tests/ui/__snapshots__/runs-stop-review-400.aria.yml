@@ -1,0 +1,5 @@
+- region "Review Stop":
+  - heading "Triage login reports" [level=3]
+  - button "Dismiss review"
+  - text: Run sidebar-other · support /project/other
+  - button "Stop"

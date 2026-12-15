@@ -2,6 +2,7 @@
 import { toJson } from "../shared/json";
 import type { OwnerApi } from "../worker/approval-grants";
 import type { Api } from "../worker/api";
+import type { StopResult } from "../worker/board-owner";
 
 interface OrcaFrame {
   api: { major: number; minor: number };
@@ -51,9 +52,11 @@ export function call<K extends keyof Handlers>(name: K, input?: Input<K>, timeou
   return window.orca.plugin.request<Output<K>>(`api.${String(name)}`, toJson(input ?? {}), { timeoutMs });
 }
 
-/** Calls the panel-only owner registry. Typed refusals are results; transport failures reject. */
-export function callOwner<K extends keyof OwnerApi>(name: K, input: Parameters<OwnerApi[K]>[0]): ReturnType<OwnerApi[K]> {
-  return orca().plugin.request(`api.${name}`, toJson(input ?? {})) as ReturnType<OwnerApi[K]>;
+type PanelOwnerApi = OwnerApi & { stopRun(input: { runId: string }): Promise<StopResult> };
+
+/** Calls panel-only owner actions. Typed refusals are results; transport failures reject. */
+export function callOwner<K extends keyof PanelOwnerApi>(name: K, input: Parameters<PanelOwnerApi[K]>[0]): ReturnType<PanelOwnerApi[K]> {
+  return orca().plugin.request(`api.${name}`, toJson(input ?? {})) as ReturnType<PanelOwnerApi[K]>;
 }
 
 /** Runs `handler` whenever the worker reports a change (runs, sessions, presets). */

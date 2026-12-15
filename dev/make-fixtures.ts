@@ -281,6 +281,8 @@ const outcomes: Record<string, RunDetail> = {
   partial: { ...closed, outcome: "partial", derivedOutcome: "partial" },
   failed: { ...closed, outcome: "failed", derivedOutcome: "failed", endReason: "lead-gone" },
   cancelled: { ...closed, outcome: "cancelled", derivedOutcome: "cancelled", endReason: "replaced" },
+  stopped: { ...closed, outcome: "cancelled", outcomeBy: "lead", outcomeNote: "Stopped by you", endReason: "stopped",
+    stopCleanup: { worktreePath: "/checkout", closed: 1, failed: [] } },
   legacy: { ...closed, endedAt: null, endReason: null, outcome: null, derivedOutcome: null, outcomeBy: null },
   override,
   "long-note": { ...override, outcomeNote: "Export to PDF still missing: the acceptance criteria said the report could be saved as a PDF file, and the run only wrote a Markdown summary next to it, so the last task was sent back and the run ended with one task unfinished." },

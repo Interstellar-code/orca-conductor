@@ -1,5 +1,6 @@
+import type { EndReason } from "../../shared/collab";
 import type { RunFactory } from "../../shared/views";
-import { t } from "../i18n";
+import { endReasonText } from "../run/end-reason";
 import { age } from "../panel/runs-model";
 import { factoryParts } from "../run/factory-text";
 
@@ -9,7 +10,7 @@ type MetaRow = {
   factory: RunFactory | null;
   meta: { where: string | null; detail: string | null };
   tasks: { done: number; total: number };
-  endReason: string | null;
+  endReason: EndReason | null;
   startedAt: string;
   endedAt: string | null;
 };
@@ -17,7 +18,7 @@ type MetaRow = {
 export function boardRunMeta(row: MetaRow, now: number): string {
   if (row.kind === "starting") return [row.meta.detail, row.team].filter(Boolean).join(" · ");
   const factory = row.factory && factoryParts(row.factory);
-  const endReason = row.endReason === "stopped" ? "Stopped by you" : row.endReason ? t(`runEnd.reason.${row.endReason}`) : null;
+  const endReason = row.endReason ? endReasonText(row.endReason) : null;
   return [
     row.meta.where || factory?.where || "One-off · no workstream",
     factory?.round,

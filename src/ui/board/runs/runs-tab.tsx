@@ -21,11 +21,12 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
   const filter = state.filter ?? "all";
   const [sidebarError, setSidebarError] = useState<string>();
   const [openingSidebar, setOpeningSidebar] = useState(false);
-  async function openSidebar() {
+  async function openSidebar(runId?: string) {
     setSidebarError(undefined);
     setOpeningSidebar(true);
     try {
-      await orca().plugin.request("api.openConductorPanel", {});
+      if (runId) await orca().plugin.request("api.reviewStopInConductor", { runId });
+      else await orca().plugin.request("api.openConductorPanel", {});
     } catch (reason) {
       setSidebarError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -43,6 +44,10 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
   const selected = requested ?? state.selected ?? rows?.[0]?.id;
   const row = rows?.find((item) => item.id === selected)
     ?? rows?.find((item) => item.kind === "run" && `lead:${item.leadId}` === selected);
+  const reviewId = row?.kind === "run" && !!row.projectId && !row.archived && !row.endedAt && row.status !== "ended" ? row.id : null;
+  const { value: canReview, error: reviewError } = usePolled(reviewId ? JSON.stringify([key, reviewId, refreshKey]) : null,
+    () => orca().plugin.request<boolean>("api.canReviewStop", { runId: reviewId }), 10_000, { catchUp: false });
+  const review = canReview === true && !reviewError && !error ? reviewId : null;
   const counts = countRows(rows ?? []);
   const visible = filterRows(rows ?? [], filter);
   const pick = (id: string) => {
@@ -53,8 +58,12 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
     <header><h2>{t("board.tabs.runs")}</h2><p className="muted">{t("board.runs.description")}{" "}
       {hasTab("archive") && <button type="button" className="r-link" onClick={() => go({ tab: "archive" }, { from: "runs" })}>{t("board.runs.olderInArchive")}</button>}
     </p></header>
-    <div className="row wrap board-runs-handoff"><p className="muted">{t("board.runs.unavailable")}</p>
-      <Button size="sm" disabled={openingSidebar} onClick={() => void openSidebar()}>{t("board.approvals.openPanel")}</Button></div>
+    <div className="row wrap board-runs-handoff">
+      {review ? <Button size="sm" disabled={openingSidebar} onClick={() => void openSidebar(review)}>{t("board.runs.reviewStop")}</Button> : <>
+        <p className="muted">{t("board.runs.unavailable")}</p>
+        <Button size="sm" disabled={openingSidebar} onClick={() => void openSidebar()}>{t("board.approvals.openPanel")}</Button>
+      </>}
+    </div>
     {sidebarError && <p role="alert">{t("board.approvals.openPanelFailed", { error: sidebarError })}</p>}
     {error && <div role="alert" className="fb-error">{t("board.runs.error", { message: error })} <Button size="sm" onClick={retry}>{t("app.retry")}</Button></div>}
     {!rows && !error && <div role="status" className="row"><Spinner />{t("board.runs.loading")}</div>}

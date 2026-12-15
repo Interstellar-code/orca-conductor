@@ -82,7 +82,7 @@ describe("board runs reads", () => {
       runs: async () => { throw new Error("Unrelated runs should not be read for detail."); },
       runDetail: async ({ runId }) => { detailReads.push(runId); return detail; },
     });
-    expect(await api.boardRunInfo({ runId: "run", projectId: "B" })).toMatchObject({ runId: "run", projectId: "B", worktreePath: "/repo", worktreeExists: true, canStop: true, ask: { agentId: "a", question: "Which?" } });
+    expect(await api.boardRunInfo({ runId: "run", projectId: "B" })).toMatchObject({ runId: "run", projectId: "B", worktreePath: "/repo", worktreeExists: true, ask: { agentId: "a", question: "Which?" } });
     expect(await api.boardRunInfo({ runId: "run", projectId: "A" })).toBeNull();
     expect(detailReads).toEqual(["run"]);
     expect(await api.boardRunDetail({ runId: "run", projectId: "A" })).toBeNull();

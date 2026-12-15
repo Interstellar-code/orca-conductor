@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import type { ActivityQuery, ArchiveRow } from "../shared/board-views";
-import { excerpt, taskOf, type PendingBrief, type Run } from "../shared/collab";
+import { excerpt, stopSummary, taskOf, type PendingBrief, type Run } from "../shared/collab";
 import { resolveDecisionPoints, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { escalationWhy, reworkState } from "../shared/gates";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
@@ -138,6 +138,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     derivedOutcome: run.derivedOutcome,
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
+    ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
@@ -176,6 +177,7 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     derivedOutcome: run.derivedOutcome,
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
+    ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
     brief: run.brief,
     plan: run.plan ?? null,
     signals: run.signals ?? null,
@@ -760,7 +762,7 @@ export function createApi(deps: ApiDeps) {
       await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
       await store.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
-        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!) } as LeadSession;
+        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!), launchId } as LeadSession;
       });
       return { terminalId: made.terminalId, workspaceId: made.workspaceId, path: made.path };
     }
@@ -771,7 +773,7 @@ export function createApi(deps: ApiDeps) {
       ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
     await store.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path) } as LeadSession;
+      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path), launchId } as LeadSession;
     });
     return { terminalId, workspaceId: store.lead(terminalId)?.workspaceId ?? null, path };
   }

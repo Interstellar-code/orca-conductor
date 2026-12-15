@@ -7,7 +7,7 @@ import { readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
-import { END_REASONS, memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
+import { END_REASONS, memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run, type StopBinding, type StopEndpoint } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { diffSignals } from "../shared/plan-signals";
@@ -66,6 +66,9 @@ export interface LeadSession {
   runLink?: FactoryRunLink;
   followUpOf?: string;
   agentSessionId: string | null;
+  /** Worker-owned launch receipt, not set on native or adopted leads. */
+  launchId?: string;
+  stoppedRunId?: string;
   createdAt: string;
   endedAt: string | null;
 }
@@ -75,6 +78,12 @@ export interface MemberSession {
   /** Its terminal's handle, or a chat's handle (`structured-agent-session-…`). */
   terminalId: string;
   leadTerminalId: string;
+  /** The exact run for which this endpoint was launched. Reuse does not transfer launch ownership. */
+  launchedFor?: { runId: string; runCreatedAt: string; leadCreatedAt: string; launchId: string };
+  acceptedLaunch?: true;
+  /** The exact run which owns the current attached dispatch, independently of terminal ownership. */
+  dispatchedFor?: string;
+  followUpOfDispatch?: string;
   role: string;
   agent: string;
   model?: string;
@@ -168,7 +177,7 @@ export type ArchivedRunRow = z.infer<typeof archiveRowSchema>;
 
 export function archiveSummary(run: Run) {
   return {
-    itemId: run.itemId ?? null, projectId: run.projectId ?? null,
+    itemId: run.itemId ?? null, projectId: run.stop?.binding.projectId ?? run.projectId ?? null,
     workstream: run.workstream ?? null, block: run.block ?? null,
     workstreamName: run.workstreamName ?? null, blockTitle: run.blockTitle ?? null,
     notes: closingOf(run).text, round: run.round, rounds: run.rounds,
@@ -185,7 +194,7 @@ function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
     status: "closed",
     leadAgentId: run.leadAgentId,
     team: lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined) : null,
-    projectPath: lead?.path ?? null,
+    projectPath: run.stop?.binding.worktreePath ?? lead?.path ?? null,
     projectName: lead?.projectName ?? null,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
@@ -202,6 +211,12 @@ function archiveRow(run: Run, lead: LeadSession | undefined): ArchivedRunRow {
 /** Who is changing runs right now: "lead", a member's terminal, or the plugin moving a run along. */
 const actors = new AsyncLocalStorage<FlowParty>();
 export const asActor = <T>(actor: FlowParty, work: () => Promise<T>): Promise<T> => actors.run(actor, work);
+
+export function sameStopLead(lead: LeadSession | undefined, binding: StopBinding): lead is LeadSession {
+  return !!lead && lead.terminalId === binding.leadId && lead.createdAt === binding.leadCreatedAt
+    && lead.workspaceId === binding.workspaceId && lead.path === binding.worktreePath && lead.projectId === binding.projectId
+    && (binding.leadSessionId === null || lead.agentSessionId === binding.leadSessionId);
+}
 
 export class Store {
   private readonly runs = new Map<string, Run>();
@@ -283,18 +298,78 @@ export class Store {
   }
 
   activeRuns(): Run[] {
-    return [...this.runs.values()].filter((run) => run.status === "active");
+    return [...this.runs.values()].filter((run) => run.status === "active" && !run.stop);
+  }
+
+  stopsLead(lead: LeadSession | undefined): boolean {
+    if (!lead) return false;
+    if (lead.stoppedRunId) return true;
+    for (const run of this.runs.values()) {
+      if (run.leadAgentId === lead.terminalId && run.stop?.binding.leadCreatedAt === lead.createdAt) return true;
+    }
+    return false;
+  }
+
+  async admitAgentEffect(run: Run, effect: StopEndpoint): Promise<boolean> {
+    let admitted = false;
+    await this.mutate(run.id, (current) => {
+      if (current.status !== "active" || current.createdAt !== run.createdAt) return current;
+      admitted = true;
+      return { ...current, pendingAgentEffects: [...(current.pendingAgentEffects ?? []), effect] };
+    }, { trace: false });
+    return admitted;
+  }
+
+  /** Move only an already admitted effect into this run's Stop, never into its successor. */
+  async settleAgentEffect(runId: string, id: string, endpoint?: StopEndpoint): Promise<void> {
+    const settle = (current: Run): Run => {
+      const remaining = current.pendingAgentEffects?.filter((effect) => effect.id !== id);
+      if (remaining?.length === current.pendingAgentEffects?.length) return current;
+      const stop = current.stop;
+      if (!stop) return { ...current, pendingAgentEffects: remaining?.length ? remaining : undefined };
+      const targets = stop.targets.filter((target) => !(target.kind === "launch" && target.id === id));
+      if (endpoint && !targets.some((target) => target.kind === endpoint.kind && target.id === endpoint.id)) targets.push(endpoint);
+      return { ...current, pendingAgentEffects: remaining?.length ? remaining : undefined, stop: { ...stop, targets } };
+    };
+    const operationId = this.get(runId)?.stop?.operationId;
+    const run = await this.mutate(runId, settle, { trace: false, stopOperationId: operationId });
+    if (run.stop && run.stop.operationId !== operationId) {
+      await this.mutate(runId, settle, { trace: false, stopOperationId: run.stop.operationId });
+    }
+  }
+
+  /** Queued alongside ordinary Close, replacement and every other mutation of this run. */
+  claimStop(binding: StopBinding, operationId: string, approvedAt: string, targets: (run: Run, lead: LeadSession) => StopEndpoint[]): Promise<Run> {
+    return this.mutate(binding.runId, (run) => {
+      const lead = this.lead(binding.leadId);
+      if (run.stop || run.status !== "active" || run.createdAt !== binding.runCreatedAt || run.leadCreatedAt !== binding.leadCreatedAt
+        || run.leadAgentId !== binding.leadId || run.workspaceId !== binding.workspaceId || this.leadRun(binding.leadId, false) !== run
+        || !sameStopLead(lead, binding) || lead.endedAt || lead.agentSessionId !== binding.leadSessionId) return run;
+      return { ...run, stop: { operationId, approvedAt, binding, phase: "claimed", targets: targets(run, lead) } };
+    });
+  }
+
+  endStopLead(binding: StopBinding, at: string): Promise<void> {
+    return this.updateIndex((index) => {
+      const lead = index.leads[binding.leadId];
+      if (!sameStopLead(lead, binding) || lead.stoppedRunId === binding.runId) return false;
+      index.leads[binding.leadId] = { ...lead, endedAt: at, stoppedRunId: binding.runId };
+    }, true);
   }
 
   /** The newest active run the terminal is a member of. */
   memberRun(terminalId: string): Run | undefined {
-    return [...this.runs.values()].filter((run) => run.status === "active" && memberOf(run, terminalId) !== undefined).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    return [...this.runs.values()].filter((run) => run.status === "active" && !run.stop && memberOf(run, terminalId) !== undefined).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
 
   create(created: Run): Promise<Run> {
     return this.queueRun(created.id, async () => {
       if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join(this.dir, "runs", `${created.id}.json`))) {
         throw new Error(`Run ${created.id} already exists.`);
+      }
+      const lead = this.lead(created.leadAgentId);
+      if (this.stopsLead(lead) || (created.leadCreatedAt && lead?.createdAt !== created.leadCreatedAt)) {
+        throw new Error("The lead session changed or its run is stopping.");
       }
       const actor = actors.getStore() ?? "plugin";
       const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
@@ -304,7 +379,7 @@ export class Store {
   }
 
   /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
-  mutate(id: string, change: (run: Run) => Run, options: { trace?: boolean } = {}): Promise<Run> {
+  mutate(id: string, change: (run: Run) => Run, options: { trace?: boolean; stopOperationId?: string } = {}): Promise<Run> {
     const actor = actors.getStore() ?? "plugin";
     return this.queueRun(id, async () => {
       const before = this.runs.get(id);
@@ -316,6 +391,8 @@ export class Store {
         }
         throw new Error(`Run ${id} was not found.`);
       }
+      // An accepted Stop owns the run until completion; even old callbacks must not reopen it afterward.
+      if (before.stop?.operationId !== options.stopOperationId) return before;
       const after = change(before);
       if (after === before) return before;
       const signals = diffSignals(before, after, actor);
@@ -359,7 +436,7 @@ export class Store {
       if (!outbox?.some(({ operationId }) => recorded.has(operationId))) return current;
       const pending = outbox.filter(({ operationId }) => !recorded.has(operationId));
       return { ...current, planVoteOutbox: pending.length ? pending : undefined };
-    }, { trace: false });
+    }, { trace: false, stopOperationId: run.stop?.operationId });
   }
 
   private queueRun<T>(id: string, work: () => Promise<T>): Promise<T> {
@@ -381,14 +458,25 @@ export class Store {
   private async save(run: Run): Promise<void> {
     // Keep the original disk shape for one-offs without changing the published run.
     const saved = run.itemId === null ? { ...run, itemId: undefined } : run;
-    await writeAtomic(join(this.dir, "runs", `${run.id}.json`), JSON.stringify(saved, null, 2) + "\n");
+    const path = join(this.dir, "runs", `${run.id}.json`);
+    try {
+      await writeAtomic(path, JSON.stringify(saved, null, 2) + "\n", undefined, !!run.stop || !!run.pendingAgentEffects?.length);
+    } catch (error) {
+      // A rename can succeed before directory sync fails. Keep the durable fence if the new file is visible.
+      if (run.stop) {
+        const actual = await this.readReservedRun(run.id);
+        if (actual?.stop?.operationId === run.stop.operationId) this.runs.set(run.id, actual);
+      }
+      throw error;
+    }
     this.runs.set(run.id, run);
     this.onChange(run.id);
   }
 
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && !keep?.(run))
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length
+      && (!run.stop || run.stop.phase === "complete") && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }
@@ -398,6 +486,7 @@ export class Store {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id} has pending plan vote events.`);
+      if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id} has pending Stop cleanup.`);
       if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
       const path = join(this.archiveDir, `${id}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id} is already in the archive.`);
@@ -566,11 +655,11 @@ export class Store {
   }
 
   /** Changes the index, one change at a time, and saves it. */
-  updateIndex(change: (index: Index) => void): Promise<void> {
+  updateIndex(change: (index: Index) => void | false, durable = false): Promise<void> {
     const next = this.indexQueue.catch(() => undefined).then(async () => {
       const draft = { leads: { ...this.index.leads }, members: { ...this.index.members }, launches: { ...this.index.launches }, planners: { ...this.index.planners } };
-      change(draft);
-      await writeAtomic(join(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n");
+      if (change(draft) === false) return;
+      await writeAtomic(join(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n", undefined, durable);
       this.index = draft;
       this.onChange(null);
     });
@@ -587,7 +676,7 @@ export class Store {
   patchLead(terminalId: string, patch: Partial<LeadSession>): Promise<void> {
     return this.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      if (lead) index.leads[terminalId] = { ...lead, ...patch };
+      if (lead && !this.stopsLead(lead)) index.leads[terminalId] = { ...lead, ...patch };
     });
   }
 
@@ -608,6 +697,22 @@ export class Store {
   setMember(member: MemberSession): Promise<void> {
     return this.updateIndex((index) => {
       index.members[member.terminalId] = member;
+    });
+  }
+
+  /** A delayed launch hook must never publish an agent as a member of another generation. */
+  bindMemberLaunch(member: MemberSession): Promise<void> {
+    const origin = member.launchedFor;
+    if (!origin) return this.setMember(member);
+    return this.updateIndex((index) => {
+      const run = this.get(origin.runId);
+      if (run?.status !== "active" || run.stop || run.createdAt !== origin.runCreatedAt
+        || index.leads[member.leadTerminalId]?.createdAt !== origin.leadCreatedAt) return;
+      const prior = index.members[member.terminalId];
+      if (!prior) index.members[member.terminalId] = member;
+      else if (prior.launchedFor?.launchId === origin.launchId && member.acceptedLaunch) {
+        index.members[member.terminalId] = { ...prior, surface: member.surface, acceptedLaunch: true };
+      }
     });
   }
 
