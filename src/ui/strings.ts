@@ -1163,6 +1163,7 @@ export const STRINGS = {
     "applying": "Applying changes and reading factory status…",
     "unconfirmed": "Some project changes could not be confirmed.",
     "catalogChanged": "The project list changed. Refresh to see the current factory state.",
+    "resumeIndividually": "Resume each remaining project individually from its Conductor sidebar.",
     "writeError": "Change failed: {{error}}",
     "readError": "Status: {{error}}"
    },

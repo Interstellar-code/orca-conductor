@@ -80,6 +80,7 @@ for (const width of BOARD_WIDTHS) {
     const failure = page.getByRole("alert").filter({ hasText: "The state file is locked." });
     await expect(failure).toContainText("api");
     await expect(failure).toContainText("/checkout/api");
+    await expect(failure).not.toContainText("Resume each remaining project individually");
     await expect(root(page)).not.toContainText(/all projects (paused|resumed)|success/i);
     await expect(toggle(page)).toBeEnabled();
     await expectLook(page, root(page), `bulk-board-partial-${width}.png`);
@@ -106,9 +107,11 @@ for (const width of BOARD_WIDTHS) {
   });
 }
 
-test("resume proposal uses the same review; unknown readback suppresses aggregate state until refresh", async ({ page }) => {
+for (const unknown of [false, true]) test(`partial resume with ${unknown ? "unknown" : "mixed"} readback`, async ({ page }) => {
   const { card, readback } = await bridge(page, { matchingCatalog: true, projects: reviewedProjects.map((row) => ({
-    ...row, paused: row.projectId === "api" ? null : false, writeError: null, readError: row.projectId === "api" ? "Status unavailable." : null,
+    ...row, paused: row.projectId === "api" ? unknown ? null : true : false,
+    writeError: row.projectId === "api" && !unknown ? "Resume was refused." : null,
+    readError: row.projectId === "api" && unknown ? "Status unavailable." : null,
   })) });
   await openBoardPage(page, { scenario: "all-paused", production: true });
   await expect(toggle(page)).toHaveText("Resume all projects");
@@ -117,9 +120,16 @@ test("resume proposal uses the same review; unknown readback suppresses aggregat
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(card).toHaveAttribute("aria-busy", "true");
   (await readback)();
-  await expect(root(page)).toContainText("Status unavailable.");
-  await expect(root(page).locator(".fb-status")).toHaveCount(0);
-  await expect(toggle(page)).toHaveCount(0);
+  const failure = page.getByRole("alert").filter({ hasText: unknown ? "Status unavailable." : "Resume was refused." });
+  await expect(failure).toBeVisible();
+  if (unknown) {
+    await expect(root(page).locator(".fb-status")).toHaveCount(0);
+    await expect(toggle(page)).toHaveCount(0);
+    await expect(failure).not.toContainText("Resume each remaining project individually");
+  } else {
+    await expect(toggle(page)).toHaveText("Pause all projects");
+    await expect(failure).toContainText("Resume each remaining project individually from its Conductor sidebar.");
+  }
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(root(page)).toContainText("Paused 1 of 3");
   const requestLog = await requests(page);

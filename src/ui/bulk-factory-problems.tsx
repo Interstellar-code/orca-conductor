@@ -3,7 +3,9 @@ import type { BulkFactoryResult } from "../shared/bulk-factory";
 import { t } from "./i18n";
 import { Banner } from "./kit";
 
-export function BulkFactoryProblems({ result, catalogChanged, retry }: { result: BulkFactoryResult; catalogChanged: boolean; retry?: ReactNode }) {
+export function BulkFactoryProblems({ result, catalogChanged, retry, resumeIndividually }: {
+  result: BulkFactoryResult; catalogChanged: boolean; retry?: ReactNode; resumeIndividually?: boolean;
+}) {
   const failed = result.projects.filter(({ writeError, readError }) => writeError || readError);
   if (!catalogChanged && !failed.length) return null;
   return <Banner tone="error" action={retry}>
@@ -14,5 +16,6 @@ export function BulkFactoryProblems({ result, catalogChanged, retry }: { result:
       {writeError && <div>{t("board.pause.writeError", { error: writeError })}</div>}
       {readError && <div>{t("board.pause.readError", { error: readError })}</div>}
     </div>)}
+    {resumeIndividually && <div>{t("board.pause.resumeIndividually")}</div>}
   </Banner>;
 }

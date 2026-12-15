@@ -11,7 +11,7 @@ export function useBulkFactory(all: boolean, projects: readonly BoardProjectView
   const [remoteBusy, setRemoteBusy] = useState<boolean | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const running = useRef(false);
-  const [outcome, setOutcome] = useState<{ refreshKey: number; result?: BulkFactoryResult; error?: string; unknown?: boolean }>();
+  const [outcome, setOutcome] = useState<{ refreshKey: number; result?: BulkFactoryResult; resume?: boolean; error?: string; unknown?: boolean }>();
   useEffect(() => {
     if (!all) return;
     let generation = 0;
@@ -50,12 +50,12 @@ export function useBulkFactory(all: boolean, projects: readonly BoardProjectView
       await plugin.request("api.openConductorPanel", {});
       submitted = true;
       const result = await plugin.request<BulkFactoryResult | null>("api.proposeBulkFactory", { action: paused ? "resume" : "pause" }, { timeoutMs: 120_000 });
-      if (result) setOutcome({ refreshKey, result });
+      if (result) setOutcome({ refreshKey, result, resume: paused });
     } catch (reason) {
       const error = reason instanceof Error ? reason.message : String(reason);
       setOutcome((previous) => ({
         refreshKey, error, unknown: submitted,
-        ...(!submitted && previous?.refreshKey === refreshKey && { result: previous.result }),
+        ...(!submitted && previous?.refreshKey === refreshKey && { result: previous.result, resume: previous.resume }),
       }));
     } finally {
       running.current = false;
@@ -71,7 +71,8 @@ export function useBulkFactory(all: boolean, projects: readonly BoardProjectView
     notice: all ? <>
       {busy && <p className="fb-note" role="status">{t("board.pause.reviewSidebar")}</p>}
       {current?.error && <Banner tone="error" action={current.unknown ? retry : undefined}>{current.error}</Banner>}
-      {current?.result && <BulkFactoryProblems result={current.result} catalogChanged={!matching} retry={retry} />}
+      {current?.result && <BulkFactoryProblems result={current.result} catalogChanged={!matching} retry={retry}
+        resumeIndividually={current.resume && known && view.statuses.includes(true) && view.statuses.includes(false)} />}
     </> : null,
   };
 }
