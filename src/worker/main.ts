@@ -737,6 +737,12 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       return { ok: false, code: "refused", error: "Could not verify the run for Stop." };
     }
   });
+  const confirmStopCleanup = orca.panels.handle("api.confirmStopCleanup", async (input, context): Promise<StopResult> => {
+    if (!fromPanel(context) || context.signal?.aborted) {
+      return { ok: false, code: "refused", error: "Confirm cleanup in the Conductor sidebar." };
+    }
+    return stop ? stop.confirmCleanup(input) : { ok: false, code: "refused", error: stopUnavailable };
+  });
   const eligible = orca.panels.handle("api.canReviewStop", async (input, context) => {
     requireBoard(context);
     if (!stop) return false;
@@ -970,6 +976,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     stop: () => {
       reviews.stop();
       stopHandler.dispose();
+      confirmStopCleanup.dispose();
       stopReady.dispose();
       stopEligibility.dispose();
       eligible.dispose();

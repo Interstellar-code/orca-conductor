@@ -197,9 +197,9 @@ export class Orchestra {
 
   /**
    * Sends text to a worker through Orca: a busy worker gets it as mail when its turn ends, a finished one as a
-   * follow-up dispatch. Null means nothing was sent; "unknown" means the host may have accepted it.
+   * follow-up dispatch. A failed send still returns null so the caller can use the normal idle fallback.
    */
-  async send(dispatchId: string, leadId: string, subject: string, body: string): Promise<SendResult | null | "unknown"> {
+  async send(dispatchId: string, leadId: string, subject: string, body: string, onUncertain?: () => void): Promise<SendResult | null> {
     if (!this.enabled()) return null;
     const from = this.lead(leadId);
     if (!from) return null;
@@ -209,7 +209,7 @@ export class Orchestra {
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         60_000,
       );
-      if (result?.delivery === "follow_up" && !result.dispatchId) return "unknown";
+      if (result?.delivery === "follow_up" && !result.dispatchId) onUncertain?.();
       // A worker only ever gets the body as a task, never as mail: Orca answers `delivery: "follow_up"` with a new
       // dispatch of its own (`followUpOf`). Keep that id, or every later read and stop would ask about a settled parent.
       return {
@@ -221,7 +221,8 @@ export class Orchestra {
       };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      return code === "ENOENT" || code === "EACCES" ? null : "unknown";
+      if (code !== "ENOENT" && code !== "EACCES") onUncertain?.();
+      return null;
     }
   }
 

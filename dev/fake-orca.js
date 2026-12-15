@@ -926,7 +926,7 @@
           return stop !== null && stop !== "unavailable";
         }
         if (name === "api.stopEligibility") return params.get("stop") === "ineligible"
-          ? "Team lead is not a dedicated terminal launched for this run." : true;
+          ? "Team lead: No terminal identity was recorded at launch." : true;
         if (name === "api.readStopReview") {
           if (stopReviewPending) {
             stopReviewPending = false;
@@ -1086,7 +1086,8 @@
               { kind: "terminal", name: "Team lead", reason: "Terminal exit was not confirmed." },
               { kind: "chat", name: "Reviewer", reason: "Scoped chat interruption is unavailable." },
             ] : [];
-            const stopCleanup = { worktreePath: row.projectPath, closed: failed.length ? 0 : 1, failed };
+            const stopCleanup = { worktreePath: row.projectPath, closed: failed.length ? 0 : 1, failed,
+              ...(failed.length && { canConfirmCleanup: true }) };
             const ended = { ...closedRun(row, new Date().toISOString()), endReason: "stopped", outcome: "cancelled",
               outcomeBy: "lead", outcomeNote: "Stopped by you", stopCleanup };
             sidebarRows[index] = ended;
@@ -1094,6 +1095,18 @@
             endedLeads.add(row.leadAgentId);
             changed();
             if (outcome === "lost") throw new Error("Stop reply was lost.");
+            return { ok: true, ...stopCleanup };
+          }
+          if (name === "api.confirmStopCleanup") {
+            sidebarActions.push({ name, input });
+            const index = sidebarRows.findIndex((row) => row.id === input.runId);
+            const row = sidebarRows[index];
+            if (!row?.stopCleanup?.canConfirmCleanup) return { ok: false, code: "refused", error: "No incomplete cleanup." };
+            const stopCleanup = { worktreePath: row.projectPath, closed: row.stopCleanup.closed, failed: [] };
+            const updated = { ...row, stopCleanup };
+            sidebarRows[index] = updated;
+            stoppedRuns.set(row.id, sidebarRun(updated));
+            changed();
             return { ok: true, ...stopCleanup };
           }
           if (name === "api.openReport" && !input.runId.startsWith("RARC")) {

@@ -188,7 +188,7 @@ export type StopEndpoint =
   | { kind: "launch"; id: string; name: string }
   | { kind: "role-check"; id: string; name: string; token?: string };
 
-export type StopReceipt = "closed" | "gone" | "settled";
+export type StopReceipt = "closed" | "gone" | "settled" | "owner-confirmed";
 export type StopTarget = StopEndpoint & { receipt?: StopReceipt; failure?: string };
 
 export interface StopCheckpoint {
@@ -200,7 +200,7 @@ export interface StopCheckpoint {
 }
 
 type StopFailure = { kind: StopEndpoint["kind"] | "park" | "lead"; name: string; reason: string };
-export type StopSummary = { worktreePath: string; closed: number; failed: StopFailure[] };
+export type StopSummary = { worktreePath: string; closed: number; failed: StopFailure[]; canConfirmCleanup?: true };
 
 export function stopSummary(stop: StopCheckpoint): StopSummary {
   const failed: StopFailure[] = [];
@@ -212,7 +212,9 @@ export function stopSummary(stop: StopCheckpoint): StopSummary {
     if (!target.receipt) failed.push({ kind: target.kind, name: target.name, reason: target.failure ?? "Cleanup is pending." });
   }
   if (stop.phase === "lead-ended" && !failed.length) failed.push({ kind: "park", name: stop.binding.runId, reason: "Cleanup acknowledgement is pending." });
-  return { worktreePath: stop.binding.worktreePath, closed, failed };
+  const canConfirmCleanup = stop.phase === "lead-ended" && failed.length > 0
+    && stop.targets.some((target) => !target.receipt) && stop.targets.every((target) => target.receipt || target.failure);
+  return { worktreePath: stop.binding.worktreePath, closed, failed, ...(canConfirmCleanup && { canConfirmCleanup: true }) };
 }
 
 /** Exact imported revision and the mapping from board positions to global task numbers. */

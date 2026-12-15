@@ -20529,7 +20529,8 @@ function stopSummary(stop) {
     if (!target4.receipt) failed.push({ kind: target4.kind, name: target4.name, reason: target4.failure ?? "Cleanup is pending." });
   }
   if (stop.phase === "lead-ended" && !failed.length) failed.push({ kind: "park", name: stop.binding.runId, reason: "Cleanup acknowledgement is pending." });
-  return { worktreePath: stop.binding.worktreePath, closed, failed };
+  const canConfirmCleanup = stop.phase === "lead-ended" && failed.length > 0 && stop.targets.some((target4) => !target4.receipt) && stop.targets.every((target4) => target4.receipt || target4.failure);
+  return { worktreePath: stop.binding.worktreePath, closed, failed, ...canConfirmCleanup && { canConfirmCleanup: true } };
 }
 var MAX_NUDGES = 3;
 var MAX_REMINDERS = 2;
@@ -31091,9 +31092,9 @@ var Orchestra = class {
   }
   /**
    * Sends text to a worker through Orca: a busy worker gets it as mail when its turn ends, a finished one as a
-   * follow-up dispatch. Null means nothing was sent; "unknown" means the host may have accepted it.
+   * follow-up dispatch. A failed send still returns null so the caller can use the normal idle fallback.
    */
-  async send(dispatchId, leadId, subject, body) {
+  async send(dispatchId, leadId, subject, body, onUncertain) {
     if (!this.enabled()) return null;
     const from = this.lead(leadId);
     if (!from) return null;
@@ -31103,7 +31104,7 @@ var Orchestra = class {
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         6e4
       );
-      if (result2?.delivery === "follow_up" && !result2.dispatchId) return "unknown";
+      if (result2?.delivery === "follow_up" && !result2.dispatchId) onUncertain?.();
       return {
         delivery: result2?.delivery === "follow_up" || !!result2?.dispatchId && result2.dispatchId !== dispatchId ? "follow_up" : "mail",
         dispatchId: result2?.dispatchId ?? dispatchId,
@@ -31113,7 +31114,8 @@ var Orchestra = class {
       };
     } catch (error62) {
       const code = error62.code;
-      return code === "ENOENT" || code === "EACCES" ? null : "unknown";
+      if (code !== "ENOENT" && code !== "EACCES") onUncertain?.();
+      return null;
     }
   }
   /**
@@ -31216,6 +31218,88 @@ ${untrustedText("Previous stage failure", previous.failure)}` : "Address the req
     outOfScope: ["Do not merge or release; the owner handles both."]
   };
   return { brief: { ...held, userConfirmation: "" }, digest: digestBrief(held) };
+}
+
+// src/worker/stop-cleanup.ts
+var failure4 = (error62) => ({ reason: error62 instanceof Error ? error62.message : String(error62) });
+var localCli = (adapter, args) => adapter.runCli([...args, "--environment", "local"], 1e4);
+var terminalShow = (adapter, id9) => localCli(adapter, ["terminal", "show", "--terminal", id9]);
+function recordStopIncarnation(adapter, store2, id9, path, launchId, bound) {
+  if (isChatHandle(id9)) return;
+  void Promise.all([terminalShow(adapter, id9), bound]).then(async ([{ terminal }]) => {
+    const incarnationId = terminal?.incarnationId;
+    if (typeof incarnationId !== "string" || !incarnationId || terminal?.worktreePath !== path || terminal.connected !== true) return;
+    await store2.updateIndex((index) => {
+      const lead = index.leads[id9];
+      if (lead?.launchId === launchId) index.leads[id9] = { ...lead, incarnationId };
+      else {
+        const member = index.members[id9];
+        if (member?.launchedFor?.launchId !== launchId) return false;
+        index.members[id9] = { ...member, incarnationId };
+      }
+    });
+  }).catch(() => void 0);
+}
+function localStopCleanup(adapter) {
+  const cli = (args) => localCli(adapter, args);
+  async function show(target4, binding) {
+    const { terminal } = await terminalShow(adapter, target4.id);
+    if (!terminal?.incarnationId || typeof terminal.connected !== "boolean") throw new Error("Orca did not identify this terminal.");
+    if (target4.incarnationId !== terminal.incarnationId) throw new Error("The terminal incarnation changed.");
+    if (terminal.worktreePath !== binding.worktreePath && (terminal.connected || terminal.worktreePath)) {
+      throw new Error("The terminal belongs to a different worktree.");
+    }
+    return { incarnationId: terminal.incarnationId, connected: terminal.connected };
+  }
+  async function exited(target4, binding) {
+    const result2 = await cli(["terminal", "wait", "--terminal", target4.id, "--for", "exit", "--timeout-ms", "3000"]);
+    return result2?.wait?.status === "exited" && !(await show(target4, binding)).connected;
+  }
+  async function dispatchState(target4) {
+    const state = await cli(["orchestration", "worker-show", "--dispatch", target4.id]);
+    if (state?.dispatchId !== target4.id || state.runId !== target4.orcaRunId || target4.taskId && state.taskId !== target4.taskId || typeof state.state !== "string") throw new Error("Orca did not verify this attached dispatch.");
+    return /^(succeeded|failed|stopped|abandoned|cancelled|canceled)$/.test(state.state);
+  }
+  return {
+    async verifyTerminal(target4, binding) {
+      await show(target4, binding);
+    },
+    async isTerminalLive(target4) {
+      const { terminal } = await terminalShow(adapter, target4.id).catch(() => ({ terminal: void 0 }));
+      return terminal?.connected === true && (!target4.incarnationId || !terminal.incarnationId || terminal.incarnationId === target4.incarnationId);
+    },
+    async probe(target4, binding) {
+      try {
+        if (target4.kind === "dispatch") return await dispatchState(target4) ? "gone" : "attached-dispatch";
+        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "No verified terminal incarnation was recorded." };
+        if ((await show(target4, binding)).connected) return "live";
+        return await exited(target4, binding) ? "gone" : { reason: "Orca did not confirm terminal exit." };
+      } catch (error62) {
+        return failure4(error62);
+      }
+    },
+    async interrupt(target4, binding) {
+      try {
+        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "Only an identified terminal may be closed." };
+        const before = await show(target4, binding);
+        if (before.connected) await cli(["terminal", "close", "--terminal", target4.id]);
+        return await exited(target4, binding) ? before.connected ? "closed" : "gone" : { reason: "Orca did not confirm terminal exit." };
+      } catch (error62) {
+        return failure4(error62);
+      }
+    },
+    async fenceAttached(target4) {
+      try {
+        if (!await dispatchState(target4)) {
+          await cli(["orchestration", "worker-abandon", "--dispatch", target4.id]);
+          if (!await dispatchState(target4)) return { reason: "Orca did not confirm dispatch settlement." };
+        }
+        return "settled";
+      } catch (error62) {
+        return failure4(error62);
+      }
+    }
+  };
 }
 
 // src/worker/stage-runner.ts
@@ -31502,11 +31586,13 @@ ${prompt}`;
       endedAt: null,
       launchId
     };
-    await store2.updateIndex((index) => {
+    const bound = store2.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId } : session;
+      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId, incarnationId: void 0 } : session;
     });
+    recordStopIncarnation(adapter, store2, started.terminalId, path, launchId, bound);
+    await bound;
     if (factory.releaseRunId) {
       await this.registerRelease(store2.lead(started.terminalId), factory);
       await adapter.send(started.terminalId, `Release run ${factory.releaseRunId} is ready. Verify and report only; close the run with your verdict.`);
@@ -32207,7 +32293,9 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
     createdAt: record2.createdAt,
     launchId
   };
-  await store.bindMemberLaunch(record2);
+  const bound = store.bindMemberLaunch(record2);
+  recordStopIncarnation(orca(), store, terminalId, ctx.lead.path, launchId, bound);
+  await bound;
   await store.settleAgentEffect(run.id, launchId, endpoint);
   if (!valid()) throw new Error("The member launch belongs to a run that is no longer active.");
   void orca().rename(terminalId, title2);
@@ -32250,9 +32338,8 @@ async function attachWorker(ctx, teamRun, member, spec) {
     workspacePath: ctx.lead.path,
     beforeDispatch: valid
   });
-  if (dispatch2 === "unknown") return `${spec.name}: Orca did not confirm the dispatch; the agent was already started by Conductor.`;
-  if (!dispatch2) {
-    await store.settleAgentEffect(teamRun.id, effectId);
+  if (!dispatch2 || dispatch2 === "unknown") {
+    if (!dispatch2) await store.settleAgentEffect(teamRun.id, effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint = { kind: "dispatch", id: dispatch2.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch2.taskId };
@@ -32294,6 +32381,7 @@ async function sendMember(id9, text2, valid = () => true) {
   const lead = member ? store.lead(member.leadTerminalId) : void 0;
   const run = lead && store.leadRun(lead.terminalId, false);
   const allowed = () => valid() && !store.stopsLead(lead) && (!lead || store.lead(lead.terminalId)?.createdAt === lead.createdAt && store.leadRun(lead.terminalId, false)?.id === run?.id);
+  let pendingFallback;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
     if (!allowed()) return false;
     const effectId = run?.status === "active" ? randomUUID6() : void 0;
@@ -32302,8 +32390,10 @@ async function sendMember(id9, text2, valid = () => true) {
       if (effectId) await store.settleAgentEffect(run.id, effectId);
       return false;
     }
-    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text2);
-    if (sent === "unknown") throw new Error("Orca did not confirm delivery. Check the dispatch before sending again.");
+    let unknown2 = false;
+    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text2, () => {
+      unknown2 = true;
+    });
     if (sent) {
       const changed = sent.dispatchId !== member.dispatchId;
       const receipt3 = changed && !member.orcaRunId ? await orchestra.show(sent.dispatchId) : null;
@@ -32328,15 +32418,19 @@ async function sendMember(id9, text2, valid = () => true) {
           dispatchedFor: run?.id
         };
       });
-      if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run.id, effectId, endpoint);
+      if (effectId && !unknown2 && (!changed || endpoint)) await store.settleAgentEffect(run.id, effectId, endpoint);
       if (allowed()) noteAgentWorking(id9);
       return true;
     }
-    if (effectId) await store.settleAgentEffect(run.id, effectId);
+    if (effectId) {
+      if (unknown2) pendingFallback = { runId: run.id, effectId };
+      else await store.settleAgentEffect(run.id, effectId);
+    }
   }
   const workspaceId = lead?.workspaceId ?? null;
   if (!await isIdleAgent(id9, workspaceId) || !allowed()) return false;
   const typed = await orca().send(id9, text2);
+  if (typed && pendingFallback) await store.settleAgentEffect(pendingFallback.runId, pendingFallback.effectId);
   if (typed && allowed() && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
   return typed;
 }
@@ -36935,7 +37029,7 @@ var WORKSTREAMS_DIR = "workstreams";
 var decoder2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 var decisionPoints2 = new Set(DECISION_POINT_IDS);
 var writes = /* @__PURE__ */ new Map();
-function failure4(code, path, message3) {
+function failure5(code, path, message3) {
   return { ok: false, error: { code, path, message: message3 } };
 }
 async function lstatIfPresent2(path) {
@@ -37071,8 +37165,8 @@ async function listWorkstreamFlows(project4, resolveTeam) {
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
     return { ...project4, flows: files.map((file2) => flowView(file2, context)), bad, presets };
   } catch (error62) {
-    if (error62 instanceof TeamDirectoryReadError) return failure4("read_failed", join17(root, TEAMS_DIR), error62.message);
-    return failure4("read_failed", join17(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
+    if (error62 instanceof TeamDirectoryReadError) return failure5("read_failed", join17(root, TEAMS_DIR), error62.message);
+    return failure5("read_failed", join17(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }
 async function hasRoutingTarget(root, { workstream, block: block2 }) {
@@ -37091,32 +37185,32 @@ function saveWorkstreamFlow(project4, id9, input3, resolveTeam, confirmed) {
 }
 async function installFlowPreset(project4, name2, id9, resolveTeam) {
   const preset2 = typeof name2 === "string" && FLOW_PRESETS.find((entry) => entry.id === name2.trim().toLowerCase());
-  if (!preset2) return failure4("unknown_preset", join17(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
+  if (!preset2) return failure5("unknown_preset", join17(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
   return writeFlow(project4, id9 ?? preset2.id, preset2.flow, resolveTeam, true);
 }
 async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirmed) {
   const { root } = project4;
   const folder = join17(root, PROJECT_DIR, WORKSTREAMS_DIR);
-  if (!workstreamIdSchema.safeParse(id9).success) return failure4("invalid_id", folder, "Invalid workstream id.");
+  if (!workstreamIdSchema.safeParse(id9).success) return failure5("invalid_id", folder, "Invalid workstream id.");
   let parsed;
   try {
     parsed = parseFlow(JSON.stringify(input3) ?? "");
   } catch {
-    return failure4("invalid_flow", folder, "Flow must be JSON serializable.");
+    return failure5("invalid_flow", folder, "Flow must be JSON serializable.");
   }
-  if (!parsed.ok) return failure4(parsed.code, join17(folder, `${id9}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  if (!parsed.ok) return failure5(parsed.code, join17(folder, `${id9}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
   const flow = parsed.flow;
   const body = `${JSON.stringify(flow, null, 2)}
 `;
-  if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure4("invalid_flow", folder, "Flow exceeds 256 KB.");
+  if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure5("invalid_flow", folder, "Flow exceeds 256 KB.");
   let path;
   try {
     path = join17((await flowDirectory(root)).path, `${id9}${SUFFIX}`);
   } catch {
-    return failure4("read_failed", folder, "Could not read the workstream directory.");
+    return failure5("read_failed", folder, "Could not read the workstream directory.");
   }
   const work = async () => {
-    const exists2 = () => failure4("exists", path, "A workstream with this id already exists.");
+    const exists2 = () => failure5("exists", path, "A workstream with this id already exists.");
     let context;
     try {
       if (createOnly && await lstatIfPresent2(path)) return exists2();
@@ -37129,7 +37223,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
       flows[id9] = flow;
       context = await flowContext(flows, settings.settings, resolveTeam);
     } catch {
-      return failure4("read_failed", path, "Could not read the project's workstreams or teams.");
+      return failure5("read_failed", path, "Could not read the project's workstreams or teams.");
     }
     try {
       confirmed?.admit?.();
@@ -37171,7 +37265,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
         if (!confirmed) await writeAtomic(path, body);
         else {
           const stale5 = new Error("Workstream changed before replacement.");
-          if (!latest || latest.digest !== confirmed.baseDigest) return failure4("write_failed", path, stale5.message);
+          if (!latest || latest.digest !== confirmed.baseDigest) return failure5("write_failed", path, stale5.message);
           if (isDeepStrictEqual5(latest.flow, flow)) return { ...project4, ...flowView(latest, context) };
           try {
             await writeAtomic(path, body, async () => {
@@ -37180,7 +37274,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
               confirmed.admit?.();
             }, true);
           } catch (error62) {
-            if (error62 === stale5) return failure4("write_failed", path, stale5.message);
+            if (error62 === stale5) return failure5("write_failed", path, stale5.message);
             throw error62;
           }
         }
@@ -37189,7 +37283,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
       const digest6 = createHash6("sha256").update(body).digest("hex");
       return { ...project4, ...flowView({ id: id9, path, flow, modifiedAt, digest: digest6 }, context) };
     } catch {
-      return failure4("write_failed", path, "Could not write this workstream file.");
+      return failure5("write_failed", path, "Could not write this workstream file.");
     }
   };
   const previous = writes.get(path);
@@ -39479,11 +39573,13 @@ ${prompt}`;
         return adapter.createWorkspace({ projectPath: input3.projectPath, name: input3.newWorkspace.name, baseBranch: input3.newWorkspace.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]
 ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
-      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
-      await store2.updateIndex((index) => {
+      const bound2 = store2.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
-        index.leads[made.terminalId] = { ...lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId2, projectName: baseName(input3.projectPath), launchId };
+        index.leads[made.terminalId] = { ...lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId2, projectName: baseName(input3.projectPath), launchId, incarnationId: void 0 };
       });
+      recordStopIncarnation(adapter, store2, made.terminalId, made.path, launchId, bound2);
+      await bound2;
+      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
       return { terminalId: made.terminalId, workspaceId: made.workspaceId, path: made.path };
     }
     const path = input3.workspacePath ?? input3.projectPath;
@@ -39498,10 +39594,12 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       chatPrompt: chatMarked,
       ...input3.brief ? { terminalFallbackPrompt: terminalPrompt } : {}
     });
-    await store2.updateIndex((index) => {
+    const bound = store2.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      index.leads[terminalId] = { ...lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, path, projectId: lead?.projectId ?? projectId2, projectName: baseName(path), launchId };
+      index.leads[terminalId] = { ...lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: (/* @__PURE__ */ new Date()).toISOString(), endedAt: null }, path, projectId: lead?.projectId ?? projectId2, projectName: baseName(path), launchId, incarnationId: void 0 };
     });
+    recordStopIncarnation(adapter, store2, terminalId, path, launchId, bound);
+    await bound;
     return { terminalId, workspaceId: store2.lead(terminalId)?.workspaceId ?? null, path };
   }
   async function adopt(input3) {
@@ -44264,7 +44362,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
         kind: isChatHandle(member.agentId) || record2?.surface === "chat" ? "chat" : "terminal",
         id: member.agentId,
         name: member.title,
-        ...dedicated && { createdAt: record2.createdAt, launchId: origin.launchId }
+        ...dedicated && { createdAt: record2.createdAt, launchId: origin.launchId, incarnationId: record2.incarnationId }
       });
       if (record2?.dispatchedFor === run.id && record2.dispatchId && record2.orcaRunId && (record2.orcaTaskId || record2.followUpOfDispatch)) {
         add({
@@ -44284,7 +44382,8 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       name: "Team lead",
       createdAt: lead.createdAt,
       launchId: lead.launchId,
-      sessionId: lead.agentSessionId
+      sessionId: lead.agentSessionId,
+      incarnationId: lead.incarnationId
     });
     for (const record2 of store2.members()) {
       const origin = record2.launchedFor;
@@ -44294,7 +44393,8 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
         id: record2.terminalId,
         name: record2.title,
         createdAt: record2.createdAt,
-        launchId: origin.launchId
+        launchId: origin.launchId,
+        incarnationId: record2.incarnationId
       });
     }
     for (const [role2, check2] of Object.entries(run.startChecks ?? {})) {
@@ -44338,10 +44438,10 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     }
     await checkWorkspace(binding);
     const checked2 = await verifyTargets(run, binding);
-    return { binding, revision, verified: checked2?.verified };
+    return { binding, revision, verified: checked2 };
   }
   async function verifyTargets(run, binding) {
-    if (!cleanup.terminalIdentity) return;
+    if (!cleanup.verifyTerminal) return;
     const lead = store2.lead(binding.leadId);
     if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
     const listed = targets(run, lead);
@@ -44351,18 +44451,20 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       if (target4.kind !== "dispatch" && (target4.kind !== "terminal" || !target4.launchId)) {
         throw new StopRefused(`${target4.name} is not a dedicated terminal launched for this run.`);
       }
+      if (target4.kind === "terminal" && !target4.incarnationId) {
+        throw new StopRefused(`${target4.name}: No terminal identity was recorded at launch.`);
+      }
     }
-    const verified = await Promise.all(listed.map(async (target4) => {
+    await Promise.all(listed.map(async (target4) => {
       try {
-        if (target4.kind === "terminal") return { ...target4, ...await cleanup.terminalIdentity(target4, binding) };
+        if (target4.kind === "terminal") return await cleanup.verifyTerminal(target4, binding);
         const state = await cleanup.probe(target4, binding);
         if (state !== "attached-dispatch" && state !== "gone") throw new Error(typeof state === "object" ? state.reason : "Dispatch ownership was not verified.");
-        return target4;
       } catch (error62) {
         throw new StopRefused(`${target4.name}: ${error62 instanceof Error ? error62.message : String(error62)}`);
       }
     }));
-    return { listed, verified };
+    return listed;
   }
   function update(runId, operationId, change) {
     return store2.mutate(runId, (run) => {
@@ -44433,7 +44535,11 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
         return next.failure && next.failure === entry.failure ? stop : { ...stop, targets: stop.targets.map((candidate) => candidate === entry ? next : candidate) };
       });
     }
+    return finish(run);
+  }
+  async function finish(run) {
     if (run.stop.targets.some((target4) => !target4.receipt)) return run;
+    const { operationId, binding } = run.stop;
     if (binding.item) await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(binding.item.id);
       if (!snapshot || !exactPark(snapshot, run.stop)) return;
@@ -44470,12 +44576,12 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       }
       await checkWorkspace(binding);
       const checked2 = await verifyTargets(run, binding);
-      if (!isDeepStrictEqual7(checked2?.verified, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
+      if (!isDeepStrictEqual7(checked2, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
       const claim2 = () => store2.claimStop(binding, operationId, clock(), (current2, lead) => {
         const latest = targets(current2, lead);
         if (!checked2) return latest;
-        if (!isDeepStrictEqual7(checked2.listed, latest)) throw new StopRefused("The run's agents changed. Review it again.");
-        return checked2.verified;
+        if (!isDeepStrictEqual7(checked2, latest)) throw new StopRefused("The run's agents changed. Review it again.");
+        return checked2;
       });
       const claimed = bound ? await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(bound.id);
@@ -44496,12 +44602,50 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       return { ok: false, code: "status-unknown", error: "Could not confirm Stop. Read the run again; do not resubmit it." };
     }
   }
+  async function confirmCleanup(raw) {
+    const parsed = input2.safeParse(raw);
+    const refused = (error62) => ({ ok: false, code: "refused", error: error62 });
+    if (!parsed.success) return refused("Select one exact run id.");
+    const { runId } = parsed.data;
+    const stop = store2.get(runId)?.stop;
+    if (!stop || !stopSummary(stop).canConfirmCleanup) return refused("There is no attempted cleanup to confirm.");
+    if (draining.has(runId)) return refused("Cleanup is still being checked. Try again in a moment.");
+    const pending = (async () => {
+      const remaining = stop.targets.filter((target4) => !target4.receipt);
+      for (const target4 of remaining) {
+        if (target4.kind === "launch") continue;
+        const state = target4.kind === "terminal" && cleanup.isTerminalLive ? await cleanup.isTerminalLive(target4) : await cleanup.probe(target4, stop.binding);
+        if (state === true || state === "live" || state === "owned-dispatch") {
+          throw new StopRefused(`${target4.name} is still live. Close it before confirming cleanup.`);
+        }
+      }
+      for (const target4 of remaining) {
+        if (target4.kind === "dispatch") await cleanup.fenceAttached(target4, stop.binding).catch(() => void 0);
+      }
+      const run = await store2.mutate(runId, (current2) => {
+        if (current2.stop !== stop) throw new StopRefused("The cleanup targets changed. Review them again.");
+        return { ...current2, pendingAgentEffects: void 0, stop: {
+          ...stop,
+          targets: stop.targets.map((target4) => target4.receipt ? target4 : { ...target4, receipt: "owner-confirmed", failure: void 0 })
+        } };
+      }, { stopOperationId: stop.operationId });
+      return finish(run);
+    })().finally(() => draining.delete(runId));
+    draining.set(runId, pending);
+    try {
+      return { ok: true, ...stopSummary((await pending).stop) };
+    } catch (error62) {
+      if (error62 instanceof StopRefused) return refused(error62.message);
+      log?.(`Confirm Stop cleanup ${runId}: ${String(error62)}`);
+      return { ok: false, code: "status-unknown", error: "Could not confirm cleanup. Check the run again." };
+    }
+  }
   async function recover() {
     for (const run of store2.allRuns()) {
       if (run.stop && run.stop.phase !== "complete") await resume(run).catch((error62) => log?.(`Stop ${run.id} recovery: ${String(error62)}`));
     }
   }
-  return { prepare, execute, recover };
+  return { prepare, execute, confirmCleanup, recover };
 }
 
 // src/worker/inbox-review.ts
@@ -44597,63 +44741,6 @@ function registerInboxReview(panels, inspect2, execute) {
       if (pending) cancel(pending, stale2);
       read.dispose();
       answer.dispose();
-    }
-  };
-}
-
-// src/worker/stop-cleanup.ts
-var failure5 = (error62) => ({ reason: error62 instanceof Error ? error62.message : String(error62) });
-function localStopCleanup(adapter) {
-  const cli = (args) => adapter.runCli([...args, "--environment", "local"], 1e4);
-  async function show(target4, binding) {
-    const { terminal } = await cli(["terminal", "show", "--terminal", target4.id]);
-    if (!terminal?.incarnationId || typeof terminal.connected !== "boolean") throw new Error("Orca did not identify this terminal.");
-    if (terminal.worktreePath !== binding.worktreePath) throw new Error("The terminal belongs to a different worktree.");
-    if (target4.incarnationId && target4.incarnationId !== terminal.incarnationId) throw new Error("The terminal incarnation changed.");
-    return { incarnationId: terminal.incarnationId, connected: terminal.connected };
-  }
-  async function dispatchState(target4) {
-    const state = await cli(["orchestration", "worker-show", "--dispatch", target4.id]);
-    if (state?.dispatchId !== target4.id || state.runId !== target4.orcaRunId || target4.taskId && state.taskId !== target4.taskId || typeof state.state !== "string") throw new Error("Orca did not verify this attached dispatch.");
-    return /^(succeeded|failed|stopped|abandoned|cancelled|canceled)$/.test(state.state);
-  }
-  return {
-    async terminalIdentity(target4, binding) {
-      const { incarnationId } = await show(target4, binding);
-      return { incarnationId };
-    },
-    async probe(target4, binding) {
-      try {
-        if (target4.kind === "dispatch") return await dispatchState(target4) ? "gone" : "attached-dispatch";
-        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "No verified terminal incarnation was recorded." };
-        return (await show(target4, binding)).connected ? "live" : "gone";
-      } catch (error62) {
-        return failure5(error62);
-      }
-    },
-    async interrupt(target4, binding) {
-      try {
-        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "Only an identified terminal may be closed." };
-        const before = await show(target4, binding);
-        if (!before.connected) return "gone";
-        const result2 = await cli(["terminal", "close", "--terminal", target4.id]);
-        const exited = result2?.close?.ptyKilled === true || (await cli(["terminal", "wait", "--terminal", target4.id, "--for", "exit", "--timeout-ms", "3000"])).status === "exited";
-        if (exited && !(await show(target4, binding)).connected) return "closed";
-        return { reason: "Orca did not confirm terminal exit." };
-      } catch (error62) {
-        return failure5(error62);
-      }
-    },
-    async fenceAttached(target4) {
-      try {
-        if (!await dispatchState(target4)) {
-          await cli(["orchestration", "worker-abandon", "--dispatch", target4.id]);
-          if (!await dispatchState(target4)) return { reason: "Orca did not confirm dispatch settlement." };
-        }
-        return "settled";
-      } catch (error62) {
-        return failure5(error62);
-      }
     }
   };
 }
@@ -46873,6 +46960,12 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       return { ok: false, code: "refused", error: "Could not verify the run for Stop." };
     }
   });
+  const confirmStopCleanup = orca2.panels.handle("api.confirmStopCleanup", async (input3, context) => {
+    if (!fromPanel(context) || context.signal?.aborted) {
+      return { ok: false, code: "refused", error: "Confirm cleanup in the Conductor sidebar." };
+    }
+    return stop ? stop.confirmCleanup(input3) : { ok: false, code: "refused", error: stopUnavailable };
+  });
   const eligible = orca2.panels.handle("api.canReviewStop", async (input3, context) => {
     requireBoard(context);
     if (!stop) return false;
@@ -47105,6 +47198,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     stop: () => {
       reviews.stop();
       stopHandler.dispose();
+      confirmStopCleanup.dispose();
       stopReady.dispose();
       stopEligibility.dispose();
       eligible.dispose();

@@ -37,6 +37,7 @@ import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { createRoleStartCheck } from "./role-start-check";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
+import { recordStopIncarnation } from "./stop-cleanup";
 import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
@@ -409,7 +410,9 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     createdAt: prior?.launchedFor?.launchId === launchId ? prior.createdAt : now() };
   const endpoint: StopEndpoint = { kind: ran === "chat" || isChatHandle(terminalId) ? "chat" : "terminal",
     id: terminalId, name: title, createdAt: record.createdAt, launchId };
-  await store.bindMemberLaunch(record);
+  const bound = store.bindMemberLaunch(record);
+  recordStopIncarnation(orca(), store, terminalId, ctx.lead.path, launchId, bound);
+  await bound;
   await store.settleAgentEffect(run.id, launchId, endpoint);
   if (!valid()) throw new Error("The member launch belongs to a run that is no longer active.");
   void orca().rename(terminalId, title);
@@ -458,9 +461,8 @@ async function attachWorker(ctx: LeadContext, teamRun: Run, member: { agentId: s
   }
   const dispatch = await orchestra.startWorker({ runId: orcaRun, leadId, handle: member.agentId, title: member.title, spec: specBrief(spec),
     workspacePath: ctx.lead.path, beforeDispatch: valid });
-  if (dispatch === "unknown") return `${spec.name}: Orca did not confirm the dispatch; the agent was already started by Conductor.`;
-  if (!dispatch) {
-    await store.settleAgentEffect(teamRun.id, effectId);
+  if (!dispatch || dispatch === "unknown") {
+    if (!dispatch) await store.settleAgentEffect(teamRun.id, effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint: StopEndpoint = { kind: "dispatch", id: dispatch.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch.taskId };
@@ -519,6 +521,7 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
   const allowed = () => valid() && !store.stopsLead(lead)
     && (!lead || (store.lead(lead.terminalId)?.createdAt === lead.createdAt
       && store.leadRun(lead.terminalId, false)?.id === run?.id));
+  let pendingFallback: { runId: string; effectId: string } | undefined;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
     if (!allowed()) return false;
     const effectId = run?.status === "active" ? randomUUID() : undefined;
@@ -527,8 +530,8 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
       if (effectId) await store.settleAgentEffect(run!.id, effectId);
       return false;
     }
-    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text);
-    if (sent === "unknown") throw new Error("Orca did not confirm delivery. Check the dispatch before sending again.");
+    let unknown = false;
+    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text, () => { unknown = true; });
     if (sent) {
       const changed = sent.dispatchId !== member.dispatchId;
       const receipt = changed && !member.orcaRunId ? await orchestra.show(sent.dispatchId) : null;
@@ -542,15 +545,19 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
         if (allowed() && index.members[id] === member) index.members[id] = { ...member, dispatchId: sent.dispatchId,
           orcaTaskId: taskId, orcaRunId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
       });
-      if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
+      if (effectId && !unknown && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
       if (allowed()) noteAgentWorking(id);
       return true;
     }
-    if (effectId) await store.settleAgentEffect(run!.id, effectId);
+    if (effectId) {
+      if (unknown) pendingFallback = { runId: run!.id, effectId };
+      else await store.settleAgentEffect(run!.id, effectId);
+    }
   }
   const workspaceId = lead?.workspaceId ?? null;
   if (!(await isIdleAgent(id, workspaceId)) || !allowed()) return false;
   const typed = await orca().send(id, text);
+  if (typed && pendingFallback) await store.settleAgentEffect(pendingFallback.runId, pendingFallback.effectId);
   // Typed into the agent by the plugin: its dispatch speaks of an earlier turn from now on.
   if (typed && allowed() && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
   // The generation check fences bookkeeping, not a delivery already acknowledged by Orca.

@@ -1335,6 +1335,21 @@ describe("members that ride Orca's orchestration", () => {
     expect(store.get(run.id)!.status).toBe("closed");
   });
 
+  it("records the member's launch incarnation without waiting for terminal show", async () => {
+    await store.setLead(lead("delegation"));
+    let release!: () => void;
+    const show = new Promise((resolve) => {
+      release = () => resolve({ terminal: { incarnationId: "incarnation-new", connected: true, worktreePath: root } });
+    });
+    on.responses.set("terminal show", show);
+    const launched = await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes" }] });
+    const member = on.launched[0]!.terminalId;
+    expect(launched.isError).toBe(false);
+    expect(store.member(member)?.incarnationId).toBeUndefined();
+    release();
+    await vi.waitFor(() => expect(store.member(member)?.incarnationId).toBe("incarnation-new"));
+  });
+
   it.each([true, false])("clears only a definitively refused member launch (%s)", async (definite) => {
     await store.setLead(lead("delegation"));
     vi.spyOn(on, "launch").mockRejectedValueOnce(definite
@@ -1540,18 +1555,17 @@ describe("members that ride Orca's orchestration", () => {
     if (result) expect(board.result?.startsWith(result)).toBe(true);
   });
 
-  it.each(["ENOENT", "ETIMEDOUT"])("distinguishes a definite no-send from an unknown delivery (%s)", async (code) => {
+  it.each(["ENOENT", "ETIMEDOUT"])("falls back to the usual send path after a CLI error (%s)", async (code) => {
     expect(await detectOrchestration(on)).toBe(true);
     const id = `term_mail_${code}`;
     const run = await memberRun(id, `ctx_mail_${code}`, "chat");
     on.idle(id);
     on.responses.set("orchestration send", () => { throw Object.assign(new Error("Native send failed"), { code }); });
     const reply = await shim("lead1", "send", { agentId: id, message: "Check the header again." });
-    const missing = code === "ENOENT";
     expect(on.callsOf("orchestration send")).toHaveLength(1);
-    expect(reply.text).toContain(missing ? "Sent to" : "gets your message with its next tool result");
-    expect(on.sent.filter((entry) => entry.terminalId === id)).toHaveLength(missing ? 1 : 0);
-    expect(store.get(run.id)?.pendingAgentEffects ?? []).toHaveLength(missing ? 0 : 1);
+    expect(reply.text).toContain("Sent to");
+    expect(on.sent.filter((entry) => entry.terminalId === id)).toHaveLength(1);
+    expect(store.get(run.id)?.pendingAgentEffects ?? []).toEqual([]);
   });
 
   it("sends a chat member's message through its dispatch, and follows the follow-up dispatch Orca makes", async () => {

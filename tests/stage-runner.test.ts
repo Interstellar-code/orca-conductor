@@ -96,7 +96,7 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
   await engine.resume("repo", (await state.prepareResumeId("repo", "resume-build"))!);
   await engine.tick();
   expect(await workItems.get(input.item.id)).toMatchObject({ workspacePath: path, flow: { pendingEffect: { started: true } } });
-  expect(cli).not.toHaveBeenCalled();
+  expect(cli).not.toHaveBeenCalledWith(expect.arrayContaining(["worktree", "create"]), expect.any(Number));
   expect(launch.mock.calls[0]![0].path).toBe(path);
   const restarted = new Store(dir);
   await restarted.load();
@@ -157,7 +157,7 @@ it("reuses the item worktree a failed attempt already created instead of creatin
   vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: "repo::created", path: created, projectId: "repo", branch: "stage", hostId: "local",
     kind: "worktree", name: `factory-${input.item.id.toLowerCase()}` }]);
   await runner.start(input);
-  expect(cli).not.toHaveBeenCalled();
+  expect(cli).not.toHaveBeenCalledWith(expect.arrayContaining(["worktree", "create"]), expect.any(Number));
   expect(launch.mock.calls[0]![0].path).toBe(created);
 });
 

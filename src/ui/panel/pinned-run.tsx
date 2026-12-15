@@ -156,6 +156,7 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
       </div> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {run && (run.stopCleanup || stopRetained || (active && stopAvailable)) ? <StopRunControl key={run.id} run={run} enabled={stopEnabled && !busy && !lead.ended}
+        cleanupEnabled={stopEnabled && !busy}
         onSubmitted={onStop} refresh={refresh} actions={report} /> : <div className="row wrap">
         {report}
         {!lead.ended ? <>

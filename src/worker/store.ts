@@ -68,6 +68,7 @@ export interface LeadSession {
   agentSessionId: string | null;
   /** Worker-owned launch receipt, not set on native or adopted leads. */
   launchId?: string;
+  incarnationId?: string;
   stoppedRunId?: string;
   createdAt: string;
   endedAt: string | null;
@@ -81,6 +82,7 @@ export interface MemberSession {
   /** The exact run for which this endpoint was launched. Reuse does not transfer launch ownership. */
   launchedFor?: { runId: string; runCreatedAt: string; leadCreatedAt: string; launchId: string };
   acceptedLaunch?: true;
+  incarnationId?: string;
   /** The exact run which owns the current attached dispatch, independently of terminal ownership. */
   dispatchedFor?: string;
   followUpOfDispatch?: string;
