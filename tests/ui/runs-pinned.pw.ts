@@ -100,6 +100,7 @@ for (const width of SIDEBAR_WIDTHS) {
     const region = pinned(page);
     const choice = region.getByRole("combobox", { name: "Lead session" });
     await expect(region.getByRole("tab", { name: "Delegation" })).toBeDisabled();
+    await expect(region.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await snapshot(page, "locked-picker", width);
     await choice.selectOption("sidebar-second");
     await expect(region).toContainText("Second team's run");
@@ -235,6 +236,16 @@ for (const stop of ["unavailable", "ready-error"]) {
     expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
   });
 }
+
+test("an ineligible run keeps End and names the blocker", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "ineligible" } });
+  const region = pinned(page);
+  await expect(region.getByText("Team lead is not a dedicated terminal launched for this run.")).toBeVisible();
+  await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expectNoSideScroll(page);
+  await region.getByRole("button", { name: "End", exact: true }).click();
+  expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
+});
 
 test("active run keeps End until Stop readiness is confirmed", async ({ page }) => {
   await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "ready-held" } });

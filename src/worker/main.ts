@@ -44,6 +44,7 @@ import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
 import { createBoardOwner, StopRefused, type BoardOwner, type StopCleanupPort, type StopResult, type StopReview } from "./board-owner";
 import { registerInboxReview } from "./inbox-review";
+import { localStopCleanup } from "./stop-cleanup";
 import { registerBulkFactoryReview } from "./bulk-factory-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
@@ -83,7 +84,7 @@ const SCHEDULED_INTAKE_VERIFIED = true;
 type ActivateOptions = {
   cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
   /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
-  stopCleanup?: StopCleanupPort;
+  stopCleanup?: StopCleanupPort | null;
 };
 
 export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
@@ -156,8 +157,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
     const clock = () => new Date().toISOString();
-    const stop = stopCleanup && createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup,
-      workspaces: () => adapter.listWorkspaces() });
+    const cleanup = stopCleanup === undefined ? localStopCleanup(adapter) : stopCleanup;
+    const stop = cleanup ? createBoardOwner({ store, items: workItems, clock, log, cleanup,
+      workspaces: () => adapter.listWorkspaces() }) : undefined;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store, clock });
@@ -711,6 +713,15 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   // Without a verified cleanup port a Stop could park an item with no way to finish cleanup or Return.
   const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
   const stopReady = orca.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
+  const stopEligibility = orca.panels.handle("api.stopEligibility", async (input, context) => {
+    if (!fromPanel(context) || !stop) return stopUnavailable;
+    try { await stop.prepare(input); return true; }
+    catch (error) {
+      if (error instanceof StopRefused) return error.message;
+      orca.log(`Stop eligibility: ${String(error)}`);
+      return "Could not verify the run for Stop.";
+    }
+  });
   // Frame-only; never enter the CLI owner-action schema or generic API router.
   const stopHandler = orca.panels.handle("api.stopRun", async (input, context): Promise<StopResult> => {
     if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
@@ -960,6 +971,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       reviews.stop();
       stopHandler.dispose();
       stopReady.dispose();
+      stopEligibility.dispose();
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();

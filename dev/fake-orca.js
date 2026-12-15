@@ -925,6 +925,8 @@
           if (stop === "ready-held") return new Promise((resolve) => { window.__releaseStopReady = () => resolve(true); });
           return stop !== null && stop !== "unavailable";
         }
+        if (name === "api.stopEligibility") return params.get("stop") === "ineligible"
+          ? "Team lead is not a dedicated terminal launched for this run." : true;
         if (name === "api.readStopReview") {
           if (stopReviewPending) {
             stopReviewPending = false;

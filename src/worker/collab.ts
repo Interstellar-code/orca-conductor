@@ -389,7 +389,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error) {
     if (!(error instanceof LaunchRefused)) throw error; // The host may have accepted it; retain the admission.
-    if (wanted !== "chat" || !valid()) {
+    if (error.reason === "not-started" || wanted !== "chat" || !valid()) {
       await store.settleAgentEffect(run.id, launchId);
       throw error;
     }
@@ -456,11 +456,11 @@ async function attachWorker(ctx: LeadContext, teamRun: Run, member: { agentId: s
     await store.settleAgentEffect(teamRun.id, effectId);
     return null;
   }
-  let cancelled = false;
   const dispatch = await orchestra.startWorker({ runId: orcaRun, leadId, handle: member.agentId, title: member.title, spec: specBrief(spec),
-    workspacePath: ctx.lead.path, beforeDispatch: () => !(cancelled = !valid()) });
+    workspacePath: ctx.lead.path, beforeDispatch: valid });
+  if (dispatch === "unknown") return `${spec.name}: Orca did not confirm the dispatch; the agent was already started by Conductor.`;
   if (!dispatch) {
-    if (cancelled) await store.settleAgentEffect(teamRun.id, effectId);
+    await store.settleAgentEffect(teamRun.id, effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint: StopEndpoint = { kind: "dispatch", id: dispatch.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch.taskId };
@@ -528,20 +528,25 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
       return false;
     }
     const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text);
+    if (sent === "unknown") throw new Error("Orca did not confirm delivery. Check the dispatch before sending again.");
     if (sent) {
       const changed = sent.dispatchId !== member.dispatchId;
-      const endpoint: StopEndpoint | undefined = changed && member.orcaRunId
-        ? { kind: "dispatch", id: sent.dispatchId, name: member.title, agentId: id, orcaRunId: member.orcaRunId,
-          taskId: sent.taskId, followUpOf: member.dispatchId } : undefined;
+      const receipt = changed && !member.orcaRunId ? await orchestra.show(sent.dispatchId) : null;
+      const orcaRunId = member.orcaRunId ?? (receipt?.dispatchId === sent.dispatchId ? receipt.runId : undefined) ?? run?.orcaRunId ?? undefined;
+      const taskId = sent.taskId ?? (receipt?.dispatchId === sent.dispatchId ? receipt.taskId : undefined);
+      const endpoint: StopEndpoint | undefined = changed && orcaRunId
+        ? { kind: "dispatch", id: sent.dispatchId, name: member.title, agentId: id, orcaRunId,
+          taskId, followUpOf: member.dispatchId } : undefined;
       // Do not publish a follow-up that belongs to a run fenced while the host was answering.
       if (changed && allowed()) await store.updateIndex((index) => {
         if (allowed() && index.members[id] === member) index.members[id] = { ...member, dispatchId: sent.dispatchId,
-          orcaTaskId: sent.taskId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
+          orcaTaskId: taskId, orcaRunId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
       });
       if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
       if (allowed()) noteAgentWorking(id);
       return true;
     }
+    if (effectId) await store.settleAgentEffect(run!.id, effectId);
   }
   const workspaceId = lead?.workspaceId ?? null;
   if (!(await isIdleAgent(id, workspaceId)) || !allowed()) return false;

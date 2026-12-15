@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
+import { LaunchRefused, OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
@@ -1335,6 +1335,17 @@ describe("members that ride Orca's orchestration", () => {
     expect(store.get(run.id)!.status).toBe("closed");
   });
 
+  it.each([true, false])("clears only a definitively refused member launch (%s)", async (definite) => {
+    await store.setLead(lead("delegation"));
+    vi.spyOn(on, "launch").mockRejectedValueOnce(definite
+      ? new LaunchRefused("not-started", "The launch command could not start.")
+      : new Error("The launch reply was lost."));
+    await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes" }] });
+    const run = store.leadRun("lead1", false)!;
+    expect(run.members).toHaveLength(0);
+    expect(run.pendingAgentEffects ?? []).toHaveLength(definite ? 0 : 1);
+  });
+
   it("keeps a late member out of the team and its dispatches after Stop run", async () => {
     const session = { ...lead("delegation"), projectId: "proj", launchId: "lead-launch" };
     await store.setLead(session);
@@ -1529,10 +1540,25 @@ describe("members that ride Orca's orchestration", () => {
     if (result) expect(board.result?.startsWith(result)).toBe(true);
   });
 
+  it.each(["ENOENT", "ETIMEDOUT"])("distinguishes a definite no-send from an unknown delivery (%s)", async (code) => {
+    expect(await detectOrchestration(on)).toBe(true);
+    const id = `term_mail_${code}`;
+    const run = await memberRun(id, `ctx_mail_${code}`, "chat");
+    on.idle(id);
+    on.responses.set("orchestration send", () => { throw Object.assign(new Error("Native send failed"), { code }); });
+    const reply = await shim("lead1", "send", { agentId: id, message: "Check the header again." });
+    const missing = code === "ENOENT";
+    expect(on.callsOf("orchestration send")).toHaveLength(1);
+    expect(reply.text).toContain(missing ? "Sent to" : "gets your message with its next tool result");
+    expect(on.sent.filter((entry) => entry.terminalId === id)).toHaveLength(missing ? 1 : 0);
+    expect(store.get(run.id)?.pendingAgentEffects ?? []).toHaveLength(missing ? 0 : 1);
+  });
+
   it("sends a chat member's message through its dispatch, and follows the follow-up dispatch Orca makes", async () => {
     expect(await detectOrchestration(on)).toBe(true);
     const run = await memberRun("term_c1", "ctx_chat", "chat");
     on.responses.set("orchestration send", { delivery: "follow_up", followUpOf: "ctx_chat", dispatchId: "ctx_chat2", taskId: "task_c2", state: "ready" });
+    on.responses.set("orchestration worker-show", { dispatchId: "ctx_chat2", runId: "run_1", taskId: "task_c2", state: "ready" });
     on.idle("term_c1");
     const reply = await shim("lead1", "send", { agentId: "term_c1", message: "Check the header again." });
     expect(reply.isError).toBe(false);
@@ -1541,7 +1567,8 @@ describe("members that ride Orca's orchestration", () => {
     ]);
     // Nothing typed into the chat: the message went through Orca.
     expect(on.sent.filter((entry) => entry.terminalId === "term_c1")).toEqual([]);
-    expect(store.member("term_c1")?.dispatchId).toBe("ctx_chat2");
+    expect(store.member("term_c1")).toMatchObject({ dispatchId: "ctx_chat2", orcaRunId: "run_1" });
+    expect(store.get(run.id)?.pendingAgentEffects ?? []).toEqual([]);
 
     // The follow-up is the dispatch that now tells the member's turn; the settled parent no longer does.
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);

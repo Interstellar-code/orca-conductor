@@ -10,6 +10,7 @@ Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for chang
 
 ### Added
 - Pause or resume all local Factory Board projects after reviewing the exact projects in the Conductor sidebar. Partial failures are reported by project.
+- Stop eligible local runs from the sidebar without deleting their worktree. Runs without verified dedicated terminals keep End.
 
 ## [0.12.1] - 2026-12-14
 ### Added

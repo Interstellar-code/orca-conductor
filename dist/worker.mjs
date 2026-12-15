@@ -22827,7 +22827,7 @@ var OrcaAdapter = class _OrcaAdapter {
           }
           if (parsed?.ok) return resolve5(parsed.result);
           const message3 = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message3), { code: parsed?.error?.code }));
+          reject(Object.assign(new Error(message3), { code: parsed?.error?.code ?? (typeof error62?.code === "string" ? error62.code : void 0) }));
         });
       } catch (error62) {
         const tooLong = commandLineTooLong(error62, platform());
@@ -22989,7 +22989,8 @@ var OrcaAdapter = class _OrcaAdapter {
       return await this.cliAs(as, args, timeoutMs);
     } catch (error62) {
       const message3 = error62.message;
-      const refused = launchRefusal(message3);
+      const code = error62.code;
+      const refused = code === "ENOENT" || code === "EACCES" ? "not-started" : launchRefusal(message3);
       throw refused ? new LaunchRefused(refused, message3) : error62;
     }
   }
@@ -28470,11 +28471,11 @@ function createApprovalActions({ journal, gates, items }) {
     const { operationId } = owner;
     try {
       if (owner.projectId !== input3.projectId || owner.principal.type !== "owner") throw new ApprovalActionRefused("not-owner", "Owner verification is required for this project.");
-      const { entry, failure: failure5 } = await journal.transact(async (tx) => {
+      const { entry, failure: failure6 } = await journal.transact(async (tx) => {
         await tx.prepare(operationId, input3);
         const replay = tx.committed(operationId);
         if (replay) return { entry: replay };
-        let failure6;
+        let failure7;
         try {
           if (input3.name === "undo") {
             await gates.reopen({ ...input3.gate, actionId: input3.actionId }, owner, () => {
@@ -28489,19 +28490,19 @@ function createApprovalActions({ journal, gates, items }) {
             await gates.approve({ ...input3.gate, expected: input3.expected }, owner);
           }
         } catch (error62) {
-          failure6 = error62;
+          failure7 = error62;
         }
         const snapshot = await items.routeSnapshot(input3.gate.itemId);
         const receipt3 = snapshot && exactReceipt(snapshot, input3, operationId);
         if (!snapshot || !receipt3) {
           if (!snapshot?.gateIntent) await tx.abort(operationId);
-          throw failure6 ?? new Error("The gate action did not return a committed receipt.");
+          throw failure7 ?? new Error("The gate action did not return a committed receipt.");
         }
         const entry2 = await tx.commit(operationId, committedGate(input3, receipt3, snapshot));
-        return { entry: entry2, failure: failure6 };
+        return { entry: entry2, failure: failure7 };
       });
       await journal.mirror(entry);
-      if (failure5) return approvalFailure(failure5, input3.name === "undo");
+      if (failure6) return approvalFailure(failure6, input3.name === "undo");
       return { ok: true, message: entry.record.last.message, last: (await last2())?.last ?? null };
     } catch (error62) {
       return approvalFailure(error62, input3.name === "undo");
@@ -29492,7 +29493,7 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         await tx.prepare(operationId, input3);
         const replay = tx.committed(operationId);
         if (replay) return { entry: replay, routeFailure: input3.name === "route" ? (await committed(input3, operationId, at3))?.routeFailure : void 0 };
-        let failure5;
+        let failure6;
         try {
           switch (input3.name) {
             case "retry":
@@ -29511,15 +29512,15 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
               break;
           }
         } catch (error62) {
-          failure5 = error62;
+          failure6 = error62;
         }
         const accepted = await committed(input3, operationId, at3);
         if (!accepted) {
-          const definite = failure5 instanceof ApprovalActionRefused || failure5 instanceof RouteMutationError || approvalFailure(failure5).error === "stale";
+          const definite = failure6 instanceof ApprovalActionRefused || failure6 instanceof RouteMutationError || approvalFailure(failure6).error === "stale";
           if (definite || input3.name !== "route") await tx.abort(operationId);
-          throw failure5 ?? new Error("The owner action has no committed transition.");
+          throw failure6 ?? new Error("The owner action has no committed transition.");
         }
-        return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure5 };
+        return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure6 };
       });
       await journal.mirror(result2.entry);
       if (result2.failure) return approvalFailure(result2.failure);
@@ -29558,7 +29559,7 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
     for (const item2 of await items.all()) {
       const cleanup = item2.flow?.takenOver?.cleanup;
       if (!cleanup || cleanup.finished || item2.flow?.takenOver?.reason === "stopped") continue;
-      for (const failure5 of await cleanupTakeOver(item2.id)) log?.(`Take over ${item2.id}: ${failure5}`);
+      for (const failure6 of await cleanupTakeOver(item2.id)) log?.(`Take over ${item2.id}: ${failure6}`);
     }
   }
   return { perform, recover };
@@ -31042,17 +31043,20 @@ var Orchestra = class {
     if (!this.enabled()) return null;
     const from = this.lead(input3.leadId);
     if (!from) return null;
+    let attempted = false;
     try {
       const task = await this.as(from, ["orchestration", "task-create", "--spec", input3.spec, "--task-title", input3.title.slice(0, 200), "--run", input3.runId, "--from", from], 6e4);
       const taskId = task?.taskId ?? task?.task?.id;
       if (!taskId || input3.beforeDispatch?.() === false) return null;
       const to = isChatHandle(input3.handle) ? `orca_session_id:${chatSessionId(input3.handle)}` : input3.handle;
+      attempted = true;
       const made = await this.as(from, ["orchestration", "dispatch", "--task", taskId, "--to", to, "--run", input3.runId, "--from", from], 6e4);
       const dispatchId = made?.dispatch?.id ?? made?.dispatchId;
-      if (!dispatchId) return null;
+      if (!dispatchId) return "unknown";
       return { dispatchId, taskId, runId: input3.runId, state: "unsupervised" };
-    } catch {
-      return null;
+    } catch (error62) {
+      const code = error62.code;
+      return !attempted || code === "ENOENT" || code === "EACCES" ? null : "unknown";
     }
   }
   /**
@@ -31087,7 +31091,7 @@ var Orchestra = class {
   }
   /**
    * Sends text to a worker through Orca: a busy worker gets it as mail when its turn ends, a finished one as a
-   * follow-up dispatch. Returns what Orca did, or null when the CLI can't send (an older Orca, no lead to send from).
+   * follow-up dispatch. Null means nothing was sent; "unknown" means the host may have accepted it.
    */
   async send(dispatchId, leadId, subject, body) {
     if (!this.enabled()) return null;
@@ -31099,6 +31103,7 @@ var Orchestra = class {
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         6e4
       );
+      if (result2?.delivery === "follow_up" && !result2.dispatchId) return "unknown";
       return {
         delivery: result2?.delivery === "follow_up" || !!result2?.dispatchId && result2.dispatchId !== dispatchId ? "follow_up" : "mail",
         dispatchId: result2?.dispatchId ?? dispatchId,
@@ -31106,8 +31111,9 @@ var Orchestra = class {
         state: result2?.state ?? "ready",
         ...result2?.taskId && { taskId: result2.taskId }
       };
-    } catch {
-      return null;
+    } catch (error62) {
+      const code = error62.code;
+      return code === "ENOENT" || code === "EACCES" ? null : "unknown";
     }
   }
   /**
@@ -32171,7 +32177,7 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error62) {
     if (!(error62 instanceof LaunchRefused)) throw error62;
-    if (wanted !== "chat" || !valid()) {
+    if (error62.reason === "not-started" || wanted !== "chat" || !valid()) {
       await store.settleAgentEffect(run.id, launchId);
       throw error62;
     }
@@ -32235,7 +32241,6 @@ async function attachWorker(ctx, teamRun, member, spec) {
     await store.settleAgentEffect(teamRun.id, effectId);
     return null;
   }
-  let cancelled = false;
   const dispatch2 = await orchestra.startWorker({
     runId: orcaRun,
     leadId,
@@ -32243,10 +32248,11 @@ async function attachWorker(ctx, teamRun, member, spec) {
     title: member.title,
     spec: specBrief(spec),
     workspacePath: ctx.lead.path,
-    beforeDispatch: () => !(cancelled = !valid())
+    beforeDispatch: valid
   });
+  if (dispatch2 === "unknown") return `${spec.name}: Orca did not confirm the dispatch; the agent was already started by Conductor.`;
   if (!dispatch2) {
-    if (cancelled) await store.settleAgentEffect(teamRun.id, effectId);
+    await store.settleAgentEffect(teamRun.id, effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint = { kind: "dispatch", id: dispatch2.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch2.taskId };
@@ -32297,22 +32303,27 @@ async function sendMember(id9, text2, valid = () => true) {
       return false;
     }
     const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text2);
+    if (sent === "unknown") throw new Error("Orca did not confirm delivery. Check the dispatch before sending again.");
     if (sent) {
       const changed = sent.dispatchId !== member.dispatchId;
-      const endpoint = changed && member.orcaRunId ? {
+      const receipt3 = changed && !member.orcaRunId ? await orchestra.show(sent.dispatchId) : null;
+      const orcaRunId = member.orcaRunId ?? (receipt3?.dispatchId === sent.dispatchId ? receipt3.runId : void 0) ?? run?.orcaRunId ?? void 0;
+      const taskId = sent.taskId ?? (receipt3?.dispatchId === sent.dispatchId ? receipt3.taskId : void 0);
+      const endpoint = changed && orcaRunId ? {
         kind: "dispatch",
         id: sent.dispatchId,
         name: member.title,
         agentId: id9,
-        orcaRunId: member.orcaRunId,
-        taskId: sent.taskId,
+        orcaRunId,
+        taskId,
         followUpOf: member.dispatchId
       } : void 0;
       if (changed && allowed()) await store.updateIndex((index) => {
         if (allowed() && index.members[id9] === member) index.members[id9] = {
           ...member,
           dispatchId: sent.dispatchId,
-          orcaTaskId: sent.taskId,
+          orcaTaskId: taskId,
+          orcaRunId,
           followUpOfDispatch: member.dispatchId,
           dispatchedFor: run?.id
         };
@@ -32321,6 +32332,7 @@ async function sendMember(id9, text2, valid = () => true) {
       if (allowed()) noteAgentWorking(id9);
       return true;
     }
+    if (effectId) await store.settleAgentEffect(run.id, effectId);
   }
   const workspaceId = lead?.workspaceId ?? null;
   if (!await isIdleAgent(id9, workspaceId) || !allowed()) return false;
@@ -34803,8 +34815,8 @@ var execRunner = async (binary, args, options) => {
     return stdout;
   } catch (error62) {
     if (error62.code === "ENOENT") {
-      const cwd = await stat2(options.cwd).catch((failure5) => {
-        if (failure5.code !== "ENOENT" && failure5.code !== "ENOTDIR") throw failure5;
+      const cwd = await stat2(options.cwd).catch((failure6) => {
+        if (failure6.code !== "ENOENT" && failure6.code !== "ENOTDIR") throw failure6;
       });
       if (!cwd?.isDirectory()) throw new GithubError("cwd-missing", "The project working directory is missing.");
     }
@@ -36390,11 +36402,11 @@ ${marker}`);
     const failedRepositories = /* @__PURE__ */ new Set();
     const failDiscovery = (error62, repository) => {
       if (!(error62 instanceof GithubError)) throw error62;
-      const failure5 = intakeError(error62);
-      state.discoveryError ??= failure5;
-      view.githubError ??= failure5.message;
+      const failure6 = intakeError(error62);
+      state.discoveryError ??= failure6;
+      view.githubError ??= failure6.message;
       failedRepositories.add(repository);
-      this.setReadiness(context, failure5, repository);
+      this.setReadiness(context, failure6, repository);
     };
     const manualCandidate = (request2, key5, issue3 = request2.issue, labels = []) => ({
       key: key5,
@@ -41076,8 +41088,8 @@ var ApprovalService = class {
       const tx = { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() };
       try {
         return { changed: tx.changed, value: await effect(tx) };
-      } catch (failure5) {
-        const error62 = failure5 instanceof ApprovalError ? failure5 : new ApprovalError("APPROVAL_UNREADABLE");
+      } catch (failure6) {
+        const error62 = failure6 instanceof ApprovalError ? failure6 : new ApprovalError("APPROVAL_UNREADABLE");
         const safeScope = tx.verified ? project3(tx.verified) : {};
         if (error62.code === "APPROVAL_EXPIRED") await this.recordAudit(tx, "approval-expired", safeScope);
         await this.recordAudit(tx, "approval-refused", { ...safeScope, code: error62.code });
@@ -41086,14 +41098,14 @@ var ApprovalService = class {
     });
     try {
       await this.flush(result2.changed);
-    } catch (failure5) {
+    } catch (failure6) {
       if (!result2.error) {
         await this.store.withLock((locked) => this.recordAudit(
           { locked, at: this.deps.clock(), changed: /* @__PURE__ */ new Set() },
           "approval-refused",
           { code: "APPROVAL_UNREADABLE" }
         ));
-        throw failure5;
+        throw failure6;
       }
     }
     if (result2.error) throw result2.error;
@@ -44325,7 +44337,32 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       revision = snapshot.revision;
     }
     await checkWorkspace(binding);
-    return { binding, revision };
+    const checked2 = await verifyTargets(run, binding);
+    return { binding, revision, verified: checked2?.verified };
+  }
+  async function verifyTargets(run, binding) {
+    if (!cleanup.terminalIdentity) return;
+    const lead = store2.lead(binding.leadId);
+    if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
+    const listed = targets(run, lead);
+    for (const target4 of listed) {
+      if (target4.kind === "launch") throw new StopRefused(`${target4.name}: Orca has not confirmed the launch.`);
+      if (target4.kind === "role-check") throw new StopRefused(`${target4.name} is still running.`);
+      if (target4.kind !== "dispatch" && (target4.kind !== "terminal" || !target4.launchId)) {
+        throw new StopRefused(`${target4.name} is not a dedicated terminal launched for this run.`);
+      }
+    }
+    const verified = await Promise.all(listed.map(async (target4) => {
+      try {
+        if (target4.kind === "terminal") return { ...target4, ...await cleanup.terminalIdentity(target4, binding) };
+        const state = await cleanup.probe(target4, binding);
+        if (state !== "attached-dispatch" && state !== "gone") throw new Error(typeof state === "object" ? state.reason : "Dispatch ownership was not verified.");
+        return target4;
+      } catch (error62) {
+        throw new StopRefused(`${target4.name}: ${error62 instanceof Error ? error62.message : String(error62)}`);
+      }
+    }));
+    return { listed, verified };
   }
   function update(runId, operationId, change) {
     return store2.mutate(runId, (run) => {
@@ -44432,7 +44469,14 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
         throw new StopRefused("The run's binding changed. Review it again.");
       }
       await checkWorkspace(binding);
-      const claim2 = () => store2.claimStop(binding, operationId, clock(), targets);
+      const checked2 = await verifyTargets(run, binding);
+      if (!isDeepStrictEqual7(checked2?.verified, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
+      const claim2 = () => store2.claimStop(binding, operationId, clock(), (current2, lead) => {
+        const latest = targets(current2, lead);
+        if (!checked2) return latest;
+        if (!isDeepStrictEqual7(checked2.listed, latest)) throw new StopRefused("The run's agents changed. Review it again.");
+        return checked2.verified;
+      });
       const claimed = bound ? await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(bound.id);
         if (snapshot?.revision !== prepared.revision || !isDeepStrictEqual7(bound, itemBinding(snapshot, run, binding))) {
@@ -44553,6 +44597,63 @@ function registerInboxReview(panels, inspect2, execute) {
       if (pending) cancel(pending, stale2);
       read.dispose();
       answer.dispose();
+    }
+  };
+}
+
+// src/worker/stop-cleanup.ts
+var failure5 = (error62) => ({ reason: error62 instanceof Error ? error62.message : String(error62) });
+function localStopCleanup(adapter) {
+  const cli = (args) => adapter.runCli([...args, "--environment", "local"], 1e4);
+  async function show(target4, binding) {
+    const { terminal } = await cli(["terminal", "show", "--terminal", target4.id]);
+    if (!terminal?.incarnationId || typeof terminal.connected !== "boolean") throw new Error("Orca did not identify this terminal.");
+    if (terminal.worktreePath !== binding.worktreePath) throw new Error("The terminal belongs to a different worktree.");
+    if (target4.incarnationId && target4.incarnationId !== terminal.incarnationId) throw new Error("The terminal incarnation changed.");
+    return { incarnationId: terminal.incarnationId, connected: terminal.connected };
+  }
+  async function dispatchState(target4) {
+    const state = await cli(["orchestration", "worker-show", "--dispatch", target4.id]);
+    if (state?.dispatchId !== target4.id || state.runId !== target4.orcaRunId || target4.taskId && state.taskId !== target4.taskId || typeof state.state !== "string") throw new Error("Orca did not verify this attached dispatch.");
+    return /^(succeeded|failed|stopped|abandoned|cancelled|canceled)$/.test(state.state);
+  }
+  return {
+    async terminalIdentity(target4, binding) {
+      const { incarnationId } = await show(target4, binding);
+      return { incarnationId };
+    },
+    async probe(target4, binding) {
+      try {
+        if (target4.kind === "dispatch") return await dispatchState(target4) ? "gone" : "attached-dispatch";
+        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "No verified terminal incarnation was recorded." };
+        return (await show(target4, binding)).connected ? "live" : "gone";
+      } catch (error62) {
+        return failure5(error62);
+      }
+    },
+    async interrupt(target4, binding) {
+      try {
+        if (target4.kind !== "terminal" || !target4.incarnationId) return { reason: "Only an identified terminal may be closed." };
+        const before = await show(target4, binding);
+        if (!before.connected) return "gone";
+        const result2 = await cli(["terminal", "close", "--terminal", target4.id]);
+        const exited = result2?.close?.ptyKilled === true || (await cli(["terminal", "wait", "--terminal", target4.id, "--for", "exit", "--timeout-ms", "3000"])).status === "exited";
+        if (exited && !(await show(target4, binding)).connected) return "closed";
+        return { reason: "Orca did not confirm terminal exit." };
+      } catch (error62) {
+        return failure5(error62);
+      }
+    },
+    async fenceAttached(target4) {
+      try {
+        if (!await dispatchState(target4)) {
+          await cli(["orchestration", "worker-abandon", "--dispatch", target4.id]);
+          if (!await dispatchState(target4)) return { reason: "Orca did not confirm dispatch settlement." };
+        }
+        return "settled";
+      } catch (error62) {
+        return failure5(error62);
+      }
     }
   };
 }
@@ -45073,9 +45174,9 @@ var IntakeSweep = class {
       try {
         await this.deps.intake.store.recordSweep(projectId2, { at: result2.at, result: outcome2, reason: result2.errors[0]?.code ?? result2.skipped });
       } catch (error62) {
-        const failure5 = intakeError(error62);
-        if (!result2.errors.some(({ code, message: message3 }) => code === failure5.code && message3 === failure5.message)) {
-          result2.errors.push({ source: "sweep", ...failure5 });
+        const failure6 = intakeError(error62);
+        if (!result2.errors.some(({ code, message: message3 }) => code === failure6.code && message3 === failure6.message)) {
+          result2.errors.push({ source: "sweep", ...failure6 });
         }
       }
     }
@@ -45225,8 +45326,8 @@ function createGhRunner(timeoutMs) {
       });
       return stdout;
     } catch (error62) {
-      const failure5 = error62;
-      if (typeof failure5.stdout === "string" && failure5.stdout.trim()) return failure5.stdout;
+      const failure6 = error62;
+      if (typeof failure6.stdout === "string" && failure6.stdout.trim()) return failure6.stdout;
       throw error62;
     }
   };
@@ -46080,14 +46181,15 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       readFlows: (project4) => listWorkstreamFlows(project4, async (name2) => !!await resolveNamedTeam(orca2, project4.root, name2, ""))
     });
     const clock = () => (/* @__PURE__ */ new Date()).toISOString();
-    const stop = stopCleanup && createBoardOwner({
+    const cleanup = stopCleanup === void 0 ? localStopCleanup(adapter) : stopCleanup;
+    const stop = cleanup ? createBoardOwner({
       store: store2,
       items: workItems,
       clock,
       log,
-      cleanup: stopCleanup,
+      cleanup,
       workspaces: () => adapter.listWorkspaces()
-    });
+    }) : void 0;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store: store2, clock });
@@ -46743,6 +46845,17 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   });
   const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
   const stopReady = orca2.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
+  const stopEligibility = orca2.panels.handle("api.stopEligibility", async (input3, context) => {
+    if (!fromPanel(context) || !stop) return stopUnavailable;
+    try {
+      await stop.prepare(input3);
+      return true;
+    } catch (error62) {
+      if (error62 instanceof StopRefused) return error62.message;
+      orca2.log(`Stop eligibility: ${String(error62)}`);
+      return "Could not verify the run for Stop.";
+    }
+  });
   const stopHandler = orca2.panels.handle("api.stopRun", async (input3, context) => {
     if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
     if (!stop) return { ok: false, code: "refused", error: stopUnavailable };
@@ -46993,6 +47106,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       reviews.stop();
       stopHandler.dispose();
       stopReady.dispose();
+      stopEligibility.dispose();
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();

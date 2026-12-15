@@ -704,7 +704,7 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
       mode: "team", title: "Exact run", now: startedAt }), leadCreatedAt: startedAt });
     const cliPath = join(root, "fake-orca");
     await writeFile(cliPath, "#!/bin/sh\n[ \"$*\" = 'plugin open interstellar-code.conductor --panel dashboard --json' ] || exit 1\nprintf '%s\\n' '{\"ok\":true,\"result\":{}}'\n", { mode: 0o700 });
-    await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false });
+    await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false, stopCleanup: null });
     await expect(active.get("api.stopRun")!(input, panelCaller)).resolves.toMatchObject({ ok: false, code: "refused", error: /verify agent cleanup/ });
     expect(active.get("api.stopReady")!({}, panelCaller)).toBe(false);
     await expect(active.get("api.canReviewStop")!(input, board)).resolves.toBe(false);

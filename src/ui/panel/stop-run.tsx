@@ -3,14 +3,22 @@ import type { RunView } from "../../shared/views";
 import type { StopReview } from "../../worker/board-owner";
 import { t } from "../i18n";
 import { Banner, Button } from "../kit";
-import { call, callOwner } from "../orca";
+import { call, callOwner, orca } from "../orca";
 import { useRunDetail } from "../run/data";
-import { ScopeLease } from "./use-polled";
+import { ScopeLease, usePolled } from "./use-polled";
 
 const CONFIRM_MS = 6_000;
 type RunStatus = Pick<RunView, "id" | "status" | "endReason" | "stopCleanup">;
 
 export const StopAvailability = createContext<boolean | null>(null);
+
+export function useStopEligibility(runId: string | null) {
+  const available = useContext(StopAvailability);
+  const { value, error } = usePolled(available === true ? runId : null,
+    () => orca().plugin.request<true | string>("api.stopEligibility", { runId }),
+    10_000, { catchUp: false });
+  return { eligible: value === true && !error, reason: error ? t("runs.stop.unavailable") : typeof value === "string" ? value : null };
+}
 
 export function StopRunControl({ run, enabled, onSubmitted, refresh, actions }: {
   run: RunStatus; enabled: boolean; onSubmitted?(): void; refresh(): void; actions?: ReactNode;
@@ -124,11 +132,13 @@ export function StopReviewCard({ review, enabled, dismiss, refresh }: {
 }) {
   const detail = useRunDetail(review.runId);
   const run = detail.run?.id === review.runId ? detail.run : null;
+  const { eligible, reason } = useStopEligibility(run?.status === "active" ? run.id : null);
   return <section className="card stack" aria-label={t("runs.stop.review")}>
     <div className="row between"><h3 className="h3">{review.title}</h3><Button size="sm" onClick={dismiss}>{t("runs.stop.dismiss")}</Button></div>
     <span className="small muted">{t("runs.stop.reviewTarget", { runId: review.runId, project: review.project })}</span>
     <span className="small mono" style={{ overflowWrap: "anywhere" }}>{review.worktreePath}</span>
-    {run ? <StopRunControl run={run} enabled={enabled && !detail.error && !run.archived} refresh={refresh} /> : null}
+    {run ? <StopRunControl run={run} enabled={enabled && eligible && !detail.error && !run.archived} refresh={refresh} /> : null}
+    {reason && !run?.stopCleanup ? <span className="small muted">{reason}</span> : null}
     {detail.error ? <Banner tone="error" action={<Button size="sm" onClick={() => void detail.refresh()}>{t("app.retry")}</Button>}>{detail.error}</Banner>
       : detail.loading ? <span role="status">{t("report.loading")}</span>
         : !run || run.status === "closed" && !run.stopCleanup ? <span className="small muted">{t("runs.stop.notAvailable")}</span> : null}

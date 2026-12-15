@@ -140,22 +140,25 @@ export class Orchestra {
    * tool, which also sends Orca's `worker_done` from its shell (see `workerDone`).
    */
   async startWorker(input: { runId: string; leadId: string; handle: string; title: string; spec: string; workspacePath: string;
-    beforeDispatch?: () => boolean }): Promise<Dispatch | null> {
+    beforeDispatch?: () => boolean }): Promise<Dispatch | null | "unknown"> {
     if (!this.enabled()) return null;
     const from = this.lead(input.leadId);
     if (!from) return null;
+    let attempted = false;
     try {
       const task = await this.as<{ taskId?: string; task?: { id?: string } }>(from, ["orchestration", "task-create", "--spec", input.spec, "--task-title", input.title.slice(0, 200), "--run", input.runId, "--from", from], 60_000);
       const taskId = task?.taskId ?? task?.task?.id;
       if (!taskId || input.beforeDispatch?.() === false) return null;
       // A chat is named by its Orca session id; its tab handle is refused as stale.
       const to = isChatHandle(input.handle) ? `orca_session_id:${chatSessionId(input.handle)}` : input.handle;
+      attempted = true;
       const made = await this.as<{ dispatch?: { id?: string }; dispatchId?: string }>(from, ["orchestration", "dispatch", "--task", taskId, "--to", to, "--run", input.runId, "--from", from], 60_000);
       const dispatchId = made?.dispatch?.id ?? made?.dispatchId;
-      if (!dispatchId) return null;
+      if (!dispatchId) return "unknown";
       return { dispatchId, taskId, runId: input.runId, state: "unsupervised" };
-    } catch {
-      return null;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return !attempted || code === "ENOENT" || code === "EACCES" ? null : "unknown";
     }
   }
 
@@ -194,9 +197,9 @@ export class Orchestra {
 
   /**
    * Sends text to a worker through Orca: a busy worker gets it as mail when its turn ends, a finished one as a
-   * follow-up dispatch. Returns what Orca did, or null when the CLI can't send (an older Orca, no lead to send from).
+   * follow-up dispatch. Null means nothing was sent; "unknown" means the host may have accepted it.
    */
-  async send(dispatchId: string, leadId: string, subject: string, body: string): Promise<SendResult | null> {
+  async send(dispatchId: string, leadId: string, subject: string, body: string): Promise<SendResult | null | "unknown"> {
     if (!this.enabled()) return null;
     const from = this.lead(leadId);
     if (!from) return null;
@@ -206,6 +209,7 @@ export class Orchestra {
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         60_000,
       );
+      if (result?.delivery === "follow_up" && !result.dispatchId) return "unknown";
       // A worker only ever gets the body as a task, never as mail: Orca answers `delivery: "follow_up"` with a new
       // dispatch of its own (`followUpOf`). Keep that id, or every later read and stop would ask about a settled parent.
       return {
@@ -215,8 +219,9 @@ export class Orchestra {
         state: result?.state ?? "ready",
         ...(result?.taskId && { taskId: result.taskId }),
       };
-    } catch {
-      return null;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "EACCES" ? null : "unknown";
     }
   }
 

@@ -182,7 +182,7 @@ export interface StopBinding {
 }
 
 export type StopEndpoint =
-  | { kind: "terminal"; id: string; name: string; createdAt?: string; launchId?: string; sessionId?: string | null }
+  | { kind: "terminal"; id: string; name: string; createdAt?: string; launchId?: string; sessionId?: string | null; incarnationId?: string }
   | { kind: "chat"; id: string; name: string; createdAt?: string; launchId?: string; sessionId?: string | null }
   | { kind: "dispatch"; id: string; name: string; orcaRunId: string; taskId?: string; agentId: string; followUpOf?: string }
   | { kind: "launch"; id: string; name: string }

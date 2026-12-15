@@ -10,7 +10,7 @@ import { sameStopLead, type LeadSession, type Store } from "./store";
 import type { FlowSave, RouteSnapshot, WorkItems } from "./work-items";
 
 const input = z.strictObject({ runId: z.string().regex(REOPEN_RUN_ID) });
-type PreparedStop = { binding: StopBinding; revision?: number };
+type PreparedStop = { binding: StopBinding; revision?: number; verified?: StopEndpoint[] };
 export interface BoardOwner {
   prepare(input: unknown): Promise<PreparedStop>;
   execute(prepared: PreparedStop, owner: ApprovalOwnerOperation): Promise<StopResult>;
@@ -21,8 +21,8 @@ export type StopReview = { runId: string; title: string; project: string; worktr
 
 export class StopRefused extends Error {}
 
-/** No native implementation is installed until Orca's scoped identity and interruption receipts are proven. */
 export interface StopCleanupPort {
+  terminalIdentity?(target: Extract<StopEndpoint, { kind: "terminal" }>, binding: StopBinding): Promise<{ incarnationId: string }>;
   // Probe the exact generation, not merely a matching terminal id, an idle state, or absence from a capped list.
   probe(target: StopEndpoint, binding: StopBinding): Promise<"live" | "owned-dispatch" | "attached-dispatch" | "gone" | { reason: string }>;
   // Recheck identity at the effect boundary too: a successful probe is not a lease on the handle.
@@ -140,7 +140,31 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
       revision = snapshot!.revision;
     }
     await checkWorkspace(binding);
-    return { binding, revision };
+    const checked = await verifyTargets(run, binding);
+    return { binding, revision, verified: checked?.verified };
+  }
+
+  async function verifyTargets(run: Run, binding: StopBinding) {
+    if (!cleanup.terminalIdentity) return;
+    const lead = store.lead(binding.leadId);
+    if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
+    const listed = targets(run, lead);
+    for (const target of listed) {
+      if (target.kind === "launch") throw new StopRefused(`${target.name}: Orca has not confirmed the launch.`);
+      if (target.kind === "role-check") throw new StopRefused(`${target.name} is still running.`);
+      if (target.kind !== "dispatch" && (target.kind !== "terminal" || !target.launchId)) {
+        throw new StopRefused(`${target.name} is not a dedicated terminal launched for this run.`);
+      }
+    }
+    const verified = await Promise.all(listed.map(async (target) => {
+      try {
+        if (target.kind === "terminal") return { ...target, ...await cleanup.terminalIdentity!(target, binding) };
+        const state = await cleanup.probe(target, binding);
+        if (state !== "attached-dispatch" && state !== "gone") throw new Error(typeof state === "object" ? state.reason : "Dispatch ownership was not verified.");
+        return target;
+      } catch (error) { throw new StopRefused(`${target.name}: ${error instanceof Error ? error.message : String(error)}`); }
+    }));
+    return { listed, verified };
   }
 
   function update(runId: string, operationId: string, change: (stop: StopCheckpoint) => StopCheckpoint): Promise<Run> {
@@ -249,7 +273,14 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
         throw new StopRefused("The run's binding changed. Review it again.");
       }
       await checkWorkspace(binding);
-      const claim = () => store.claimStop(binding, operationId, clock(), targets);
+      const checked = await verifyTargets(run, binding);
+      if (!isDeepStrictEqual(checked?.verified, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
+      const claim = () => store.claimStop(binding, operationId, clock(), (current, lead) => {
+        const latest = targets(current, lead);
+        if (!checked) return latest;
+        if (!isDeepStrictEqual(checked.listed, latest)) throw new StopRefused("The run's agents changed. Review it again.");
+        return checked.verified;
+      });
       const claimed = bound ? await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(bound.id);
         if (snapshot?.revision !== prepared.revision || !isDeepStrictEqual(bound, itemBinding(snapshot, run, binding))) {

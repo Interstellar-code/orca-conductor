@@ -41,7 +41,7 @@ export interface AgentRow {
  * Why Orca refused a launch: the agent can't be a chat there ("chat"), Orca can't give it a model at launch ("model"),
  * or it takes a model only in its chat ("model-chat"; dsh is one), or it doesn't take the effort asked ("effort").
  */
-export type LaunchRefusal = "chat" | "model" | "model-chat" | "effort";
+export type LaunchRefusal = "chat" | "model" | "model-chat" | "effort" | "not-started";
 
 /** A refused launch, by why. */
 export class LaunchRefused extends Error {
@@ -240,7 +240,7 @@ export class OrcaAdapter {
           }
           if (parsed?.ok) return resolve(parsed.result as T);
           const message = parsed?.error?.message ?? error?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message), { code: parsed?.error?.code as string | undefined }));
+          reject(Object.assign(new Error(message), { code: parsed?.error?.code ?? (typeof error?.code === "string" ? error.code : undefined) }));
         });
       } catch (error) {
         // Node throws some failures before the call starts; Windows' length limit gets its own message, others stay as they are.
@@ -424,7 +424,8 @@ export class OrcaAdapter {
       return await this.cliAs<T>(as, args, timeoutMs);
     } catch (error) {
       const message = (error as Error).message;
-      const refused = launchRefusal(message);
+      const code = (error as NodeJS.ErrnoException).code;
+      const refused = code === "ENOENT" || code === "EACCES" ? "not-started" : launchRefusal(message);
       throw refused ? new LaunchRefused(refused, message) : error;
     }
   }

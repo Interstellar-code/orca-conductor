@@ -38,6 +38,8 @@ See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-b
 
 Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
+In sidebar **Runs**, **Stop** is available when Conductor can verify that the run owns dedicated local agent terminals. Confirming Stop closes only those terminals, keeps the worktree, and parks any linked factory item. If Orca cannot confirm a terminal exit, the sidebar names the remaining cleanup and **Return to factory** stays blocked until it is confirmed. Other runs keep **End**, which forgets the session without stopping its agents.
+
 In **Workstreams**, drag the canvas background or use the pan and zoom buttons to navigate a wide flow. With the canvas focused, use the arrow keys to pan, **+** and **−** to zoom, and **Home** to restore **Fit**. Fit starts wide flows at the left edge without shrinking below 80%.
 
 Choose **Edit local draft** on a saved workstream or **New workstream**. Reopening the Board restores the latest backed-up draft for that project; **Discard** clears the backup without changing the saved flow.
