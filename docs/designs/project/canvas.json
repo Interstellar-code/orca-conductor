@@ -21,6 +21,14 @@
       "y": 0,
       "is_interactive": true
     },
+    "FactoryWorkstreamsStates.dc.html": {
+      "h": 1500,
+      "page": "factory",
+      "title": "Factory · Workstreams display slot",
+      "w": 1400,
+      "x": 2960,
+      "y": 1000
+    },
     "FactoryActivityStates.dc.html": {
       "h": 900,
       "page": "factory",
@@ -262,6 +270,7 @@
     "PanelTeams.dc.html",
     "DesignSystem.dc.html",
     "Factory.dc.html",
+    "FactoryWorkstreamsStates.dc.html",
     "FactoryActivityStates.dc.html",
     "FactoryArchiveStates.dc.html",
     "SidebarOverview.dc.html",
