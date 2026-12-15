@@ -85,6 +85,7 @@ export function Wizard({
   const dirty = JSON.stringify(team) !== JSON.stringify(saved ?? initial) || fileName !== initialFile;
   const changed = saved ? changedSteps(saved, team) : [];
   const problem = stepProblem(step, team, { fileName, taken, saved });
+  const solo = team.mode === "none" && !team.roles.length && !team.candidates.length;
   const panelOriginal = panel && (panel.kind === "role" ? team.roles[panel.index] : panel.kind === "cand" ? team.candidates[panel.index] : team.lead);
   const panelDirty = !!panel && JSON.stringify(panel.draft) !== JSON.stringify(panelOriginal);
   const update = (next: TeamDraft, file = fileName) => {
@@ -337,8 +338,8 @@ export function Wizard({
       {step === "review" ? <section className="tz-sec">
         <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Review</h3>
         <p className="tz-sec-hint">{saved ? "Check your changes, then save." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
-        {teamForSave(team) !== team ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
-        {problemsOf(teamForSave(team)).issues.map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
+        {solo ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
+        {problemsOf(team).issues.filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
         <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} onEdit={(id) => {
           focusStep.current = true;
           navigate(id);

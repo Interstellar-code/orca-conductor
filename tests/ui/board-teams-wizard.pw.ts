@@ -122,6 +122,8 @@ test("a solo team saves a valid dormant candidate without changing the draft", a
   await page.getByRole("button", { name: "Next →" }).click();
   await page.getByRole("button", { name: "Next →" }).click();
   await expect(page.getByText(/The file also keeps one candidate, claude/)).toBeVisible();
+  await expect(page.getByText(/None starts no members, so the fixed roles are not used/)).toHaveCount(0);
+  await expect(page.locator(".tz-bar-title")).toHaveCSS("font-size", "14px");
   await page.getByRole("button", { name: "Create team" }).click();
   await expect(page.getByRole("alert")).toContainText(/exists/i);
   const text = await page.evaluate(() => {
