@@ -5,11 +5,13 @@
   - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview"
     - tab "Inbox" [selected]
     - tab "Approvals"
     - tab "Runs 7"
-  - button "More"
 - main:
   - tabpanel "Inbox": Inbox is not available yet.

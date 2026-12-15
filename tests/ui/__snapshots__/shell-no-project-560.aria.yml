@@ -3,11 +3,13 @@
   - button "Refresh"
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory" [disabled]
+  - button "Open Teams" [disabled]
+  - button "Open Archive" [disabled]
   - tablist "Factory sidebar":
     - tab "Overview" [selected]
     - tab "Inbox"
     - tab "Approvals"
     - tab "Runs"
-  - button "More"
 - main:
   - tabpanel "Overview": No project is focused. Focus a project or select All projects.

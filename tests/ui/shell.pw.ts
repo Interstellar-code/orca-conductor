@@ -1,49 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_NOW, SIDEBAR_WIDTHS } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_NOW, SIDEBAR_WIDTHS } from "./harness";
 
-async function openMoreAboveStart(page: Page) {
-  const trigger = page.getByRole("button", { name: "More" });
-  const tabs = page.getByRole("tablist", { name: "Factory sidebar" });
-  const menu = page.getByRole("menu");
-  const start = page.getByRole("region", { name: "Start a run" });
-  await expect(start).toBeVisible();
-  const closed = { trigger: (await trigger.boundingBox())!, tabs: (await tabs.boundingBox())! };
-
-  await trigger.click();
-  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
-  expect(await trigger.boundingBox()).toEqual(closed.trigger);
-  expect(await tabs.boundingBox()).toEqual(closed.tabs);
-  const bounds = (await menu.boundingBox())!;
-  expect(bounds.x + bounds.width).toBeCloseTo(closed.trigger.x + closed.trigger.width);
-  expect(bounds.y).toBeGreaterThanOrEqual(Math.max(closed.tabs.y + closed.tabs.height, closed.trigger.y + closed.trigger.height));
-  expect(bounds.y + bounds.height).toBeLessThanOrEqual((await start.boundingBox())!.y);
-  await expectNoSideScroll(page);
-
-  await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: "History" })).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(trigger).toBeFocused();
-  await expect(menu).toBeVisible();
-  await page.keyboard.press("Shift+Tab");
-  await expect(tabs.getByRole("tab", { name: "Runs" })).toBeFocused();
-  await expect(menu).toBeHidden();
-  await trigger.click();
-  await expect(menu.getByRole("menuitem", { name: "Teams" })).toBeFocused();
-  return menu;
-}
+const labels = ["Open factory", "Open Teams", "Open Archive"] as const;
+const boardButton = (page: Page, name: typeof labels[number]) => page.getByRole("button", { name, exact: true });
+const requests = (page: Page) => page.evaluate(() => {
+  if ("__boardOpenRequests" in window && Array.isArray(window.__boardOpenRequests)) return window.__boardOpenRequests;
+  throw new Error("Missing board navigation recorder.");
+});
 
 for (const width of SIDEBAR_WIDTHS) {
-  test(`${width}px shell, stubs, More and shared scope`, async ({ page }) => {
-    await openSidebar(page, { tab: "Runs", scenario: "shell-stubs", width, params: { workspace: "long", setup: "problem" } });
+  test(`${width}px shell has four tabs and opens the board without changing sidebar scope`, async ({ page }) => {
+    await openSidebar(page, { tab: "Runs", scenario: "shell-stubs", width, params: { workspace: "long", setup: "problem", boardOpen: "ready" } });
     const body = page.locator("body");
     const scope = page.getByRole("checkbox", { name: "All projects" });
+    const tabs = page.getByRole("tablist", { name: "Factory sidebar" }).getByRole("tab");
+    await expect(tabs).toHaveText([/^Overview/, /^Inbox/, /^Approvals/, /^Runs/]);
+    await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+    for (const label of labels) await expect(boardButton(page, label)).toBeEnabled();
     await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("The Conductor CLI could not be installed.")).toBeVisible();
     await expect(page.getByRole("region", { name: "Start a run" })).toBeVisible();
@@ -63,42 +36,19 @@ for (const width of SIDEBAR_WIDTHS) {
     await expect(page.getByRole("tabpanel", { name: "Approvals" })
       .getByRole("heading", { name: "Nothing waiting on you" })).toBeVisible();
     await page.getByRole("tab", { name: "Runs" }).click();
-    const menu = await openMoreAboveStart(page);
-    await expect(menu).toMatchAriaSnapshot({ name: `shell-menu-${width}.aria.yml` });
-    await expectLook(page, body, `shell-menu-${width}.png`);
-    await page.getByRole("menuitem", { name: "Teams" }).click();
-    await expect(page.getByRole("heading", { name: "Teams" })).toBeVisible();
     await scope.check();
     await expect(scope).toBeEnabled();
-    await expect(page.getByRole("region", { name: "Teams" }).getByText("Workspace preset", { exact: true })).toBeVisible();
-    await expectNoSideScroll(page);
-    await expect(body).toMatchAriaSnapshot({ name: `shell-teams-${width}.aria.yml` });
-    await expectLook(page, body, `shell-teams-${width}.png`);
-    await expect(scope).toBeChecked();
-    await page.getByRole("button", { name: "Back" }).click();
+    for (let index = 0; index < labels.length; index++) {
+      await boardButton(page, labels[index]).click();
+      await expect.poll(() => requests(page)).toHaveLength(index + 1);
+    }
+    expect(await requests(page)).toEqual([
+      { projectId: "project" },
+      { projectId: "project", route: { tab: "teams" } },
+      { projectId: "project", route: { tab: "archive" } },
+    ]);
     await expect(page.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
     await expect(scope).toBeChecked();
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "History" }).click();
-    await expect(page.getByText("50 of 128 closed runs")).toBeVisible();
-    await expect(scope).toBeChecked();
-    await expectNoSideScroll(page);
-    await expect(page.getByRole("region", { name: "History" })).toMatchAriaSnapshot(`
-      - region "History":
-        - button "Back"
-        - heading "History"
-    `);
-    if (process.platform === "darwin") {
-      await page.mouse.move(0, 0);
-      await expect(page).toHaveScreenshot(`shell-history-${width}.png`);
-    }
-  });
-
-  test(`${width}px light More stays above Start`, async ({ page }) => {
-    await openSidebar(page, { scenario: "shell-stubs", width, theme: "light" });
-    const menu = await openMoreAboveStart(page);
-    await menu.getByRole("menuitem", { name: "History" }).click();
-    await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
   });
 
   test(`${width}px bootstrap, error and no focused workspace`, async ({ page }) => {
@@ -110,54 +60,45 @@ for (const width of SIDEBAR_WIDTHS) {
     await expectLook(page, body, `shell-error-${width}.png`);
     await page.getByRole("button", { name: "Retry" }).click();
     await expect(page.getByRole("tabpanel", { name: "Overview" }).getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+    for (const label of labels) await expect(boardButton(page, label)).toBeDisabled();
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `shell-no-project-${width}.aria.yml` });
     await expectLook(page, body, `shell-no-project-${width}.png`);
   });
-  test(`${width}px delayed bootstrap dispatches no History until scope resolves`, async ({ page }) => {
+  test(`${width}px board actions wait for a resolved project`, async ({ page }) => {
     await openSidebar(page, { scenario: "shell-stubs", width, params: { state: "held" }, waitUntilReady: false });
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "History" }).click();
     await expect(page.getByRole("status")).toContainText("Loading");
     await expect(page.getByRole("checkbox", { name: "All projects" })).toBeDisabled();
-    expect(await historyRequests(page)).toEqual([]);
+    for (const label of labels) await expect(boardButton(page, label)).toBeDisabled();
+    expect(await requests(page)).toEqual([]);
     await expectNoSideScroll(page);
     await expect(page.locator("body")).toMatchAriaSnapshot({ name: `shell-bootstrap-${width}.aria.yml` });
     await expectLook(page, page.locator("body"), `shell-bootstrap-${width}.png`);
-    await page.evaluate(() => (window as unknown as { __releaseSidebarState(): void }).__releaseSidebarState());
-    await expect(page.getByText("50 of 128 closed runs")).toBeVisible();
+    await page.evaluate(() => {
+      if ("__releaseSidebarState" in window && typeof window.__releaseSidebarState === "function") window.__releaseSidebarState();
+    });
+    for (const label of labels) await expect(boardButton(page, label)).toBeEnabled();
   });
 }
 
-function historyRequests(page: Page) {
-  return page.evaluate(() => {
-    if ("__archiveRequests" in window && Array.isArray(window.__archiveRequests)) return window.__archiveRequests;
-    throw new Error("Missing History request recorder.");
-  });
-}
-
-test("focus invalidation hides old History until the replacement scope resolves", async ({ page }) => {
-  await openSidebar(page, { tab: "History", scenario: "shell-stubs", params: { archive: "scope" } });
-  await expect(page.getByText("2 of 2 closed runs")).toBeVisible();
+test("board shortcuts retarget on focus changes and display host refusal", async ({ page }) => {
+  await openSidebar(page, { scenario: "shell-stubs", width: 400 });
   await page.evaluate(() => {
     const host = window as unknown as { __holdSidebarState(): void; __setFocus(value: string): void };
     host.__holdSidebarState();
     host.__setFocus("other");
   });
-  await expect(page.getByText("2 of 2 closed runs")).toHaveCount(0);
+  for (const label of labels) await expect(boardButton(page, label)).toBeDisabled();
   await expect(page.locator(".sidebar-project")).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("Loading");
-  await expect(page.locator("body")).toMatchAriaSnapshot({ name: "shell-unresolved.aria.yml" });
-  await expectLook(page, page.locator("body"), "shell-unresolved.png");
-  expect(await historyRequests(page)).toHaveLength(1);
-  await page.evaluate(() => (window as unknown as { __releaseSidebarState(): void }).__releaseSidebarState());
-  await expect(page.getByText("1 of 1 closed runs")).toBeVisible();
-  expect(await historyRequests(page)).toEqual([
-    { projectId: "project", scope: "all", status: "closed", limit: 50 },
-    { projectId: "other-project", scope: "all", status: "closed", limit: 50 },
-  ]);
-  await page.getByRole("button", { name: "Refresh" }).click();
-  await expect.poll(async () => (await historyRequests(page)).length).toBe(3);
+  await page.evaluate(() => {
+    if ("__releaseSidebarState" in window && typeof window.__releaseSidebarState === "function") window.__releaseSidebarState();
+  });
+  await setFocus(page, "other");
+  await boardButton(page, "Open Archive").click();
+  await expect(page.getByRole("alert")).toContainText("Board refused");
+  expect(await requests(page)).toEqual([{ projectId: "other-project", route: { tab: "archive" } }]);
+  await expectNoSideScroll(page);
 });
 
 test("End unpins the session without closing the active run", async ({ page }) => {

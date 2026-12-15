@@ -5,7 +5,6 @@ import { OverviewTab, useOverviewBadge } from "./overview";
 import { RunsTab, useRunsBadge } from "./runs";
 
 export type TabId = "overview" | "inbox" | "approvals" | "runs";
-export type MoreId = "teams" | "history";
 export interface PanelScope { ready: boolean; allProjects: boolean; projectId: string | null; workspacePath: string | null }
 export interface TabBadge { count: number; tone: "muted" | "warn" | "primary" }
 export type GoToHint = "start-run" | "add-request" | { card: string };
@@ -13,7 +12,7 @@ export interface TabProps {
   scope: PanelScope;
   state: AppState;
   refresh(): void;
-  goTo(target: TabId | MoreId, hint?: GoToHint): void;
+  goTo(target: TabId, hint?: GoToHint): void;
   hint: GoToHint | null;
   hintId: number | null;
   consumeHint(id: number): void;

@@ -1,13 +1,9 @@
-// The panel's Teams tab at sidebar width, against a fake worker: one team file and two presets. Rename the file's team
-// with window.__renameFile("New name") to see the list follow without a reload; presets rename through the real UI.
 // Panel scenarios use the production mount and fake-orca.js; only explicit driver modes replace the mount.
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppState, ApprovalCard, RunDetail } from "../src/shared/views";
 import type { Team } from "../src/shared/team";
 import { overviewOf } from "../src/ui/run/common";
-import { PresetEditor } from "../src/ui/panel/preset-editor";
-import { TeamsTab } from "../src/ui/panel/teams";
 import { StagedSidebar } from "../src/ui/panel/staged-shell";
 import { InboxTab, useInboxBadge } from "../src/ui/panel/inbox";
 import { createInboxActions, productionInboxActions } from "../src/shared/inbox-actions";
@@ -22,15 +18,6 @@ import { RefreshEpoch, ScopeLease } from "../src/ui/panel/use-polled";
 import { call } from "../src/ui/orca";
 
 const team = (name: string): Team => ({ version: 1, name, goal: "", mode: "auto", lead: { agent: "claude", model: undefined, effort: undefined }, roles: [], candidates: [{ name: "claude", agent: "claude", model: "sonnet", effort: undefined, notes: "" }] });
-const store = {
-  files: [{ file: ".conductor/teams/common.team.json", title: "common", team: team(""), errors: [] as string[] }],
-  presets: [{ id: "p-1", team: team("common"), updatedAt: "" }, { id: "p-2", team: team("GPT领导"), updatedAt: "" }],
-};
-const listeners = new Set<() => void>();
-(window as unknown as { __renameFile(name: string): void }).__renameFile = (name: string) => {
-  store.files = store.files.map((entry) => ({ ...entry, title: name, team: team(name) }));
-};
-
 const harness = window as Window & {
   __setPanelRun?: (stateOf: (run: RunDetail) => AppState) => void;
   __panelDriverMounted?: boolean;
@@ -59,59 +46,6 @@ const stateOf = (run: RunDetail): AppState => {
     pluginReady: { cli: true, problems: [] },
   };
 };
-
-const teamsHost = {
-  api: { major: 1, minor: 9 },
-  locale: "en-US",
-  host: { call: async () => ({}), has: () => false },
-  on: () => ({ dispose() {} }),
-  plugin: {
-    on: () => ({ dispose() {} }),
-    request: async (name: string, input: { id?: string; name?: string; team?: Team }) => {
-      if (name === "api.teamFiles") return JSON.parse(JSON.stringify(store.files));
-      if (name === "api.catalog") return { agents: ["claude", "codex"], models: { claude: ["sonnet", "opus"] }, efforts: ["low", "medium", "high"] };
-      if (name === "api.updatePreset") {
-        if (!input.team || !input.id) return { ok: false, errors: ["preset: missing"] };
-        store.presets = store.presets.map((preset) => (preset.id === input.id ? { ...preset, team: input.team!, updatedAt: "now" } : preset));
-        listeners.forEach((listener) => listener());
-        return { ok: true, preset: store.presets.find((preset) => preset.id === input.id) };
-      }
-      if (name === "api.renamePreset") {
-        const title = (input.name ?? "").trim();
-        if (!title) return { ok: false, error: "empty" };
-        if (store.presets.some((preset) => preset.id !== input.id && preset.team.name.toLowerCase() === title.toLowerCase())) return { ok: false, error: "taken" };
-        store.presets = store.presets.map((preset) => (preset.id === input.id ? { ...preset, team: { ...preset.team, name: title } } : preset));
-        listeners.forEach((listener) => listener());
-        return { ok: true };
-      }
-      return { ok: true };
-    },
-  },
-};
-
-function App() {
-  const [presets, setPresets] = useState(store.presets);
-  const [editing, setEditing] = useState<(typeof store.presets)[number] | null>(null);
-  listeners.clear();
-  listeners.add(() => setPresets([...store.presets]));
-  const state = { focused: { path: "/proj", name: "main", projectName: "TERALEMO-CODE" }, presets, planners: [] } as unknown as AppState;
-  if (editing) {
-    return (
-      <PresetEditor
-        preset={editing}
-        onClose={() => {
-          setEditing(null);
-          setPresets([...store.presets]);
-        }}
-      />
-    );
-  }
-  return (
-    <div style={{ width: 380, padding: 12 }}>
-      <TeamsTab state={state} refresh={() => setPresets([...store.presets])} onEditPreset={setEditing} />
-    </div>
-  );
-}
 
 const inboxScope: PanelScope = { ready: true, allProjects: false, projectId: "project", workspacePath: "/project/settings" };
 const fixtureInboxWrites = new Set([
@@ -263,7 +197,4 @@ if (harness.__setPanelRun) {
     harness.__panelDriverMounted = true;
     createRoot(document.getElementById("root")!).render(<ApprovalHintDriver />);
   }
-} else {
-  Object.assign(window, { orca: teamsHost });
-  createRoot(document.getElementById("root")!).render(<App />);
 }

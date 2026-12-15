@@ -188,7 +188,7 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
     await expect(page.getByText(/\bJev\b/)).toHaveCount(0);
     if (scene === "combined-header") {
       await expect(page.getByRole("button", { name: "Terminal request" })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Open factory", exact: true })).toBeInViewport({ ratio: 1 });
       expect((await resume(page).boundingBox())?.width).toBe(28);
     }
     await expectNoSideScroll(page);

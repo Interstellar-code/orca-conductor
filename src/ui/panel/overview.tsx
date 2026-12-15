@@ -139,7 +139,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
         </>}</ReadSection>
       </section>
       <section className="stack">
-        <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} activityProject={scope.projectId} /> : null} />
+        <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="activity" /> : null} />
         <ReadSection label={t("overview.activity")} result={activity}>{(events) => events.length ?
           <div className="stack">{events.map((event) => <div key={event.id} className="row between">
             <span className="grow ellipsis" title={event.text}>{event.text}</span>
