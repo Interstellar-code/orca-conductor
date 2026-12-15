@@ -3,7 +3,7 @@ import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { activityFilterOf } from "../src/shared/board-activity";
 import type { ActivityPage, ActivityQuery, ActivityRow, BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
 import { componentsOf, type RunEvent } from "../src/shared/flow";
-import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail } from "../src/shared/views";
+import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail, RunFactory } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
@@ -13,7 +13,7 @@ export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "bulk-open-error", "bulk-scope-unresolved", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard", "inbox-duplicate", "inbox-resume", "inbox-recovery", "inbox-review",
-  "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "runs-empty", "runs-filtered-empty", "runs-loading", "runs-long-text", "runs-not-in-list", "settings", "settings-defaults", "settings-unconfigured",
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
@@ -131,20 +131,31 @@ export function fixtureFor(scenario: BoardScenario) {
   return { allProjects, projects, link, summary, status, settings, approvals };
 }
 
-export const boardRunsFixture: BoardRunRow[] = [
-  { id: "first", title: "First live run", status: "needs" },
-  { id: "second", title: "Second live run", status: "working" },
-  { id: "ended", title: "Ended run", status: "ended" },
-].map(({ id, title, status }) => ({
-  id, leadId: id === "second" ? "starting" : `lead-${id}`, title, status: status as BoardRunRow["status"], kind: "run", team: "Build", archived: false, projectId,
-  factory: id === "second" ? {
-    itemId: "W000001", itemLabel: "#1", itemTitle: "Second live run", itemStatus: "working",
-    workstreamId: "development", workstreamName: "Development", workstreamColor: null, blockId: "old-build", blockTitle: "Original Build stage",
-    stageNumber: null, round: null, limit: null, extra: 0, waitingOn: null,
-  } : null,
-  meta: { where: null, detail: null }, round: null, tasks: { done: 0, total: 0 }, endReason: null, startedAt: ago(60),
-  endedAt: status === "ended" ? ago(5) : null,
+const runFactory = (item: number, title: string, workstream: string, stage: string, status: "working" | "waiting" | "escalated" | "shipped") => ({
+  itemId: `W${String(item).padStart(6, "0")}`, itemLabel: `#${item}`, itemTitle: title, itemStatus: status,
+  workstreamId: workstream.toLowerCase(), workstreamName: workstream, workstreamColor: null, blockId: stage.toLowerCase(), blockTitle: stage,
+  stageNumber: null, round: status === "escalated" ? 2 : 1, limit: 2, extra: 0, waitingOn: status === "waiting" ? "checks" as const : null,
+});
+
+interface RunSeed { id: string; title: string; status: BoardRunRow["status"]; team: string; factory?: RunFactory; detail: string; minutes: number; tasks?: { done: number; total: number }; ended?: number }
+const boardRunSeed: RunSeed[] = [
+  { id: "first", title: "Dark mode for the settings page", status: "needs", team: "one-off team", factory: { ...runFactory(52, "Dark mode for the settings page", "Development", "Build", "working"), workstreamId: null, workstreamName: null, blockId: null, blockTitle: null }, detail: "UI check waiting on you", minutes: 20 },
+  { id: "second", title: "Rebrand Ensemble to Conductor", status: "working", team: "plan-build", factory: { ...runFactory(36, "Rebrand Ensemble to Conductor", "Development", "Build", "working"), blockId: "old-build", blockTitle: "Original Build stage" }, detail: "", minutes: 70, tasks: { done: 4, total: 11 } },
+  { id: "plan-review", title: "Intake through Orca automations", status: "working", team: "plan-review", factory: runFactory(51, "Intake through Orca automations", "Development", "Planning", "working"), detail: "EGM round 2", minutes: 40 },
+  { id: "triage", title: "Dev load fails on .codegraph/daemon.sock", status: "working", team: "bug-triage", factory: runFactory(43, "Dev load fails on .codegraph/daemon.sock", "Support", "Triage", "working"), detail: "reproducing", minutes: 12 },
+  { id: "waiting", title: "Fork inventory fields still talk about rebasing", status: "waiting", team: "bug-fix", factory: runFactory(40, "Fork inventory fields still talk about rebasing", "Support", "Fix", "waiting"), detail: "PR #61 checks running", minutes: 120 },
+  { id: "escalated", title: "Reviewer effort not passed to the OMP agent", status: "escalated", team: "qa-live", factory: runFactory(46, "Reviewer effort not passed to the OMP agent", "Support", "QA", "escalated"), detail: "2 failed rounds · escalated", minutes: 200 },
+  { id: "ended", title: "Start team runs from an approved plan, without chat confirmation", status: "ended", team: "plan-review", factory: runFactory(53, "Start team runs from an approved plan, without chat confirmation", "Development", "Planning", "working"), detail: "plan sent back to Planning", minutes: 420, ended: 12 },
+  { id: "shipped", title: "Remove Chinese language support", status: "shipped", team: "release", factory: runFactory(34, "Remove Chinese language support", "Development", "Release", "shipped"), detail: "v0.5.16", minutes: 480, ended: 30 },
+];
+
+export const boardRunsFixture: BoardRunRow[] = boardRunSeed.map((seed) => ({
+  id: seed.id, leadId: seed.id === "second" ? "starting" : `lead-${seed.id}`, title: seed.factory && !seed.title.startsWith(seed.factory.itemLabel) ? `${seed.factory.itemLabel} ${seed.title}` : seed.title, status: seed.status, kind: "run", team: seed.team, archived: false, projectId,
+  factory: seed.factory ?? null, meta: { where: null, detail: seed.detail }, round: seed.factory?.round && seed.factory.limit ? { round: seed.factory.round, limit: seed.factory.limit, extra: 0 } : null,
+  tasks: seed.tasks ?? { done: 0, total: 0 }, endReason: null, endedAt: seed.ended ? ago(seed.ended) : null, startedAt: ago(seed.minutes),
 }));
+
+const fullReport = "first";
 
 const planBuildPreset = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
 const buildTeamFile = ".conductor/teams/plan-build.team.json";
@@ -176,11 +187,30 @@ export function boardRunDetail(id: string): RunDetail | null {
   return {
     id, title: row.title, mode: "team", archived: false, itemId: row.factory?.itemId ?? null, leadAgentId: row.leadId, reason: "",
     ...(row.factory ? { factory: row.factory } : {}),
-    boardLocator: { projectId: row.projectId, team: { title: "Build", file: buildTeamFile } },
-    status: row.endedAt ? "closed" : "active", round: 1, rounds: 2, planApproval: false, createdAt: row.startedAt,
+    boardLocator: { projectId: row.projectId, team: { title: row.team ?? "Build", file: buildTeamFile } },
+    status: row.endedAt ? "closed" : "active", round: id === fullReport ? 2 : 1, rounds: 2, planApproval: id === fullReport, createdAt: row.startedAt,
     updatedAt: row.endedAt ?? row.startedAt, endedAt: row.endedAt, endReason: null, outcome: null, outcomeBy: null,
-    derivedOutcome: null, outcomeNote: "", supersededBy: null, brief: null, plan: null, signals: null, leadReadSeq: 0,
-    members: [], tasks: [], posts: [], claims: [], events: [], batches: [],
+    derivedOutcome: null, outcomeNote: "", supersededBy: null,
+    brief: id === fullReport ? { title: row.title, goal: "Users can switch the app between light, dark and system themes from Settings, and the choice sticks across reloads.", requirements: ["Persist the selected theme"], acceptance: ["Theme survives reload"], constraints: ["Use existing settings controls"], outOfScope: [], userConfirmation: "Keep the setting choice across reloads." } : null,
+    plan: id === fullReport ? { template: "conductor-plan v1", path: "docs/plans/M2F5.5-PlanTemplate.md", digest: "4c0ffee91b62", phase: 2, phases: 2, source: "lead-draft", labels: [1, 2], entry: "Dark mode", review: "required-passed" } : null,
+    signals: id === fullReport ? { seeded: 4, added: { member: 2, lead: 1 }, sentBack: 3, sentBackTasks: ["T1", "T2"], feedback: [], feedbackDropped: 0, planReturns: 1, drops: 1, reassigns: 2, roleChanges: 1, stalled: [{ task: "T2", round: 1 }], roundsPlanned: 2, roundsEntered: 2 } : null,
+    leadReadSeq: 0,
+    members: id === fullReport ? [
+      { role: "api", agentId: "api-member", title: "API", state: "done", task: "Add theme preference support", result: "Implemented the preference endpoint.", collected: true, readSeq: 3, inboxSeq: 3, retired: false, dispatchedAt: ago(18), agent: "claude-code", model: "opus", live: null },
+      { role: "ui", agentId: "ui-member", title: "UI", state: "attention", task: "Update appearance controls", result: null, collected: false, readSeq: 2, inboxSeq: 2, retired: false, dispatchedAt: ago(16), agent: "codex", model: "gpt-5", live: "working" },
+      { role: "tester", agentId: "tester-member", title: "Tester", state: "working", task: "Verify theme persistence", result: null, collected: false, readSeq: 1, inboxSeq: 1, retired: false, dispatchedAt: ago(10), agent: "claude-code", model: "sonnet", live: "working" },
+    ] : [],
+    tasks: id === fullReport ? [
+      { id: "T1", title: "Add theme setting to preferences API", detail: "Persist light, dark and system choices.", role: "api", deps: [], waitingOn: [], files: ["src/api/preferences.ts"], state: "done", owner: "api-member", ownerTitle: "API", result: "Done", plan: { text: "Implement the endpoint first.", status: "approved", feedback: "", delivered: true }, feedback: "", createdBy: "lead", updatedAt: ago(9) },
+      { id: "T2", title: "Build appearance selector", detail: "Add accessible controls in Settings.", role: "ui", deps: ["T1"], waitingOn: [], files: ["src/ui/settings.tsx"], state: "doing", owner: "ui-member", ownerTitle: "UI", result: "", plan: { text: "Use the existing segmented control.", status: "pending", feedback: "", delivered: false }, feedback: "", createdBy: "lead", updatedAt: ago(4) },
+    ] : [],
+    posts: id === fullReport ? [
+      { seq: 1, round: 1, author: "lead", agentId: "lead-first", kind: "brief", text: "Please keep the setting choice across reloads.", to: ["all"], files: [], at: ago(19) },
+      { seq: 2, round: 1, author: "ui", agentId: "ui-member", kind: "question", text: "Should system mode follow OS changes immediately?", to: ["lead"], files: [], at: ago(3) },
+    ] : [],
+    claims: id === fullReport ? [{ role: "api", agentId: "api-member", path: "src/api/preferences.ts", at: ago(12) }] : [],
+    events: id === fullReport ? Array.from({ length: 12 }, (_, index) => ({ seq: index + 1, at: ago(20 - index), component: componentsOf("team")[index % 5]!, action: (["confirm", "assign", "done", "post", "claim"] as RunEvent["action"][])[index % 5]!, direction: index % 2 ? "in" as const : "out" as const, from: "lead" as const, to: index % 2 ? [] : ["plugin"], subject: `#${index + 1}`, note: "", count: 1 })) : [],
+    batches: [],
   };
 }
 
@@ -208,7 +238,8 @@ export function activityPage(input: ActivityQuery, long: boolean): ActivityPage 
 
 export function activityRunDetail(id: string): RunDetail | null {
   const run = boardRunDetail(id);
-  if (!run || id === "first") return run;
+  if (!run) return null;
+  if (id === "first") return { ...run, brief: null, plan: null, signals: null, planApproval: false, members: [], tasks: [], posts: [], claims: [], events: [], batches: [] };
   const mode = id === "ended" ? "delegation" : "team";
   const actions: RunEvent["action"][] = mode === "team" ? ["confirm", "assign", "approve", "post", "claim"] : ["split", "deliver", "report", "summarize"];
   const components = componentsOf(mode);

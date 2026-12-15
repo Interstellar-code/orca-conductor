@@ -382,21 +382,27 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
+            if (scenario === "runs-loading") return new Promise(() => {});
             if (!input.allProjects && input.projectId !== "web") return [];
+            if (scenario === "runs-empty") return [];
+            if (scenario === "runs-filtered-empty") return boardRunsFixture.filter(({ status }) => status === "ended" || status === "shipped");
             if (starting) {
               const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
               const row = { ...boardRunsFixture[1], id: `lead:${leadId}`, leadId, kind: "starting", title: "Starting run",
                 factory: null, status: "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
               return [row, boardRunsFixture[0]];
             }
-            if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
+            if (scenario === "runs-archived") return [{ ...boardRunsFixture.find(({ id }) => id === "ended"), archived: true }];
             if (scenario === "teams-start") return [{ ...boardRunsFixture[1], id: "lead:lead-session-1", leadId: "lead-session-1", kind: "starting", title: "Build", status: "needs", factory: null }, ...boardRunsFixture];
+            if (scenario === "runs-long-text") return boardRunsFixture.map((row) => row.id === "first" ? { ...row, team: "team-with-an-extremely-long-name-that-must-wrap-without-sideways-scroll", title: "#52 Very long Factory Board run title that should be clipped in the list", meta: { where: "Development › A stage with a very long name", detail: `unbroken-${"word".repeat(100)}` } } : row);
+            const ended = boardRunsFixture.find(({ id }) => id === "ended");
             return params.get("archive") === "paged"
-              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              ? [...boardRunsFixture, { ...ended, id: "R38", title: "Fix sidebar", archived: true }]
               : boardRunsFixture;
           }
           case "api.boardRunDetail": {
             if (detailFailure) throw new Error("Run detail unavailable");
+            if (scenario === "runs-not-in-list") return null;
             if (params.get("archive") === "paged" && input.runId === "R38" && (input.allProjects || input.projectId === "web")) {
               return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             }
@@ -498,7 +504,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               if (scenario === "activity-older-error" && !input.before) return { ...page, nextBefore: page.rows.at(-1)?.id };
               return page;
             }
-            if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
+            if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000036" && input.projectId === "web" ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
               id: "2026-12-000001", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor",
               text: "Routed a request", meta: "Build", actor: "conductor", itemId: "W000001", itemLabel: "#1", runId: null, target: null,

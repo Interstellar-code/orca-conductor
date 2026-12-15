@@ -15,6 +15,13 @@ type MetaRow = {
   endedAt: string | null;
 };
 
+export function boardRunTitle(row: { title: string; factory: RunFactory | null }): string {
+  const label = row.factory?.itemLabel;
+  if (!label) return row.title;
+  const prefix = `${label} `;
+  return row.title.startsWith(prefix + prefix) ? row.title.slice(prefix.length) : row.title.startsWith(prefix) ? row.title : prefix + row.title;
+}
+
 export function boardRunMeta(row: MetaRow, now: number): string {
   if (row.kind === "starting") return [row.meta.detail, row.team].filter(Boolean).join(" · ");
   const factory = row.factory && factoryParts(row.factory);
