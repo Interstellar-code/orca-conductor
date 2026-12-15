@@ -80,16 +80,18 @@ function launched(runId: string, workspacePath = "/worktrees/item"): LaunchRecei
 }
 
 describe("flow-sync reconciliation", () => {
-  it("uses the caller's held work.lock without reacquiring it, returns removed-block items to Inbox keeping worktree and runs, and leaves unchanged blocks alone", async () => {
+  it.each([false, true])("periodic removal keeps worktrees and runs (takenOver=%s) and leaves unchanged blocks alone", async (takenOver) => {
     const projectId = "proj-a";
     let currentFlows: EngineProject = {
       root,
       settings: defaultFactorySettings(),
       flows: { alpha: { flow: alphaFlow }, beta: { flow: betaFlow } },
     };
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows });
     const engine = createEngine({
       items, state, writer, clock: () => now,
       project: async () => currentFlows,
+      prepareReconcile: async (id) => async (save) => ({ ...currentFlows, flows: (await sync.reconcileFlows(id, save)).flows }),
       start: async ({ item }) => launched(item.title === "On removed" ? "R00000001" : "R00000002", `/worktrees/${item.id}`),
     });
 
@@ -99,6 +101,11 @@ describe("flow-sync reconciliation", () => {
 
     expect(await items.get(onRemoved.id)).toMatchObject({ status: "working", flow: { workstream: "alpha", block: "fix" }, workspacePath: `/worktrees/${onRemoved.id}` });
     expect(await items.get(onUnchanged.id)).toMatchObject({ status: "working", flow: { workstream: "beta", block: "fix" } });
+
+    if (takenOver) {
+      const flow = (await items.get(onRemoved.id))!.flow!;
+      await items.setFlowState(onRemoved.id, { ...flow, takenOver: { at: now, worktreePath: `/worktrees/${onRemoved.id}` } }, "needs", now);
+    }
 
     // Remove `fix` from alpha; beta is unchanged.
     const alphaWithoutFix = FlowSchema.parse({
@@ -115,17 +122,17 @@ describe("flow-sync reconciliation", () => {
     };
     now = later;
 
-    // Hold the project work.lock via withFlowLock: reconcileFlows must NOT reacquire work.lock or call lock-owning setters.
-    const sync = createFlowSync({ items, state, clock: () => now, load: async () => currentFlows });
-    const result = await items.withFlowLock(async (save) => {
-      // Prove work.lock is actively held right now.
-      await expect(acquireWorkLock(namespace, { stateRoot: root, sleep: async () => {} })).rejects.toBeInstanceOf(WorkLockBusyError);
-      return sync.reconcileFlows(projectId, save);
-    });
-    await items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
-
-    expect(result.returned).toEqual([onRemoved.id]);
-    expect(result.resumed).toEqual([]);
+    if (!takenOver) {
+      // The caller already owns work.lock; reconciliation must not reacquire it.
+      const result = await items.withFlowLock(async (save) => {
+        await expect(acquireWorkLock(namespace, { stateRoot: root, sleep: async () => {} })).rejects.toBeInstanceOf(WorkLockBusyError);
+        return sync.reconcileFlows(projectId, save);
+      });
+      expect(result.returned).toEqual([onRemoved.id]);
+      expect(result.resumed).toEqual([]);
+    }
+    await engine.tick();
+    await engine.tick();
 
     const returned = (await items.get(onRemoved.id))!;
     expect(returned.status).toBe("open");

@@ -11,7 +11,7 @@ export const DecisionRuleSchema = z.strictObject({
 });
 export type DecisionRule = z.infer<typeof DecisionRuleSchema>;
 
-const block = { id: blockIdSchema, title: z.string().min(1).max(80), x: z.int(), y: z.int() };
+const block = { id: blockIdSchema, title: z.string().max(80), x: z.int(), y: z.int() };
 const blockSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...block, kind: z.literal("start"), sub: z.string() }),
   z.strictObject({
@@ -57,15 +57,21 @@ const branchKinds = {
   check: ["yes", "no"], run: ["next"],
 } satisfies Record<Exclude<FlowBlockKind, "command"> | "check" | "run", FlowLink["on"][]>;
 
-export const FlowSchema = z.strictObject({
-  version: z.literal(1), name: z.string().min(1).max(80), color: z.string().regex(/^#[0-9a-f]{6}$/i),
+export const DraftFlowSchema = z.strictObject({
+  version: z.literal(1), name: z.string().max(80), color: z.string().regex(/^#[0-9a-f]{6}$/i),
   blocks: z.array(blockSchema).max(60), links: z.array(linkSchema).max(200),
-}).superRefine(({ blocks, links }, ctx) => {
+});
+
+export const FlowSchema = DraftFlowSchema.superRefine(({ name, blocks, links }, ctx) => {
   const report = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  const required = (path: (string | number)[]) =>
+    ctx.addIssue({ code: "too_small", origin: "string", minimum: 1, inclusive: true, path });
+  if (!name.length) required(["name"]);
   const byId = new Map<string, FlowBlock>();
   let starts = 0;
   let hasEnd = false;
   blocks.forEach((current, index) => {
+    if (!current.title.length) required(["blocks", index, "title"]);
     if (byId.has(current.id)) report(["blocks", index, "id"], "Block ids must be unique.");
     byId.set(current.id, current);
     if (current.kind === "start") starts += 1;

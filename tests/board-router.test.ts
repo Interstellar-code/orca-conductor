@@ -78,7 +78,7 @@ describe("board reducer", () => {
 describe("requestMove", () => {
   it("discards only on confirmation, before moving", async () => {
     const events: string[] = [];
-    const guard = { dirty: true, message: "Unsaved", onDiscard: () => events.push("discard") };
+    const guard = { dirty: true, message: "Unsaved", onDiscard: () => { events.push("discard"); } };
     await requestMove(guard, async () => "keep-editing", () => events.push("move"));
     expect(events).toEqual([]);
     await requestMove(guard, async () => "discard", () => events.push("move"));
@@ -107,6 +107,17 @@ describe("requestMove", () => {
     choose("discard");
     await pending;
     expect(state.route).toEqual(runs);
+  });
+
+  it("does not leave when the worker refuses to discard the saved draft backup", async () => {
+    let finish!: (result: false) => void;
+    const discard = new Promise<false>(resolve => { finish = resolve; });
+    let state = initial;
+    const move = requestMove({ dirty: true, message: "Discard?", onDiscard: () => discard }, async () => "discard", () => { state = linked(); });
+    expect(state.route).toEqual(activity);
+    finish(false);
+    await move;
+    expect(state.route).toEqual(activity);
   });
 
   it("moves immediately when the guard is clean without asking for confirmation", async () => {

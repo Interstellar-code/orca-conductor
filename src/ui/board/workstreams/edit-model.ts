@@ -17,7 +17,7 @@ export function newDraft(usedIds: ReadonlySet<string>): Draft {
 }
 
 export function cloneDraft(draft: Draft, usedIds: ReadonlySet<string>): Draft {
-  const name = `${draft.flow.name} copy`;
+  const name = `${draft.flow.name.slice(0, 75).trimEnd()} copy`;
   const flow = { ...structuredClone(draft.flow), name };
   return { id: freeId(`${draft.id.slice(0, 35).replace(/-+$/g, "")}-copy`, usedIds), flow, baseDigest: null, dirty: false, isNew: true };
 }
@@ -54,9 +54,13 @@ const handles: Record<Exclude<FlowBlock["kind"], "command"> | "check" | "run", r
   start: ["next"], team: ["next"], decision: ["yes", "no"], gate: ["approved", "changes"], end: [], check: ["yes", "no"], run: ["next"],
 };
 
+export function outgoingBranches(block: FlowBlock): readonly FlowLink["on"][] {
+  return handles[block.kind === "command" ? block.mode : block.kind];
+}
+
 export function setLink(flow: Flow, from: string, on: FlowLink["on"], to: string | null, workstreamId?: string): Flow {
   const source = flow.blocks.find(block => block.id === from);
-  if (!source || !handles[source.kind === "command" ? source.mode : source.kind].includes(on)) return flow;
+  if (!source || !outgoingBranches(source).includes(on)) return flow;
   if (to !== null) {
     if (to.includes("/")) {
       const parts = to.split("/");

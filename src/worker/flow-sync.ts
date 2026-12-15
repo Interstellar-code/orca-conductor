@@ -27,6 +27,11 @@ export interface ReconcileDeps {
   queued?: (projectId: string) => Promise<readonly { itemId: string; workstream: string; at: string }[]>;
 }
 
+export interface ConfirmedFlowReconcile {
+  workstream: string;
+  returns: ReadonlyMap<string, { block: string; label: string }>;
+}
+
 export interface ReconcileResult {
   /** Items returned to the Inbox because their block was removed from a valid flow. */
   returned: string[];
@@ -38,6 +43,10 @@ export interface ReconcileResult {
   problems: FlowSyncProblem[];
   /** Effective in-memory flows for the project (retaining last valid flows for invalid files). */
   flows: Record<string, LoadedFlowEntry>;
+}
+
+function inProject(item: WorkItem, projectId: string, legacyRoot?: string): boolean {
+  return item.projectId === projectId || (legacyRoot !== undefined && item.projectId == null && item.projectPath === legacyRoot);
 }
 
 function blockExists(flows: FlowSet["flows"], workstream: string, block: string): boolean {
@@ -57,18 +66,19 @@ async function applyLockedTransition(
   paused: boolean,
   allItems: readonly WorkItem[],
   queued: readonly { itemId: string; workstream: string; at: string }[],
+  legacyRoot?: string,
 ): Promise<WorkItem | null> {
   const snapshot = await items.routeSnapshot(itemId);
   const latest = snapshot?.item;
   const flow = latest?.flow;
-  if (!snapshot || !latest || !flow || latest.projectId !== projectId) return null;
+  if (!snapshot || !latest || !flow || !inProject(latest, projectId, legacyRoot)) return null;
   if (latest.status === "shipped" || latest.status === "ended") return null;
   const { revision } = snapshot;
   const context: FlowSet = {
     flows: project.flows,
     settings: project.settings,
     itemId: latest.id,
-    projectId: latest.projectId,
+    projectId,
     at,
     paused,
     previousSeq: revision,
@@ -92,7 +102,7 @@ async function applyLockedTransition(
  * The caller holds the project `work.lock` (e.g. via `items.withFlowLock`) and passes its `save` callback;
  * this function never acquires `work.lock` or calls lock-owning setters.
  */
-export async function reconcileFlows(projectId: string, save: FlowSave, deps: ReconcileDeps): Promise<ReconcileResult> {
+export async function reconcileFlows(projectId: string, save: FlowSave, deps: ReconcileDeps, confirmed?: ConfirmedFlowReconcile): Promise<ReconcileResult> {
   const loaded = await deps.load(projectId);
   const result: ReconcileResult = { returned: [], resumed: [], parked: [], problems: [], flows: {} };
   if (!loaded) return result;
@@ -147,21 +157,43 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
   };
 
   for (const item of [...allItems]) {
-    if (item.projectId !== projectId || !item.flow || item.status === "shipped" || item.status === "ended") continue;
+    const row = confirmed?.returns.get(item.id);
+    // The edit preflight also scopes older items without a project id by their project root.
+    const legacyRoot = row ? loaded.root : undefined;
+    if (!inProject(item, projectId, legacyRoot) || item.status === "shipped" || item.status === "ended") continue;
+    if (confirmed) {
+      if (row && !item.flow) {
+        const queuedEntry = await deps.items.routeSnapshot(item.id);
+        if (!queuedEntry || !inProject(queuedEntry.item, projectId, legacyRoot) || queuedEntry.item.flow) continue;
+        await save(item.id, null, "open", at, {
+          expectedRevision: queuedEntry.revision,
+          closeNote: `Block ${row.label} removed from ${confirmed.workstream}`,
+          events: [{
+            operationId: `workstream-save:${item.id}:${queuedEntry.revision}`, at,
+            event: { kind: "conductor", action: "returned-to-inbox", itemId: item.id, projectId,
+              actor: "conductor", text: "Item returned to Inbox", data: { workstream: confirmed.workstream, block: row.block } },
+          }],
+        });
+        result.returned.push(item.id);
+        continue;
+      }
+      if (item.flow?.workstream !== confirmed.workstream) continue;
+    }
+    if (!item.flow) continue;
     const snapshot = await deps.items.routeSnapshot(item.id);
-    if (!snapshot || snapshot.item.projectId !== projectId || !snapshot.item.flow) continue;
+    if (!snapshot || !inProject(snapshot.item, projectId, legacyRoot) || !snapshot.item.flow) continue;
     const latest = snapshot.item;
     if (latest.status === "shipped" || latest.status === "ended") continue;
     const flow = latest.flow!;
 
-    // A removed block in a valid flow returns the item to the Inbox (even if taken over), keeping runs and worktree.
+    // An editor save applies F8's same transition only to the item/block pairs confirmed under the lock.
     // An invalid flow file keeps its last valid flow in memory and does not falsely remove blocks.
-    if (flow.workstream && flow.block && !invalid.has(flow.workstream)
+    if ((!confirmed || (row?.block === flow.block && flow.workstream === confirmed.workstream)) && flow.workstream && flow.block && !invalid.has(flow.workstream)
       && flow.workstream in loaded.flows && "flow" in loaded.flows[flow.workstream]!
       && !blockExists(loaded.flows, flow.workstream, flow.block)) {
       const updated = await applyLockedTransition(
         deps.items, save, latest.id, projectId, loaded,
-        { type: "block-removed", block: flow.block }, at, pause.paused, allItems, queued,
+        { type: "block-removed", block: flow.block }, at, pause.paused, allItems, queued, legacyRoot,
       );
       if (updated) {
         replaceItem(updated);
@@ -170,8 +202,7 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
       continue;
     }
 
-    if (flow.takenOver) continue;
-    if (latest.status !== "escalated" || flow.awaiting?.kind !== "escalation" || flow.awaiting.code !== "flow-problems") continue;
+    if (flow.takenOver || latest.status !== "escalated" || flow.awaiting?.kind !== "escalation" || flow.awaiting.code !== "flow-problems") continue;
 
     if (flow.workstream && invalid.has(flow.workstream)) {
       result.parked.push(latest.id);

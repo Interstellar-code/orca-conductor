@@ -7,6 +7,7 @@ import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusRes
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
+import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "bulk-open-error", "bulk-scope-unresolved", "summary-error", "automation-error",
@@ -16,6 +17,7 @@ export const scenarios = [
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error",
+  ...workstreamEditScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -101,10 +103,22 @@ export function fixtureFor(scenario: BoardScenario) {
         ],
       });
     }
+    if (scenario === "edit-from-escalation" && (input.allProjects || input.projectId === projectId)) {
+      cards.push({
+        id: "escalation:flow-problems", kind: "escalation", revision: "1",
+        project: { id: projectId, name: "web", path: null },
+        where: { workstream: "Development", stage: "Planning", text: "Development › Planning" },
+        item: { id: "I00000046", label: "#46", title: "QA request 46" }, title: "#46 QA request 46",
+        since: ago(5), waitingSeconds: 300, summary: "Planning: pick a team",
+        escalation: { reason: "flow-problems", workstreamId: "development", round: 1, retry: null, lastFinding: null },
+        plan: null, brief: null, continuation: null, decision: null, route: null, evidence: null, advice: null,
+        run: null, worktreePath: null, links: [], actions: [], retryModel: null,
+      });
+    }
     if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
     const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
-      "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0 };
-    const byFilter = { all: cards.length, plans: byKind["plan-gate"], ui: 0, escalations: 0 };
+      "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: cards.filter(({ kind }) => kind === "escalation").length, decision: 0, route: 0 };
+    const byFilter = { all: cards.length, plans: byKind["plan-gate"], ui: 0, escalations: byKind.escalation };
     return {
       scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },
       filter: "all", cards: (input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards).slice(0, input.limit),

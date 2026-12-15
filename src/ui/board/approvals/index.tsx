@@ -29,11 +29,11 @@ export function BoardApprovalsTab(props: BoardTabProps) {
     </section>;
   }
   return <RefreshEpoch.Provider value={props.refreshKey}><Approvals key={JSON.stringify([props.scope, route?.run])} scope={scope} selector={props.scope}
-    cardId={route?.card} targetProject={route?.projectId} runId={route?.run}
+    cardId={route?.card} targetProject={route?.projectId} runId={route?.run} go={props.go}
     pickedId={route?.run ?? state.pickedRun ?? null} onPick={(pickedRun) => { if (!route?.run) props.setViewState({ ...state, pickedRun }); }} /></RefreshEpoch.Provider>;
 }
 
-function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, onPick }: { scope: PanelScope; selector: BoardTabProps["scope"]; cardId?: string; targetProject?: string; runId?: string; pickedId: string | null; onPick(id: string): void }) {
+function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, onPick, go }: { scope: PanelScope; selector: BoardTabProps["scope"]; cardId?: string; targetProject?: string; runId?: string; pickedId: string | null; onPick(id: string): void; go: BoardTabProps["go"] }) {
   const outsideScope = !!targetProject && "projectId" in selector && selector.projectId !== targetProject;
   const targetSelector = targetProject ? { projectId: targetProject } : selector;
   const runScope = runId && targetProject ? { ...scope, allProjects: false, projectId: targetProject } : scope;
@@ -118,7 +118,11 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
         {cardId && (outsideScope || target.value && !target.error && !target.value.problems.length && !targetCard) && <p role="status">Approval not found in this scope.</p>}
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <Empty icon="clipboard">{t("approvals.emptyHint")}</Empty>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
-          renderActions={(_, links) => <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />} />)}
+          renderActions={(_, links) => <>
+            {card.escalation?.reason === "flow-problems" && card.escalation.workstreamId && card.project.id &&
+              <Button size="sm" onClick={() => go({ tab: "workstreams", projectId: card.project.id!, workstream: card.escalation!.workstreamId, edit: true, problems: true }, { from: "approvals" })}>{t("board.workstreams.edit.openFromEscalation")}</Button>}
+            <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />
+          </>} />)}
         {!runId && <TakenOver scope={scope} owner={false} />}
         {!runId && view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}

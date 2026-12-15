@@ -17,7 +17,7 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi, createApprovalReads, type Api } from "./api";
+import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api } from "./api";
 import { createApprovalActions } from "./approval-actions";
 import { createReturnToFactory } from "./return-to-factory";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
@@ -61,7 +61,10 @@ import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
+import { WorkstreamDeletes } from "./workstream-delete";
+import { registerWorkstreamDrafts } from "./workstream-draft";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
+import { registerWorkstreamReview } from "./workstream-review";
 
 const pluginRoot = (() => {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -77,9 +80,11 @@ const debugStatus = false;
 
 // The worker activation and restart tests are the enablement gate for the original receipt port.
 const SCHEDULED_INTAKE_VERIFIED = true;
-type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
+type ActivateOptions = {
+  cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
   /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
-  stopCleanup?: StopCleanupPort };
+  stopCleanup?: StopCleanupPort;
+};
 
 export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
@@ -131,9 +136,19 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const workItems = new WorkItems(namespace, { stateRoot: root, log });
     const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    const adapter = new OrcaAdapter(orca, cliPath);
+    const workstreamDeletes = new WorkstreamDeletes(namespace, root, workItems, eventLog);
+    if (workstreamDeletes.hasJournals()) {
+      await workItems.withFlowLock(async (_save, lease) => {
+        if (!lease) throw new Error("Workstream replay needs the live namespace lock.");
+        await workstreamDeletes.replay(lease, async (projectId) => {
+          const project = await factoryRoot(adapter, { projectId });
+          return project.ok ? project.root : null;
+        });
+      }).catch((error: unknown) => log(`Workstream deletion recovery: ${String(error)}`));
+    }
     await store.recoverPlanVotes(eventLog);
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
-    const adapter = new OrcaAdapter(orca, cliPath);
     const routing = createRouting({
       items: workItems, writer: factoryWriter, log,
       clock: () => new Date().toISOString(),
@@ -294,10 +309,21 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       } },
     };
     const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
+    const workstreamEdits = createBoardWorkstreamEditApi(adapter, workItems, {
+      items: workItems, deletes: workstreamDeletes, events: eventLog, namespace, stateRoot: root, clock,
+      reconcile: (projectId, save, scope) => reconcileFlows(projectId, save, {
+        items: workItems, state: factoryState, clock,
+        load: async () => {
+          const loaded = await projects.project(projectId);
+          if (loaded?.root !== scope.root) throw new Error("The confirmed project is no longer available.");
+          return loaded;
+        },
+      }, scope),
+    });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, intakePorts);
+    }, commands, stop, workstreamEdits, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -445,7 +471,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
-  checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, intakePorts?: ActivateOptions["intakePorts"]) {
+  checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
+  intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -579,6 +606,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
+    workstreamReviewAvailable: true,
   });
   const boardMethods = new Set<string>([
     "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
@@ -590,6 +618,34 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";
+  const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
+  // Only the review protocol is registered; the raw writers have no panel or socket entry point.
+  const workstreamReviews = registerWorkstreamReview(orca.panels, fromBoard, async (command, panel) => {
+    const { projectId, baseDigest, id, kind } = command;
+    const op = kind === "save" ? { kind, id, flow: command.flow } : { kind, id };
+    const impact = await workstreamEdits.inspectWorkstream({ projectId, baseDigest, op });
+    if (!impact.ok) {
+      if ("error" in impact) throw new Error(impact.error.message);
+      if ("message" in impact) throw new Error(impact.message);
+      if ("problems" in impact && impact.problems) throw new Error(impact.problems.map(({ text }) => text).join(" "));
+      throw new Error("The saved workstream changed. Reopen the draft to check its impact.");
+    }
+    if (impact.token !== command.expect) throw new Error("The affected items changed. Review the new list before confirming.");
+    const { root, name, items, rules, crossLinks, token, draft } = impact;
+    await workstreamDrafts.assertProposalOwner(projectId, root, panel);
+    return { command: command.kind === "save" && draft ? { ...command, flow: draft } : command,
+      root, name, file: `.conductor/workstreams/${id}.flow.json`, impact: { items, rules, crossLinks, token } };
+  }, async ({ command, root }) => {
+    const project = await api.factorySettings({});
+    return project.ok && !project.stateError && project.projectId === command.projectId && project.root === root && !await api.panelScope({});
+  }, async ({ command }, review) => {
+    const { kind: _kind, ...input } = command;
+    const result = command.kind === "save"
+      ? await workstreamEdits.saveWorkstream({ ...input, flow: command.flow }, review)
+      : await workstreamEdits.deleteWorkstream({ ...input, baseDigest: command.baseDigest }, review);
+    if (result.ok) postChanged();
+    return toJson(result);
+  });
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
@@ -907,6 +963,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();
+      workstreamReviews.stop();
+      workstreamDrafts.dispose();
       bulkFactoryReview.stop();
       owner.dispose();
       stopSweep();

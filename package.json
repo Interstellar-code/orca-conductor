@@ -17,6 +17,7 @@
     "@types/node": "^22.20.4",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@xyflow/react": "13.0.3",
     "esbuild": "^0.25.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

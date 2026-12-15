@@ -1,14 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BoardProjectView, BoardTab } from "../../../shared/board-views";
+import type { WorkstreamDraft } from "../../../shared/workstream-draft";
 import { t } from "../../i18n";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { FlowCanvas } from "./canvas";
+import { DraftCanvas, readWorkstreamDraft } from "./edit-canvas";
+import { newDraft, type Draft } from "./edit-model";
 import { buildFlowModel } from "./model";
 import { useWorkstreams } from "./use-workstreams";
 
-type Props = BoardTabProps & { projects: readonly BoardProjectView[]; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode };
+type Props = BoardTabProps & {
+  projects: readonly BoardProjectView[]; defaultProjectId?: string; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode;
+};
 type ViewState = { projectId?: string; workstream?: string; block?: string; showRuns?: boolean };
+type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
 
@@ -18,11 +24,40 @@ export function WorkstreamsTab(props: Props) {
   const targetProject = route?.projectId;
   const projectId = "projectId" in props.scope
     ? targetProject && targetProject !== props.scope.projectId ? null : props.scope.projectId
-    : props.projects.find((project) => project.projectId === (state.projectId ?? targetProject))?.projectId ?? (targetProject ? null : props.projects[0]?.projectId ?? null);
+    : props.projects.find((project) => project.projectId === (route?.edit ? targetProject ?? state.projectId : state.projectId ?? targetProject))?.projectId
+      ?? (targetProject ? null : props.projects.find((project) => project.projectId === props.defaultProjectId)?.projectId ?? props.projects[0]?.projectId ?? null);
+  if (!projectId) return <p>{t("app.noFocusedProject")}</p>;
+  return <WorkstreamsProject key={projectId} {...props} projectId={projectId} state={state} route={targetProject && targetProject !== projectId ? null : route} />;
+}
+
+function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "route"> & {
+  projectId: string; state: ViewState; route: Extract<BoardTabProps["route"], { tab: "workstreams" }> | null;
+}) {
   const { value, error, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<OpenDraft | null>(null);
+  const [recovery, setRecovery] = useState<{ draft?: WorkstreamDraft | null; error?: string }>();
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void readWorkstreamDraft(projectId).then(
+      draft => { if (active) setRecovery({ draft }); },
+      (reason: unknown) => { if (active) setRecovery({ error: reason instanceof Error ? reason.message : String(reason) }); },
+    );
+    return () => { active = false; };
+  }, [projectId, recoveryAttempt]);
+  const [applied, setApplied] = useState<{ projectId: string; routeKey: string; message: string; warning?: string | null } | null>(null);
+  const draftTrigger = useRef<HTMLButtonElement>(null);
+  const restoreDraftTrigger = useRef(false);
+  const closeDraft = useCallback(() => { restoreDraftTrigger.current = true; setDraft(null); }, []);
+  useLayoutEffect(() => {
+    if (!draft && restoreDraftTrigger.current) {
+      restoreDraftTrigger.current = false;
+      draftTrigger.current?.focus();
+    }
+  }, [draft]);
   const modal = useRef<HTMLDialogElement>(null);
   const teamTrigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { if (teamName) modal.current?.showModal(); }, [teamName]);
@@ -32,31 +67,87 @@ export function WorkstreamsTab(props: Props) {
     teamTrigger.current?.focus();
   }
   const update = (patch: Partial<ViewState>) => props.setViewState({ ...state, ...patch });
-  const chosen = state.workstream ?? route?.workstream;
+  const routeKey = route?.edit ? JSON.stringify([projectId, route.workstream]) : "";
+  const chosen = routeKey && applied?.routeKey !== routeKey ? route?.workstream : state.workstream ?? route?.workstream;
   const selected = state.block ?? route?.block;
   const entry = chosen ? value?.flows.flows.find((flow) => flow.id === chosen) : value?.flows.flows[0];
   const bad = chosen ? value?.flows.bad.find((flow) => flow.id === chosen) : !entry ? value?.flows.bad[0] : undefined;
   const live = value?.live.workstreams.find((flow) => flow.id === entry?.id);
-  const allFlows = Object.fromEntries((value?.flows.flows ?? []).map(({ id, flow }) => [id, flow]));
+  const savedFlows = value?.flows;
+  const allFlows = useMemo(() => Object.fromEntries((savedFlows?.flows ?? []).map(({ id, flow }) => [id, flow])), [savedFlows]);
+  const occupied = useMemo(() => new Set([...Object.keys(allFlows), ...(savedFlows?.bad.map(row => row.id) ?? [])]), [savedFlows, allFlows]);
+  function openDraft(id: string, flow: WorkstreamDraft["flow"], baseDigest: string | null, initialProblems?: boolean) {
+    setDraft({ sessionId: crypto.randomUUID(), id, baseDigest, originalName: flow.name, flow, initialProblems });
+  }
+  function startNew({ id, flow, baseDigest }: Draft) {
+    openDraft(id, flow, baseDigest);
+  }
   const model = entry ? buildFlowModel({ flow: entry.flow, id: entry.id, live, problems: entry.problems, stages: entry.stageNumbers, settings: value?.settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now() }) : null;
   const block = entry?.flow.blocks.find((item) => item.id === selected);
+  const routeDraft = useRef("");
+  useEffect(() => {
+    if (!recovery || draft) return;
+    if (recovery.draft) {
+      routeDraft.current = routeKey;
+      setDraft({ ...recovery.draft, recovered: true, initialProblems: route?.problems });
+      setRecovery({});
+      return;
+    }
+    if (!routeKey) { routeDraft.current = ""; return; }
+    if (!entry || entry.id !== route?.workstream || routeDraft.current === routeKey) return;
+    routeDraft.current = routeKey;
+    openDraft(entry.id, entry.flow, entry.digest, route.problems);
+  });
   const team = value?.teams.find((item) => item.title === teamName || item.file.split("/").pop()?.replace(/\.team\.json$/, "") === teamName);
   const usage = value?.live.teams.find((item) => item.teamKey === team?.file || item.teamKey === teamName);
   useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !teamName && selected) update({ block: "" }); };
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !draft && !teamName && selected) update({ block: "" }); };
     window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close);
   });
-  if (!projectId) return <p>{t("app.noFocusedProject")}</p>;
-  if (loading) return <p role="status">{text("loading")}</p>;
+  const recoveryError = recovery?.error ? text("edit.recoveryReadFailed", { message: recovery.error }) : null;
+  if (draft) return <section className="wf-host">
+    {recoveryError && <p role="alert">{recoveryError}</p>}
+    <DraftCanvas key={draft.sessionId} draft={draft} projectId={projectId}
+    path={value?.flows.flows.find(flow => flow.id === draft.id)?.path ?? `.conductor/workstreams/${draft.id}.flow.json`}
+    flows={allFlows} occupied={occupied} running={value?.live.workstreams.find(flow => flow.id === draft.id)?.running} go={props.go}
+    fork={startNew} close={closeDraft} applied={(result, warning) => {
+      const count = result.returned.length;
+      const moved = count ? text("edit.savedMoved", { count }) : "";
+      if ("view" in result) {
+        const { flow, id } = result.view;
+        update({ workstream: id, block: "" });
+        setApplied({ projectId, routeKey, message: text("edit.saved", {
+          file: `.conductor/workstreams/${id}.flow.json`, blocks: flow.blocks.length, links: flow.links.length,
+        }) + moved, warning: [result.eventError, warning].filter(Boolean).join(" ") });
+      } else {
+        update({ workstream: "", block: "" });
+        setApplied({ projectId, routeKey, message: text("edit.deleted", { name: draft.originalName }) + moved, warning });
+      }
+      closeDraft();
+      retry();
+    }} /></section>;
+  if (loading || !recovery || recovery.draft) return <p role="status">{text("loading")}</p>;
+  const projectPicker = "allProjects" in props.scope && props.projects.length > 1 &&
+    <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>;
   return <section className="wf-host">
+    {applied?.projectId === projectId && <><p role="status">{applied.message}</p>{applied.warning && <p role="alert">{applied.warning}</p>}</>}
+    {recoveryError && <p role="alert">{recoveryError} <button className="btn sm" type="button" onClick={() => {
+      setRecovery(undefined);
+      setRecoveryAttempt(count => count + 1);
+    }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
+    {!value && projectPicker}
     {value && <>
       <header className="wf-header">
-        {"allProjects" in props.scope && props.projects.length > 1 && <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>}
-        <nav className="wf-ws" aria-label="Workstreams">
-          {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
-          {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
-        </nav>
+        {projectPicker}
+        <div className="wf-picker">
+          <nav className="wf-ws" aria-label="Workstreams">
+            {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
+            {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
+          </nav>
+          {entry && <button ref={draftTrigger} className="btn sm" type="button" onClick={() => openDraft(entry.id, entry.flow, entry.digest)}>{text("edit.openDraft")}</button>}
+          {value.settings && <button className="btn sm" type="button" onClick={() => startNew(newDraft(occupied))}>{text("edit.new")}</button>}
+        </div>
         {(entry || props.headerActions) && <div className="wf-header-actions">
           {entry && <>
             <span className="wf-saved muted">{text("savedPath", { path: entry.path })}</span>

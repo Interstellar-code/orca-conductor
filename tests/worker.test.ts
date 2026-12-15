@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -28,6 +29,8 @@ import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
+import type { Flow } from "../src/shared/workstream-flow";
+import type { WorkstreamReview } from "../src/shared/workstream-review";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -2288,6 +2291,175 @@ it("builds the API without an intake dependency and rejects intake calls", async
   const dir = join(root, ".data");
   const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});
+
+describe("live workstream approval", () => {
+  const projectId = "proj-workstream";
+  const id = "triage";
+  const flow: Flow = {
+    version: 1, name: "Triage", color: "#123456",
+    blocks: [
+      { id: "in", kind: "start", title: "Intake", x: 0, y: 0, sub: "" },
+      { id: "done", kind: "end", title: "Done", x: 1, y: 0, sub: "" },
+    ],
+    links: [{ id: "finish", from: "in", to: "done", on: "next" }],
+  };
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  type Context = Parameters<Handler>[1];
+  const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+  const dashboard = { panel: { id: "sidebar-frame", surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } } as unknown as Context;
+  const commands = new Map<string, Handler>();
+  const post = vi.fn<OrcaWorker["panels"]["post"]>();
+  let file: string;
+  let settingsFile: string;
+  let host: OrcaWorker;
+
+  beforeEach(() => {
+    const fakeHome = realpathSync(root);
+    const projectPath = join(fakeHome, "checkout");
+    const folder = join(projectPath, ".conductor", "workstreams");
+    file = join(folder, `${id}.flow.json`);
+    settingsFile = join(dirname(folder), "factory.json");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(settingsFile, JSON.stringify({ version: 1 }));
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("USERPROFILE", fakeHome);
+    const storage = new Map<string, unknown>();
+    host = {
+      ...worker,
+      storage: {
+        get: async (key) => storage.get(key),
+        set: async (key, value) => { storage.set(key, value); },
+      },
+      host: {
+        ...worker.host,
+        call: async <T,>(method: string) => (method === "project.list"
+          ? { projects: [{ id: projectId, name: "Review fixture", hostId: "local", path: projectPath }] }
+          : method === "workspace.readContext" ? { workspaceId: `${projectId}::checkout` }
+          : method === "workspace.list" ? { workspaces: [] } : {}) as T,
+      },
+      panels: {
+        post,
+        handle(name, handler) {
+          commands.set(name, handler);
+          return { dispose() { commands.delete(name); } };
+        },
+      },
+    };
+  });
+
+  afterEach(() => {
+    deactivateWorker();
+    commands.clear();
+    post.mockClear();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function propose(op: { kind: "save"; id: string; flow: Flow } | { kind: "delete"; id: string }, frame = board) {
+    const impact = await commands.get("api.workstreamImpact")!({ projectId, op }, frame);
+    expect(impact).toMatchObject({ ok: true, items: [] });
+    const { token: expectToken, baseDigest } = impact as { token: string; baseDigest: string | null };
+    const command = { projectId, ...op, baseDigest, expect: expectToken, operationId: randomUUID() };
+    const read = commands.get("api.workstreamReview")!;
+    post.mockClear();
+    const result = Promise.resolve(read(command, frame));
+    void result.catch(() => {}); // Deactivation cancels an unanswered proposal on failure.
+    await vi.waitFor(async () => expect(await read({}, dashboard)).toBe(true));
+    const delivery = post.mock.calls.findLast(([name]) => name === "workstream-review");
+    expect(delivery?.[2]).toEqual({ panel: "sidebar-frame" });
+    const review = delivery?.[1] as WorkstreamReview;
+    return { result, review };
+  }
+
+  it("enables sidebar review by default and leaves files intact until the dashboard approves each save or delete", async () => {
+    await activateWorker(host, { scheduledIntake: false });
+    await expect(Promise.resolve(commands.get("api.workstreamEditContext")!({ projectId }, board)))
+      .resolves.toMatchObject({ ok: true, reviewAvailable: true });
+    for (const name of ["saveWorkstream", "deleteWorkstream", "boardWorkstreamSave", "boardWorkstreamDelete"]) {
+      expect(commands.has(`api.${name}`), name).toBe(false);
+    }
+    const answer = commands.get("api.answerWorkstream")!;
+    const saved = await propose({ kind: "save", id, flow });
+    expect(existsSync(file)).toBe(false);
+    expect(saved.review).toMatchObject({ command: { kind: "save", flow }, file: `.conductor/workstreams/${id}.flow.json` });
+    const saveResult = await answer({ projectId, token: saved.review.token, approve: true }, dashboard);
+    expect(saveResult).toMatchObject({ ok: true, eventError: null });
+    await expect(saved.result).resolves.toEqual(saveResult);
+    const bytes = readFileSync(file, "utf8");
+    expect(JSON.parse(bytes)).toEqual(flow);
+
+    const deleted = await propose({ kind: "delete", id });
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    const deleteDecision = { projectId, token: deleted.review.token, approve: true };
+    await expect(answer(deleteDecision, board)).rejects.toThrow(/open the Conductor sidebar/i);
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    const deleteResult = await answer(deleteDecision, dashboard);
+    expect(deleteResult).toMatchObject({ ok: true, keptAt: expect.any(String), returned: [] });
+    await expect(deleted.result).resolves.toEqual(deleteResult);
+    expect(existsSync(file)).toBe(false);
+    const { keptAt } = deleteResult as { keptAt: string };
+    expect(readFileSync(keptAt, "utf8")).toBe(bytes);
+  });
+
+  it("refuses a stale Board proposal even when its file digest and impact still match", async () => {
+    await activateWorker(host, { scheduledIntake: false });
+    const original = JSON.stringify(flow);
+    writeFileSync(file, original);
+    const staleFlow = { ...flow, name: "Older edits" };
+    const op = { kind: "save", id, flow: staleFlow } as const;
+    const impact = commands.get("api.workstreamImpact")!;
+    const before = await impact({ projectId, op }, board) as { ok: boolean; token: string; baseDigest: string };
+    expect(before).toMatchObject({ ok: true, baseDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const draft = { sessionId: randomUUID(), id, baseDigest: before.baseDigest, originalName: flow.name, flow: staleFlow };
+    const draftRequest = commands.get("api.workstreamDraft")!;
+    const recoverer = { panel: { id: "recovered-board", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+    await draftRequest({ action: "store", projectId, draft }, board);
+    await expect(Promise.resolve(draftRequest({ action: "read", projectId }, recoverer))).resolves.toEqual(draft);
+    const newer = { ...draft, flow: { ...flow, name: "Newer edits" } };
+    await draftRequest({ action: "store", projectId, draft: newer }, recoverer);
+    expect(await impact({ projectId, op, baseDigest: draft.baseDigest }, board)).toEqual(before);
+
+    const review = commands.get("api.workstreamReview")!;
+    const published = new Promise<string>(resolve => {
+      post.mockImplementation(event => { if (event === "workstream-review-changed") resolve("Stale proposal reached sidebar review"); });
+    });
+    try {
+      const result = Promise.resolve(review({ ...op, projectId, baseDigest: draft.baseDigest,
+        expect: before.token, operationId: randomUUID() }, board)).catch((reason: Error) => reason.message);
+      await expect(Promise.race([published, result])).resolves.toMatch(/Reopen Workstreams to recover the latest edits/);
+      expect(await review({}, dashboard)).toBe(false);
+    } finally { post.mockReset(); }
+    const accepted = await propose({ ...op, flow: newer.flow }, recoverer);
+    expect(accepted.review.command).toMatchObject({ flow: newer.flow });
+    await commands.get("api.answerWorkstream")!({ projectId, token: accepted.review.token, approve: false }, dashboard);
+    await expect(accepted.result).rejects.toThrow("declined");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
+  it.each(["saved digest", "routing impact"] as const)("refuses confirmation when the %s changed after review", async (changed) => {
+    await activateWorker(host, { scheduledIntake: false });
+    const original = JSON.stringify(flow);
+    writeFileSync(file, original);
+    const { result, review } = await propose({ kind: "delete", id });
+
+    let remaining = original;
+    if (changed === "saved digest") {
+      remaining = JSON.stringify({ ...flow, name: "Renamed elsewhere" });
+      writeFileSync(file, remaining);
+    } else {
+      writeFileSync(settingsFile, JSON.stringify({
+        version: 1, routing: { rules: [{ id: "new-triage-rule", when: { kinds: ["bug"] }, goesTo: { workstream: id, block: null } }] },
+      }));
+    }
+
+    const response = await commands.get("api.answerWorkstream")!({ projectId, token: review.token, approve: true }, dashboard);
+    expect(response).toMatchObject(changed === "saved digest"
+      ? { ok: false, code: "stale" }
+      : { ok: false, code: "impact-changed", impact: { rules: [{ ruleId: "new-triage-rule" }] } });
+    await expect(result).resolves.toEqual(response);
+    expect(readFileSync(file, "utf8")).toBe(remaining);
+  });
 });
 
 it.each([true, false])("discovers scheduled intake only when the verified route port is enabled (%s)", async (enabled) => {
