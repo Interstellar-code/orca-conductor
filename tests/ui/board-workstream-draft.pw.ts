@@ -197,6 +197,37 @@ test("a stale Board can leave without clearing another frame's exact checkpoint"
   expect([...errors, ...otherErrors]).toEqual([]);
 });
 
+test("Board warns about a damaged backup but allows editing and leaving", async ({ page }) => {
+  const damaged = { frame: "old-board", draft: { invalid: true } };
+  let saved: unknown = damaged;
+  let requestDraft!: Parameters<OrcaWorker["panels"]["handle"]>[1];
+  registerWorkstreamDrafts({ orca: {
+    host: { call: async () => ({ projects: [{ id: projectId, path: "/fixtures/web", hostId: "local" }] }) },
+    storage: { get: async () => saved, set: async (_key: string, value: unknown) => { saved = value; } },
+    panels: {
+      handle(_name: string, handler: typeof requestDraft) {
+        requestDraft = handler;
+        return { dispose() {} };
+      },
+    },
+  } } as unknown as OrcaAdapter, () => true);
+  const panel = { id: "board", surface: "editor", contributionId: "factory-board" };
+  await page.exposeFunction("__requestWorkstreamDraft", (input: unknown) => requestDraft(input, { panel: panel as unknown as string }));
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", production: true });
+  const workstreams = page.getByRole("region", { name: "Workstreams", exact: true });
+  await expect(workstreams.getByRole("alert")).toContainText("The draft backup could not be recovered.");
+  expect(saved).toEqual(damaged);
+  await workstreams.getByRole("button", { name: "Edit local draft" }).click();
+  await workstreams.getByRole("textbox", { name: "Workstream name" }).fill("Replacement draft");
+  await expect.poll(() => saved).toMatchObject({ draft: { flow: { name: "Replacement draft" } } });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("dialog", { name: "Discard your changes to Development?" })
+    .getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeVisible();
+  expect(await readDraft(page)).toBeNull();
+  expect(errors).toEqual([]);
+});
+
 test("Board backs up a new workstream after its name changes", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-new", production: true });
   const committed = await committedFlows(page);

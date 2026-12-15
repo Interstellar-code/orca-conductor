@@ -20,18 +20,22 @@ function setup() {
   const storage = new Map<string, unknown>();
   const persist = async (key: string, value: unknown) => { storage.set(key, structuredClone(value)); };
   const set = vi.fn(persist);
+  const get = vi.fn(async (key: string) => structuredClone(storage.get(key)));
   function boot() {
     let handle: Handler;
-    registerWorkstreamDrafts({ orca: {
+    const registration = registerWorkstreamDrafts({ orca: {
       host: { call: async () => ({ projects: [
         { id: "p", path: root, hostId: "local" }, { id: "q", path: "/other", hostId: "local" }, { id: "remote", path: root, hostId: "remote" },
       ] }) },
       panels: { handle(_name: string, handler: Handler) { handle = handler; return { dispose() {} }; } },
-      storage: { get: async (key: string) => structuredClone(storage.get(key)), set },
+      storage: { get, set },
     } } as unknown as OrcaAdapter, (panel) => (panel as typeof board | undefined)?.contributionId === "factory-board");
-    return async (request: WorkstreamDraftRequest, panel = board) => handle(request, { panel: panel as unknown as string });
+    return Object.assign(
+      async (request: WorkstreamDraftRequest, panel = board) => handle(request, { panel: panel as unknown as string }),
+      { assertProposalOwner: registration.assertProposalOwner },
+    );
   }
-  return { boot, set, persist, moveRoot(path: string) { root = path; } };
+  return { boot, get, set, persist, moveRoot(path: string) { root = path; } };
 }
 const store = { action: "store", projectId: "p", draft } as const;
 const read = { action: "read", projectId: "p" } as const;
@@ -89,6 +93,36 @@ it("only lets the recovering frame update or discard when two Board frames share
   await expect(request({ ...store, draft: newer }, otherFrame)).rejects.toThrow(/another Board tab/i);
   await expect(request(store, board)).rejects.toThrow(/was discarded/i);
   await expect(request(read, board)).resolves.toBeNull();
+});
+
+it("warns without changing a damaged backup and allows proposals, replacement and discard", async () => {
+  const fixture = setup();
+  const request = fixture.boot();
+  await request(store);
+  const key = fixture.set.mock.lastCall![0];
+  const damaged = { frame: "other-frame", draft: { ...draft, baseDigest: "invalid" } };
+  await fixture.persist(key, damaged);
+  await expect(request(read)).rejects.toThrow("The draft backup could not be recovered.");
+  expect(await fixture.get(key)).toEqual(damaged);
+  await expect(request.assertProposalOwner("p", "/checkout", board)).resolves.toBeUndefined();
+  expect(await fixture.get(key)).toEqual(damaged);
+
+  await request(store);
+  await expect(request(read)).resolves.toEqual(draft);
+  await fixture.persist(key, damaged);
+  await request(discard);
+  await expect(request(read)).resolves.toBeNull();
+});
+
+it("does not mistake storage read failures for an ownerless backup", async () => {
+  const fixture = setup();
+  const request = fixture.boot();
+  fixture.get.mockRejectedValue(new Error("Draft storage unavailable"));
+  await expect(request(read)).rejects.toThrow("Draft storage unavailable");
+  await expect(request(store)).rejects.toThrow("Draft storage unavailable");
+  await expect(request(discard)).rejects.toThrow("Draft storage unavailable");
+  await expect(request.assertProposalOwner("p", "/checkout", board)).rejects.toThrow("Draft storage unavailable");
+  expect(fixture.set).not.toHaveBeenCalled();
 });
 
 it("rejects an owner's discard when storage cannot clear it and preserves the checkpoint", async () => {

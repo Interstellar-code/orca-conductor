@@ -32,8 +32,7 @@ export function registerWorkstreamDrafts(adapter: OrcaAdapter, fromBoard: (panel
     const key = `workstreams.draft.${digestBrief([projectId, root]).slice(7)}`;
     const stored = await storage.get(key);
     const parsed = stored == null ? null : checkpoint.safeParse(stored);
-    if (parsed && !parsed.success) throw new Error("The saved draft cannot be read.");
-    return { key, current: parsed?.data };
+    return { key, current: parsed?.data, damaged: parsed?.success === false };
   }
 
   const registration = panels.handle("api.workstreamDraft", async (input, context) => {
@@ -46,9 +45,10 @@ export function registerWorkstreamDrafts(adapter: OrcaAdapter, fromBoard: (panel
     return serialize(projectId, async () => {
       const project = await factoryRoot(adapter, { projectId });
       if (!project.ok) throw new Error(project.error.message);
-      const { key, current } = await readCheckpoint(projectId, project.root);
+      const { key, current, damaged } = await readCheckpoint(projectId, project.root);
       const draft = current?.draft ?? null;
       if (request.action === "read") {
+        if (damaged) throw new Error("The draft backup could not be recovered.");
         // Recovery transfers write ownership to the frame that actually received the latest checkpoint.
         if (current && current.frame !== frame) await storage.set(key, { ...current, frame });
         return draft;
@@ -59,7 +59,7 @@ export function registerWorkstreamDrafts(adapter: OrcaAdapter, fromBoard: (panel
         throw new Error(moved);
       }
       if (request.action === "discard") {
-        if (draft?.sessionId === request.sessionId) {
+        if (damaged || draft?.sessionId === request.sessionId) {
           // Keep the frame binding after discard so a late store cannot resurrect the draft.
           await storage.set(key, { frame, draft: null, discardedSession: request.sessionId });
         }

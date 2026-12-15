@@ -65,7 +65,7 @@ const sidebarEscalation = card({
 });
 const flowProblems = card({
   kind: "escalation", item: item(47, "Update the workstream"), where: where("Development", "Build"), waitingSeconds: 14400,
-  summary: "The flow has validation problems.", escalation: { reason: "flow-problems", round: 1, retry: null, lastFinding: null },
+  summary: "The flow has validation problems.", escalation: { reason: "flow-problems", workstreamId: "development", round: 1, retry: null, lastFinding: null },
 });
 const release = card({
   id: `gate:${itemId(54)}:rgate:${ago(3600)}`, revision: `${itemId(54)}:visit:1:development/rgate`, kind: "release-gate",
