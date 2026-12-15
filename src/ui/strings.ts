@@ -469,7 +469,8 @@ export const STRINGS = {
     "lead-closed": "Closed by the lead",
     "lead-gone": "The lead is gone",
     "replaced": "Replaced by a new run",
-    "taken-over": "Taken over by you"
+    "taken-over": "Taken over by you",
+    stopped: "Stopped by you",
    },
    "override": "(set by the lead)",
    "noteLabel": "Note from the lead",

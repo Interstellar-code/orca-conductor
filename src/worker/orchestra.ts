@@ -25,6 +25,7 @@ export const ORCHESTRATION_HELP = "orchestration worker-start";
 
 /** What Orca did with a message to a dispatch, as `orchestration send` reports it. */
 export interface SendResult {
+  taskId?: string;
   /** "mail": the worker has it for its next turn. "follow_up": Orca made a new dispatch that gives it the text as a task. */
   delivery: "mail" | "follow_up";
   /** The dispatch that now carries the work: the follow-up when Orca made one, else the one addressed. */
@@ -138,14 +139,15 @@ export class Orchestra {
    * turn into the agent (`worker-start` would queue the spec as a second task). The member reports through its own team
    * tool, which also sends Orca's `worker_done` from its shell (see `workerDone`).
    */
-  async startWorker(input: { runId: string; leadId: string; handle: string; title: string; spec: string; workspacePath: string }): Promise<Dispatch | null> {
+  async startWorker(input: { runId: string; leadId: string; handle: string; title: string; spec: string; workspacePath: string;
+    beforeDispatch?: () => boolean }): Promise<Dispatch | null> {
     if (!this.enabled()) return null;
     const from = this.lead(input.leadId);
     if (!from) return null;
     try {
       const task = await this.as<{ taskId?: string; task?: { id?: string } }>(from, ["orchestration", "task-create", "--spec", input.spec, "--task-title", input.title.slice(0, 200), "--run", input.runId, "--from", from], 60_000);
       const taskId = task?.taskId ?? task?.task?.id;
-      if (!taskId) return null;
+      if (!taskId || input.beforeDispatch?.() === false) return null;
       // A chat is named by its Orca session id; its tab handle is refused as stale.
       const to = isChatHandle(input.handle) ? `orca_session_id:${chatSessionId(input.handle)}` : input.handle;
       const made = await this.as<{ dispatch?: { id?: string }; dispatchId?: string }>(from, ["orchestration", "dispatch", "--task", taskId, "--to", to, "--run", input.runId, "--from", from], 60_000);
@@ -199,7 +201,7 @@ export class Orchestra {
     const from = this.lead(leadId);
     if (!from) return null;
     try {
-      const result = await this.as<Partial<SendResult> & { taskId?: string }>(
+      const result = await this.as<Partial<SendResult>>(
         from,
         ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
         60_000,
@@ -211,6 +213,7 @@ export class Orchestra {
         dispatchId: result?.dispatchId ?? dispatchId,
         followUpOf: result?.followUpOf ?? dispatchId,
         state: result?.state ?? "ready",
+        ...(result?.taskId && { taskId: result.taskId }),
       };
     } catch {
       return null;

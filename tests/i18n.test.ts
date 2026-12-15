@@ -22,6 +22,7 @@ describe("t", () => {
       expect(t(key).trim()).not.toBe("");
     }
     expect(endReasonText("taken-over")).toBe("Taken over by you");
+    expect(endReasonText("stopped")).toBe("Stopped by you");
   });
 
   it("answers in English without a window.orca", () => {

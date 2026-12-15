@@ -9,6 +9,7 @@ import { workLockDir } from "../src/shared/paths";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { FlowSchema } from "../src/shared/workstream-flow";
 import type { OrcaAdapter } from "../src/worker/adapter";
+import { createBoardOwner } from "../src/worker/board-owner";
 import { initCollaboration, startSweep } from "../src/worker/collab";
 import { createEngine, createStageObserver } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
@@ -93,6 +94,33 @@ it("the observer and sweep emit one team closure for the final successor and lin
   const events = (await log.list({ itemId: id })).events;
   expect(events.filter(({ action }) => action === "finished")).toEqual([expect.objectContaining({ runId: last.id, actor: "lead" })]);
   expect(await items.get(id)).toMatchObject({ status: "needs", visits: [expect.objectContaining({ runId: last.id }), expect.objectContaining({ stage: "release" })] });
+});
+
+it("never observes an exit or admits another stage after Stop parks a linked visit", async () => {
+  const itemId = await route();
+  const { engine, start } = driver(runs);
+  await engine.tick();
+  const run = { ...linkedRun(itemId, "R00000001"), leadCreatedAt: at };
+  await runs.setLead({ terminalId: run.leadAgentId, workspaceId: run.workspaceId, path: root, projectId: "repo", projectName: "Fixture",
+    source: { kind: "inline" }, team: PRESET_TEAMS[0]!.team, mode: null, locked: "team", brief: null, roles: [],
+    agentSessionId: null, createdAt: at, endedAt: null, factory: { itemId, blockId: "build", briefDigest: "fixture", visitAt: at } });
+  await runs.create(run);
+  await engine.tick();
+  let closure: Promise<void> | undefined;
+  runs.onChange = (id) => { if (id === run.id && runs.get(id)?.status === "closed") closure = engine.observeItem(itemId); };
+  const action = createBoardOwner({ store: runs, items, clock: () => next,
+    workspaces: async () => [{ id: run.workspaceId, projectId: "repo", path: root, hostId: "local", kind: "worktree", name: "fixture", branch: "work" }],
+    cleanup: { probe: async () => "gone", interrupt: async () => { throw new Error("Should not interrupt a gone endpoint"); },
+      fenceAttached: async () => { throw new Error("Should not fence a gone endpoint"); } },
+  });
+  const prepared = await action.prepare({ runId: run.id });
+  expect(await action.execute(prepared, { projectId: "repo", operationId: "stop-stage",
+    principal: { type: "owner", via: "panel", osUser: "owner" } })).toMatchObject({ ok: true });
+  await closure;
+  await engine.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect((await items.get(itemId))?.flow).toMatchObject({ block: "build", takenOver: { reason: "stopped" } });
+  expect((await log.list({ itemId })).events.map(({ action }) => action)).not.toContain("finished");
 });
 
 it("the observer picks up a stage that closes after the Escalate-after limit and moves the item on (#138)", async () => {

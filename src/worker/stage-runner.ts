@@ -139,9 +139,10 @@ export class StageRunner {
 
   private async registerRelease(lead: LeadSession, binding: StageBinding) {
     if (!binding.releaseRunId || !lead.brief) throw new StageRefused("The verify-only Release binding is incomplete.");
-    return this.deps.store.create(createRun({ id: binding.releaseRunId, leadAgentId: lead.terminalId, workspaceId: lead.workspaceId!,
+    const run = createRun({ id: binding.releaseRunId, leadAgentId: lead.terminalId, workspaceId: lead.workspaceId!,
       mode: "delegation", title: lead.brief.brief.title, brief: { ...lead.brief.brief, userConfirmation: "Worker-held factory brief" },
-      factoryLink: lead.runLink, now: this.deps.clock() }));
+      factoryLink: lead.runLink, now: this.deps.clock() });
+    return this.deps.store.create({ ...run, leadCreatedAt: lead.createdAt, factoryVisit: { blockId: binding.blockId, visitAt: binding.visitAt! } });
   }
 
   /** Failures before anything reached the host, per effect, so one transient Orca error does not read as an ambiguous launch (#147). */
@@ -256,14 +257,14 @@ export class StageRunner {
       chatPrompt, terminalFallbackPrompt: terminalPrompt });
     const accepted = { ...fields, acceptedLead: started.terminalId };
     const session: LeadSession = { ...lead, factory: { ...accepted, signature: sign(key, lead, accepted).toString("hex") } as StageBinding,
-      terminalId: started.terminalId, agentSessionId: null, createdAt: clock(), endedAt: null };
+      terminalId: started.terminalId, agentSessionId: null, createdAt: clock(), endedAt: null, launchId };
     await store.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory } : session;
+      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId } : session;
     });
     if (factory.releaseRunId) {
-      await this.registerRelease(session, factory);
+      await this.registerRelease(store.lead(started.terminalId)!, factory);
       await adapter.send(started.terminalId, `Release run ${factory.releaseRunId} is ready. Verify and report only; close the run with your verdict.`);
     }
     return { kind: "stage", leadId: started.terminalId, workspacePath: path, runId: factory.releaseRunId };

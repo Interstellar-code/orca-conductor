@@ -106,6 +106,7 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       if (input.runId && linkedRunId !== input.runId) throw new ApprovalActionRefused("stale", "The escalation now has a different run.");
       const run = linkedRunId ? store.get(linkedRunId) : undefined;
       if (run && (run.itemId !== item.id || (run.projectId && run.projectId !== item.projectId))) throw new ApprovalActionRefused("stale", "The recorded run no longer belongs to the item.");
+      if (run?.stop) throw new ApprovalActionRefused("stale", "The run is stopping.");
       const leadId = run?.leadAgentId ?? stage?.leadId ?? null;
       const lead = store.lead(leadId);
       const active = leadId ? store.leadRun(leadId, true) : undefined;
@@ -131,7 +132,7 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       const take = snapshot?.item.flow?.takenOver;
       const cleanup = take?.cleanup;
       const failures: string[] = [];
-      if (!cleanup || cleanup.finished) return failures;
+      if (!cleanup || cleanup.finished || take.reason === "stopped") return failures;
       const { runId, leadId, operationId } = cleanup;
       const closed = new Set(cleanup.closed);
       try {
@@ -270,7 +271,7 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
     if (entry) await journal.mirror(entry);
     for (const item of await items.all()) {
       const cleanup = item.flow?.takenOver?.cleanup;
-      if (!cleanup || cleanup.finished) continue;
+      if (!cleanup || cleanup.finished || item.flow?.takenOver?.reason === "stopped") continue;
       for (const failure of await cleanupTakeOver(item.id)) log?.(`Take over ${item.id}: ${failure}`);
     }
   }

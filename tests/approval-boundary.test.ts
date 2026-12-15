@@ -3,16 +3,19 @@
 // every agent-reachable surface.
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRun } from "../src/shared/collab";
+import { dataDir } from "../src/shared/paths";
 import { LEAD_TOOLS, MEMBER_TOOLS } from "../src/shared/modes";
 import { checkTeam } from "../src/shared/team";
 import type { GrantRequestView, OwnerResult } from "../src/shared/views";
-import type { OrcaAdapter } from "../src/worker/adapter";
+import type { OrcaAdapter, OrcaWorker } from "../src/worker/adapter";
 import { createApi, type Api } from "../src/worker/api";
 import {
   CONDUCTOR_PANEL_CONTRIBUTION_ID,
@@ -29,6 +32,7 @@ import { handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/
 import { ownerTerminalAllowed } from "../src/cli/orca-conductor";
 import { handleShim, initCollaboration } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
+import activate, { deactivate } from "../src/worker/main";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -666,6 +670,51 @@ describe("the registry holds the owner actions", () => {
     expect(effectSpies.answerDecision).toHaveBeenCalledTimes(2);
     expect(effectSpies.routeCard).toHaveBeenCalledTimes(2);
   });
+});
+
+it("does not register Stop in an activated worker, even for the genuine dashboard, and issues no CLI challenge", async () => {
+  const active = new Map<string, unknown>();
+  const register = () => ({ dispose() {} });
+  const host = {
+    api: { major: 1, minor: 9 },
+    host: { has: () => true, call: vi.fn(async (method: string) => {
+      if (method === "project.list") return { projects: [] };
+      if (method === "workspace.list") return { workspaces: [] };
+      if (method === "settings.get") return { settings: {} };
+      return null;
+    }) },
+    panels: { post() {}, handle(name: string, handler: unknown) { active.set(name, handler); return register(); } },
+    storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
+    hooks: { on: register }, events: { on: register }, commands: { register }, log() {},
+  };
+  const home = await realpath(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  try {
+    const workerRoot = await realpath(fileURLToPath(new URL("../src", import.meta.url)));
+    await mkdir(join(home, ".orca-conductor"), { mode: 0o700 });
+    const activationStore = new Store(dataDir(workerRoot, process.platform, home));
+    const input = { runId: "R00000001" };
+    await activationStore.create({ ...createRun({ id: input.runId, leadAgentId: "lead", workspaceId: "ws",
+      mode: "team", title: "Not recoverable in production", now: startedAt }),
+      stop: { operationId: "isolated-stop", approvedAt: startedAt, phase: "claimed", targets: [],
+        binding: { runId: input.runId, runCreatedAt: startedAt, leadId: "lead", leadCreatedAt: startedAt, leadSessionId: null,
+          projectId: "repo", workspaceId: "ws", worktreePath: workspace } },
+    });
+    await activate(host as unknown as OrcaWorker, { cliPath: join(root, "no-orca"), scheduledIntake: false });
+    expect(active.has("api.pendingGrants")).toBe(true);
+    expect(active.has("api.stopRun")).toBe(false);
+    expect(OWNER_ACTION_NAMES).not.toContain("stopRun");
+    expect((await activationStore.readReservedRun(input.runId))?.stop?.phase).toBe("claimed");
+    await expect(registry.request({ action: "stopRun", input })).resolves.toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+    await expect(pending()).resolves.toEqual([]);
+    const command = await handleShim({ command: "stopRun", terminalId: "lead", input, workspaceId: null, userDataPath: null, cwd: workspace });
+    expect(command.isError).toBe(true);
+    expect(host.host.call.mock.calls.map(([method]) => method)).not.toContain("terminal.close");
+  } finally {
+    deactivate();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("the named socket dispatcher", () => {

@@ -17,7 +17,7 @@ type MetaRow = {
 export function boardRunMeta(row: MetaRow, now: number): string {
   if (row.kind === "starting") return [row.meta.detail, row.team].filter(Boolean).join(" · ");
   const factory = row.factory && factoryParts(row.factory);
-  const endReason = row.endReason === "stopped" ? "Stopped by you" : row.endReason ? t(`runEnd.reason.${row.endReason}`) : null;
+  const endReason = row.endReason ? t(`runEnd.reason.${row.endReason}`) : null;
   return [
     row.meta.where || factory?.where || "One-off · no workstream",
     factory?.round,

@@ -10,6 +10,7 @@ import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAME
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { createBoardOwner } from "../src/worker/board-owner";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
@@ -1329,6 +1330,41 @@ describe("members that ride Orca's orchestration", () => {
     expect(on.calls.some((args) => args.slice(0, 2).join(" ") === "orchestration worker-stop" && args.join(" ").includes("ctx_stop"))).toBe(true);
     expect(closed).toHaveBeenCalledWith("term_d4");
     expect(store.get(run.id)!.status).toBe("closed");
+  });
+
+  it("keeps a late member out of the team and its dispatches after Stop run", async () => {
+    const session = { ...lead("delegation"), projectId: "proj", launchId: "lead-launch" };
+    await store.setLead(session);
+    // The test project uses lib ES2023, before Promise.withResolvers.
+    let admitted!: () => void;
+    let release!: () => void;
+    const atHost = new Promise<void>((resolve) => { admitted = resolve; });
+    const replied = new Promise<void>((resolve) => { release = resolve; });
+    const launch = on.launch.bind(on);
+    vi.spyOn(on, "launch").mockImplementationOnce(async (input) => { admitted(); await replied; return launch(input); });
+    const interrupt = vi.fn(async () => "closed" as const);
+    const action = createBoardOwner({ store, items: new WorkItems(store.dir), clock: () => new Date().toISOString(),
+      workspaces: async () => [{ id: "w", kind: "worktree", name: "test", projectId: "proj", path: root, branch: "work", hostId: "local" }],
+      cleanup: { probe: async () => "live", interrupt, fenceAttached: async () => "settled" },
+    });
+    const delegating = shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes" }] });
+    try {
+      await Promise.race([atHost, delegating.then((result) => { throw new Error(result.text ?? "The member never reached the host."); })]);
+      const run = store.leadRun("lead1", true)!;
+      const operation = { projectId: "proj", operationId: "stop-late-member", principal: { type: "owner", via: "panel", osUser: "owner" } as const };
+      expect(await action.execute(await action.prepare({ runId: run.id }), operation)).toMatchObject({ ok: true, failed: [{ kind: "launch" }] });
+      release();
+      await delegating;
+      const memberId = on.launched[0]!.terminalId;
+      expect(store.member(memberId)).toBeUndefined();
+      expect(store.get(run.id)?.members).toEqual([]);
+      expect(on.callsOf("orchestration dispatch")).toEqual([]);
+      await action.recover();
+      expect(interrupt.mock.calls).toEqual([
+        [expect.objectContaining({ id: "lead1" }), expect.objectContaining({ runId: run.id })],
+        [expect.objectContaining({ id: memberId }), expect.objectContaining({ runId: run.id })],
+      ]);
+    } finally { release(); await delegating; }
   });
 
   it("types into a terminal member rather than sending to its dispatch", async () => {

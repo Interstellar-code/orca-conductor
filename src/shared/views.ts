@@ -1,6 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
-import type { EndReason, PendingBrief, Run, RunOutcome } from "./collab";
+import type { EndReason, PendingBrief, Run, RunOutcome, StopSummary } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -447,6 +447,7 @@ export interface RunDetail extends RunEndFields {
   id: string;
   itemId: string | null;
   factory?: RunFactory;
+  stopCleanup?: StopSummary;
   /** Navigation context resolved from persisted run/session identity, never from the focused workspace. */
   boardLocator?: {
     projectId: string | null;

@@ -73,6 +73,29 @@ afterEach(() => {
 });
 
 describe("archiving ended runs", () => {
+  it("excludes unfinished Stop from both archive paths until cleanup completes", async () => {
+    const id = runId(900);
+    await store.setLead({ ...lead(root, "Archive"), projectId: "repo" });
+    await store.create({ ...createRun({ id, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Stop", now: T }),
+      leadCreatedAt: T });
+    const binding = { runId: id, runCreatedAt: T, leadId: "lead1", leadCreatedAt: T, leadSessionId: null,
+      projectId: "repo", workspaceId: "w", worktreePath: root };
+    await store.claimStop(binding, "stop", T, () => []);
+    await store.mutate(id, (run) => ({ ...endRun(run, { endReason: "stopped", now: T }), stop: { ...run.stop!, phase: "lead-ended" } }),
+      { stopOperationId: "stop" });
+    for (let index = 1; index <= 81; index++) await store.create({ ...closedRun(runId(index), "2026-12-02T00:00:00.000Z"), leadAgentId: "other" });
+    await store.archiveEnded(T);
+    expect(store.archivedRuns()).toHaveLength(1);
+    expect(store.archivedRuns()[0]?.id).not.toBe(id);
+    await expect(store.archiveRun(id)).rejects.toThrow("pending Stop cleanup");
+    await store.mutate(id, (run) => ({ ...run, stop: { ...run.stop!, phase: "complete" } }), { stopOperationId: "stop" });
+    await store.archiveEnded(T);
+    const fresh = new Store(store.dir);
+    await fresh.load();
+    expect(fresh.archivedRuns().find((row) => row.id === id)).toMatchObject({ endReason: "stopped" });
+    expect(await fresh.readArchived(id)).toMatchObject({ stop: { phase: "complete" } });
+  });
+
   it("moves only the closed runs past the newest 80, oldest by endedAt (falling back to updatedAt) first, and writes index.json", async () => {
     // 83 closed runs: 3 oldest go to the archive, newest 80 stay in runs/.
     const closed: Run[] = [];

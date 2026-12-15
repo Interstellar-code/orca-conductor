@@ -408,7 +408,7 @@ export class WorkItems {
   private write(record: ItemRecord): Promise<void> {
     const { id } = record.item;
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
-    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`);
+    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`, undefined, record.item.flow?.takenOver?.reason === "stopped");
   }
 
   /**

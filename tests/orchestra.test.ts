@@ -59,7 +59,7 @@ describe("Orchestra over a stub adapter", () => {
     const { adapter, calls } = stub((args) => (args[1] !== "send" ? {} : followUp ? { delivery: "follow_up", followUpOf: "ctx_a", dispatchId: "ctx_b", taskId: "task_b", state: "ready" } : { delivery: "mail", state: "running" }));
     expect(await detectOrchestration(adapter)).toBe(true);
     const orchestra = new Orchestra(adapter, (id) => (id === "lead1" ? "term_lead" : null));
-    expect(await orchestra.send("ctx_a", "lead1", "Conductor", "Check the header.")).toEqual({ delivery: "follow_up", dispatchId: "ctx_b", followUpOf: "ctx_a", state: "ready" });
+    expect(await orchestra.send("ctx_a", "lead1", "Conductor", "Check the header.")).toEqual({ delivery: "follow_up", dispatchId: "ctx_b", followUpOf: "ctx_a", state: "ready", taskId: "task_b" });
     expect(calls.at(-1)).toEqual(["orchestration", "send", "--from", "term_lead", "--to", "dispatch:ctx_a", "--subject", "Conductor", "--body", "Check the header."]);
     followUp = false;
     expect(await orchestra.send("ctx_a", "lead1", "Conductor", "Again.")).toEqual({ delivery: "mail", dispatchId: "ctx_a", followUpOf: "ctx_a", state: "running" });

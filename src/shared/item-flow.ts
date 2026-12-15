@@ -133,6 +133,7 @@ export const itemFlowSchema = z.strictObject({
   }).nullable(),
   takenOver: z.strictObject({
     at: z.string(), worktreePath: z.string().nullable(),
+    reason: z.literal("stopped").optional(),
     cleanup: z.strictObject({
       operationId: id, runId: id.nullable(), leadId: id.nullable(), workspaceId: id.nullable(),
       terminals: z.array(id), closed: z.array(id), finished: z.boolean(),

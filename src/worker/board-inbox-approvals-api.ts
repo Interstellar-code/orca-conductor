@@ -57,10 +57,11 @@ export function createBoardInboxApprovalsReads(deps: {
         rows.push({
           projectId, itemId: item.id, label: itemLabel(item), title: item.title,
           workstream: definition?.flow.name ?? flow.workstream ?? "", block: block?.title ?? flow.block,
-          parkedAt: marker.at, parkedBy: marker.cleanup?.runId && deps.runReason(marker.cleanup.runId) === "stopped" ? "stopped" : "taken-over",
+          parkedAt: marker.at, parkedBy: marker.reason ?? (marker.cleanup?.runId && deps.runReason(marker.cleanup.runId) === "stopped" ? "stopped" : "taken-over"),
           worktreePath: marker.worktreePath, workspaceId: marker.cleanup?.workspaceId ?? item.workspaceId,
           seq: flow.seq, canReturn: available && !busy && !cleaning,
-          why: cleaning ? "Take over has not finished closing the old run." : !available ? "The workstream is unavailable."
+          why: cleaning ? marker.reason === "stopped" ? "Stop has not finished cleaning up the old run." : "Take over has not finished closing the old run."
+            : !available ? "The workstream is unavailable."
             : busy ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
           lands,
         });

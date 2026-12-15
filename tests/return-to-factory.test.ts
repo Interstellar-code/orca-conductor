@@ -80,10 +80,10 @@ it("does not return an item from outside the verified project", async () => {
   expect((await items.get(item.id))?.flow?.takenOver).not.toBeNull();
 });
 
-it("does not restart a stage while takeover is still closing the old run", async () => {
+it.each([undefined, "stopped"] as const)("does not restart a stage with unfinished cleanup (reason %s)", async (reason) => {
   const item = await parked();
   const flow = item.flow!;
-  await items.setFlowState(item.id, { ...flow, takenOver: { ...flow.takenOver!, cleanup: {
+  await items.setFlowState(item.id, { ...flow, takenOver: { ...flow.takenOver!, reason, cleanup: {
     operationId: "old-takeover", runId: "R00000001", leadId: "lead", workspaceId: null,
     terminals: ["lead"], closed: [], finished: false,
   } } }, "needs", at);

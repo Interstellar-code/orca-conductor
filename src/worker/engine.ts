@@ -101,6 +101,7 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
         seen.add(nextRun.id);
         run = nextRun;
       }
+      if (run.stop) return null;
       return run.status === "closed" ? { ...key, type: "stage-closed", runId: run.id, previous, outcome: run.outcome,
         by: run.outcomeBy, endReason: run.endReason, tasks: run.tasks, note: run.outcomeNote ?? "", planPath: run.plan?.path ?? null,
         files: [...new Set(run.tasks.flatMap(({ files }) => files))], at: run.endedAt ?? run.updatedAt }

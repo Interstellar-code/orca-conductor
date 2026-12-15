@@ -24,7 +24,7 @@ function fixture() {
   let pollError = false;
   let saveError = false;
   let closes = 0;
-  const store = { async mutate(_id: string, change: (run: Run) => Run) {
+  const store = { get: () => run, async mutate(_id: string, change: (run: Run) => Run) {
     const next = change(run);
     if (next === run) return run;
     if (saveError) throw new Error("save failed");

@@ -41,6 +41,7 @@ import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
+import { createBoardOwner, type StopCleanupPort } from "./board-owner";
 import { registerInboxReview } from "./inbox-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
@@ -74,9 +75,11 @@ const debugStatus = false;
 
 // The worker activation and restart tests are the enablement gate for the original receipt port.
 const SCHEDULED_INTAKE_VERIFIED = true;
-type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean };
+type ActivateOptions = { cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
+  /** Isolated recovery seam. Production supplies neither this port nor a Stop request handler. */
+  stopCleanup?: StopCleanupPort };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -136,6 +139,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
     const clock = () => new Date().toISOString();
+    const stop = stopCleanup && createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup,
+      workspaces: () => adapter.listWorkspaces() });
+    await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
@@ -206,6 +212,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
+    if (stop) closers.push(engine.onTick("stop-cleanup", stop.recover));
     closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
       recoverFactoryAudit));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
