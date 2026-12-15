@@ -1367,6 +1367,36 @@ describe("members that ride Orca's orchestration", () => {
     } finally { release(); await delegating; }
   });
 
+  it.each(["terminal", "chat"] as const)("acknowledges a delivered %s message after the lead changes", async (surface) => {
+    expect(await detectOrchestration(on)).toBe(true);
+    const id = "term_ack";
+    await memberRun(id, "ctx_ack", surface);
+    on.idle(id);
+    const replaceLead = async () => {
+      const current = store.lead("lead1")!;
+      await store.setLead({ ...current, createdAt: new Date(Date.parse(current.createdAt) + 1).toISOString() });
+    };
+    if (surface === "terminal") {
+      const send = on.send.bind(on);
+      vi.spyOn(on, "send").mockImplementationOnce(async (terminalId, text) => {
+        const accepted = await send(terminalId, text);
+        await replaceLead();
+        return accepted;
+      });
+    } else {
+      on.responses.set("orchestration send", async () => {
+        await replaceLead();
+        return { delivery: "follow_up", dispatchId: "ctx_late", taskId: "task_late" };
+      });
+    }
+
+    const reply = await shim("lead1", "send", { agentId: id, message: "Check the header again." });
+    expect(reply.isError).toBe(false);
+    expect(store.member(id)?.dispatchId).toBe("ctx_ack");
+    if (surface === "terminal") expect(on.sent.filter((entry) => entry.terminalId === id)).toHaveLength(1);
+    else expect(on.callsOf("orchestration send")).toHaveLength(1);
+  });
+
   it("types into a terminal member rather than sending to its dispatch", async () => {
     const run = await memberRun("term_d6", "ctx_typed");
     on.idle("term_d6");

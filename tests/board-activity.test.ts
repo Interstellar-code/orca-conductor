@@ -18,7 +18,7 @@ const actions = {
     run: [
       "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over", "paused", "resumed",
       "settings-changed", "reopened", "follow-up-started", "returned-to-factory", "workstream-saved",
-      "workstream-renamed", "workstream-deleted",
+      "workstream-renamed", "workstream-deleted", "stopped",
     ],
     hidden: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
   },

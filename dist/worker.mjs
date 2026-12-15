@@ -31777,8 +31777,7 @@ async function sendMember(id9, text2, valid = () => true) {
         };
       });
       if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run.id, effectId, endpoint);
-      if (!allowed()) return false;
-      noteAgentWorking(id9);
+      if (allowed()) noteAgentWorking(id9);
       return true;
     }
   }
@@ -31786,7 +31785,7 @@ async function sendMember(id9, text2, valid = () => true) {
   if (!await isIdleAgent(id9, workspaceId) || !allowed()) return false;
   const typed = await orca().send(id9, text2);
   if (typed && allowed() && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
-  return typed && allowed();
+  return typed;
 }
 async function sendIfIdle(id9, text2, valid = () => true) {
   if (store.member(id9)) return sendMember(id9, text2, valid);

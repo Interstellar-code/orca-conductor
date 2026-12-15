@@ -539,8 +539,7 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
           orcaTaskId: sent.taskId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
       });
       if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
-      if (!allowed()) return false;
-      noteAgentWorking(id);
+      if (allowed()) noteAgentWorking(id);
       return true;
     }
   }
@@ -549,7 +548,8 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
   const typed = await orca().send(id, text);
   // Typed into the agent by the plugin: its dispatch speaks of an earlier turn from now on.
   if (typed && allowed() && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
-  return typed && allowed();
+  // The generation check fences bookkeeping, not a delivery already acknowledged by Orca.
+  return typed;
 }
 
 /** Sends to an idle agent only, so a message never interrupts a turn; returns whether it went in. */
