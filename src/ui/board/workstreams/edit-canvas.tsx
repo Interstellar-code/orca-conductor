@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Controls, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals, type Connection, type Edge, type Node, type NodeProps, type OnEdgesChange, type OnNodesChange, type ReactFlowInstance } from "@xyflow/react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MarkerType, MiniMap, ReactFlow, type Connection, type OnEdgesChange, type OnNodesChange, type ReactFlowInstance } from "@xyflow/react";
 import type { Flow, FlowBlock, FlowLink } from "../../../shared/workstream-flow";
 import type { WorkstreamDraft, WorkstreamDraftRequest } from "../../../shared/workstream-draft";
 import { validateFlow } from "../../../shared/workstream-validate";
@@ -13,7 +13,8 @@ import { useLeaveGuard } from "../leave-guard";
 import type { BoardGo } from "../tabs";
 import { BlockFields, scopedCommands, type EditContext } from "./inspector-shell";
 import { cloneDraft, duplicateBlock, freeId, newBlock, outgoingBranches, removeBlock, setLink, slugFor, type Draft, type PaletteKind } from "./edit-model";
-import { buildFlowModel, type FlowNode } from "./model";
+import { buildFlowModel, type FlowModelInput } from "./model";
+import { edgeTypes, liveText, nodeTypes, type WorkstreamEdge, type WorkstreamNode } from "./flow-elements";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
 const draftError = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -32,40 +33,17 @@ const paletteType = "application/wf";
 const branchText = { next: "leadsTo", yes: "yesLeadsTo", no: "noLeadsTo", approved: "approvedLeadsTo", changes: "changesLeadTo" } as const;
 const branchTone = { next: "--muted-fg", yes: "--ok", no: "--c-plans", approved: "--ok", changes: "--c-plans", cross: "--muted-fg" } as const;
 const sourceHandle = { next: "out", yes: "yes", no: "no", approved: "yes", changes: "no" } as const;
-type EditorNode = Node<{ view: FlowNode; branches: readonly FlowLink["on"][]; problems: number }, "flowBlock">;
-
-function EditNode({ id, data: { view, branches, problems }, selected }: NodeProps<EditorNode>) {
-  const { kind, mode, stage, title, lines, target } = view;
-  const diamond = kind === "decision" || kind === "gate" || (kind === "command" && mode === "check");
-  const pill = kind === "start" || kind === "end" || kind === "external";
-  const positive = branches.find(branch => branch === "yes" || branch === "approved");
-  const negative = branches.find(branch => branch === "no" || branch === "changes");
-  const updateInternals = useUpdateNodeInternals();
-  useLayoutEffect(() => { updateInternals(id); }, [id, mode, updateInternals]);
-  return <div className={`wf-edit-node wf-node-${view.tone}${diamond ? " wf-edit-diamond" : pill ? " wf-edit-pill" : ""}${selected ? " wf-edit-selected" : ""}`}>
-    <div className="wf-edit-node-shape" />
-    <div className="wf-node-body">
-      <div className="wf-node-head"><strong className="wf-node-title" title={title}>{title}</strong>{stage && <span className="wf-stchip">{t("board.workstreams.stage", { stage })}</span>}</div>
-      {lines.map((line, i) => line && <span className="wf-node-detail" key={i} title={line}>{line}</span>)}
-      {problems > 0 && <span className="wf-edit-problem" title={text("problemCount", { count: problems })}>⚠ {problems}</span>}
-    </div>
-    <Handle type="target" position={Position.Left} id="in" isConnectable={!target} />
-    {!target && <>
-      <Handle type="target" position={Position.Top} id="top" className="wf-edit-secondary-handle" isConnectable={false} />
-      <Handle type="target" position={Position.Bottom} id="back" className="wf-edit-secondary-handle" isConnectable={false} />
-      <Handle type="target" position={Position.Right} id="in2" className="wf-edit-secondary-handle" isConnectable={false} />
-    </>}
-    {branches.includes("next") && <Handle type="source" position={Position.Right} id="out" aria-label={text("leadsTo")} />}
-    {positive && <Handle type="source" position={Position.Right} id="yes" className="wf-edit-yes" aria-label={text(branchText[positive])} />}
-    {negative && <Handle type="source" position={Position.Bottom} id="no" className="wf-edit-no" aria-label={text(branchText[negative])} />}
-    {branches.length > 0 && <Handle type="source" position={Position.Left} id="out2" className="wf-edit-secondary-handle" isConnectable={false} />}
-  </div>;
-}
-const nodeTypes = { flowBlock: EditNode };
-
-function blockTitle(flow: Flow | undefined, id: string): string {
-  return flow?.blocks.find(block => block.id === id)?.title ?? id;
-}
+const directions = [
+  ["ArrowLeft", "panLeft", "←", -1, 0],
+  ["ArrowUp", "panUp", "↑", 0, -1],
+  ["ArrowDown", "panDown", "↓", 0, 1],
+  ["ArrowRight", "panRight", "→", 1, 0],
+] as const;
+const minZoom = .3;
+const maxZoom = 1.6;
+const zoomStep = 1.15;
+const miniColors: Record<string, string> = { team: "--wf-info", primary: "--primary", gate: "--c-plans", command: "--wf-command", end: "--ok" };
+const viewText = (key: string) => t(`board.workstreams.${key}`);
 
 type ImpactRequest = Parameters<typeof call<"workstreamImpact">>[1];
 type ImpactResult = Awaited<ReturnType<typeof call<"workstreamImpact">>>;
@@ -148,15 +126,31 @@ function ImpactPreview({ projectId, id, baseDigest, path, flow, kind, reviewAvai
   </dialog>;
 }
 
-export type DraftCanvasProps = {
-  draft: WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean };
+type WorkstreamCanvasProps = {
+  draft: (WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean; initialDirty?: boolean }) | null;
   projectId: string; path: string; flows: Record<string, Flow>; occupied: ReadonlySet<string>; running?: readonly WorkstreamRunningItem[];
+  view: FlowModelInput & { id: string }; savedModel: ReturnType<typeof buildFlowModel>; selectedId: string | null;
+  onSelect(id: string | null): void; onCross(target: { workstream: string; block: string }): void;
+  rail: ReactNode; inspector: ReactNode;
   go: BoardGo; fork(draft: Draft): void; close(): void; applied(result: WorkstreamApplied, warning?: string): void;
 };
 
-export function DraftCanvas({ draft, projectId, path: originalPath, flows, occupied, running, go, fork, close, applied }: DraftCanvasProps) {
-  const { sessionId, id: originalId, baseDigest, flow: source, originalName, recovered, initialProblems = false } = draft;
-  const [flow, setFlow] = useState(source);
+export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, occupied, running, view, savedModel, selectedId, onSelect, onCross,
+  rail, inspector, go, fork, close, applied }: WorkstreamCanvasProps) {
+  const { sessionId, id: originalId = view.id, baseDigest = null, flow: source = view.flow,
+    originalName = view.flow.name, recovered, initialProblems = false, initialDirty = false } = draft ?? {};
+  const editable = draft !== null;
+  const canvasId = useId();
+  const [edited, setEdited] = useState<{ sessionId: string; flow: Flow }>();
+  const flow = edited && edited.sessionId === sessionId ? edited.flow : source;
+  function setFlow(next: Flow | ((current: Flow) => Flow)) {
+    if (!sessionId) return;
+    setEdited(current => {
+      const prior = current?.sessionId === sessionId ? current.flow : source;
+      const updated = typeof next === "function" ? next(prior) : next;
+      return updated === prior ? current : { sessionId, flow: updated };
+    });
+  }
   const [selection, select] = useState<{ block: string } | { edge: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState<"discard" | "remove" | "clone" | null>(null);
@@ -169,7 +163,29 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
   const [clearError, setClearError] = useState("");
   const requestedBackup = useRef(false);
   const clearRequest = useRef<Promise<void> | null>(null);
+  const added = useRef(0);
+  const usedIds = useRef(new Set<string>());
+  const focusInitialProblem = useRef(initialProblems);
+  useLayoutEffect(() => {
+    if (!sessionId) return;
+    select(selectedId ? { block: selectedId } : null);
+    setConfirm(null);
+    setNotice("");
+    setPreview(null);
+    setBackup(recovered ? "saved" : null);
+    setClearError("");
+    setClearing(false);
+    setShowProblems(initialProblems);
+    setContext(null);
+    setContextError(false);
+    focusInitialProblem.current = initialProblems;
+    requestedBackup.current = false;
+    clearRequest.current = null;
+    usedIds.current = new Set(source.blocks.map(block => block.id));
+    added.current = 0;
+  }, [sessionId]);
   useEffect(() => {
+    if (!sessionId) return;
     let active = true;
     void call("workstreamEditContext", { projectId }).then(result => {
       if (!active) return;
@@ -177,17 +193,16 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
       else setContextError(true);
     }, () => { if (active) setContextError(true); });
     return () => { active = false; };
-  }, [projectId]);
+  }, [projectId, sessionId]);
   const canvas = useRef<HTMLDivElement>(null);
-  const instance = useRef<ReactFlowInstance<EditorNode, Edge> | null>(null);
-  const added = useRef(0);
-  const usedIds = useRef(new Set(source.blocks.map(block => block.id)));
-  const isNew = baseDigest === null;
+  const instance = useRef<ReactFlowInstance<WorkstreamNode, WorkstreamEdge> | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const isNew = editable && baseDigest === null;
   const id = isNew && flow.name !== originalName ? freeId(slugFor(flow.name), occupied) : originalId;
   const path = isNew ? `.conductor/workstreams/${id}.flow.json` : originalPath;
-  const dirty = isNew || recovered === true || flow !== source;
+  const dirty = editable && (initialDirty || recovered === true || flow !== source);
   useLayoutEffect(() => {
-    if (!dirty || (recovered && flow === source) || clearRequest.current) return;
+    if (!sessionId || !dirty || (recovered && flow === source) || clearRequest.current) return;
     let active = true;
     requestedBackup.current = true;
     setBackup("pending");
@@ -203,7 +218,7 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
       setClearing(true);
       setClearError("");
       // The worker serializes draft requests per project, including stores still in flight.
-      const request = recovered || requestedBackup.current ? mutateDraft({ action: "discard", projectId, sessionId }) : Promise.resolve();
+      const request = sessionId && (recovered || requestedBackup.current) ? mutateDraft({ action: "discard", projectId, sessionId }) : Promise.resolve();
       clearRequest.current = request.then(() => undefined).catch(reason => {
         clearRequest.current = null;
         setClearing(false);
@@ -218,7 +233,7 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
     catch (reason) { setClearError(text("recoveryClearFailed", { message: draftError(reason) })); return false; }
     then();
   }
-  const block = selection && "block" in selection ? flow.blocks.find(row => row.id === selection.block) : undefined;
+  const block = editable && selection && "block" in selection ? flow.blocks.find(row => row.id === selection.block) : undefined;
   const items = !isNew && block ? running?.filter(row => row.blockId === block.id) ?? [] : [];
   const destinations = block ? [[id, flow] as const, ...Object.entries(flows).filter(([key]) => key !== id)].map(([key, target]) => ({
     id: key, name: target.name, blocks: target.blocks.filter(row => row.kind !== "start" && !(key === id && row.id === block.id)),
@@ -226,8 +241,10 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
   const discardPrompt = text("discardConfirm", { name: originalName });
   const full = flow.blocks.length >= 60;
   useLeaveGuard(dirty, discardPrompt, () => discard(close));
-  const model = useMemo(() => buildFlowModel({ flow, id, flows }), [flow, id, flows]);
+  const model = useMemo(() => flow === view.flow ? savedModel : buildFlowModel({ ...view, flow, id, stages: undefined }),
+    [view, savedModel, flow, id]);
   const problems = useMemo(() => {
+    if (!editable) return [];
     const commands = context ? scopedCommands(context, id) : [];
     const rows = validateFlow(flow, context ? {
       workstreamId: id, flows, gates: context.gates,
@@ -243,20 +260,21 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
       if (!row.title.trim()) rows.push({ blockId: row.id, code: "TITLE_REQUIRED", text: text("blockNameRequired", { id: row.id }) });
     }
     return rows;
-  }, [flow, context, flows, id]);
-  const focusInitialProblem = useRef(initialProblems);
+  }, [editable, flow, context, flows, id]);
   useEffect(() => {
-    if (!context || !focusInitialProblem.current) return;
+    if (!editable || !context || !focusInitialProblem.current) return;
     focusInitialProblem.current = false;
     const first = problems.find(problem => problem.blockId)?.blockId;
     if (first) focusBlock(first);
   });
+  const showWarnings = editable && (!isNew || dirty || showProblems);
   const problemCounts = new Map<string, number>();
-  for (const problem of problems) {
+  for (const problem of editable ? (showWarnings ? problems : []) : model.problems) {
     if (problem.blockId) problemCounts.set(problem.blockId, (problemCounts.get(problem.blockId) ?? 0) + 1);
   }
   const branches = new Map(flow.blocks.map(row => [row.id, outgoingBranches(row)]));
-  const nodes: EditorNode[] = model.nodes.map(view => {
+  const activeBlock = editable ? block?.id : selectedId;
+  const nodes: WorkstreamNode[] = model.nodes.map(view => {
     const external = view.target;
     if (external) {
       const target = external.workstream === id ? flow : flows[external.workstream];
@@ -264,23 +282,25 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
       view = { ...view, title: text(destination ? "crossLink" : "missingCrossLink", { workstream: target?.name ?? external.workstream, block: destination?.title ?? external.block }) };
     }
     const size = { width: view.w, height: view.h };
-    // These are fixed-size nodes. Retain the measured handles across draft
-    // projections so React Flow doesn't unmount focused edges to remeasure.
+    const selected = activeBlock === view.id;
+    const stage = !editable && view.stage ? t("board.workstreams.stage", { stage: view.stage }) : "";
+    const details = [...view.lines, ...view.tags, view.live && liveText(view.live), view.problem?.text].filter(Boolean).join(" · ");
     return { id: view.id, type: "flowBlock", position: { x: view.x, y: view.y }, style: size, measured: size,
-      data: { view, branches: branches.get(view.id) ?? [], problems: problemCounts.get(view.id) ?? 0 }, ariaLabel: view.title,
-      selected: selection !== null && "block" in selection && selection.block === view.id,
-      draggable: !external, selectable: !external, focusable: !external };
+      data: { view, branches: branches.get(view.id) ?? [], editable, problems: problemCounts.get(view.id) ?? 0 },
+      ariaLabel: stage ? `${stage} · ${view.title}` : view.title, ariaRole: "button", selected,
+      domAttributes: { "aria-describedby": undefined, "aria-description": details || undefined, "aria-pressed": selected },
+      draggable: editable && !external, selectable: editable && !external, focusable: !editable || !external };
   });
-  const links = new Map(flow.links.map(link => [link.id, link]));
-  const edges: Edge[] = model.edges.map(edge => {
-    const link = links.get(edge.id)!;
+  const graphNodes = new Map(nodes.map(node => [node.id, node.data.view]));
+  const edges: WorkstreamEdge[] = model.edges.map(edge => {
+    const from = graphNodes.get(edge.from)!, to = graphNodes.get(edge.to)!;
     const color = `var(${branchTone[edge.tone]})`;
-    return { id: edge.id, source: edge.from, target: edge.to,
-      sourceHandle: edge.fromHandle === "out2" ? "out2" : sourceHandle[link.on], targetHandle: edge.toHandle,
-      type: edge.type, label: edge.label, ariaLabel: `${blockTitle(flow, link.from)} → ${nodes.find(node => node.id === edge.to)?.data.view.title ?? link.to}`,
-      style: { stroke: color, strokeDasharray: edge.dashed ? "6 4" : undefined },
+    return { id: edge.id, source: edge.from, target: edge.to, sourceHandle: edge.fromHandle, targetHandle: edge.toHandle,
+      type: "flowLink", label: edge.label, ariaLabel: `${from.title} → ${to.title}`,
+      data: { layout: edge, from, to, live: edge.animated }, selectable: editable, focusable: editable,
+      style: { stroke: color, strokeDasharray: edge.dashed ? "7 5" : undefined },
       markerEnd: { type: MarkerType.ArrowClosed, color },
-      selected: selection !== null && "edge" in selection && selection.edge === edge.id };
+      selected: editable && selection !== null && "edge" in selection && selection.edge === edge.id };
   });
 
   function fit() {
@@ -290,14 +310,40 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
     const zoom = Math.max(.8, Math.min(1, (viewport.width - 24) / Math.max(1, width), (viewport.height - 24) / Math.max(1, height)));
     void instance.current?.setViewport({ x: 12 - x * zoom, y: Math.max(12, (viewport.height - height * zoom) / 2) - y * zoom, zoom });
   }
+  function center(id: string) {
+    const node = instance.current?.getNode(id);
+    const viewport = instance.current?.getViewport();
+    if (node && viewport) void instance.current?.setCenter(node.position.x + (node.measured?.width ?? 0) / 2,
+      node.position.y + (node.measured?.height ?? 0) / 2, { zoom: viewport.zoom });
+  }
+  useLayoutEffect(() => {
+    if (selectedId) center(selectedId);
+  }, [selectedId]);
+
+  function pan(dx: number, dy: number) {
+    const viewport = instance.current?.getViewport();
+    if (!viewport || !canvas.current) return;
+    void instance.current?.setViewport({ ...viewport, x: viewport.x - .35 * dx * canvas.current.clientWidth, y: viewport.y - .35 * dy * canvas.current.clientHeight });
+  }
+  function magnify(step: number) {
+    const viewport = instance.current?.getViewport();
+    if (viewport) void instance.current?.zoomTo(Math.min(maxZoom, Math.max(minZoom, viewport.zoom * step)));
+  }
+  const firstLink = isNew && flow.blocks.length === 2 && flow.links.length === 1 && flow.links[0].from === "in" && flow.links[0].to === "done";
   function add(kind: PaletteKind, point?: { x: number; y: number }) {
     const viewport = canvas.current?.getBoundingClientRect();
     if (full || !viewport || !instance.current) return;
     const offset = point ? 0 : Math.min(added.current++, 6) * 34;
     const position = instance.current.screenToFlowPosition(point ?? { x: viewport.left + viewport.width / 2 + offset, y: viewport.top + viewport.height / 2 + offset });
-    const next = newBlock(kind, usedIds.current, { x: Math.round(position.x), y: Math.round(position.y) });
+    const next = newBlock(kind, usedIds.current, { x: firstLink && !point ? 190 : Math.round(position.x), y: firstLink && !point ? 0 : Math.round(position.y) });
     usedIds.current.add(next.id);
-    setFlow(current => ({ ...current, blocks: [...current.blocks, next] }));
+    setFlow(current => {
+      const updated = { ...current, blocks: [...current.blocks, next] };
+      if (!firstLink) return updated;
+      const inserted = setLink(updated, "in", "next", next.id, id);
+      const positive = outgoingBranches(next)[0];
+      return positive ? setLink(inserted, next.id, positive, "done", id) : inserted;
+    });
     select({ block: next.id });
     setConfirm(null);
   }
@@ -321,10 +367,7 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
   }
   function focusBlock(id: string) {
     choose({ block: id });
-    const node = instance.current?.getNode(id);
-    const view = instance.current?.getViewport();
-    if (node && view) void instance.current?.setCenter(node.position.x + (node.measured?.width ?? 0) / 2,
-      node.position.y + (node.measured?.height ?? 0) / 2, { zoom: view.zoom });
+    center(id);
     canvas.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.focus({ preventScroll: true });
   }
   function setBranch(from: string, branch: FlowLink["on"], target: string | null) {
@@ -342,7 +385,7 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
     setConfirm(null);
     select(next);
   }
-  const changeNodes: OnNodesChange<EditorNode> = changes => {
+  const changeNodes: OnNodesChange<WorkstreamNode> = changes => {
     const positions = changes.getByType("position");
     if (positions.some(change => change.position)) setFlow(current => {
       const blocks = current.blocks.map(row => {
@@ -356,7 +399,7 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
     const picked = changes.getByType("select").find(change => change.selected);
     if (picked) choose({ block: picked.id });
   };
-  const changeEdges: OnEdgesChange<Edge> = changes => {
+  const changeEdges: OnEdgesChange<WorkstreamEdge> = changes => {
     const picked = changes.getByType("select").find(change => change.selected);
     if (picked) choose({ edge: picked.id });
   };
@@ -370,24 +413,27 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
     choose({ block: copied.id });
   }
 
-  return <>
-    <header className="wf-header wf-edit-header">
+  function activate(node: WorkstreamNode) {
+    if (editable) { if (!node.data.view.target) choose({ block: node.id }); }
+    else if (node.data.view.target) onCross(node.data.view.target);
+    else onSelect(node.id);
+  }
+  const editor = editable && <header className="wf-header wf-edit-header">
       <span className="chip">{text("editing")}</span>
       <span className="wf-swatch" style={{ backgroundColor: flow.color }} />
       <div><input className="input" aria-label={text("name")} maxLength={80} value={flow.name} disabled={clearing}
         onChange={event => setFlow({ ...flow, name: event.target.value })} /><div className="wf-saved muted">{text("file", { file: path })}</div></div>
       <div className="wf-header-actions">
         <span role="status">{text(isNew ? "unsavedNew" : dirty ? "dirty" : "clean")}</span>
-        <button type="button" className="btn sm" onClick={fit}>{text("fit")}</button>
-        {problems.length > 0 && <button type="button" className="btn sm wf-edit-problem" aria-expanded={showProblems} onClick={() => setShowProblems(value => !value)}>{text("problemCount", { count: problems.length })}</button>}
+        {showWarnings && problems.length > 0 && <button type="button" className="btn sm wf-edit-problem" aria-expanded={showProblems} onClick={() => setShowProblems(value => !value)}>{text("problemCount", { count: problems.length })}</button>}
         <button type="button" className="btn sm" disabled={clearing} onClick={() => {
-          if (dirty && problems.length) setShowProblems(true);
-          else setPreview(dirty ? "save" : "delete");
-        }}>{text(dirty ? "previewSave" : "previewDelete")}</button>
+          if ((dirty || isNew) && problems.length) setShowProblems(true);
+          else setPreview(dirty || isNew ? "save" : "delete");
+        }}>{text(dirty || isNew ? "previewSave" : "previewDelete")}</button>
         {!isNew && <button type="button" className="btn sm" disabled={clearing} onClick={() => setConfirm("clone")}>{text("clone")}</button>}
         <button type="button" className="btn sm" disabled={clearing} onClick={() => dirty ? setConfirm("discard") : close()}>{text(dirty ? "discard" : "done")}</button>
       </div>
-      <p className="muted wf-edit-draft-note">{text("draftOnly")}</p>
+      {(backup === "pending" || (backup && typeof backup === "object")) && <p className="muted wf-edit-draft-note">{text("draftOnly")}</p>}
       {backup === "pending" && <p className="wf-edit-draft-note" role="status">{text("recoveryPending")}</p>}
       {backup && typeof backup === "object" && <p className="wf-edit-draft-note" role="alert">{text("recoveryWriteFailed", { message: backup.error })}</p>}
       {clearError && <p className="wf-edit-draft-note" role="alert">{clearError}</p>}
@@ -408,24 +454,57 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
         <p>{discardPrompt}</p><button className="btn sm" type="button" disabled={clearing} onClick={() => setConfirm(null)}>{text("keepEditing")}</button>{" "}
         <button className="btn sm" type="button" disabled={clearing} onClick={() => void discard(close)}>{text("discard")}</button>
       </div>}
-    </header>
-    <div className="wf-main wf-edit-main" inert={clearing}>
-      <aside className="wf-rail" aria-label={text("blocks")}>
+    </header>;
+  return <>
+    <div className="wf-main" inert={editable && clearing}>
+      <div className="wf-rail">
+      {editable && <aside aria-label={text("blocks")}>
         <h3 className="wf-cap">{text("blocks")}</h3>
         {kinds.map(kind => <button className="wf-running wf-edit-palette" type="button" key={kind} disabled={full} draggable={!full}
           onDragStart={event => { event.dataTransfer.setData(paletteType, kind); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => add(kind)}>
           <strong>{text(kind)}</strong><small>{text(`${kind}Hint`)}</small>
         </button>)}
         <small className="wf-note">{text(full ? "full" : "paletteHint")}</small>
-      </aside>
+      </aside>}
+      {rail}
+      </div>
       <div className="wf-content">
-        <div className="wf-edit-canvas" ref={canvas} aria-label={text("draftCanvas")} role="group"
-          onDragOver={event => { if (!full && event.dataTransfer.types.includes(paletteType)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
-          onDrop={event => { const kind = kinds.find(value => value === event.dataTransfer.getData(paletteType)); if (kind) { event.preventDefault(); add(kind, { x: event.clientX, y: event.clientY }); } }}
+        <div className="wf-canvas-tools" role="group" aria-label={viewText("canvasNavigation")}>
+          {directions.map(([key, label, glyph, dx, dy]) => <button key={key} type="button" className="btn sm icon"
+            aria-label={viewText(label)} aria-controls={canvasId} onClick={() => pan(dx, dy)}>{glyph}</button>)}
+          <button type="button" className="btn sm" onClick={fit}>{text("fit")}</button>
+          <button type="button" className="btn sm icon" aria-label={viewText("zoomOut")} aria-controls={canvasId}
+            aria-disabled={zoom <= minZoom} onClick={() => magnify(1 / zoomStep)}>−</button>
+          <button type="button" className="btn sm icon" aria-label={viewText("zoomIn")} aria-controls={canvasId}
+            aria-disabled={zoom >= maxZoom} onClick={() => magnify(zoomStep)}>+</button>
+        </div>
+        <div className="wf-canvas" ref={canvas} id={canvasId} aria-label={viewText("flowCanvas")} aria-description={viewText("canvasKeys")} role="group" tabIndex={0}
+          onPointerDownCapture={event => {
+            if (event.button !== 0 || !(event.target instanceof Element) || !event.target.matches(".react-flow__pane")) return;
+            if (editable) choose(null); else if (selectedId) onSelect(null);
+          }}
+          onDragOver={event => { if (editable && !full && event.dataTransfer.types.includes(paletteType)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
+          onDrop={event => { if (!editable) return; const kind = kinds.find(value => value === event.dataTransfer.getData(paletteType)); if (kind) { event.preventDefault(); add(kind, { x: event.clientX, y: event.clientY }); } }}
           onKeyDownCapture={event => {
             const target = event.target as Element;
+            const nodeId = target.closest(".react-flow__node")?.getAttribute("data-id");
+            if ((event.key === "Enter" || event.key === " ") && nodeId && target.matches(".react-flow__node")) {
+              const node = instance.current?.getNode(nodeId);
+              if (node) { event.preventDefault(); event.stopPropagation(); activate(node); }
+              return;
+            }
+            if (event.target === event.currentTarget && !event.altKey && !event.ctrlKey && !event.metaKey) {
+              const direction = directions.find(([key]) => key === event.key);
+              if (direction) pan(direction[3], direction[4]);
+              else if (event.key === "Home") fit();
+              else if (event.key === "+" || event.key === "=") magnify(zoomStep);
+              else if (event.key === "-") magnify(1 / zoomStep);
+              else return;
+              event.preventDefault();
+              return;
+            }
             const edge = target.closest(".react-flow__edge")?.getAttribute("data-id");
-            if (event.key !== "Delete" && event.key !== "Backspace") return;
+            if (!editable || (event.key !== "Delete" && event.key !== "Backspace")) return;
             if (edge && selection && "edge" in selection && selection.edge === edge) {
               event.preventDefault();
               event.stopPropagation();
@@ -437,17 +516,22 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
               setNotice(text("keyboardRemoveBlock"));
             }
           }}>
-          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={changeNodes} onEdgesChange={changeEdges}
-            onInit={value => { instance.current = value; fit(); }} onNodeClick={(_, node) => { if (!node.data.view.target) choose({ block: node.id }); }}
-            onEdgeClick={(_, edge) => choose({ edge: edge.id })} onPaneClick={() => choose(null)} onConnect={connect}
-            minZoom={.3} maxZoom={1.6} deleteKeyCode={null} multiSelectionKeyCode={null} selectionKeyCode={null}
+          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+            onNodesChange={editable ? changeNodes : undefined} onEdgesChange={editable ? changeEdges : undefined}
+            onInit={value => { instance.current = value; fit(); if (selectedId) center(selectedId); }}
+            onViewportChange={viewport => setZoom(viewport.zoom)}
+            onNodeClick={(_, node) => activate(node)} onEdgeClick={editable ? (_, edge) => choose({ edge: edge.id }) : undefined}
+            onConnect={editable ? connect : undefined} nodesDraggable={editable} nodesConnectable={editable} edgesFocusable={editable}
+            minZoom={minZoom} maxZoom={maxZoom} deleteKeyCode={null} multiSelectionKeyCode={null} selectionKeyCode={null}
             edgesReconnectable={false} elevateNodesOnSelect={false} proOptions={{ hideAttribution: true }}>
-            <Controls showFitView={false} showInteractive={false} />
+            <MiniMap<WorkstreamNode> ariaLabel={viewText("minimap")} nodeColor={node => `var(${miniColors[node.data.view.tone] ?? "--muted-fg"})`} pannable zoomable />
           </ReactFlow>
+          {isNew && flow.blocks.length === 2 && <p className="wf-canvas-hint" role="status">{text("emptyHint")}</p>}
         </div>
-        {notice && <p className="wf-edit-notice" role="status">{notice}</p>}
-      </div>
-      {block && <aside className="wf-panel wf-edit-panel" aria-label={block.title}>
+        {editable && notice && <p className="wf-edit-notice" role="status">{notice}</p>}
+        <p className="muted wf-canvas-caption">{viewText("canvasCaption")}</p>
+        {editor}
+        {editable && block && <aside className="wf-panel wf-edit-panel" aria-label={block.title}>
         <button type="button" className="wf-close btn sm icon ghost" aria-label={t("board.workstreams.close")} onClick={() => choose(null)}>×</button>
         <h3>{block.title}</h3>
         <div className="wf-edit-fields">
@@ -482,9 +566,11 @@ export function DraftCanvas({ draft, projectId, path: originalPath, flows, occup
             <button type="button" className="btn sm" onClick={() => { setFlow(removeBlock(flow, block.id)); choose(null); }}>{text("removeBlock")}</button>
           </div>}
         </>}
-      </aside>}
+        </aside>}
+      </div>
+      {!editable && inspector}
     </div>
-    {preview && <ImpactPreview projectId={projectId} id={id} baseDigest={baseDigest} path={path} flow={flow} kind={preview}
+    {editable && preview && <ImpactPreview projectId={projectId} id={id} baseDigest={baseDigest} path={path} flow={flow} kind={preview}
       reviewAvailable={context !== null && "reviewAvailable" in context && context.reviewAvailable === true}
       close={() => setPreview(null)} applied={result => {
         void clearBackup().then(() => applied(result), reason => applied(result, text("recoveryClearFailed", { message: draftError(reason) })));

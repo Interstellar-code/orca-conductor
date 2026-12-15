@@ -4,8 +4,7 @@ import type { WorkstreamDraft } from "../../../shared/workstream-draft";
 import { t } from "../../i18n";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
-import { FlowCanvas } from "./canvas";
-import { DraftCanvas, readWorkstreamDraft } from "./edit-canvas";
+import { WorkstreamCanvas, readWorkstreamDraft } from "./edit-canvas";
 import { newDraft, type Draft } from "./edit-model";
 import { buildFlowModel } from "./model";
 import { useWorkstreams } from "./use-workstreams";
@@ -14,7 +13,7 @@ type Props = BoardTabProps & {
   projects: readonly BoardProjectView[]; defaultProjectId?: string; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode;
 };
 type ViewState = { projectId?: string; workstream?: string; block?: string; showRuns?: boolean };
-type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean };
+type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean; initialDirty?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
 
@@ -35,7 +34,6 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
 }) {
   const { value, error, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
-  const [fitKey, setFitKey] = useState(0);
   const [openError, setOpenError] = useState<string | null>(null);
   const [draft, setDraft] = useState<OpenDraft | null>(null);
   const [recovery, setRecovery] = useState<{ draft?: WorkstreamDraft | null; error?: string }>();
@@ -79,10 +77,21 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   function openDraft(id: string, flow: WorkstreamDraft["flow"], baseDigest: string | null, initialProblems?: boolean) {
     setDraft({ sessionId: crypto.randomUUID(), id, baseDigest, originalName: flow.name, flow, initialProblems });
   }
-  function startNew({ id, flow, baseDigest }: Draft) {
-    openDraft(id, flow, baseDigest);
+  function startNew({ id, flow, baseDigest }: Draft, initialDirty = false) {
+    setDraft({ sessionId: crypto.randomUUID(), id, baseDigest, originalName: flow.name, flow, initialDirty });
   }
-  const model = entry ? buildFlowModel({ flow: entry.flow, id: entry.id, live, problems: entry.problems, stages: entry.stageNumbers, settings: value?.settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now() }) : null;
+  const base = draft ?? (entry && { id: entry.id, flow: entry.flow });
+  const canvasLive = draft ? value?.live.workstreams.find(flow => flow.id === draft.id) : live;
+  const baseId = base?.id;
+  const baseFlow = entry?.id === baseId ? entry?.flow : base?.flow;
+  const baseProblems = entry?.id === baseId ? entry?.problems : undefined;
+  const baseStages = entry?.id === baseId ? entry?.stageNumbers : undefined;
+  const settings = value?.settings;
+  const view = useMemo(() => baseId && baseFlow ? {
+    flow: baseFlow, id: baseId, live: canvasLive, problems: baseProblems, stages: baseStages,
+    settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
+  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, state.showRuns, allFlows]);
+  const model = useMemo(() => view && buildFlowModel(view), [view]);
   const block = entry?.flow.blocks.find((item) => item.id === selected);
   const routeDraft = useRef("");
   useEffect(() => {
@@ -105,28 +114,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close);
   });
   const recoveryError = recovery?.error ? text("edit.recoveryReadFailed", { message: recovery.error }) : null;
-  if (draft) return <section className="wf-host">
-    {recoveryError && <p role="alert">{recoveryError}</p>}
-    <DraftCanvas key={draft.sessionId} draft={draft} projectId={projectId}
-    path={value?.flows.flows.find(flow => flow.id === draft.id)?.path ?? `.conductor/workstreams/${draft.id}.flow.json`}
-    flows={allFlows} occupied={occupied} running={value?.live.workstreams.find(flow => flow.id === draft.id)?.running} go={props.go}
-    fork={startNew} close={closeDraft} applied={(result, warning) => {
-      const count = result.returned.length;
-      const moved = count ? text("edit.savedMoved", { count }) : "";
-      if ("view" in result) {
-        const { flow, id } = result.view;
-        update({ workstream: id, block: "" });
-        setApplied({ projectId, routeKey, message: text("edit.saved", {
-          file: `.conductor/workstreams/${id}.flow.json`, blocks: flow.blocks.length, links: flow.links.length,
-        }) + moved, warning: [result.eventError, warning].filter(Boolean).join(" ") });
-      } else {
-        update({ workstream: "", block: "" });
-        setApplied({ projectId, routeKey, message: text("edit.deleted", { name: draft.originalName }) + moved, warning });
-      }
-      closeDraft();
-      retry();
-    }} /></section>;
-  if (loading || !recovery || recovery.draft) return <p role="status">{text("loading")}</p>;
+  if (!draft && ((loading && !value) || !recovery || recovery.draft)) return <p role="status">{text("loading")}</p>;
   const projectPicker = "allProjects" in props.scope && props.projects.length > 1 &&
     <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>;
   return <section className="wf-host">
@@ -139,35 +127,53 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     {!value && projectPicker}
     {value && <>
       <header className="wf-header">
-        {projectPicker}
+        {projectPicker && <div inert={!!draft} className="wf-picker">{projectPicker}</div>}
         <div className="wf-picker">
-          <nav className="wf-ws" aria-label="Workstreams">
-            {value.flows.flows.map((flow) => <button className={entry?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={entry?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
+          <nav className="wf-ws" aria-label="Workstreams" inert={!!draft}>
+            {value.flows.flows.map((flow) => <button className={view?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={view?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}><span className="wf-swatch" style={{ backgroundColor: flow.flow.color }} />{flow.flow.name}</button>)}
             {value.flows.bad.map((flow) => <button className={bad?.id === flow.id ? "chip on" : "chip"} type="button" aria-pressed={bad?.id === flow.id} key={flow.id} onClick={() => update({ workstream: flow.id, block: "" })}>⚠ {flow.id}</button>)}
           </nav>
-          {entry && <button ref={draftTrigger} className="btn sm" type="button" onClick={() => openDraft(entry.id, entry.flow, entry.digest)}>{text("edit.openDraft")}</button>}
-          {value.settings && <button className="btn sm" type="button" onClick={() => startNew(newDraft(occupied))}>{text("edit.new")}</button>}
+          {entry && <button ref={draftTrigger} className="btn sm" type="button" aria-pressed={!!draft} disabled={!!draft} onClick={() => openDraft(entry.id, entry.flow, entry.digest)}>{text("edit.openDraft")}</button>}
+          {value.settings && <button className="btn sm" type="button" disabled={!!draft} onClick={() => startNew(newDraft(occupied))}>{text("edit.new")}</button>}
         </div>
         {(entry || props.headerActions) && <div className="wf-header-actions">
-          {entry && <>
+          {entry?.id === view?.id && entry && <>
             <span className="wf-saved muted">{text("savedPath", { path: entry.path })}</span>
             <label className="wf-toggle"><input type="checkbox" checked={state.showRuns !== false} onChange={(event) => update({ showRuns: event.target.checked })} /> {text("showRuns")}</label>
-            <button className="btn sm" type="button" onClick={() => setFitKey((key) => key + 1)}>Fit</button>
           </>}
           {props.headerActions}
         </div>}
       </header>
-      {!entry && !bad && (chosen ? <p role="status">Workstream not found in this project.</p> : <p>{text("noFiles")} <code>orca-conductor workstreams install development</code></p>)}
-      {bad && <div role="alert">{bad.code}: {bad.message}<p>{bad.path}</p>{bad.issuePath && <p>{bad.issuePath}</p>}</div>}
-      {entry && model && <>
-        {model.problems.length > 0 && <div role="alert" className="wf-problems"><p>{text("problems", { name: entry.flow.name, count: model.problems.length })}</p>{model.problems.map((problem, i) => <div key={i}>{problem.blockId ? <button type="button" onClick={() => update({ block: problem.blockId! })}>{problem.text}</button> : problem.text}</div>)}</div>}
-        {selected && !block && <p className="muted">{text("missingBlock", { name: entry.flow.name })}</p>}
-        <div className="wf-main">
-          <aside className="wf-rail" aria-label={text("runningNow")}>
+      {!draft && !entry && !bad && (chosen ? <p role="status">Workstream not found in this project.</p> : <p>{text("noFiles")} <code>orca-conductor workstreams install development</code></p>)}
+      {!draft && bad && <div role="alert">{bad.code}: {bad.message}<p>{bad.path}</p>{bad.issuePath && <p>{bad.issuePath}</p>}</div>}
+    </>}
+      {view && model && <>
+        {model.problems.length > 0 && <div role="alert" className="wf-problems"><p>{text("problems", { name: view.flow.name, count: model.problems.length })}</p>{model.problems.map((problem, i) => <div key={i}>{problem.blockId ? <button type="button" onClick={() => update({ block: problem.blockId! })}>{problem.text}</button> : problem.text}</div>)}</div>}
+        {!draft && selected && !block && <p className="muted">{text("missingBlock", { name: view.flow.name })}</p>}
+        <WorkstreamCanvas key={view.id} view={view} savedModel={model} draft={draft} projectId={projectId} flows={allFlows} occupied={occupied} running={canvasLive?.running}
+          path={value?.flows.flows.find(flow => flow.id === view.id)?.path ?? `.conductor/workstreams/${view.id}.flow.json`}
+          selectedId={block?.id ?? null} onSelect={id => update({ block: id ?? "" })}
+          onCross={target => update({ workstream: target.workstream, block: target.block })}
+          go={props.go} fork={next => startNew(next, true)} close={closeDraft} applied={(result, warning) => {
+            const count = result.returned.length;
+            const moved = count ? text("edit.savedMoved", { count }) : "";
+            if ("view" in result) {
+              const { flow, id } = result.view;
+              update({ workstream: id, block: "" });
+              setApplied({ projectId, routeKey, message: text("edit.saved", {
+                file: `.conductor/workstreams/${id}.flow.json`, blocks: flow.blocks.length, links: flow.links.length,
+              }) + moved, warning: [result.eventError, warning].filter(Boolean).join(" ") });
+            } else {
+              update({ workstream: "", block: "" });
+              setApplied({ projectId, routeKey, message: text("edit.deleted", { name: draft?.originalName ?? view.flow.name }) + moved, warning });
+            }
+            closeDraft();
+            retry();
+          }} rail={draft?.baseDigest !== null && <aside className="wf-running-rail" aria-label={text("runningNow")}>
             <h3 className="wf-cap">{text("runningNow")}</h3>
             {state.showRuns === false || !model.running.length
-              ? <small className="wf-note">{state.showRuns === false ? text("runsHidden") : text("nothingRunning", { name: entry.flow.name })}</small>
-              : model.running.map((row) => <button className="wf-running" type="button" aria-pressed={block?.id === row.id} key={row.id} onClick={() => update({ block: row.id })}>
+              ? <small className="wf-note">{state.showRuns === false ? text("runsHidden") : text("nothingRunning", { name: view.flow.name })}</small>
+              : model.running.map((row) => <button className="wf-running" type="button" aria-pressed={block?.id === row.id} key={row.id} disabled={!!draft} onClick={() => update({ block: row.id })}>
                 <span className={`wf-live-dot wf-live-${row.live.state}`} aria-hidden="true" />
                 <span className="wf-run-copy">
                   <strong>{row.stage && <span className="wf-stchip">{text("stage", { stage: row.stage })}</span>} {row.title}</strong>
@@ -182,12 +188,10 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
               </span>)}
             </div>
             <div className="wf-legend">
-              <span className="wf-cap">{text("now", { name: entry.flow.name })}</span>
+              <span className="wf-cap">{text("now", { name: view.flow.name })}</span>
               <span>{model.summaryLine}</span>
             </div>
-          </aside>
-          <div className="wf-content"><FlowCanvas key={JSON.stringify([projectId, entry.id])} model={model} fitKey={fitKey} selectedId={block?.id ?? null} onSelect={(id) => update({ block: id ?? "" })} onCross={(target) => update({ workstream: target.workstream, block: target.block })} /><p className="muted">{text("canvasCaption")}</p></div>
-          {block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
+          </aside>} inspector={block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
             {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
             {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label><label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
@@ -196,11 +200,9 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
             {block.kind === "end" && <p>{block.sub}</p>}
             {block.kind === "gate" && <p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p>}
             {block.kind === "command" && <p>{text("whatItDoes")}: {text(block.mode === "run" ? "runThenContinue" : "checkYesNo")}</p>}
-            {value.settingsError && <p role="alert">{text("commandsError", { message: value.settingsError })}</p>}
-            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p></div>)}{props.panelFooter}</aside>}
-        </div>
+            {value?.settingsError && <p role="alert">{text("commandsError", { message: value.settingsError })}</p>}
+            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p></div>)}{props.panelFooter}</aside>} />
       </>}
-    </>}
     {teamName && <dialog ref={modal} className="wf-modal-backdrop" aria-modal="true" aria-label={teamName}
       onCancel={(event) => { event.preventDefault(); closeTeam(); }}
       onKeyDown={(event) => {

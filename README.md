@@ -40,7 +40,7 @@ Select **Open factory** in the Conductor sidebar to open the [Factory Board](doc
 
 In **Workstreams**, drag the canvas background or use the pan and zoom buttons to navigate a wide flow. With the canvas focused, use the arrow keys to pan, **+** and **−** to zoom, and **Home** to restore **Fit**. Fit starts wide flows at the left edge without shrinking below 80%.
 
-Choose **Edit local draft** on a saved workstream or **New workstream**. Reopening the Board restores the latest backed-up draft for that project; **Discard** clears the backup without changing the saved flow.
+Choose **Edit flow** to unlock the canvas in place, or **New workstream** to start with Intake linked to End. Reopening the Board restores the latest backed-up draft for that project; **Discard** clears the backup without changing the saved flow.
 
 Preview the save or delete impact, then request the change. In the Conductor sidebar, focus the same local project, select **This project**, and confirm within 60 seconds. Review lists items that will return to the Inbox. Running teams and their worktrees are kept. Deleting keeps a copy of the file and does not change routing rules or links from other workstreams.
 
