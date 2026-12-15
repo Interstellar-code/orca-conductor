@@ -8,9 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.5] - 2026-12-15
 ### Added
-- Pause or resume all local Factory Board projects after reviewing the exact projects in the Conductor sidebar. Partial failures are reported by project.
-- Stop eligible local runs from the sidebar without deleting their worktree. Runs without verified dedicated terminals keep End.
+- Stop eligible local runs from the sidebar without deleting their worktree. Runs without verified dedicated terminals keep End ([#238](https://github.com/Interstellar-code/orca-conductor/pull/238), [#240](https://github.com/Interstellar-code/orca-conductor/pull/240)).
+- Pause or resume all local Factory Board projects after reviewing the exact projects in the Conductor sidebar. Partial failures are reported by project ([#239](https://github.com/Interstellar-code/orca-conductor/pull/239)).
+- Factory Board Inbox actions: prepare a request, publish an optional GitHub issue, send issues, sweep, and review duplicates, each confirmed in the sidebar ([#220](https://github.com/Interstellar-code/orca-conductor/pull/220), [#225](https://github.com/Interstellar-code/orca-conductor/pull/225)).
+- Edit Workstreams on the Factory Board with an impact preview and recoverable drafts. Save and Delete need sidebar confirmation ([#226](https://github.com/Interstellar-code/orca-conductor/pull/226), [#237](https://github.com/Interstellar-code/orca-conductor/pull/237)).
+- Keyboard navigation and named pan and zoom controls on the Workstreams canvas ([#223](https://github.com/Interstellar-code/orca-conductor/pull/223)).
+- Open a member's pending question from the run report ([#235](https://github.com/Interstellar-code/orca-conductor/pull/235)).
+
+### Changed
+- Workstreams uses one canvas for viewing and editing ([#222](https://github.com/Interstellar-code/orca-conductor/pull/222), [#241](https://github.com/Interstellar-code/orca-conductor/pull/241)).
+- Teams and History moved from the sidebar to the Factory Board; the sidebar keeps four tabs ([#236](https://github.com/Interstellar-code/orca-conductor/pull/236)).
+- Polished the Board's Overview and Approvals tabs ([#243](https://github.com/Interstellar-code/orca-conductor/pull/243)).
+- Compressed tracked PNGs losslessly to fit Orca's plugin size limit ([#242](https://github.com/Interstellar-code/orca-conductor/pull/242)).
+
+### Fixed
+- The Factory Board follows scope changes made in the sidebar and asks before discarding an unsaved team draft ([#221](https://github.com/Interstellar-code/orca-conductor/pull/221)).
+- Scheduled factory and intake sweeps hold the work lock for less time and no longer overlap ([#224](https://github.com/Interstellar-code/orca-conductor/pull/224)).
+- Board Teams, Runs, Settings, Archive, and Activity: selection, refresh, error, and navigation fixes ([#227](https://github.com/Interstellar-code/orca-conductor/pull/227), [#228](https://github.com/Interstellar-code/orca-conductor/pull/228), [#229](https://github.com/Interstellar-code/orca-conductor/pull/229), [#230](https://github.com/Interstellar-code/orca-conductor/pull/230), [#231](https://github.com/Interstellar-code/orca-conductor/pull/231)).
+- Workstreams camera jumps and focus in the team summary dialog ([#232](https://github.com/Interstellar-code/orca-conductor/pull/232)).
+
+See the [0.12.5 release notes](docs/releases/0.12.5.md).
 
 ## [0.12.1] - 2026-12-14
 ### Added
