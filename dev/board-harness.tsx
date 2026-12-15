@@ -9,6 +9,7 @@ import { BoardShell } from "../src/ui/board/shell";
 import { BoardStrip } from "../src/ui/board/strip";
 import type { BoardScope, BoardTabProps, BoardTabs } from "../src/ui/board/tabs";
 import { useBoardData, type BoardReads } from "../src/ui/board/use-board-data";
+import { useBulkFactory } from "../src/ui/board/use-bulk-factory";
 import { t } from "../src/ui/i18n";
 import { Button, Empty, Spinner, useNow } from "../src/ui/kit";
 import { call, orca } from "../src/ui/orca";
@@ -130,18 +131,20 @@ function FixtureBoard({ projectId }: { projectId: string }) {
     selection === "all" ? { allProjects: true } : selection === "project" && project ? { projectId } : null,
   [selection, project, projectId]);
   const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects);
+  const bulk = useBulkFactory(selection === "all", projects, data, loading, refreshKey, refresh);
   const now = useNow();
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation}
     scope={scope ?? { projectId }} refreshKey={refreshKey}
     renderHeader={({ go, hasTab }) => <>
       <BoardHeader projectName={project?.name} projectMissing={selection === "project" && !project}
-        scope={selection} selectScope={setSelection} data={data} now={now}
-        loading={loading || (selection === null && scopeError === null)} refresh={refresh}
+        scope={selection} selectScope={setSelection} data={bulk.data} now={now}
+        loading={loading || (selection === null && scopeError === null)} refresh={refresh} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={hasTab("approvals") ? () => go({ tab: "approvals" }) : undefined}
         openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined} />
+      {bulk.notice}
       {scopeError && <p role="alert">{scopeError}</p>}
     </>}
-    overview={<BoardStrip data={data} allProjects={selection === "all"} now={now} />}
+    overview={<BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} />}
   />;
 }
 

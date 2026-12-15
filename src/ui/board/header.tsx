@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { Badge, Button, Icon, Segmented, Spinner } from "../kit";
 import { headerOf, type BoardData } from "./board-model";
@@ -8,7 +9,7 @@ const scopeOptions = [
   { value: "all", label: t("board.scope.allProjects") },
 ] as const;
 
-export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, openApprovals, openAutomation }: {
+export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, bulkAction, bulkBusy, openApprovals, openAutomation }: {
   projectName?: string;
   projectMissing: boolean;
   scope: ScopeChoice | null;
@@ -17,6 +18,8 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
   now: number;
   loading: boolean;
   refresh(): void;
+  bulkAction?: ReactNode;
+  bulkBusy?: boolean;
   openApprovals?: () => void;
   openAutomation?: () => void;
 }) {
@@ -37,8 +40,8 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
       {projectMissing && <p className="fb-project-missing" role="status">{t("board.projectGone")}</p>}
       {view.status && paused > 0 && <p className="fb-note" role="status">
         {view.paused ? t("board.banner.paused") : t("board.banner.mixed", { paused, total: data.statuses.length })}{" "}
-        {t("board.banner.note")}{" "}
-        {t(scope === "all" ? "board.pause.resumeAllUnavailable" : "board.pause.resumeUnavailable")}
+        {t("board.banner.note")}
+        {scope !== "all" && <> {t("board.pause.resumeUnavailable")}</>}
       </p>}
     </div>
     <div className="fb-actions row wrap">
@@ -46,7 +49,7 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
         {loading ? t("board.header.updating") : view.note}
       </span>}
       {data.summaryError !== null ? <div className="fb-error" role="alert">
-        {t("board.error.summary", { error: data.summaryError })} <Button size="sm" onClick={refresh}>{t("board.error.retry")}</Button>
+        {t("board.error.summary", { error: data.summaryError })} <Button size="sm" disabled={bulkBusy} onClick={refresh}>{t("board.error.retry")}</Button>
       </div> : automation && (openAutomation
         ? <button className="fb-error" type="button" onClick={openAutomation}>{automation} <Icon name="arrow-right" size={12} /></button>
         : <span className="fb-error">{automation}</span>)}
@@ -55,7 +58,8 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
       {waiting && (openApprovals
         ? <span className={view.waiting ? "fb-waiting fb-waiting-active" : "fb-waiting"}><Button onClick={openApprovals}>{waiting}</Button></span>
         : <span className={view.waiting ? "fb-waiting-label fb-waiting-active" : "fb-waiting-label"}>{waiting}</span>)}
-      {!projectMissing && <button className="btn fb-refresh" type="button" onClick={refresh} disabled={loading} aria-busy={loading}>
+      {bulkAction}
+      {!projectMissing && <button className="btn fb-refresh" type="button" onClick={refresh} disabled={loading || bulkBusy} aria-busy={loading}>
         {loading ? <Spinner /> : <Icon name="refresh" />}{t("board.header.refresh")}
       </button>}
     </div>

@@ -178,6 +178,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   const initialRoute = params.get("route");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  let bulkBusy = false;
+  const bulkStatuses = new Map();
   const setScope = (all) => { allProjects = all; emit("board-scope", all); };
   window.__releaseBoardRefresh = () => releaseRefresh?.();
   window.__boardRequests = requests;
@@ -212,6 +214,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
       async request(name, input) {
         requests.push({ name, input });
         if (name === "api.panelScope") {
+          if (scenario === "bulk-scope-unresolved") return new Promise(() => {});
           if (input.allProjects !== undefined) setScope(input.allProjects);
           return allProjects;
         }
@@ -221,8 +224,24 @@ function projectWorkstreams({ projectId, name: projectName }) {
         switch (name) {
           case "api.approvals": return fixture.approvals(input);
           case "api.openConductorPanel":
-            if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
+            if (params.get("open-panel") === "error" || scenario === "bulk-open-error") throw new Error("Sidebar unavailable.");
             return null;
+          case "api.bulkFactoryBusy": return bulkBusy;
+          case "api.proposeBulkFactory": {
+            if (bulkBusy || Object.keys(input).length !== 1 || !["pause", "resume"].includes(input.action) || !allProjects) throw new Error("Invalid bulk factory proposal.");
+            bulkBusy = true;
+            emit("bulk-factory-review-changed", null);
+            try {
+              const result = await window.__requestBulkFactory(input);
+              for (const { projectId, paused } of result?.projects ?? []) {
+                if (paused !== null) bulkStatuses.set(projectId, paused);
+              }
+              return result;
+            } finally {
+              bulkBusy = false;
+              emit("bulk-factory-review-changed", null);
+            }
+          }
           case "api.boardProjects": return fixture.projects;
           case "api.boardInbox": {
             if (requested === "inbox-review" && !["checkAdd", "checkSend"].includes(input.action)) {
@@ -433,7 +452,11 @@ function projectWorkstreams({ projectId, name: projectName }) {
           }
           case "api.settingsOpenFile":
             return input.projectId === workstreamProject.projectId ? { ok: true } : { ok: false, error: "No file in this project." };
-          case "api.factoryStatus": return fixture.status(input.projectId);
+          case "api.factoryStatus": {
+            const status = fixture.status(input.projectId);
+            const paused = bulkStatuses.get(input.projectId);
+            return paused === undefined || !status.ok ? status : { ...status, paused };
+          }
           case "api.archiveRetention": {
             if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
             const config = fixture.settings(input.projectId);

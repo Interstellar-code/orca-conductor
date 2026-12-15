@@ -29,6 +29,17 @@ const projectStateSchema = z.strictObject({
 const stateSchema = z.strictObject({ version: z.literal(1), projects: z.record(z.string().min(1), projectStateSchema) });
 type State = z.infer<typeof stateSchema>;
 type ProjectState = z.infer<typeof projectStateSchema>;
+export type FactoryControlGuard = (state: ProjectState | null) => Promise<void>;
+export type ReviewedFactoryControl = { path: string; generation: string | null; guard: FactoryControlGuard };
+
+export function factoryControlRevision(state: ProjectState | null): string {
+  return JSON.stringify([state?.paused, state?.since, state?.updatedAt, state?.pauseGeneration, state?.resume]);
+}
+
+export function factoryResumeId(generation: string | null, operationId: string): string {
+  return generation === null ? operationId : `factory-resume:${generation}:${operationId}`;
+}
+
 type Audit = z.infer<typeof auditSchema>;
 interface AuditPorts {
   writer: Pick<FactoryWriter, "recordOnce">;
@@ -86,8 +97,9 @@ export class FactoryState {
     return { ok: true, paused: project?.paused ?? false, since: project?.since ?? null, resume: project?.resume ?? null };
   }
 
-  setPaused(projectId: string, paused: boolean, now: string, source: "panel" | "cli" | "socket" = "socket"): Promise<Change> {
+  setPaused(projectId: string, paused: boolean, now: string, source: "panel" | "cli" | "socket" = "socket", guard?: FactoryControlGuard): Promise<Change> {
     return this.update(projectId, now, async (project) => {
+      if (guard) await guard(project);
       if ((project?.paused ?? false) === paused) return undefined;
       if (project?.resume) return this.failure("resume_pending");
       const next = { ...project, paused, since: paused ? now : null, updatedAt: now, resume: null,
@@ -101,13 +113,13 @@ export class FactoryState {
     const current = await this.readFactoryState();
     if (!current.ok) return null;
     const project = Object.hasOwn(current.state.projects, projectId) ? current.state.projects[projectId] : undefined;
-    if (!project?.paused) return operationId;
-    return `factory-resume:${project.pauseGeneration ?? project.since}:${operationId}`;
+    return factoryResumeId(project?.paused ? project.pauseGeneration ?? project.since : null, operationId);
   }
 
-  beginResume(projectId: string, operationId: string, now: string, source?: "panel" | "cli" | "socket"): Promise<Change> {
+  beginResume(projectId: string, operationId: string, now: string, source?: "panel" | "cli" | "socket", guard?: FactoryControlGuard): Promise<Change> {
     operation.parse(operationId);
-    return this.update(projectId, now, (project) => {
+    return this.update(projectId, now, async (project) => {
+      if (guard) await guard(project);
       if (project?.completedResumeIds?.includes(operationId) || project?.resume?.operationId === operationId) return undefined;
       if (project?.resume) return this.failure("resume_pending");
       if (!project?.paused || !operationId.startsWith(`factory-resume:${project.pauseGeneration ?? project.since}:`)) return this.failure("resume_mismatch");

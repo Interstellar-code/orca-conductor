@@ -17,6 +17,7 @@ import { prepareOwnerAction, type ApprovalOwnerActions, type PreparedOwnerAction
 import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
 import type { ApprovalService } from "./approvals";
 import { factoryRoot, type FactoryProject } from "./factory-root";
+import { factoryResumeId, type ReviewedFactoryControl } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { LeadSession, Store } from "./store";
@@ -121,6 +122,7 @@ interface AuthorityContext {
   principal: ApprovalPrincipal;
   operationId: string;
   projectId: string;
+  reviewed?: ReviewedFactoryControl;
 }
 type InjectedAction<K extends EffectName> = {
   execute(input: Readonly<OwnerInput<K>>, context: AuthorityContext): Promise<Record<string, unknown>>;
@@ -450,7 +452,7 @@ export class OwnerRegistry {
       ...(error instanceof ApprovalActionRefused && { approvalResult: { ...approvalFailure(error), message: typed.message } }) };
   }
 
-  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"]): Promise<RegistryResult> {
+  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"], reviewed = false): Promise<RegistryResult> {
     let osUser: string;
     try {
       osUser = this.deps.ownerUser?.() ?? userInfo().username;
@@ -467,12 +469,23 @@ export class OwnerRegistry {
       }
       return { ...result, ok: true };
     } catch (error) {
-      const refusal = error instanceof RouteMutationError ? new ApprovalError("APPROVAL_SCOPE_MISMATCH", error.message) : error;
+      const refusal = error instanceof RouteMutationError ? new ApprovalError("APPROVAL_SCOPE_MISMATCH", error.message)
+        : reviewed && error instanceof Error && !(error instanceof ApprovalError) ? new ApprovalError("APPROVAL_UNREADABLE", error.message) : error;
       return this.refusal(refusal, prepared.operationId, !prepared.auditedByService);
     }
   }
 
-  private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
+  /** Internal only: a dashboard decision already bound and consumed by the review handler. */
+  async executeReviewedFactoryControl(action: "pauseAsOwner" | "resume", projectId: string, context: unknown, reviewed: ReviewedFactoryControl) {
+    try {
+      if (!this.allowPanel(action, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
+      return await this.execute(await this.prepare(action, { projectId }, "panel", reviewed), "panel", true);
+    } catch (error) {
+      return this.refusal(error);
+    }
+  }
+
+  private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"], reviewed?: ReviewedFactoryControl): Promise<PreparedAction> {
     if (this.deps.queue && isQueueAction(action)) {
       if (action === "routeCard") {
         const command = via === "cli" ? routeCommand.safeParse(raw) : null;
@@ -512,6 +525,7 @@ export class OwnerRegistry {
     const input = parsed.data as OwnerInput<Exclude<OwnerActionName, "grantApproval">>;
     const lead = "terminalId" in input ? this.currentBrief(input) : undefined;
     const { projectId, root } = resolved ?? await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
+    if (reviewed && root !== reviewed.path) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The project root changed after review.");
     const base = { action, operationId, projectId };
     if (action === "grantGateApproval") {
       const { itemId, blockId, visitAt } = input as OwnerInput<"grantGateApproval">;
@@ -558,10 +572,11 @@ export class OwnerRegistry {
         : `Route: ${effect.request.target.workstream}${effect.request.target.block === null ? " (Start)" : ` / ${effect.request.target.block}`}`);
       details.push(`Entry: ${effect.expectedVisit?.ordinal ?? "none"}`);
     }
-    const effectId = action === "resume" && this.deps.prepareResumeId ? await this.deps.prepareResumeId(projectId, operationId) : operationId;
+    const effectId = action !== "resume" ? operationId : reviewed ? factoryResumeId(reviewed.generation, operationId)
+      : await this.deps.prepareResumeId?.(projectId, operationId) ?? operationId;
     // The effect only receives the parsed copy and resolved project, never the challenge or replacement input.
     return { ...base, operationId: effectId, target, detail: details.join("\n"),
-      perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId: effectId, projectId }) };
+      perform: (principal) => handler.execute({ ...effect, projectId, workspacePath: root }, { principal, operationId: effectId, projectId, reviewed }) };
   }
 
   private async prepareIntakeRoute(

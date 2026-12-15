@@ -1,10 +1,15 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
-import { conductorStateRoot, dataDir } from "../src/shared/paths";
+import { conductorStateRoot, dataDir, socketPath } from "../src/shared/paths";
+import type { BulkFactoryResult, BulkFactoryReview } from "../src/shared/bulk-factory";
+import type { ShimResponse } from "../src/shared/ipc";
 import type { InboxReview } from "../src/shared/board-inbox";
 import type { IntakeApi } from "../src/shared/views";
 import type { OrcaWorker } from "../src/worker/adapter";
@@ -35,6 +40,8 @@ let namespace: string;
 let firstProject: string;
 let focusedProject = "first";
 let secondProject: string;
+let extraProjects: { id: string; path: string; name: string; hostId: string; hidden?: boolean }[];
+let allProjects: boolean;
 let calls: Map<string, PanelHandler>;
 let post: Mock<OrcaWorker["panels"]["post"]>;
 let remote: Map<number, GithubIssue>;
@@ -72,6 +79,7 @@ function host(): OrcaWorker {
           case "project.list": return { projects: [
             { id: "first", hostId: "local", path: firstProject, name: "First", kind: "git" },
             { id: "second", hostId: "local", path: secondProject, name: "Second", kind: "git" },
+            ...extraProjects,
           ] } as T;
           case "settings.get": return { settings: {} } as T;
           case "workspace.readContext": return { workspaceId: focusedProject + "::checkout" } as T;
@@ -82,11 +90,13 @@ function host(): OrcaWorker {
     },
     commands: { register }, hooks: { on: register }, events: { on: register },
     panels: { handle: (name, handler) => { calls.set(name, handler); return { dispose() { calls.delete(name); } }; }, post },
-    storage: { get: async () => null, set: async () => {} }, settings: { get: async () => null }, log: () => {},
+    storage: { get: async (key) => key === "panel.allProjects" ? allProjects : null, set: async (key, value) => {
+      if (key === "panel.allProjects") allProjects = value === true;
+    } }, settings: { get: async () => null }, log: () => {},
   };
 }
 
-let raw: IntakeApi;
+let raw: workerApi.Api;
 async function start(scheduledIntake?: boolean) {
   calls = new Map();
   const create = vi.spyOn(workerApi, "createApi");
@@ -114,6 +124,8 @@ beforeEach(async () => {
   root = conductorStateRoot(home);
   namespace = dataDir(pluginRoot, process.platform, home);
   focusedProject = "first";
+  extraProjects = [];
+  allProjects = false;
   firstProject = join(home, "first");
   secondProject = join(home, "second");
   await settings(firstProject);
@@ -574,6 +586,219 @@ it.each(["decline", "project", "root", "settings", "expiry", "disconnect", "rest
     await expect(answer(decision, dashboard)).rejects.toThrow();
     expect((await new IntakeStore(namespace, { stateRoot: root }).snapshot("first")).requests).toEqual([]);
   } finally { clock?.mockRestore(); }
+});
+
+async function proposeBulk(action: "pause" | "resume" = "pause", signal?: AbortSignal) {
+  const postReview = gate();
+  post.mockImplementation((name) => {
+    if (name === "bulk-factory-review-changed") postReview.open();
+  });
+  const result = calls.get("api.proposeBulkFactory")!({ action }, {
+    panel: { id: "editor", surface: "editor", contributionId: "factory-board" }, signal,
+  } as never) as Promise<BulkFactoryResult | null>;
+  const settled = result.then((value) => ({ value }), (error) => ({ error }));
+  await postReview.promise;
+  await vi.waitFor(async () => expect(await calls.get("api.bulkFactoryReview")!({}, dashboard)).toBe(true));
+  const delivered = post.mock.calls.findLast(([name]) => name === "bulk-factory-review");
+  expect(delivered?.[2]).toEqual({ panel: "dash" });
+  const review = delivered![1] as BulkFactoryReview;
+  return { settled, review, decision: { token: review.token, approve: true } };
+}
+
+async function thirdProject() {
+  const path = join(home, "third");
+  await settings(path);
+  extraProjects.push({ id: "third", path, name: "Third", hostId: "local" });
+  return path;
+}
+
+it("binds the exact local catalog to one dashboard token, not a Board request, socket or CLI caller", async () => {
+  allProjects = true;
+  extraProjects = [{ id: "remote", name: "Remote", hostId: "remote", path: secondProject },
+    { id: "hidden", name: "Hidden", hidden: true, hostId: "local", path: secondProject }];
+  await start();
+  const pause = vi.spyOn(raw, "pause");
+  const handle = (name: string) => calls.get(`api.${name}`)!;
+  await expect(handle("pause")({ projectId: "first" }, editor)).rejects.toThrow("not available in the Factory Board");
+  await expect(handle("resume")({ projectId: "first" }, editor)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+  for (const context of [dashboard, {}, { panel: { id: "other", surface: "editor", contributionId: "run-report" } },
+    { panel: { id: "other", surface: "panel", contributionId: "factory-board" } }]) {
+    await expect(handle("proposeBulkFactory")({ action: "pause", panel: editor }, context as never)).rejects.toThrow("only available in the Factory Board");
+  }
+  await expect(handle("proposeBulkFactory")({ action: "pause", projectId: "second" }, editor)).rejects.toThrow();
+  for (const context of [editor, {}, { panel: { id: "dash", surface: "panel", contributionId: "other" } }]) {
+    expect(() => handle("bulkFactoryReview")({}, context as never)).toThrow("sidebar");
+  }
+
+  const path = socketPath(pluginRoot, process.platform, home);
+  // Neither the agent socket nor its public CLI dispatch can reach these frame handlers.
+  for (const command of ["proposeBulkFactory", "bulkFactoryReview", "answerBulkFactory"]) {
+    const reply = await new Promise<ShimResponse>((resolve, reject) => {
+      const socket = connect(path, () => socket.write(`${JSON.stringify({ command, input: { action: "pause", panel: editor },
+        terminalId: null, workspaceId: null, userDataPath: null, cwd: home })}\n`));
+      let text = "";
+      socket.setEncoding("utf8").on("data", (chunk: string) => { text += chunk; });
+      socket.on("error", reject).on("end", () => { resolve(JSON.parse(text)); });
+    });
+    expect(reply.isError).toBe(true);
+    await expect(promisify(execFile)(process.execPath, ["dist/orca-conductor.cjs", "--socket", path, "--json", command],
+      { timeout: 2_500 })).rejects.toHaveProperty("code", 1);
+  }
+
+  const { settled, review, decision } = await proposeBulk();
+  expect(pause).not.toHaveBeenCalled();
+  expect(review.projects).toEqual([
+    { projectId: "first", name: "First", root: await realpath(firstProject), paused: false },
+    { projectId: "second", name: "Second", root: await realpath(secondProject), paused: false },
+  ]);
+  expect(post.mock.calls.filter(([name]) => name === "bulk-factory-review-changed").every(([, payload, target]) => payload === null && target === undefined)).toBe(true);
+  await expect(handle("proposeBulkFactory")({ action: "pause" }, editor)).rejects.toThrow("already in progress");
+  const other = { panel: { id: "other", surface: "panel", contributionId: "dashboard" } } as never;
+  expect(handle("bulkFactoryReview")({}, other)).toBe(true);
+  expect(post.mock.calls.at(-1)?.[2]).toEqual({ panel: "other" });
+  expect(post.mock.calls.at(-1)?.[1]).not.toMatchObject({ token: decision.token });
+  for (const context of [other, editor, {}]) await expect(handle("answerBulkFactory")(decision, context as never)).rejects.toThrow();
+  await expect(handle("answerBulkFactory")({ ...decision, projects: ["second"] }, dashboard)).rejects.toThrow();
+  expect(pause).not.toHaveBeenCalled();
+
+  const both = await Promise.allSettled([handle("answerBulkFactory")(decision, dashboard), handle("answerBulkFactory")(decision, dashboard)]);
+  expect(both.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  expect(await settled).toMatchObject({ value: { matchingCatalog: true, projects: [
+    { projectId: "first", paused: true, readError: null, writeError: null },
+    { projectId: "second", paused: true, readError: null, writeError: null },
+  ] } });
+  expect(pause.mock.calls.map(([selector, via]) => [selector, via])).toEqual([[{ projectId: "first" }, "panel"], [{ projectId: "second" }, "panel"]]);
+  await expect(handle("answerBulkFactory")(decision, dashboard)).rejects.toThrow("expired or changed");
+});
+
+it.each(["decline", "expiry", "disconnect", "restart", "catalog", "root", "scope round trip", "pause generation"])(
+  "discards a bulk review after %s without applying its proposal", async (reason) => {
+    allProjects = true;
+    await start();
+    const state = new FactoryState(root, namespace);
+    const resume = reason === "pause generation";
+    if (resume) for (const projectId of ["first", "second"]) await state.setPaused(projectId, true, at);
+    const abort = new AbortController();
+    const { settled, decision } = await proposeBulk(resume ? "resume" : "pause", abort.signal);
+    if (reason === "disconnect") abort.abort();
+    if (reason === "restart") { deactivate(); await start(); }
+    if (reason === "catalog") await thirdProject();
+    if (reason === "root") {
+      firstProject = join(home, "moved");
+      await mkdir(firstProject);
+    }
+    if (reason === "scope round trip") {
+      await calls.get("api.panelScope")!({ allProjects: false }, editor);
+      await calls.get("api.panelScope")!({ allProjects: true }, editor);
+    }
+    if (resume) {
+      await state.setPaused("second", false, at);
+      await state.setPaused("second", true, at);
+    }
+    const now = reason === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000) : undefined;
+    try {
+      const answer = calls.get("api.answerBulkFactory")!;
+      if (reason === "decline") {
+        await expect(answer({ ...decision, approve: false }, dashboard)).resolves.toBeNull();
+        expect(await settled).toEqual({ value: null });
+      } else {
+        await expect(answer(decision, dashboard)).rejects.toThrow();
+        expect(await settled).toHaveProperty("error");
+      }
+      await expect(answer(decision, dashboard)).rejects.toThrow();
+      for (const projectId of ["first", "second", ...(reason === "catalog" ? ["third"] : [])]) {
+        expect(await state.isPaused(projectId)).toMatchObject({ ok: true, paused: resume });
+      }
+    } finally { now?.mockRestore(); }
+  },
+);
+
+it("refuses ambiguous targets and unreadable factory state without delivering a decision", async () => {
+  allProjects = true;
+  await start();
+  const propose = calls.get("api.proposeBulkFactory")!;
+  const read = calls.get("api.bulkFactoryReview")!;
+  extraProjects.push({ id: "first", name: "Duplicate", path: firstProject, hostId: "remote" });
+  await expect(propose({ action: "pause" }, editor)).rejects.toThrow("ambiguous");
+  extraProjects.length = 0;
+  await writeFile(join(root, "factory-state.json"), "{unreadable");
+  await expect(propose({ action: "pause" }, editor)).rejects.toThrow("unreadable");
+  expect(read({}, dashboard)).toBe(false);
+  expect(post.mock.calls.some(([name]) => name === "bulk-factory-review")).toBe(false);
+});
+
+it("continues after an early refusal and a late lost acknowledgement, and reads all projects once", async () => {
+  allProjects = true;
+  await thirdProject();
+  await start();
+  const write = raw.pause;
+  const pause = vi.spyOn(raw, "pause").mockImplementation(async (...args) => {
+    if (args[0]?.projectId === "first") return { ok: false, error: { code: "state_unreadable", path: "", message: "Writes refused." } };
+    const result = await write(...args);
+    if (args[0]?.projectId === "third") throw new Error("Acknowledgement lost.");
+    return result;
+  });
+  const read = raw.factoryStatus;
+  const status = vi.spyOn(raw, "factoryStatus").mockImplementation(async (selector) => {
+    if (selector?.projectId === "second") throw new Error("Status unavailable.");
+    return read(selector);
+  });
+  const { settled, decision } = await proposeBulk();
+  await calls.get("api.answerBulkFactory")!(decision, dashboard);
+  expect(await settled).toMatchObject({ value: { matchingCatalog: true, projects: [
+    { name: "First", paused: false, writeError: "Writes refused.", readError: expect.any(String) },
+    { name: "Second", paused: null, writeError: null, readError: "Status unavailable." },
+    { name: "Third", paused: true, writeError: "Acknowledgement lost.", readError: null },
+  ] } });
+  expect(pause.mock.calls.map(([input]) => input?.projectId)).toEqual(["first", "second", "third"]);
+  expect(status.mock.calls.map(([input]) => input?.projectId)).toEqual(["first", "second", "third"]);
+});
+
+it("checks each project under the admission lock and never retargets a mid-batch state change", async () => {
+  allProjects = true;
+  await thirdProject();
+  await start();
+  const state = new FactoryState(root, namespace);
+  const write = raw.pause;
+  const pause = vi.spyOn(raw, "pause").mockImplementation(async (...args) => {
+    if (args[0]?.projectId === "second") {
+      // Running → paused → running has identical visible state but a different generation.
+      await state.setPaused("second", true, at);
+      await state.setPaused("second", false, at);
+    }
+    return write(...args);
+  });
+  const { settled, decision } = await proposeBulk();
+  await calls.get("api.answerBulkFactory")!(decision, dashboard);
+  expect(await settled).toMatchObject({ value: { matchingCatalog: true, projects: [
+    { name: "First", paused: true, writeError: null },
+    { name: "Second", paused: false, writeError: "The project or its factory state changed after review." },
+    { name: "Third", paused: true, writeError: null },
+  ] } });
+  expect(pause.mock.calls.map(([input]) => input?.projectId)).toEqual(["first", "second", "third"]);
+});
+
+it("resumes through the existing generation-bound engine and does not replay an interrupted resume", async () => {
+  allProjects = true;
+  await start();
+  const state = new FactoryState(root, namespace);
+  for (const projectId of ["first", "second"]) await state.setPaused(projectId, true, at);
+  const finish = vi.spyOn(FactoryState.prototype, "finishResume").mockRejectedValueOnce(new Error("Resume interrupted before clearance."));
+  try {
+    const { settled, decision } = await proposeBulk("resume");
+    await calls.get("api.answerBulkFactory")!(decision, dashboard);
+    expect(await settled).toMatchObject({ value: { projects: [
+      { name: "First", paused: true, writeError: "Resume interrupted before clearance." },
+      { name: "Second", paused: false, writeError: null, readError: null },
+    ] } });
+    const first = await state.isPaused("first");
+    expect(first).toMatchObject({ ok: true, paused: true, resume: { operationId: expect.stringMatching(/^factory-resume:/) } });
+    await expect(calls.get("api.answerBulkFactory")!(decision, dashboard)).rejects.toThrow("expired or changed");
+    expect(finish.mock.calls.map(([projectId]) => projectId)).toEqual(["first", "second"]);
+    if (!first.ok || !first.resume) throw new Error("Expected the interrupted resume to remain recoverable.");
+    expect(await state.finishResume("first", first.resume.operationId, at)).toMatchObject({ ok: true, changed: true });
+    expect(await state.finishResume("first", first.resume.operationId, at)).toMatchObject({ ok: true, changed: false });
+  } finally { finish.mockRestore(); }
 });
 
 it("binds a reviewed sweep to the reviewed settings revision and stops if settings change during discovery", async () => {
