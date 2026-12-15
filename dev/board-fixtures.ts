@@ -16,7 +16,7 @@ export const scenarios = [
   "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
-  "teams-loading", "teams-usage-unavailable", "teams-open-error",
+  "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
   ...workstreamEditScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
@@ -157,10 +157,10 @@ export const boardTeamsFixture: TeamsView = {
       goal: "Implement the requested change.", roles: [
         { ...planBuildPreset.team.roles[0]!, folders: ["src/"], instructions: "Build the approved change." },
         { ...planBuildPreset.team.roles[2]!, instructions: "Check correctness and regression coverage." },
-      ] }, errors: [] },
+      ] }, errors: [], digest: "fixture" },
     { file: ".conductor/teams/qa-unused.team.json", title: "QA spare", team: { ...planBuildPreset.team, name: "QA spare",
-      goal: "Verify the delivered change.", roles: [] }, errors: [] },
-    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."] },
+      goal: "Verify the delivered change.", roles: [] }, errors: [], digest: "fixture" },
+    { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."], digest: "fixture" },
   ],
   presets: [{ ...PRESET_TEAMS[0]!, updatedAt: new Date(now).toISOString() }],
   usage: {

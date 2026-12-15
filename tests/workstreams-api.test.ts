@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -53,6 +53,7 @@ beforeEach(async () => {
   workspace = join(dir, "item-worktree");
   await Promise.all([project(rootA), project(rootB), project(workspace)]);
   const dirState = join(dir, "state");
+  await mkdir(dirState, { mode: 0o700 });
   items = new WorkItems(dirState);
   store = new Store(dirState);
   events = new EventLog(dirState);
@@ -62,7 +63,7 @@ beforeEach(async () => {
   ] }) }, storage: { get: async () => presets } },
   focusedWorkspace: async () => ({ workspaceId: `a::${workspace}` }), listWorkspaces: async () => [{ path: workspace, projectId: "a" }],
   listAgents: async () => [] } as unknown as OrcaAdapter;
-  api = createApi({ adapter, store, workItems: items, eventLog: events,
+  api = createApi({ adapter, store, workItems: items, eventLog: events, stateRoot: dirState,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
@@ -162,6 +163,29 @@ it("does not claim teams are unused when one workstream file cannot be read", as
   expect(a.usage).toBeNull();
   await rm(path);
   expect((await api.boardTeams({ projectId: "a" })).usage).not.toBeNull();
+});
+
+it("deletes only an unused, current team when usage can be read", async () => {
+  const unused = ".conductor/teams/unused.team.json";
+  const shared = ".conductor/teams/shared.team.json";
+  const revision = await api.boardTeamRead({ projectId: "a", file: unused });
+  const usedRevision = await api.boardTeamRead({ projectId: "a", file: shared });
+  if (!revision.ok || !usedRevision.ok) throw new Error("Team fixture could not be read");
+  const remove = { projectId: "a", file: unused, baseDigest: revision.digest };
+  await expect(api.boardTeamDelete({ projectId: "a", file: shared, baseDigest: usedRevision.digest })).resolves.toMatchObject({
+    ok: false, error: "team-in-use", usedBy: [{ workstreamId: "development", blockId: "build", label: "Development › Build" }],
+  });
+  await expect(api.boardTeamDelete({ ...remove, file: "../unused.team.json" })).resolves.toMatchObject({ ok: false, error: "outside-teams-dir" });
+  await expect(api.boardTeamDelete({ ...remove, file: ".conductor/teams/missing.team.json" })).resolves.toMatchObject({ ok: false, error: "missing" });
+  await expect(api.boardTeamDelete({ ...remove, baseDigest: "0".repeat(64) })).resolves.toMatchObject({ ok: false, error: "changed-outside", digest: revision.digest });
+  const broken = join(rootA, ".conductor/workstreams/broken.flow.json");
+  await writeFile(broken, "{broken");
+  await expect(api.boardTeamDelete(remove)).resolves.toMatchObject({ ok: false, error: "usage-unavailable" });
+  expect(await readFile(join(rootA, unused), "utf8")).toBe(revision.text);
+  await rm(broken);
+  await expect(api.boardTeamDelete(remove)).resolves.toEqual({ ok: true });
+  await expect(readFile(join(rootA, unused))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(rootB, unused), "utf8")).toBe(revision.text);
 });
 
 it("distinguishes a missing team directory, a directory read failure, and malformed or unreadable files", async () => {

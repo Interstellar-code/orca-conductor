@@ -50,7 +50,7 @@ test("explicit workstream targets beat saved selection and open the scoped team 
   await panel.getByRole("button", { name: /see this team/i }).click();
   await page.getByRole("dialog").getByRole("button", { name: /edit in teams/i }).click();
   await expect(page.getByText(".conductor/teams/plan-review.team.json")).toBeVisible();
-  await expect(page.getByRole("button", { name: /open team editor/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit team" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("api");
   await page.getByRole("combobox", { name: "Project" }).selectOption("web");
   await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();

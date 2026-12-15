@@ -507,6 +507,28 @@ describe("the panel API", () => {
     expect((await api.presets()).find((preset) => preset.id === "bug-fix")?.team.name).toBe("Our bug fix");
   });
 
+  it("atomically creates only one preset for concurrent case-insensitive names", async () => {
+    const { orca, writes } = fakeStorage();
+    const api = apiFor(orca, "create-only");
+    const results = await Promise.all([
+      api.savePreset({ preset: { team: draft("My team") }, createOnly: true }),
+      api.savePreset({ preset: { team: draft("  MY TEAM  ") }, createOnly: true }),
+    ]);
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(results.filter((result) => !result.ok)).toHaveLength(1);
+    expect(writes).toHaveLength(1);
+    expect(await api.presets()).toHaveLength(1);
+  });
+
+  it("rejects existing IDs in create-only mode but preserves default replacement", async () => {
+    const { orca } = fakeStorage([{ id: "p-existing", team: draft("Original"), updatedAt: "" }]);
+    const api = apiFor(orca, "create-only-id");
+    expect(await api.savePreset({ preset: { id: "p-existing", team: draft("Different") }, createOnly: true })).toMatchObject({ ok: false });
+    expect((await api.presets())[0]?.team.name).toBe("Original");
+    expect(await api.savePreset({ preset: { team: draft("ORIGINAL") } })).toEqual({ ok: true, id: "p-existing" });
+    expect((await api.presets())[0]?.team.name).toBe("ORIGINAL");
+  });
+
   it("lists a preset the user saved, next to the built-ins", async () => {
     const { orca } = fakeStorage();
     await seedPresets(orca);

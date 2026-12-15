@@ -2586,8 +2586,15 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     await expect(commands.get("api.boardTeamSave")!(create, board)).resolves.toMatchObject({ ok: true, file, entry: { file, team: { mode: "team" } } });
     await expect(commands.get("api.boardTeamRead")!({ projectId, file, panel: board })).rejects.toThrow("only available in the Factory Board");
     await expect(commands.get("api.boardTeamRead")!({ projectId, file }, board)).resolves.toMatchObject({ ok: true, text });
+    await expect(commands.get("api.boardTeamDelete")!({ projectId, file, panel: board })).rejects.toThrow("only available in the Factory Board");
+    await expect(commands.get("api.boardTeamDelete")!({ projectId, file }, board)).resolves.toMatchObject({ ok: false, error: "changed-outside" });
     await expect(commands.get("api.boardTeamSave")!({ ...create, text: JSON.stringify(team("team")) }, board)).resolves.toMatchObject({ ok: false, error: "exists" });
     expect(readFileSync(join(projectPath, file), "utf8")).toBe(text);
+    // The board calls the preset and start methods; the board-frame guard must not block them.
+    for (const name of ["api.state", "api.start", "api.savePreset", "api.deletePreset"]) {
+      expect(commands.has(name), `${name} is registered for the board`).toBe(true);
+    }
+    await expect(commands.get("api.deletePreset")!({ id: "no-such-preset" }, board)).resolves.toMatchObject({ ok: true });
     await expect(commands.get("api.pause")!({ projectId, panel: { contributionId: "dashboard" } }, board)).rejects.toThrow("not available in the Factory Board");
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
     const inbox = commands.get("api.boardInbox")!;

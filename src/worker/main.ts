@@ -613,10 +613,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const boardMethods = new Set<string>([
     "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
-    "boardTeamRead", "boardTeamSave", "boardTeams",
+    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "panelScope", "routeTargets", "routing", "runDetail", "runs", "settingsOpenFile", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
+    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";
@@ -790,7 +790,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     orca.panels.handle(`api.${name}`, async (input: Record<string, unknown>, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamRead" || name === "boardTeamSave" || name === "settingsOpenFile" || name === "workstreamImpact") && !board) {
+      if ((name === "archiveFollowUp" || name === "archiveReopen" || name === "boardTeamDelete" || name === "boardTeamRead" || name === "boardTeamSave" || name === "settingsOpenFile" || name === "workstreamImpact") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name === "intakeAutomations" && input?.create === true) throw new Error("Automation creation is only available from the CLI.");

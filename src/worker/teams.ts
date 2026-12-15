@@ -1,4 +1,5 @@
 // Teams: files in the project (`.conductor/teams/*.team.json`) and presets in the plugin's storage.
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -17,6 +18,8 @@ export interface TeamFile {
   team: Team | null;
   errors: string[];
   unreadable?: true;
+  /** SHA-256 hex of the file's raw bytes, the same digest `readBoardTeamFile` and the writers report. Null for a file this pass could not read. */
+  digest: string | null;
 }
 
 export class TeamDirectoryReadError extends Error {}
@@ -35,16 +38,20 @@ export async function teamFiles(root: string): Promise<TeamFile[]> {
     const file = `${TEAMS_DIR}/${name}`;
     const title = name.slice(0, -TEAM_SUFFIX.length);
     let text: string;
+    let digest: string;
     try {
       if (!entry.isFile()) throw new Error("Not a regular file.");
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(join(dir, name)));
+      const bytes = await readFile(join(dir, name));
+      // Parse the exact bytes the digest is taken over, so an entry's digest is the revision a save or delete must carry.
+      digest = createHash("sha256").update(bytes).digest("hex");
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch (reason) {
       const error = reason as NodeJS.ErrnoException;
-      if (error.code !== "ENOENT") files.push({ file, title, team: null, errors: [error.code ?? error.message], unreadable: true });
+      if (error.code !== "ENOENT") files.push({ file, title, team: null, errors: [error.code ?? error.message], unreadable: true, digest: null });
       continue;
     }
     const parsed = parseTeam(text);
-    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [] } : { file, title, team: null, errors: parsed.errors });
+    files.push(parsed.ok ? { file, title: teamTitle(parsed.team, file), team: parsed.team, errors: [], digest } : { file, title, team: null, errors: parsed.errors, digest });
   }
   return files;
 }

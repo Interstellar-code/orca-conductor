@@ -46,12 +46,12 @@ export function MemberRow({ runtime, name, surface, skills, mcp, folders }: {
   </div>;
 }
 
-function Card({ label, step, changed, onEdit, children }: {
-  label: string; step: WizardStep; changed: readonly WizardStep[]; onEdit?(step: WizardStep): void; children: React.ReactNode;
+function Card({ label, step, changed, onEdit, review, children }: {
+  label: string; step: WizardStep; changed: readonly WizardStep[]; onEdit?(step: WizardStep): void; review: boolean; children: React.ReactNode;
 }) {
   return <section className="tz-sum">
     <div className="tz-sum-h">
-      <h3 className="tz-sum-title">{label}</h3>
+      {review ? <h4 className="tz-sum-title">{label}</h4> : <h3 className="tz-sum-title">{label}</h3>}
       {changed.includes(step) ? <span className="tz-chg">changed</span> : null}
       {onEdit ? <button type="button" className="tz-edit" onClick={() => onEdit(step)} aria-label={`Edit ${label}`}>Edit</button> : null}
     </div>
@@ -63,33 +63,33 @@ function Card({ label, step, changed, onEdit, children }: {
  * The team as stacked cards. `file` shows the path chip in the Name card when known; `changed` marks edited steps and
  * `onEdit` adds each card's Edit link (the wizard's Review step; the read-only page passes neither).
  */
-export function TeamBlocks({ team, name, file, changed = [], onEdit }: {
-  team: TeamDraft; name: string; file?: string; changed?: readonly WizardStep[]; onEdit?(step: WizardStep): void;
+export function TeamBlocks({ team, name, file, changed = [], onEdit, review = false }: {
+  team: TeamDraft; name: string; file?: string; changed?: readonly WizardStep[]; onEdit?(step: WizardStep): void; review?: boolean;
 }) {
   return <div className="tz-sums">
-    <Card label="Name" step="start" changed={changed} onEdit={onEdit}>
+    <Card label="Name" step="start" changed={changed} onEdit={onEdit} review={review}>
       <p className="tz-name-line"><strong>{name || "(no name)"}</strong>{file ? <> · <code className="tz-path">{file}</code></> : null}</p>
     </Card>
-    <Card label="Goal" step="goal" changed={changed} onEdit={onEdit}>
+    <Card label="Goal" step="goal" changed={changed} onEdit={onEdit} review={review}>
       {team.goal.trim() ? <p className="tz-goal-text">{team.goal}</p> : <p className="tz-none">(empty)</p>}
     </Card>
-    <Card label="Collaboration" step="collab" changed={changed} onEdit={onEdit}>
+    <Card label="Collaboration" step="collab" changed={changed} onEdit={onEdit} review={review}>
       <p>{modeLabel(team.mode)}</p>
     </Card>
-    <Card label="Lead" step="lead" changed={changed} onEdit={onEdit}>
+    <Card label="Lead" step="lead" changed={changed} onEdit={onEdit} review={review}>
       <MemberRow runtime={team.lead} name="lead" surface />
     </Card>
-    {team.mode === "none" ? null : <Card label={`Fixed roles · ${team.roles.length}`} step="roles" changed={changed} onEdit={onEdit}>
+    {team.mode === "none" ? null : <Card label={`Fixed roles · ${team.roles.length}`} step="roles" changed={changed} onEdit={onEdit} review={review}>
       {team.roles.length ? <div className="tz-members">{team.roles.map((role, index) => <div className="tz-member" key={index}>
         <MemberRow runtime={role} name={role.name} skills={role.skills?.names} mcp={role.mcp?.names} folders={role.folders} />
         {role.instructions ? <p className="tz-member-note">{role.instructions}</p> : null}
-      </div>)}</div> : <p className="tz-none">None.</p>}
+      </div>)}</div> : <p className="tz-none">{t("board.teams.none")}</p>}
     </Card>}
-    {team.mode === "none" ? null : <Card label={`Candidates · ${team.candidates.length}`} step="cands" changed={changed} onEdit={onEdit}>
+    {team.mode === "none" ? null : <Card label={`Candidates · ${team.candidates.length}`} step="cands" changed={changed} onEdit={onEdit} review={review}>
       {team.candidates.length ? <div className="tz-members">{team.candidates.map((candidate, index) => <div className="tz-member" key={index}>
         <MemberRow runtime={candidate} name={candidate.name} />
         {candidate.notes ? <p className="tz-member-note">{candidate.notes}</p> : null}
-      </div>)}</div> : <p className="tz-none">None.</p>}
+      </div>)}</div> : <p className="tz-none">{t("board.teams.none")}</p>}
     </Card>}
   </div>;
 }

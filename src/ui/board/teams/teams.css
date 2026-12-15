@@ -45,6 +45,7 @@
 /* Team page: a bar, then one column of cards no wider than 880 px. */
 .tm-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .tm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.tm-picker { width: auto; max-width: 100%; min-width: 0; }
 .tm-back { border: 0; padding: 0; background: none; color: var(--primary); font-weight: 600; cursor: pointer; }
 .tm-crumb { color: var(--muted-fg); }
 .tm-bar-title { margin: 0; font-size: 14px; font-weight: 700; }
@@ -53,6 +54,10 @@
 .tm-valid-bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
 .tm-valid-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .tm-body { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 880px; min-width: 0; }
+.tm-body > p { margin: 0; }
+.tm-preset-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.tm-preset-field { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted-fg); }
+.tm-preset-field .input { min-width: 180px; }
 .tm-usedby { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
 .tm-usedby-label { font-size: 12px; font-weight: 400; color: var(--muted-fg); }
 .tm-preset-origin { margin: 0; color: var(--muted-fg); font-size: 12px; }

@@ -14,6 +14,7 @@ export const fixtureTeamFiles = ["plan-review", "plan-build", "qa-live", "releas
   title: name,
   team: { version: 1 as const, name, goal: "", mode: "auto" as const, lead: { agent: "claude", model: "sonnet", effort: "high" }, roles: [{ name: "builder", agent: "codex", model: "gpt-5.5", effort: "high", folders: [], instructions: "" }], candidates: [] },
   errors: [] as string[],
+  digest: "fixture",
 }));
 export const fixtureItems: Record<string, WorkstreamRunningItem[]> = {
   development: [

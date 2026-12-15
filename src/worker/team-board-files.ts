@@ -9,8 +9,7 @@ import type { FactoryProject } from "./factory-root";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 import { projectStartProblems, type TeamFile } from "./teams";
 
-// The caller resolves project through factoryRoot. Delete must not be exposed until every workstream
-// save and install holds this same project lock while changing team references and usageOf reads them.
+// The caller resolves the project through factoryRoot and serializes deletion with workstream writes.
 export type BoardTeamFileContext = { project: FactoryProject; lockDir: string; lockOptions?: WorkLockOptions };
 type Failure = { ok: false; error: "outside-teams-dir" | "missing" | "exists" | "changed-outside" | "invalid" | "team-in-use" | "usage-unavailable"; digest?: string; errors?: string[]; usedBy?: unknown[] };
 type ReadResult = { ok: true; text: string; digest: string } | Failure;
@@ -127,8 +126,11 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
       }).catch((error: unknown) => { if (!state.conflict) throw error; });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    return { ok: true, file: input.file, digest: createHash("sha256").update(input.text).digest("hex"),
-      entry: { file: input.file, title: teamTitle(parsed.team, input.file), team: parsed.team, errors: [] } };
+    // The file holds exactly input.text (lossless UTF-8 was checked above), so this digest is the revision the
+    // next save or delete must carry, and the entry reports it too.
+    const digest = createHash("sha256").update(input.text).digest("hex");
+    return { ok: true, file: input.file, digest,
+      entry: { file: input.file, title: teamTitle(parsed.team, input.file), team: parsed.team, errors: [], digest } };
   } finally {
     await lock.release();
   }
