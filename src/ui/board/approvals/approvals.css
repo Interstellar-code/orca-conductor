@@ -1,19 +1,26 @@
 .board-approval-stats, .board-plan-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .board-plan-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.board-approval-stat { display: flex; flex-direction: column; gap: 6px; border-top: 2px solid var(--muted-fg); min-width: 0; }
-.board-approval-stat strong { font-size: 20px; font-weight: 750; }
+.board-approval-stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-top: 2px solid var(--muted-fg); min-width: 0; }
+.board-approval-stat strong { font-size: 20px; font-weight: 750; line-height: 1.2; }
 .board-approval-stat.tone-warn { border-top-color: var(--warn); }
-.board-approval-stat.tone-plans { border-top-color: var(--c-plans); }
+.board-approval-stat.tone-plans { border-top-color: var(--info); }
 .board-approval-stat.tone-bad { border-top-color: var(--bad); }
 .board-approval-stat.tone-ok { border-top-color: var(--ok); }
-.board-approval-columns { display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); align-items: start; gap: 20px; }
+.board-approval-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .board-approval-columns > section { min-width: 0; }
+@media (min-width: 1500px) { .board-approval-columns { grid-template-columns: minmax(0, calc((100% - 36px) / 4)) minmax(0, 1fr); } }
 @media (max-width: 900px) { .board-approval-columns { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .board-approval-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.board-approvals > h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.board-approvals h3 { margin: 0; font-size: 13px; font-weight: 650; }
-.board-approval-stat { padding: 10px 12px; gap: 2px; }
-.board-approval-stat strong { font-size: 20px; line-height: 1.2; }
+.board-approval-header h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.board-approval-header p { margin: 1px 0 0; }
+.board-approval-section-head { display: flex; align-items: center; gap: 8px; }
+.board-approval-section-head h3 { flex: 1; margin: 0; color: var(--muted-fg); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.board-approval-count { padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); font-size: 11px; font-weight: 600; }
+.board-approval-empty { padding: 22px 14px; border: 1px dashed var(--border); border-radius: 10px; text-align: center; }
+.board-approval-queue > article.card { padding: 12px 14px; border-radius: 10px; --gap: 7px; }
+.board-approval-queue > article.card > strong { font-size: 13.5px; }
+.board-plan-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.board-plan-pick { display: flex; align-items: center; gap: 6px; }
 .board-approval-columns > section > .btn, .board-approval-columns > section > button { align-self: flex-start; max-width: 100%; }
 .board-plan-pick .select { height: 30px; padding-block: 0; }
 .board-plan-stat { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; }
@@ -30,7 +37,11 @@
 .board-plan-status.plan-pending { --s: var(--c-plans); }
 .board-plan-status.plan-rejected { --s: var(--bad); }
 .board-plan-status.plan-approved { --s: var(--ok); }
-.board-plan-text, .board-plan-verdict { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.board-plan-text { padding: 7px 10px; border-radius: calc(var(--radius) - 2px); background: var(--bg); }
-.board-plan-verdict { padding: 2px 0 2px 10px; border-left: 3px solid var(--border); color: var(--muted-fg); }
+.board-plan-text, .board-plan-verdict { font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px 10px; border-radius: calc(var(--radius) - 2px); background: var(--bg); }
+.board-plan-verdict { border-left: 3px solid var(--border); color: var(--muted-fg); }
+.board-plan-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.board-plan-fields.has-verdict { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.board-plan-fields > div { min-width: 0; }
+.board-approvals .board-approval-columns .board-plan-text, .board-approvals .board-approval-columns .board-plan-verdict { margin-top: 4px; }
+@media (max-width: 600px) { .board-plan-fields.has-verdict { grid-template-columns: minmax(0, 1fr); } }
 .board-approvals .board-approval-columns p { margin-block: 0; }

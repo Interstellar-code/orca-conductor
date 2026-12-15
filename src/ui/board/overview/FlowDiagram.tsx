@@ -5,7 +5,7 @@ import { t } from "../../i18n";
 import { groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
-import { automationStatus, AutomationNode, ConductorNode, countText, GroupHeader, IntakeNode, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
+import { automationStatus, AutomationNode, ConductorNode, countText, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
 
 export type { FlowTarget } from "./flow-nodes";
 
@@ -47,7 +47,7 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
       <li>{t("board.overview.conductor")}: {t("board.overview.routedToday")} {countText(view, view.conductor.routedToday)}, {t("board.overview.handoffsToday")} {countText(view, view.conductor.handoffsToday)}, {t("board.overview.retryLimit")} {view.conductor.reworkLimit}</li>
       <li>{t("board.overview.you")}: {view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting")}; {t("board.overview.approvedToday", { count: view.you.approvedToday })}</li>
       <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {t("board.overview.sweepsIntake")}, {automationStatus(view.automation, now)}</li>
-      {view.groups.flatMap((group) => group.teams.map((team) => <li key={`${groupKey(group)}:${team.name}`}>{team.name}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
+      {view.groups.flatMap((group) => group.teams.map((team) => <li key={`${groupKey(group)}:${team.name}`}>{overviewTeamLabel(team.name)}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
     </ul>
     <div className="overview-diagram-scaled" style={{ width: layout.width * scale, height: layout.height * scale }}>
       <div className="overview-diagram-stage" style={{ width: layout.width, height: layout.height, transform: `scale(${scale})`, ...Object.fromEntries(Object.entries(flowColors).map(([name, color]) => [`--flow-${name}`, color])) } as CSSProperties}>

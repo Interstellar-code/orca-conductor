@@ -14,6 +14,8 @@ Host OS: macOS, arm64.
 
 These findings record isolated Mac runs, not an overall editor-tab or renderer verdict. The initial pass used `workspace:read`. The owner approved `workspace:write` for the throwaway plugin's scratch-only `editor.open` and paint measurement follow-up; this does not authorize product or Board owner actions. The worker and frame bytes were unchanged for the follow-up. Blank rows were not run. Raw outputs and cropped screenshots are under `build/frames/` in this scratch checkout. The plugin was unloaded and verified absent after each pass; both named synthetic links and the follow-up's scratch terminal were removed. The built manifest was returned to `workspace:read`; product source, bundles, dependencies and PR #226 were unchanged.
 
+Archived 2026-12-15: the scratch checkout and both spike branches are removed. Their commits and the raw `build/frames/` evidence are in the owner's local archive, `_archive/orca-conductor-2026-12-15-m4-leftovers` (not in this repository).
+
 ## Owner run order
 
 1. Ensure root `node_modules` already contains the required dependencies, including esbuild and React. Team members do not install dependencies.
