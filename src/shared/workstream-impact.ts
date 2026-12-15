@@ -8,6 +8,7 @@ export interface ImpactItem {
   itemId: string; label: string; title: string; status: WorkItemStatus;
   blockId: string | null; blockTitle: string | null;
   effect: "returns-to-inbox" | "goes-to-resets" | "taken-over" | "edited-block";
+  takenOver?: true;
   liveRunId: string | null;
 }
 export interface WorkstreamImpact {
@@ -30,6 +31,7 @@ function planned(item: WorkItem, blockId: string | null, blocks: Map<string, Flo
   return {
     row: { itemId: item.id, label: itemLabel(item), title: item.title, status: item.status, blockId,
       blockTitle: blockId ? blocks.get(blockId)?.title ?? null : null, effect,
+      ...(effect === "returns-to-inbox" && item.flow?.takenOver && { takenOver: true }),
       liveRunId: visit && visit.workstream === item.flow?.workstream && visit.stage === blockId ? visit.runId : null },
     identity: [item.visits.length, visit?.at, item.flow?.seq, item.updatedAt],
   };
@@ -65,7 +67,7 @@ export function planSave(project: ImpactProject, id: string, old: Flow | undefin
     const route = queued.get(item.id);
     const block = activeBlock ?? (!item.flow && route?.workstream === id ? route.block : null);
     if (!block || !blocks.has(block)) continue;
-    if (!nextIds.has(block)) impact.push(planned(item, block, blocks, item.flow?.takenOver ? "taken-over" : "returns-to-inbox"));
+    if (!nextIds.has(block)) impact.push(planned(item, block, blocks, "returns-to-inbox"));
     else if (activeBlock && changed.has(block)) impact.push(planned(item, block, blocks, item.flow?.takenOver ? "taken-over" : "edited-block"));
   }
   return result(impact);
@@ -77,7 +79,7 @@ export function planDelete(project: ImpactProject, id: string, old: Flow, items:
   for (const item of items) {
     if (!inScope(item, project)) continue;
     if (item.flow?.workstream === id) {
-      impact.push(planned(item, item.flow.block, blocks, item.flow.takenOver ? "taken-over" : "returns-to-inbox"));
+      impact.push(planned(item, item.flow.block, blocks, "returns-to-inbox"));
     } else if (!item.flow?.workstream) {
       const route = queued.get(item.id);
       if (route?.workstream === id) impact.push(planned(item, route.block, blocks, "returns-to-inbox"));

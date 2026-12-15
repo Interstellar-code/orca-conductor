@@ -52,6 +52,7 @@ import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
+import { assertWorkstreamWriteAdmitted } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
@@ -93,6 +94,7 @@ export interface ApiDeps {
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
+  workstreamReviewAvailable?: boolean;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
@@ -456,9 +458,17 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
   });
 }
 
+const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
+
+export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"]) {
+  return createWorkstreamEditApi({ adapter, workItems, writes, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
+}
+
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
@@ -601,7 +611,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   function flowTeamResolver(root: string) {
-    return async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
+    return resolveFlowTeam(orca, root);
   }
 
   function changedFlow(result: FlowWriteView): FlowWriteView {
@@ -1153,12 +1163,19 @@ export function createApi(deps: ApiDeps) {
       if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFlow", payload: { id, flow } }, ownerContext)) {
         return { ok: false, error: { code: "owner_unverified", path: project.root, message: "Only the verified owner can save a workstream." } };
       }
-      return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
+      return workItems.withFlowLock(async () => {
+        await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream: id });
+        return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
+      });
     },
     installFlowPreset: async (input: ProjectSelector & { preset: string; id?: string }): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
       if (!project.ok) return project;
-      return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
+      return workItems.withFlowLock(async () => {
+        const workstream = input.id ?? (typeof input.preset === "string" ? input.preset.trim().toLowerCase() : undefined);
+        await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream });
+        return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
+      });
     },
     ...(deps.intake ?? unavailableIntake),
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
@@ -1375,7 +1392,11 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
-    ...createWorkstreamEditApi({ adapter, workItems, flowTeamResolver }),
+    async workstreamEditContext(selector?: Parameters<typeof workstreamEditContext>[0]) {
+      const result = await workstreamEditContext(selector);
+      return result.ok ? { ...result, reviewAvailable: deps.workstreamReviewAvailable === true } : result;
+    },
+    workstreamImpact,
     ...createBoardInboxApprovalsReads({
       approvals: approvalReads, settings: api.factorySettings, items: workItems,
       async project(projectId) {

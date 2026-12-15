@@ -219,6 +219,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
           const origin = edge && project?.flows[edge.source.workstream];
           const linkLimit = origin && "flow" in origin ? origin.flow.links.find(({ id }) => id === edge?.linkId)?.max : undefined;
           card.escalation = { reason, round: awaiting.round ?? run?.reworkRound ?? 1,
+            ...(reason === "flow-problems" && flow.workstream ? { workstreamId: flow.workstream } : {}),
             retry: target && project && (reason === "rework-limit" || reason === "command-stopped")
               ? reworkState(flow, target, project.settings.gates, targetBlock?.kind === "team" ? targetBlock.reworkMax : undefined, linkLimit) : null,
             lastFinding: flow.lastResult?.failure ?? flow.lastResult?.note ?? null };

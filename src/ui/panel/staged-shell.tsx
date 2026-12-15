@@ -10,6 +10,7 @@ import { GrantRequestContext, GrantRequestList, useGrantRequests } from "./grant
 import { HeaderBanner } from "./header-banner";
 import { useFactoryHeader } from "./header-state";
 import { InboxReviewPanel } from "./inbox-review";
+import { WorkstreamReviewPanel } from "./workstream-review";
 import { OpenFactory } from "./open-factory";
 import { inWorkspace } from "./runs";
 import { DEFAULT_TAB, TAB_IDS, TABS, type GoToHint, type PanelScope, type TabBadge, type TabId } from "./tabs";
@@ -166,6 +167,7 @@ export function StagedSidebar() {
             ) : null}
           </header>
           <InboxReviewPanel scope={scope} />
+          <WorkstreamReviewPanel scope={scope} />
           <BulkFactoryReviewPanel scope={scope} />
           <main className="stack sidebar-body">
             {error ? <Banner tone="error" action={<Button size="sm" onClick={refresh}>{t("app.retry")}</Button>}>{t("app.error", { error })}</Banner> : null}

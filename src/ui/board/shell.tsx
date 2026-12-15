@@ -42,6 +42,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   const [views, setViews] = useState<Partial<Record<BoardTab, unknown>>>({});
   const [prompt, setPrompt] = useState<string | null>(null);
   const guard = useRef<LeaveGuard | null>(null);
+  const moving = useRef(false);
   const resolveChoice = useRef<((choice: LeaveChoice) => void) | null>(null);
   const register = useCallback((value: LeaveGuard) => {
     guard.current = value;
@@ -57,11 +58,13 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
 
   const { route, back } = navigation;
   const guarded = (action: () => void) => {
-    if (resolveChoice.current) return;
+    if (moving.current) return;
+    if (!guard.current?.dirty) { action(); return; }
+    moving.current = true;
     void requestMove(guard.current, (message) => new Promise<LeaveChoice>((resolve) => {
       resolveChoice.current = resolve;
       setPrompt(message);
-    }), action);
+    }), action).finally(() => { moving.current = false; });
   };
   const changeScope = (change: () => void, projectId?: string) => guarded(() => {
     if (projectId && "projectId" in route && route.projectId && route.projectId !== projectId) {

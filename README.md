@@ -36,9 +36,13 @@ The **Conductor sidebar** is live:
 
 See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 
-Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals, Workstreams and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
+Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
 In **Workstreams**, drag the canvas background or use the pan and zoom buttons to navigate a wide flow. With the canvas focused, use the arrow keys to pan, **+** and **−** to zoom, and **Home** to restore **Fit**. Fit starts wide flows at the left edge without shrinking below 80%.
+
+Choose **Edit local draft** on a saved workstream or **New workstream**. Reopening the Board restores the latest backed-up draft for that project; **Discard** clears the backup without changing the saved flow.
+
+Preview the save or delete impact, then request the change. In the Conductor sidebar, focus the same local project, select **This project**, and confirm within 60 seconds. Review lists items that will return to the Inbox. Running teams and their worktrees are kept. Deleting keeps a copy of the file and does not change routing rules or links from other workstreams.
 
 In **Settings**, review the selected project's effective configuration. **Open factory.json** opens the existing file in the project-root workspace, including when its contents are invalid; if no file exists, Settings shows the defaults without creating it.
 

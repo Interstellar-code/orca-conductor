@@ -1,5 +1,5 @@
 .wf-host { --wf-command: #fb923c; --wf-info: #60a5fa; min-width: 0; }
-.wf-header, .wf-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wf-header, .wf-picker, .wf-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wf-header { padding: 12px; border: 1px solid var(--border); border-radius: 8px 8px 0 0; }
 .wf-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .wf-main { display: flex; min-width: 0; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 8px 8px; overflow: hidden; }
@@ -102,4 +102,42 @@
 .wf-modal-backdrop[open] { display: grid; place-items: center; }
 .wf-modal-backdrop::backdrop { background: transparent; }
 .wf-modal { width: min(620px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; padding: 24px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+.wf-edit-draft-note { flex: 1 1 100%; margin: 0; }
+.wf-edit-palette { display: grid; gap: 4px; cursor: grab; }
+.wf-edit-palette:disabled { opacity: .6; cursor: not-allowed; }
+.wf-edit-palette small { color: var(--muted-fg); }
+.wf-edit-canvas { height: 540px; background: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; }
+.wf-edit-main { flex-wrap: wrap; }
+.wf-edit-main > .wf-content { flex-basis: calc(100% - 190px); }
+.wf-edit-panel { flex: 1 1 100%; border-color: var(--border); }
+.wf-edit-panel h3 { margin: 0 0 8px; }
+.wf-edit-panel .select { display: block; max-width: 100%; margin-top: 4px; }
+.wf-edit-fields { display: grid; gap: 8px; margin-block: 8px; max-width: 32rem; }
+.wf-edit-fields .input { display: block; width: 100%; margin-top: 4px; }
+.wf-edit-fields textarea { min-height: 4em; resize: vertical; }
+.wf-edit-problem { color: var(--c-plans); }
+.wf-edit-notice { margin: 0; padding: 8px 12px; color: var(--fg); background: var(--card); }
+.wf-edit-node { position: relative; width: 100%; height: 100%; --wf-edit-tone: var(--wf-node-tone, var(--border)); }
+.wf-edit-node-shape { position: absolute; inset: 0; background: var(--card); border: 1.5px solid var(--wf-edit-tone); border-radius: 8px; }
+.wf-edit-node .wf-node-body { position: relative; font-size: 13px; }
+.wf-edit-node .wf-node-title { font-size: 15px; }
+.wf-edit-pill > .wf-edit-node-shape { border-radius: 999px; }
+.wf-edit-pill .wf-node-body { padding-inline: 14px; }
+.wf-edit-diamond > .wf-edit-node-shape { inset: 14.65%; border-radius: 8px; transform: rotate(45deg); }
+.wf-edit-diamond .wf-node-body { width: 64%; margin-inline: auto; align-items: center; text-align: center; }
+.wf-edit-diamond .wf-node-detail { max-width: 100%; }
+.wf-edit-node.wf-node-cross > .wf-edit-node-shape { border-style: dashed; }
+.wf-edit-selected > .wf-edit-node-shape, .wf-edit-canvas .react-flow__node:focus-visible .wf-edit-node-shape { outline: 2px solid var(--ring); }
+.wf-edit-canvas .react-flow { --xy-background-color: transparent; --xy-controls-button-background-color: var(--card); --xy-controls-button-background-color-hover: var(--muted); --xy-controls-button-color: var(--fg); --xy-controls-button-color-hover: var(--fg); --xy-controls-button-border-color: var(--border); --xy-edge-label-color: var(--fg); --xy-edge-label-background-color: var(--bg); }
+.wf-edit-node .react-flow__handle { width: 12px; height: 12px; border: 2px solid var(--card); background: var(--muted-fg); }
+.wf-edit-node .wf-edit-secondary-handle { visibility: hidden; }
+.wf-edit-node .wf-edit-yes { background: var(--ok); }
+.wf-edit-node .wf-edit-no { background: var(--c-plans); }
+.wf-edit-canvas .react-flow__edge.selected .react-flow__edge-path,
+.wf-edit-canvas .react-flow__edge:focus-visible .react-flow__edge-path { stroke-width: 3px; }
+@media (max-width: 900px) { .wf-edit-main > .wf-content { flex-basis: calc(100% - 150px); } }
+@media (max-width: 540px) {
+  .wf-edit-main > .wf-rail { flex-basis: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+  .wf-edit-main > .wf-content { flex-basis: 100%; }
+}
 @media (max-width: 900px) { .wf-main { flex-wrap: wrap; } .wf-rail { flex-basis: 150px; } .wf-panel { flex: 1 1 100%; } }

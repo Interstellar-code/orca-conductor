@@ -1,10 +1,12 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
+import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
-function projectWorkstreams({ projectId, name: projectName }) {
+function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const root = `/fixtures/${projectId}`;
   const filesByName = new Map(fixtureTeamFiles.map((file) => [file.title, file]));
   const teams = new Map(fixtureTeamFiles.map(({ file: teamKey }) => [teamKey, { projectId, teamKey, stages: [] }]));
@@ -31,8 +33,16 @@ function projectWorkstreams({ projectId, name: projectName }) {
       ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
       go: row.go ? { ...row.go, projectId } : null,
     }));
+    if (id === "development" && scenario === "edit-remove-block") {
+      for (const { itemId, label, title, blockId, blockTitle, status } of editItems) {
+        running.push({ projectId, itemId, label, title, blockId, stageTitle: blockTitle, team: null, state: status,
+          awaiting: null, since: new Date(fixtureNow).toISOString(), round: null, rounds: null, go: null });
+      }
+      const qa = blocks.find(block => block.id === "qa");
+      qa.live = { items: editItems.length, state: "needs" };
+    }
     workstreams.push({ projectId, projectName, id, name: flow.name, color: flow.color, digest,
-      summary: { ...counts, inFlight }, blocks, problems: live.problems, running });
+      summary: { ...counts, inFlight: running.length }, blocks, problems: live.problems, running });
   }
   return { flows, live: { workstreams, teams: [...teams.values()] } };
 }
@@ -56,9 +66,11 @@ function projectWorkstreams({ projectId, name: projectName }) {
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
-  const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject);
+  const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
+  const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const listeners = new Map();
   const requests = [];
+  const draftFrame = crypto.randomUUID();
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
@@ -213,6 +225,7 @@ function projectWorkstreams({ projectId, name: projectName }) {
       },
       async request(name, input) {
         requests.push({ name, input });
+        if (edit?.has(name)) return edit.request(name, input);
         if (name === "api.panelScope") {
           if (scenario === "bulk-scope-unresolved") return new Promise(() => {});
           if (input.allProjects !== undefined) setScope(input.allProjects);
@@ -222,6 +235,37 @@ function projectWorkstreams({ projectId, name: projectName }) {
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.workstreamDraft": {
+            if (window.__requestWorkstreamDraft) return window.__requestWorkstreamDraft(input);
+            const key = `fake.workstreamDraft/${input.projectId}`;
+            const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
+            const draft = saved?.draft ?? null;
+            const persist = value => sessionStorage.setItem(key, JSON.stringify(value));
+            if (input.action === "read") {
+              if (saved && saved.frame !== draftFrame) persist({ ...saved, frame: draftFrame });
+              return draft;
+            }
+            if (saved && saved.frame !== draftFrame) {
+              if (input.action === "discard") return null;
+              throw new Error("This draft is open in another Board tab.");
+            }
+            switch (input.action) {
+              case "store": {
+                const next = input.draft;
+                if (saved?.discardedSession === next.sessionId) throw new Error("This draft was discarded.");
+                if (draft && (draft.sessionId !== next.sessionId || draft.id !== next.id ||
+                    draft.baseDigest !== next.baseDigest || draft.originalName !== next.originalName)) {
+                  throw new Error("Another draft is backed up for this project. Reopen Workstreams to recover it.");
+                }
+                persist({ frame: draftFrame, draft: next });
+                return null;
+              }
+              case "discard":
+                if (draft?.sessionId === input.sessionId) persist({ frame: draftFrame, draft: null, discardedSession: input.sessionId });
+                return null;
+            }
+            throw new Error(`Unknown workstream draft action: ${input.action}`);
+          }
           case "api.approvals": return fixture.approvals(input);
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error" || scenario === "bulk-open-error") throw new Error("Sidebar unavailable.");
@@ -317,8 +361,9 @@ function projectWorkstreams({ projectId, name: projectName }) {
             const config = fixture.settings(input.projectId);
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
-            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? workstreams().flows : [],
-              bad: [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
+            if (installed && edit?.unavailable) return edit.unavailable();
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows() ?? workstreams().flows) : [],
+              bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":
             return input.allProjects || input.projectId === workstreamProject.projectId

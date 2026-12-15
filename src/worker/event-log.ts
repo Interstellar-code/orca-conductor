@@ -2,10 +2,12 @@ import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { isEventMonth } from "../shared/factory-ids";
-import { eventMonthFile, validateFactoryPaths } from "../shared/paths";
+import { eventMonthFile, validateFactoryPaths, workLockDir } from "../shared/paths";
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
 import { compareTimestamps, EVENT_ID, eventFileName, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
+import { syncDirectory } from "./atomic-write";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
+import { holdsFlowLease, type FlowLease } from "./work-items";
 
 const slotId = (month: string, slot: number) => `${month}-${String(slot).padStart(6, "0")}`;
 const eventScopeSchema = z.union([
@@ -99,9 +101,10 @@ export class EventLog {
     return this.appendRow(input, now);
   }
 
-  async appendOnce(operationId: string, input: AppendFactoryEventInput, at: string): Promise<FactoryEvent> {
+  async appendOnce(operationId: string, input: AppendFactoryEventInput, at: string, lease?: FlowLease): Promise<FactoryEvent> {
     if (typeof operationId !== "string" || !operationId.trim()) throw new Error("operationId must not be blank.");
-    return this.appendRow(input, at, operationId);
+    if (lease && !holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("Event append needs the live namespace lock.");
+    return this.appendRow(input, at, operationId, lease);
   }
 
   private async months(): Promise<string[]> {
@@ -127,12 +130,12 @@ export class EventLog {
     return null;
   }
 
-  private async appendRow(input: AppendFactoryEventInput, now: string, operationId?: string): Promise<FactoryEvent> {
+  private async appendRow(input: AppendFactoryEventInput, now: string, operationId?: string, lease?: FlowLease): Promise<FactoryEvent> {
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const fields = normalizeEventInput(input);
     if (!fields.ok) throw new Error(fields.error);
     const month = eventFileName(now);
-    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    const lock = lease ? undefined : await acquireWorkLock(this.dir, this.lockOptions);
     let event: FactoryEvent;
     try {
       if (operationId !== undefined) {
@@ -142,6 +145,7 @@ export class EventLog {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
         await mkdir(join(this.dir, "events"), { recursive: true, mode: 0o700 });
+        if (lease) await syncDirectory(this.dir);
       }
       const { lines, separator } = await this.lines(month);
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
@@ -155,8 +159,9 @@ export class EventLog {
       } finally {
         await file.close();
       }
+      if (lease) await syncDirectory(join(this.dir, "events"));
     } finally {
-      await lock.release();
+      await lock?.release();
     }
     this.cacheAutomation(event);
     this.onChange?.(event);
