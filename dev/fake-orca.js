@@ -37,36 +37,7 @@
   let focusChanged = () => {};
   window.__setFocus = (value) => { focus = value; focusChanged(); };
 
-  // Open the panel harness and choose History. Fail-once scenarios recover through its real Retry button.
-  const archive = params.get("archive") || "paged";
-  const archiveRequests = [];
-  window.__archiveRequests = archiveRequests;
-  const archiveFixtures = () => {
-    const titles = ["Rebrand Ensemble to Conductor", "Dark mode for the settings page", "Retry flaky e2e specs once", "Export the run report as PDF", "Collect evidence from the nightly runs"];
-    const outcomes = ["done", "partial", "done", "cancelled", "failed", null];
-    const reasons = ["lead-closed", "lead-closed", "lead-closed", "replaced", "lead-gone", null];
-    const total = archive === "empty" ? 0 : archive === "workspace-missing" ? 3 : archive === "scope" ? 3 : 128;
-    return Array.from({ length: total }, (_, index) => {
-      const variant = index % outcomes.length;
-      const ended = Date.parse("2026-12-08T16:35:00Z") - index * 37 * 60_000;
-      const projectName = archive === "scope" && index === 2 ? "Other" : index === 3 ? "support" : "Conductor";
-      const taskTotal = index % 4 + 1;
-      const title = titles[index % titles.length];
-      return {
-        id: `RARC${String(index + 1).padStart(3, "0")}`,
-        archived: index >= 2, mode: "team", status: "closed",
-        title: index < titles.length ? title : `${title} · run ${index + 1}`,
-        outcome: outcomes[variant], outcomeBy: reasons[variant] ? "plugin" : null, endReason: reasons[variant],
-        createdAt: new Date(ended - 25 * 60_000).toISOString(),
-        updatedAt: new Date(ended).toISOString(), endedAt: reasons[variant] ? new Date(ended).toISOString() : null,
-        projectId: archive === "scope" && index === 2 ? "other-project" : "project",
-        leadAgentId: "archive-lead", projectName, projectPath: `/project/${projectName.toLowerCase()}`, team: "Settings team",
-        tasks: { done: variant === 0 || variant === 2 ? taskTotal : variant === 1 ? 1 : 0, total: taskTotal },
-        members: { total: 4, working: 0, attention: 0, failed: 0 },
-      };
-    });
-  };
-  let rows;
+
 
   // Session tab scenarios: ?session=none (no leads) or ?session=all-ended (ended leads in other worktrees only).
   const session = params.get("session");
@@ -643,40 +614,6 @@
     return page;
   };
 
-  const archiveRows = () => rows ??= archiveFixtures();
-  const archivePage = async (input) => {
-    archiveRequests.push({ ...input });
-    const { scope, status, limit, cursor } = input;
-    const offset = [undefined, "fixture-middle", "fixture-tail"].indexOf(cursor) * 50;
-    if (scope !== "all" || status !== "closed" || limit !== 50 || offset < 0) throw new Error("fake orca: invalid History page request");
-    if (archive === "loading") return new Promise(() => {});
-    if ((archive === "hold-next" || archive === "hold-error") && offset === 50) {
-      // Real keyboard input releases the pending page after the verifier captures Load more disabled.
-      await new Promise((resolve) => {
-        const release = (event) => {
-          if (event.key.toLowerCase() !== "g") return;
-          window.removeEventListener("keydown", release);
-          resolve();
-        };
-        window.addEventListener("keydown", release);
-      });
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if (archive === "hold-error" && offset === 50) throw new Error("the old page failed");
-    if (archive === "initial-error" && archiveRequests.length === 1) throw new Error("the worker did not answer.");
-    if (archive === "next-error" && offset === 50 && archiveRequests.filter((request) => request.cursor === cursor).length === 1) {
-      throw new Error("the next page did not answer.");
-    }
-    const entries = archiveRows().filter((entry) => !input.projectId || entry.projectId === input.projectId);
-    return { entries: entries.slice(offset, offset + limit), total: entries.length, nextCursor: offset + limit < entries.length ? offset === 0 ? "fixture-middle" : "fixture-tail" : null };
-  };
-
-  const archiveDetail = (id) => {
-    const row = archiveRows().find((entry) => entry.id === id);
-    if (!row) return null;
-    const { tasks, members, ...fields } = row;
-    return { ...fixtures["outcome-archived"], ...fields, tasks: [], members: [], posts: [], events: [], claims: [], batches: [], derivedOutcome: row.outcome };
-  };
   const inbox = overview ? "production" : params.get("inbox");
   const inboxFixtures = window.__INBOX_FIXTURES;
   const inboxRequests = [];
@@ -1057,7 +994,7 @@
           if (typeof input.allProjects === "boolean") localStorage.setItem("fake.panelScope", String(input.allProjects));
           return localStorage.getItem("fake.panelScope") === "true";
         }
-        if (name === "api.runs") return sidebar && (input.status === "active" || input.endedAfter !== undefined || input.waitingOn === "checks") ? sidebarPage(input) : archivePage(input);
+        if (name === "api.runs") return sidebarPage(input);
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {
@@ -1153,11 +1090,10 @@
         }
         if (name === "api.runDetail") {
           detailRequests.push({ ...input });
-          if (input.runId.startsWith("RARC")) return archiveDetail(input.runId);
           const detail = fixtures[input.runId];
           if (!detail) return null;
           if (params.has("reportLinks")) return { ...detail, boardLocator: {
-            projectId: ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
+            projectId: params.has("boardHarness") ? "web" : ["ready", "transport"].includes(params.get("reportLinks")) ? "project-b" : null,
             team: { title: "web", file: ".conductor/teams/web.team.json" },
             ...(detail.factory?.workstreamId && detail.factory?.blockId ? {
               where: { workstream: detail.factory.workstreamId, block: detail.factory.blockId },
@@ -1169,11 +1105,18 @@
         if (name === "api.openBoard") {
           window.__boardOpenRequests.push(input);
           if (params.get("reportLinks") === "transport") throw new Error("Transport failed");
+          const harness = params.get("boardHarness");
+          if (harness && input.projectId === "web") {
+            const board = new URL(harness);
+            board.searchParams.set("route", JSON.stringify(input.route));
+            window.open(board.href);
+            return { ok: true };
+          }
+          if (params.get("boardOpen") === "ready") return { ok: true };
           return { ok: false, error: { code: "host_failed", path: "/project/b", message: "Board refused" } };
         }
         if (name === "api.openReport") {
-          if (archive === "workspace-missing" && input.runId === "RARC003") return { ok: false, error: "This run's workspace no longer exists." };
-          if (!fixtures[input.runId] && !archiveRows().some((entry) => entry.id === input.runId)) return { ok: false, error: "Run not found." };
+          if (!fixtures[input.runId]) return { ok: false, error: "Run not found." };
           const report = new URL("run-harness.html", location.href);
           report.searchParams.set("run", input.runId);
           report.searchParams.set("theme", theme);

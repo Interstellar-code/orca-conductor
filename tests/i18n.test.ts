@@ -3,10 +3,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { emptySignals } from "../src/shared/plan-signals";
 import { t } from "../src/ui/i18n";
+import { TAB_IDS } from "../src/ui/panel/tabs";
 import { END_REASON_TEXT, endReasonText } from "../src/ui/run/end-reason";
 import { PlanSignalsPanel } from "../src/ui/run/plan-signals";
 
 describe("t", () => {
+  it("does not resolve retired sidebar menu labels or expose retired tabs", () => {
+    expect(TAB_IDS).not.toContain("teams");
+    expect(TAB_IDS).not.toContain("history");
+    for (const key of ["sidebar.more", "sidebar.back", "sidebar.tabs.teams", "sidebar.tabs.history"]) {
+      expect(t(key)).toBe(key);
+    }
+  });
+
   it("resolves every mapped end reason rather than showing its key", () => {
     for (const key of Object.values(END_REASON_TEXT)) {
       expect(t(key)).not.toBe(key);

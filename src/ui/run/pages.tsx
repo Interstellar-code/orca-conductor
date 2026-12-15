@@ -311,16 +311,21 @@ const kindName = (kind: string) => t(`report.kind.${kind}`) === `report.kind.${k
 const initials = (name: string) => name.replace(/#.*$/, "").slice(0, 2).toUpperCase();
 
 /** The team board as a conversation, oldest first, with each reader's inbox beside it. */
-export function BoardPage({ run, now, wide, onFocusAgent }: PageProps) {
+export function BoardPage({ run, now, wide, onFocusAgent, questionSeq }: PageProps & { questionSeq?: number }) {
   const [kind, setKind] = useState<string | null>(null);
-  const [earlier, setEarlier] = useState(false);
+  const [earlier, setEarlier] = useState(questionSeq !== undefined);
   const kinds = [...new Set(run.posts.map((post) => post.kind))];
   const filtered = run.posts.filter((post) => kind === null || post.kind === kind);
   const limit = 40;
   const posts = wide || earlier ? filtered : filtered.slice(-limit);
   const last = run.posts.at(-1)?.seq ?? 0;
   const scroller = useRef<HTMLDivElement>(null);
-  const stuck = useRef(true);
+  const question = useRef<HTMLDivElement>(null);
+  const stuck = useRef(questionSeq === undefined);
+  useLayoutEffect(() => {
+    question.current?.focus({ preventScroll: true });
+    question.current?.scrollIntoView({ block: "center", behavior: "instant" });
+  }, [questionSeq]);
   // Stay at the newest post while the reader hasn't scrolled up.
   useLayoutEffect(() => {
     const node = scroller.current;
@@ -393,7 +398,7 @@ export function BoardPage({ run, now, wide, onFocusAgent }: PageProps) {
         return (
           <div key={post.seq} className="r-post-wrap">
             {newRound ? <div className="r-round-divider"><span>{run.mode === "team" ? t("session.round", { round: post.round, rounds: run.rounds }) : t("session.batch", { round: post.round })}</span></div> : null}
-            <div className={`r-post${lead ? " lead" : ""}${post.kind === "brief" ? " brief" : ""}`} style={tint(KIND_TONE[post.kind] ?? "var(--muted-fg)")}>
+            <div ref={post.seq === questionSeq ? question : undefined} tabIndex={post.seq === questionSeq ? -1 : undefined} className={`r-post${lead ? " lead" : ""}${post.kind === "brief" ? " brief" : ""}`} style={tint(KIND_TONE[post.kind] ?? "var(--muted-fg)")}>
               <span className="r-avatar" style={{ "--tone": tone } as CSSProperties} title={author}>
                 {lead ? <Icon name="crown" size={13} /> : poster?.agent ? <AgentAvatar agent={poster.agent} model={poster.model} size={28} /> : initials(author)}
               </span>
@@ -870,7 +875,7 @@ export function FlowPage({ run, now, wide, usageTitle, historyTitle }: PageProps
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** A component's page: what it is, its content, who uses it and its history. */
-export function ComponentBody({ run, page, now, wide, onFocusAgent }: PageProps & { page: ComponentPage }) {
+export function ComponentBody({ run, page, now, wide, onFocusAgent, questionJump }: PageProps & { page: ComponentPage; questionJump?: { seq: number; visit: number } }) {
   const events: RunEvent[] = run.events.filter((event) => page === "flow" || event.component === page);
   const props: PageProps = { run, now, wide, onFocusAgent };
   const content = (() => {
@@ -878,7 +883,7 @@ export function ComponentBody({ run, page, now, wide, onFocusAgent }: PageProps 
       case "brief": return <BriefPage {...props} />;
       case "tasks": return <TasksPage {...props} />;
       case "plans": return <PlansPage {...props} />;
-      case "board": return <BoardPage {...props} />;
+      case "board": return <BoardPage key={questionJump?.visit} {...props} questionSeq={questionJump?.seq} />;
       case "claims": return <ClaimsPage {...props} />;
       case "split": return <SplitPage {...props} />;
       case "contexts": return <ContextsPage {...props} />;

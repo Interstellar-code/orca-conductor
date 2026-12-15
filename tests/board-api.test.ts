@@ -59,12 +59,14 @@ describe("factory board opener", () => {
     expect(await api.boardRoute({ projectId: "local" })).toBeNull();
   });
 
-  it("delivers validated navigation once per project and signals refresh", async () => {
-    const { api, notifications } = await setup();
-    expect(await api.openBoard({ route: { tab: "runs", run: "run-1" } })).toEqual({ ok: true });
+  it("opens the root editor and delivers the stage route once to its project", async () => {
+    const { api, opened, notifications } = await setup();
+    const route = { tab: "workstreams", workstream: "support", block: "qa" } as const;
+    expect(await api.openBoard({ projectId: "local", route })).toEqual({ ok: true });
+    expect(opened).toEqual([{ workspaceId: "workspace", path: ".conductor/runs/factory.factory-board.json" }]);
     expect(notifications()).toBe(1);
     expect(await api.boardRoute({ projectId: "missing" })).toBeNull();
-    expect(await api.boardRoute({ projectId: "local" })).toEqual({ tab: "runs", run: "run-1" });
+    expect(await api.boardRoute({ projectId: "local" })).toEqual(route);
     expect(await api.boardRoute({ projectId: "local" })).toBeNull();
     expect(await api.openBoard({ route: { tab: "runs", run: 4 } } as never)).toMatchObject({ ok: false, error: { code: "invalid_selector" } });
   });

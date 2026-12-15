@@ -548,16 +548,7 @@ export const STRINGS = {
    "others": "+{{count}}"
   },
   "archive": {
-   "loading": "Loading history…",
-   "empty": "No closed runs yet.",
-   "archivedTag": "Archived",
-   "more": "Load more",
-   "count": "{{count}} of {{total}} closed runs",
-   "tasks": "{{done}}/{{total}} done",
-   "ended": "ended",
-   "initialError": "Could not load history: {{error}}",
-   "pageError": "Could not load more closed runs.",
-   "openError": "Could not open the run report."
+   "archivedTag": "Archived"
   },
   "report": {
    "title": "Run report",
@@ -607,6 +598,7 @@ export const STRINGS = {
    "error": "Could not load the run: {{error}}",
    "refresh": "Refresh",
    "refreshed": "Updated {{ago}}",
+   "answerMember": "Answer {{member}} →",
    "active": "Active",
    "closed": "Closed",
    "archivedReadOnly": "This run is in the archive. It is read only: it cannot be reopened or changed.",
@@ -976,17 +968,18 @@ export const STRINGS = {
   "sidebar": {
    "title": "Conductor Software Factory",
    "refresh": "Refresh",
-   "more": "More",
-   "back": "Back",
+   "board": {
+    "open": "Open factory",
+    "teams": "Open Teams",
+    "archive": "Open Archive"
+   },
    "unavailable": "{{tab}} is not available yet.",
    "tabs": {
     "label": "Factory sidebar",
     "overview": "Overview",
     "inbox": "Inbox",
     "approvals": "Approvals",
-    "runs": "Runs",
-    "teams": "Teams",
-    "history": "History"
+    "runs": "Runs"
    }
   },
   "app": {

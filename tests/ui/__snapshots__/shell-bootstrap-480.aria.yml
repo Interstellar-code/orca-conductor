@@ -3,14 +3,13 @@
   - button "Refresh"
   - checkbox "All projects" [disabled]
   - text: All projects
+  - button "Open factory" [disabled]
+  - button "Open Teams" [disabled]
+  - button "Open Archive" [disabled]
   - tablist "Factory sidebar":
-    - tab "Overview"
+    - tab "Overview" [selected]
     - tab "Inbox"
     - tab "Approvals"
     - tab "Runs"
-  - button "More"
 - main:
   - status: Loading…
-  - region "History":
-    - button "Back"
-    - heading "History" [level=2]

@@ -79,10 +79,9 @@ for (const width of SIDEBAR_WIDTHS) {
     expect(await actions(page)).toContainEqual({ name: "api.openReport", input: { runId: "sidebar-other" } });
     await all(page).getByRole("button", { name: "Factory runs" }).click();
     await expect(factory(page).getByRole("heading", { name: "Factory runs · 2" })).toBeVisible();
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: "History" }).click();
+    await page.getByRole("tab", { name: /^Overview/ }).click();
     await expect(page.getByRole("checkbox", { name: "All projects" })).toBeChecked();
-    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("tab", { name: /^Runs/ }).click();
     await expect(page.getByRole("checkbox", { name: "All projects" })).toBeChecked();
   });
 
@@ -131,6 +130,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await ended(page).getByRole("button", { name: "Show" }).click();
     await expect(ended(page).getByRole("heading", { name: "Ended today · 56" })).toBeVisible();
     await expect(ended(page).getByText("Showing 50 of 56")).toBeVisible();
+    await expect(ended(page).getByRole("button", { name: "Open Archive" })).toBeEnabled();
     await expect(ended(page).getByRole("link")).toHaveCount(50);
     await expectNoSideScroll(page);
     await expect(ended(page)).toMatchAriaSnapshot({ name: `runs-ended-many-${width}.aria.yml` });

@@ -6,6 +6,7 @@ import { call } from "../orca";
 import { FactoryRowMeta } from "../run/factory-line";
 import { factoryParts } from "../run/factory-text";
 import { RunEndTime, RunOutcomeBadge } from "../run/run-end";
+import { OpenFactory } from "./open-factory";
 import { PinnedRun } from "./pinned-run";
 import { age, collectActiveRuns, collectFactoryRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday } from "./runs-model";
 import { StartCard, type LaunchIdentity } from "./start-card";
@@ -104,7 +105,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
             : <Empty icon="users">{t(pinValid ? "runs.locating" : "runs.pinned.empty")}</Empty>}
         </section>
       )}
-      {selector && visible ? <RunsLists projectId={"projectId" in selector ? selector.projectId : undefined}
+      {selector && visible ? <RunsLists projectId={"projectId" in selector ? selector.projectId : undefined} boardProjectId={scope.projectId}
         pinnedId={lead?.run?.id ?? null} allRuns={allRuns} toggleAll={() => setAllRuns(!allRuns)}
         showEnded={showEnded} toggleEnded={() => setShowEnded(!showEnded)} /> : null}
     </div>
@@ -124,8 +125,9 @@ function RunRowMeta({ entry, allProjects }: { entry: RunListEntry; allProjects: 
   return [allProjects && entry.projectName !== entry.team ? entry.projectName : null, entry.team, stage].filter(Boolean).join(" · ");
 }
 
-function RunsLists({ projectId, pinnedId, allRuns, toggleAll, showEnded, toggleEnded }: {
+function RunsLists({ projectId, boardProjectId, pinnedId, allRuns, toggleAll, showEnded, toggleEnded }: {
   projectId: string | undefined;
+  boardProjectId: string | null;
   pinnedId: string | null;
   allRuns: boolean;
   toggleAll(): void;
@@ -195,7 +197,10 @@ function RunsLists({ projectId, pinnedId, allRuns, toggleAll, showEnded, toggleE
             {entry.archived ? <span className="archive-tag">{t("archive.archivedTag")}</span> : null}
             {entry.id === pinnedId ? <span className="archive-tag">{t("runs.list.pinnedAbove")}</span> : null}</>}
           onOpen={() => openReport(entry.id)} />)}
-        {ended.value.total > ended.value.entries.length ? <span className="tiny muted">{t("runs.list.showing", { shown: ended.value.entries.length, total: ended.value.total })}</span> : null}
+        {ended.value.total > ended.value.entries.length ? <div className="row wrap">
+          <span className="tiny muted">{t("runs.list.showing", { shown: ended.value.entries.length, total: ended.value.total })}</span>
+          <OpenFactory key={boardProjectId} projectId={boardProjectId} tab="archive" />
+        </div> : null}
       </> : null}
     </section>
   </>;

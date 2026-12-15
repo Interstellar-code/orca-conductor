@@ -1,11 +1,13 @@
 # M4 D4: Design pass on the Factory board
 Template: conductor-plan v1
-Status: draft
-Review: egm-required
+Status: approved by owner (review waived 2026-12-14)
+Review: waived by owner
 Mode: team
 Rounds: 2
 Plan approval: no
 Team: .conductor/teams/ui-build.team.json
+
+The owner waived a new EGM review round for the already-reviewed M4 plans on 2026-12-14.
 
 ## Goal
 

@@ -5,12 +5,14 @@
   - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview" [selected]
     - tab "Inbox 2"
     - tab "Approvals 4"
     - tab "Runs"
-  - button "More"
 - main:
   - tabpanel "Overview":
     - button "Start a run"
@@ -28,6 +30,7 @@
       - text: "Could not load Live by team: The workstreams read did not answer."
       - button "Retry"
     - heading "Recent activity" [level=2]
+    - button "Open Activity"
     - alert:
       - text: "Could not load Recent activity: The events read did not answer."
       - button "Retry"

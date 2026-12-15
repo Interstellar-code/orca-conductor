@@ -5,12 +5,14 @@
   - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview"
     - tab "Inbox 2"
     - tab "Approvals 4"
     - tab "Runs" [selected]
-  - button "More"
 - main:
   - tabpanel "Runs":
     - region "Start a run":

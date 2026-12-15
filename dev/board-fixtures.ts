@@ -13,7 +13,7 @@ export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "summary-error", "automation-error",
   "status-unreadable", "settings-error", "settings-rejected", "refresh-held", "no-project", "bad-file", "missing-file", "loading", "long-text",
   "tabs-all", "approvals-only", "approvals-loaded", "approvals-empty", "no-tabs", "leave-guard", "inbox-duplicate", "inbox-resume", "inbox-recovery", "inbox-review",
-  "board", "older", "runs-board", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
+  "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error",

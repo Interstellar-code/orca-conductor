@@ -5,12 +5,14 @@
   - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview" [selected]
     - tab "Inbox 2"
     - tab "Approvals 4"
     - tab "Runs"
-  - button "More"
 - main:
   - tabpanel "Overview":
     - button "Start a run"
@@ -34,4 +36,5 @@
     - heading "Shared" [level=3]
     - 'link /qa-live #\d+ Export to CSV · QA \+1 escalated/'
     - heading "Recent activity" [level=2]
+    - button "Open Activity"
     - text: "/#\\d+ Shipped the export fix 3 min #\\d+ Started Build \\d+ min #\\d+ Waiting for a UI check \\d+ min #\\d+ Routed to Support \\d+ min/"
