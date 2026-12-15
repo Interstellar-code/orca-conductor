@@ -70,8 +70,8 @@ test("Board draft fixture retains one exact draft per project across reload", as
 test("Board restores exact invalid edits after remount and leaves discarded edits gone", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", production: true });
   const committed = await committedFlows(page);
-  const edit = page.getByRole("button", { name: "Edit local draft", exact: true });
-  const canvas = page.getByRole("group", { name: "Workstream draft canvas" });
+  const edit = page.getByRole("button", { name: "Edit flow", exact: true });
+  const canvas = page.getByRole("group", { name: "Workstream flow" });
   const name = page.getByRole("textbox", { name: "Workstream name" });
 
   await edit.click();
@@ -139,7 +139,7 @@ test("a stale Board can leave without clearing another frame's exact checkpoint"
     return requestDraft(input, { panel: panel as unknown as string });
   });
   const name = (frame: Page) => frame.getByRole("textbox", { name: "Workstream name" });
-  const edit = (frame: Page) => frame.getByRole("button", { name: "Edit local draft", exact: true });
+  const edit = (frame: Page) => frame.getByRole("button", { name: "Edit flow", exact: true });
   const discard = async (frame: Page) => {
     await frame.getByRole("button", { name: "Discard", exact: true }).click();
     await frame.getByRole("group", { name: "Discard your changes to Development?" })
@@ -162,7 +162,7 @@ test("a stale Board can leave without clearing another frame's exact checkpoint"
   await bind(other, "reopened-board");
   const otherErrors = await openBoardPage(other, scenario);
   await expect(name(other)).toHaveValue("");
-  await expect(other.getByRole("group", { name: "Workstream draft canvas" }).getByLabel("New stage", { exact: true })).toBeVisible();
+  await expect(other.getByRole("group", { name: "Workstream flow" }).getByLabel("New stage", { exact: true })).toBeVisible();
   expect(await readDraft(other)).toEqual(original);
   await name(other).fill("Newer edits");
   const newer = { ...original, flow: { ...original.flow, name: "Newer edits" } };
@@ -217,7 +217,7 @@ test("Board warns about a damaged backup but allows editing and leaving", async 
   const workstreams = page.getByRole("region", { name: "Workstreams", exact: true });
   await expect(workstreams.getByRole("alert")).toContainText("The draft backup could not be recovered.");
   expect(saved).toEqual(damaged);
-  await workstreams.getByRole("button", { name: "Edit local draft" }).click();
+  await workstreams.getByRole("button", { name: "Edit flow" }).click();
   await workstreams.getByRole("textbox", { name: "Workstream name" }).fill("Replacement draft");
   await expect.poll(() => saved).toMatchObject({ draft: { flow: { name: "Replacement draft" } } });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
@@ -233,12 +233,11 @@ test("Board backs up a new workstream after its name changes", async ({ page }) 
   const committed = await committedFlows(page);
   const name = page.getByRole("textbox", { name: "Workstream name" });
   await page.getByRole("button", { name: "New workstream" }).click();
-  await expect.poll(() => readDraft(page)).toMatchObject({ baseDigest: null });
-  const first = await readDraft(page);
+  expect(await readDraft(page)).toBeNull();
 
   await name.fill("Customer Support");
   await expect.poll(() => readDraft(page)).toMatchObject({
-    sessionId: first?.sessionId, baseDigest: null, flow: { name: "Customer Support" },
+    sessionId: expect.any(String), baseDigest: null, flow: { name: "Customer Support" },
   });
   const updated = await readDraft(page);
 

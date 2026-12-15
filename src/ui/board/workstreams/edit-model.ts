@@ -11,8 +11,8 @@ export function newDraft(usedIds: ReadonlySet<string>): Draft {
     id: freeId("new-workstream", usedIds), baseDigest: null, dirty: false, isNew: true,
     flow: { version: 1, name: "New workstream", color: "#6d8cff", blocks: [
       { id: "in", kind: "start", title: "Intake", sub: "see Settings › Intake", x: 0, y: 0 },
-      { id: "done", kind: "end", title: "End", sub: "where items leave", x: 300, y: 0 },
-    ], links: [] },
+      { id: "done", kind: "end", title: "End", sub: "where items leave", x: 540, y: 0 },
+    ], links: [{ id: "e1", from: "in", to: "done", on: "next" }] },
   };
 }
 

@@ -73,7 +73,7 @@ describe("workstream draft mutations", () => {
 
   it("creates and clones independent unsaved drafts with unique ids", () => {
     const draft = newDraft(new Set(["new-workstream"]));
-    expect(draft).toMatchObject({ id: "new-workstream-2", baseDigest: null, dirty: false, isNew: true, flow: { name: "New workstream", color: "#6d8cff", blocks: [{ id: "in", kind: "start" }, { id: "done", kind: "end" }], links: [] } });
+    expect(draft).toMatchObject({ id: "new-workstream-2", baseDigest: null, dirty: false, isNew: true, flow: { name: "New workstream", color: "#6d8cff", blocks: [{ id: "in", kind: "start" }, { id: "done", kind: "end" }], links: [{ from: "in", on: "next", to: "done" }] } });
     const copy = cloneDraft({ ...draft, id: "support", flow: { ...draft.flow, name: "Support" } }, new Set(["support-copy", "support-copy-2"]));
     expect(copy).toMatchObject({ id: "support-copy-3", baseDigest: null, isNew: true, flow: { name: "Support copy" } });
     copy.flow.blocks[0].title = "Changed";
