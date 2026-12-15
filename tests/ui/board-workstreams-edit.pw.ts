@@ -22,15 +22,15 @@ function requests(page: Page) {
 
 async function openDraft(page: Page, scenario: WorkstreamEditScenario = "edit-clean", width = 1100, production = false) {
   const errors = await openBoardPage(page, { tab: "workstreams", scenario, width, production });
-  const edit = page.getByRole("button", { name: "Edit local draft" });
+  const edit = page.getByRole("button", { name: "Edit flow", exact: true });
   await edit.click();
-  return { errors, edit, canvas: page.getByRole("group", { name: "Workstream draft canvas" }) };
+  return { errors, edit, canvas: page.getByRole("group", { name: "Workstream flow" }) };
 }
 
 for (const width of BOARD_WIDTHS) {
   test(`draft palette does not change the saved workstream at ${width}px`, async ({ page }, info) => {
     const { canvas, edit, errors } = await openDraft(page, "edit-clean", width);
-    await expect(page.getByText("Edits can be lost if you leave while the draft backup is in progress or has failed.")).toBeVisible();
+    await expect(page.getByText("Edits can be lost if you leave while the draft backup is in progress or has failed.")).toHaveCount(0);
     const palette = page.getByRole("complementary", { name: "Blocks" });
     await palette.getByRole("button", { name: /Team stage/ }).click();
     await expect(canvas.getByLabel("New stage", { exact: true })).toBeVisible();
@@ -390,6 +390,54 @@ for (const width of BOARD_WIDTHS) test(`the palette respects the block cap at ${
   expect(errors).toEqual([]);
 });
 
+async function openNew(page: Page) {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-new", width: 1400, production: true });
+  await page.getByRole("button", { name: "New workstream" }).click();
+  return { errors, canvas: page.getByRole("group", { name: "Workstream flow" }), palette: page.getByRole("complementary", { name: "Blocks" }) };
+}
+
+test("an untouched new workstream invites a stage and can be left without a backup", async ({ page }) => {
+  const { canvas, errors } = await openNew(page);
+  await expect(canvas.getByRole("status")).toHaveText("Add a Team stage to put it between Intake and End.");
+  await expect(canvas.locator(".react-flow__node")).toHaveCount(2);
+  await expect(canvas.locator(".react-flow__edge")).toHaveAttribute("aria-label", "Intake → End");
+  await expect(page.getByRole("button", { name: /^\d+ problems?$/ })).toHaveCount(0);
+  await expect(canvas.locator(".wf-node-problem")).toHaveCount(0);
+  await expectLook(page, page.locator(".wf-host"), "board-workstreams-edit-new-untouched-1400.png");
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Workstream name" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /Discard your changes/ })).toHaveCount(0);
+  const changes = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input?: { action?: string } }[] })
+    .__boardRequests.filter(({ name, input }) => name === "api.workstreamDraft" && input?.action !== "read"));
+  expect(changes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("the first palette block is linked between Intake and End on its positive outcome only", async ({ page }) => {
+  const { canvas, palette, errors } = await openNew(page);
+  await palette.getByRole("button", { name: /Decision/ }).click();
+  await expect(canvas.getByRole("status")).toHaveCount(0);
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+  await expect(canvas.locator('.react-flow__edge[aria-label="Intake → Decision"]')).toHaveCount(1);
+  await expect(canvas.locator('.react-flow__edge[aria-label="Decision → End"]')).toContainText("yes");
+  await expect(page.getByRole("combobox", { name: "No (no) leads to" })).toHaveValue("");
+  await palette.getByRole("button", { name: /Team stage/ }).click();
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test("validation appears after an edit and still blocks an invalid new flow", async ({ page }) => {
+  const { canvas, palette, errors } = await openNew(page);
+  await palette.getByRole("button", { name: /Team stage/ }).click();
+  await expect(canvas.getByLabel("New stage", { exact: true }).locator(".wf-node-problem")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^\d+ problems?$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Preview save impact" }).click();
+  await expect(page.getByRole("button", { name: "New stage: pick a team" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Preview save impact" })).toHaveCount(0);
+  expect(await requests(page)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 for (const width of BOARD_WIDTHS) {
   test(`new draft is local and derives a file from its name at ${width}px`, async ({ page }) => {
     const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-new", width, production: true });
@@ -518,7 +566,7 @@ for (const width of BOARD_WIDTHS) test(`workflow escalation opens the draft, its
   const errors = await openBoardPage(page, { tab: "approvals", scenario: "edit-from-escalation", width, production: true });
   await page.getByRole("button", { name: "Open in Workstreams" }).click();
   await expect(page.getByRole("button", { name: "Planning: pick a team", exact: true })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Workstream draft canvas" }).getByLabel("Planning", { exact: true })).toBeFocused();
+  await expect(page.getByRole("group", { name: "Workstream flow" }).getByLabel("Planning", { exact: true })).toBeFocused();
   await expect(page.getByText("Back to Approvals", { exact: false })).toBeVisible();
   await expect(page.locator(".wf-edit-header")).toMatchAriaSnapshot(`- region "1 problem":\n  - list:\n    - listitem:\n      - button /Planning.*pick a team/`);
   await expectNoSideScroll(page);
@@ -549,7 +597,7 @@ for (const width of BOARD_WIDTHS) {
       const errors = await openBoardPage(page, { tab: "workstreams", scenario, width, production: true });
       const workstreams = page.locator(".wf-host");
       if (scenario === "edit-view") {
-        await expect(workstreams.getByRole("button", { name: "Edit local draft" })).toBeVisible();
+        await expect(workstreams.getByRole("button", { name: "Edit flow", exact: true })).toBeVisible();
         await expect(workstreams).toMatchAriaSnapshot(`- navigation "Workstreams":\n  - button "Development" [pressed]`);
       } else {
         if (scenario === "edit-damaged") {
@@ -558,7 +606,7 @@ for (const width of BOARD_WIDTHS) {
         } else {
           await expect(workstreams.getByRole("alert")).toContainText("Workstreams can only be edited in a local project.");
         }
-        await expect(workstreams.getByRole("button", { name: "Edit local draft" })).toHaveCount(0);
+        await expect(workstreams.getByRole("button", { name: "Edit flow", exact: true })).toHaveCount(0);
         await expect(workstreams).toMatchAriaSnapshot(`- alert`);
       }
       await expect(page.getByRole("textbox", { name: "Workstream name" })).toHaveCount(0);

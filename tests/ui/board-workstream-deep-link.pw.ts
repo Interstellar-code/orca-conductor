@@ -28,17 +28,13 @@ test("explicit workstream targets beat saved selection and open the scoped team 
   const canvas = page.getByRole("group", { name: "Workstream flow" });
   const triageNode = canvas.getByRole("button", { name: /Triage/ });
   await expect(triageNode).toContainText(/1 item.*Working/i);
-  await expect.poll(() => canvas.evaluate((svg) => {
-    const view = (svg as unknown as SVGSVGElement).viewBox.baseVal;
-    const node = svg.querySelector<SVGGraphicsElement>('[aria-label*="Triage"] rect')!.getBBox();
-    return Math.abs(view.x + view.width / 2 - node.x - node.width / 2) < 1;
-  })).toBe(true);
+  const offset = () => triageNode.evaluate(node => {
+    const block = node.getBoundingClientRect(), viewport = node.closest(".wf-canvas")!.getBoundingClientRect();
+    return Math.abs(viewport.x + viewport.width / 2 - block.x - block.width / 2);
+  });
+  await expect.poll(offset).toBeLessThan(1);
   await page.getByRole("button", { name: "Fit", exact: true }).click();
-  await expect.poll(() => canvas.evaluate((svg) => {
-    const view = (svg as unknown as SVGSVGElement).viewBox.baseVal;
-    const node = svg.querySelector<SVGGraphicsElement>('[aria-label*="Triage"] rect')!.getBBox();
-    return Math.abs(view.x + view.width / 2 - node.x - node.width / 2) > 1;
-  })).toBe(true);
+  await expect.poll(offset).toBeGreaterThan(1);
   const showRuns = page.getByRole("checkbox", { name: "Show runs" });
   await showRuns.uncheck();
   await expect(triageNode).not.toContainText(/1 item.*Working/i);
@@ -82,8 +78,8 @@ test("switching to a workstream with identical bounds resets the camera", async 
   }, flowFixtures.development);
   const canvas = page.getByRole("group", { name: "Workstream flow" });
   const intakeOffset = () => canvas.getByRole("button", { name: "Intake", exact: true }).evaluate((node) =>
-    node.getBoundingClientRect().left - node.closest("svg")!.getBoundingClientRect().left);
-  const zoom = () => canvas.evaluate((svg: SVGSVGElement) => svg.getScreenCTM()!.a);
+    node.getBoundingClientRect().left - node.closest(".wf-canvas")!.getBoundingClientRect().left);
+  const zoom = () => canvas.locator(".react-flow__viewport").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
   await expect.poll(intakeOffset).toBeCloseTo(12, 0);
   await page.getByRole("button", { name: "Zoom out", exact: true }).click();
   await page.getByRole("button", { name: "Pan right", exact: true }).click();
@@ -115,15 +111,16 @@ test("wheeling over the canvas zooms it instead of scrolling the board", async (
   }, development);
   const canvas = page.getByRole("group", { name: "Workstream flow" });
   await expect(canvas).toBeVisible();
-  await page.evaluate(() => {
-    const host = window as unknown as { lastWheel?: boolean };
-    document.addEventListener("wheel", (event) => { host.lastWheel = event.defaultPrevented; }, { passive: true });
+  const wheel = await canvas.evaluateHandle(el => {
+    const state: { event?: Event } = {};
+    el.addEventListener("wheel", event => { state.event = event; }, { capture: true, passive: true, once: true });
+    return state;
   });
-  const viewWidth = (svg: SVGElement | HTMLElement) => (svg as unknown as SVGSVGElement).viewBox.baseVal.width;
-  const before = await canvas.evaluate(viewWidth);
+  const zoom = () => canvas.locator(".react-flow__viewport").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
+  const before = await zoom();
   const box = await canvas.boundingBox();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await page.mouse.wheel(0, 300);
-  await expect.poll(() => canvas.evaluate(viewWidth)).toBeGreaterThan(before);
-  expect(await page.evaluate(() => (window as unknown as { lastWheel?: boolean }).lastWheel)).toBe(true);
+  await expect.poll(zoom).toBeLessThan(before);
+  expect(await wheel.evaluate(state => state.event?.defaultPrevented)).toBe(true);
 });

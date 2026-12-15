@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openBoardPage } from "./board-harness";
+import { flowFixtures } from "../../dev/board-workstreams-fixtures";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
 async function openWideFlow(page: Page, width = 800) {
@@ -7,10 +8,10 @@ async function openWideFlow(page: Page, width = 800) {
   const canvas = page.getByRole("group", { name: "Workstream flow", exact: true });
   const intake = canvas.getByRole("button", { name: "Intake", exact: true });
   const farBlock = canvas.getByRole("button", { name: "Tests pass?", exact: true });
-  const scale = () => canvas.evaluate((svg: SVGSVGElement) => svg.getScreenCTM()!.a);
+  const scale = () => canvas.locator(".react-flow__viewport").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
   const position = (block: Locator) => block.evaluate((node) => {
     const { left, right, top } = node.getBoundingClientRect();
-    const viewport = node.closest("svg")!.getBoundingClientRect();
+    const viewport = node.closest(".wf-canvas")!.getBoundingClientRect();
     return { left: left - viewport.left, right: right - viewport.right, top: top - viewport.top };
   });
   const fit = async () => {
@@ -81,8 +82,8 @@ test("dragging the canvas background pans without selecting a block", async ({ p
   const { canvas, intake, position, fit } = await openWideFlow(page);
   await fit();
   const viewport = (await canvas.boundingBox())!;
-  const x = viewport.x + viewport.width * .8;
-  const y = viewport.y + viewport.height * .8;
+  const x = viewport.x + viewport.width * .65;
+  const y = viewport.y + viewport.height * .7;
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 180, y - 100, { steps: 4 });
@@ -91,7 +92,7 @@ test("dragging the canvas background pans without selecting a block", async ({ p
   await expect(canvas.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
-test("starting a drag with the inspector open keeps the camera stable when the canvas widens", async ({ page }) => {
+test("starting a drag dismisses the inspector without changing the camera", async ({ page }) => {
   const { canvas, intake, position, scale } = await openWideFlow(page, 1400);
   await page.getByRole("complementary", { name: "Running now" }).getByRole("button", { name: /Planning/ }).click();
   const inspector = page.getByRole("complementary", { name: "Planning" });
@@ -101,13 +102,12 @@ test("starting a drag with the inspector open keeps the camera stable when the c
   const zoom = await scale();
   const viewport = (await canvas.boundingBox())!;
   const before = await position(intake);
-  const x = viewport.x + viewport.width * .8;
-  const y = viewport.y + viewport.height * .8;
+  const x = viewport.x + viewport.width * .65;
+  const y = viewport.y + viewport.height * .7;
   await page.mouse.move(x, y);
   await page.mouse.down();
   await expect(inspector).toHaveCount(0);
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(viewport.width);
-  await expect.poll(() => canvas.evaluate((svg: SVGSVGElement) => svg.viewBox.baseVal.width / svg.getBoundingClientRect().width)).toBeCloseTo(1 / zoom, 3);
+  await expect.poll(scale).toBeCloseTo(zoom, 3);
   await expect.poll(async () => (await position(intake)).left).toBeCloseTo(before.left, 0);
   await expect.poll(async () => (await position(intake)).top).toBeCloseTo(before.top, 0);
   await page.mouse.move(x - 80, y - 45);
@@ -116,7 +116,63 @@ test("starting a drag with the inspector open keeps the camera stable when the c
   await page.mouse.up();
 });
 
-for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const) {
+test("saved Development and Support retain every position and link when editing is toggled", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", production: true });
+  const canvas = page.getByRole("group", { name: "Workstream flow" });
+  const tools = page.getByRole("group", { name: "Canvas navigation" });
+  const viewport = canvas.locator(".react-flow__viewport");
+  const nodes = canvas.locator(".react-flow__node");
+  const edges = canvas.locator(".react-flow__edge");
+
+  for (const { flow } of [flowFixtures.development, flowFixtures.support]) {
+    await page.getByRole("navigation", { name: "Workstreams" }).getByRole("button", { name: flow.name }).click();
+    await expect(nodes).toHaveCount(flow.blocks.length);
+    await expect(edges).toHaveCount(flow.links.length);
+    const graph = async () => ({
+      nodes: await nodes.evaluateAll(rows => rows.map(row => {
+        const { e: x, f: y } = new DOMMatrix(getComputedStyle(row).transform);
+        return [row.getAttribute("data-id"), x, y];
+      })),
+      edges: await edges.evaluateAll(rows => rows.map(row => [row.getAttribute("data-id"), row.getAttribute("aria-label"),
+        row.querySelector(".react-flow__edge-path")!.getAttribute("d")])),
+      camera: await viewport.evaluate(el => getComputedStyle(el).transform),
+      origin: await canvas.evaluate(el => [el.getBoundingClientRect().left, el.getBoundingClientRect().top + scrollY]),
+    });
+    const editableHandles = canvas.locator(".react-flow__handle.connectable:visible");
+    await expect(editableHandles).toHaveCount(0);
+    const intake = nodes.filter({ hasText: "Intake" }).first();
+    const beforeDrag = await intake.evaluate(el => el.style.transform);
+    await intake.dragTo(canvas, { targetPosition: { x: 100, y: 120 } });
+    await intake.press("Delete");
+    await expect(intake).toHaveCSS("transform", /matrix/);
+    expect(await intake.evaluate(el => el.style.transform)).toBe(beforeDrag);
+    await tools.getByRole("button", { name: "Zoom out" }).click();
+    await tools.getByRole("button", { name: "Pan right" }).click();
+    const saved = await graph();
+    expect(saved.nodes).toEqual(flow.blocks.map(({ id, x, y }) => [id, x, y]));
+    expect(saved.edges.map(([id, label]) => [id, label])).toEqual(flow.links.map(({ id, from, to }) => [
+      id, `${flow.blocks.find(row => row.id === from)!.title} → ${flow.blocks.find(row => row.id === to)!.title}`,
+    ]));
+    const canvasElement = await canvas.elementHandle();
+    await page.getByRole("button", { name: "Edit flow" }).click();
+    await expect(page.getByRole("complementary", { name: "Blocks" })).toBeVisible();
+    await expect(editableHandles.first()).toBeVisible();
+    expect(await graph()).toEqual(saved);
+    expect(await canvasElement!.evaluate(el => el.isConnected)).toBe(true);
+    await expect(canvas.locator(".react-flow__minimap")).toHaveCount(1);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(editableHandles).toHaveCount(0);
+    expect(await graph()).toEqual(saved);
+  }
+
+  const writes = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input?: { action?: string } }[] })
+    .__boardRequests.filter(({ name, input }) => name === "api.workstreamDraft" ? input?.action !== "read"
+      : /api\.(save|delete|install|workstreamReview)/.test(name)));
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
   test.describe(`Workstreams at ${width}px ${theme}`, () => {
     async function open(page: Page) {
       await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
@@ -151,14 +207,19 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
             - button "Pan up"
             - button "Pan down"
             - button "Pan right"
+            - button "Fit"
             - button "Zoom out"
             - button "Zoom in"
           - group "Workstream flow":
-            - button "Stage 1 · Planning"
-            - button "Plan approval"
+            - application:
+              - button "Stage 1 · Planning"
+              - button "Plan approval"
+              - img "Workstream minimap"
       `);
       await expect(canvas.getByRole("button", { name: "Stage 1 · Planning" })).toHaveAccessibleDescription(/1 item · working/);
       await expect(canvas.getByRole("button", { name: "Plan approval" })).toHaveAccessibleDescription(/1 item · needs you/);
+      await expect(canvas.getByRole("button", { name: "Stage 1 · Planning" }).locator(".wf-node-shape")).toHaveCSS("animation-name", "none");
+      await expect(canvas.locator(".wf-edge-motion").first()).toBeHidden();
       await capture(page, board, "loaded", errors);
     });
 
@@ -177,7 +238,8 @@ for (const width of [1400, 800]) for (const theme of ["dark", "light"] as const)
             - button "Pan left"
             - button "Zoom in"
           - group "Workstream flow":
-            - button "Stage 1 · Planning"
+            - application:
+              - button "Stage 1 · Planning"
       `);
       await expect(rail.getByText("Run state is hidden.")).toBeVisible();
       await expect(rail.getByRole("button")).toHaveCount(0);
