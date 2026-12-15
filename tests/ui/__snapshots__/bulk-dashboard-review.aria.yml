@@ -1,0 +1,15 @@
+- region "Review factory changes":
+  - strong: Pause all projects
+  - text: /Expires in \d+[hmsp]+/
+  - list:
+    - listitem:
+      - strong: web
+      - text: Paused /checkout/web
+    - listitem:
+      - strong: api
+      - text: Running /checkout/api
+    - listitem:
+      - strong: docs
+      - text: Running /checkout/docs
+  - button "Decline"
+  - button "Approve"

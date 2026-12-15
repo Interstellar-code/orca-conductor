@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+### Added
+- Pause or resume all local Factory Board projects after reviewing the exact projects in the Conductor sidebar. Partial failures are reported by project.
+
 ## [0.12.1] - 2026-12-14
 ### Added
 - Factory Board Archive reopen backend (`WorkItems.reopen`, `reopenArchivedItem`), per-project protection locking (`acquireProjectProtectionLock`), and board team-file editing (`readBoardTeamFile`, `saveBoardTeamFile`, `deleteBoardTeamFile`) ([#216](https://github.com/Interstellar-code/orca-conductor/pull/216)).
