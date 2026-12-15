@@ -5,7 +5,7 @@ const editStates = [
   "view", "damaged", "not-local", "clean", "dirty", "palette-full", "link-replace", "link-refused", "cross-link", "cross-missing",
   "team-panel", "decision-panel", "command-check", "command-run", "gate-panel", "gate-other", "start-panel", "start-panel-no-link", "end-panel",
   "problems", "problems-clear", "remove-block", "save-impact", "save-stale", "save-changed", "save-busy", "rename", "name-taken", "delete-confirm",
-  "delete-refused-dirty", "new", "clone", "discard-confirm", "leave-guard", "from-escalation", "long-text",
+  "delete-refused-dirty", "new", "clone", "discard-confirm", "leave-guard", "from-escalation", "long-text", "review-unavailable",
 ] as const;
 export type WorkstreamEditScenario = `edit-${typeof editStates[number]}`;
 export const workstreamEditScenarios = editStates.map((name): WorkstreamEditScenario => `edit-${name}`);

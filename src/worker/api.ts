@@ -94,6 +94,7 @@ export interface ApiDeps {
   /** Supplied only by the verified owner channel; never read authority from request JSON. */
   authorizeFactoryWrite?: (request: FactoryProject & { action: "saveFactorySettings" | "saveFlow" | "routingAdd" | "routingRemove" | "routingMove"; payload: unknown }, context: unknown) => Promise<boolean>;
   validateFactoryRoutingTarget?: (root: string, target: RoutingRule["goesTo"]) => Promise<boolean>;
+  workstreamReviewAvailable?: boolean;
   settings(): Promise<AppState["settings"]>;
   problems(): string[];
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
@@ -457,10 +458,17 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
   });
 }
 
+const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
+
+export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"]) {
+  return createWorkstreamEditApi({ adapter, workItems, writes, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
+}
+
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
-  const { workstreamEditContext, workstreamImpact } = createWorkstreamEditApi({ adapter, workItems, flowTeamResolver });
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
@@ -599,7 +607,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   function flowTeamResolver(root: string) {
-    return async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
+    return resolveFlowTeam(orca, root);
   }
 
   function changedFlow(result: FlowWriteView): FlowWriteView {
@@ -1379,7 +1387,10 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
-    workstreamEditContext,
+    async workstreamEditContext(selector?: Parameters<typeof workstreamEditContext>[0]) {
+      const result = await workstreamEditContext(selector);
+      return result.ok ? { ...result, reviewAvailable: deps.workstreamReviewAvailable === true } : result;
+    },
     workstreamImpact,
     ...createBoardInboxApprovalsReads({
       approvals: approvalReads, settings: api.factorySettings, items: workItems,

@@ -102,9 +102,77 @@ it("rejects stale bytes, wrong impact, an invalid draft and a create collision b
   await expect(api.saveWorkstream({ ...rename, expect: `sha256:${"1".repeat(64)}` })).resolves.toMatchObject({ ok: false, code: "impact-changed" });
   expect(await readFile(file, "utf8")).toBe(original);
   await expect(api.saveWorkstream(rename)).resolves.toMatchObject({ ok: true, view: { flow: { name: "Renamed" } }, returned: [], eventError: null });
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ...JSON.parse(original), name: "Renamed" });
   await writeFile(file, "{");
   await expect(api.saveWorkstream(rename)).resolves.toMatchObject({ ok: false, code: "damaged" });
   expect(await readFile(file, "utf8")).toBe("{");
+});
+
+it("keeps the original source bytes and digest when saving an untouched draft", async () => {
+  const original = ` \n${JSON.stringify(flow)}\r\n`;
+  await writeFile(file, original);
+  const context = await api.workstreamEditContext({ projectId: "p" });
+  if (!context.ok) throw new Error(JSON.stringify(context));
+  const { digest: baseDigest, flow: draft } = context.flows.support!;
+  await expect(api.saveWorkstream({ projectId: "p", id: "support", flow: draft, baseDigest })).resolves.toMatchObject({
+    ok: true, view: { digest: baseDigest }, eventError: null,
+  });
+  await expect(readFile(file, "utf8")).resolves.toBe(original);
+});
+
+it("refuses a confirmed draft under a held lock or when the draft changed", async () => {
+  const projectId = "p";
+  const original = JSON.stringify(flow);
+  await writeFile(file, original);
+  const renamed = { ...flow, name: "Reviewed name" };
+  const impact = await api.workstreamImpact({ projectId, op: { kind: "save", id: "support", flow: renamed } });
+  if (!impact.ok) throw new Error(JSON.stringify(impact));
+  const request = { projectId, id: "support", flow: renamed, baseDigest: impact.baseDigest, expect: impact.token };
+  await items.withFlowLock(async () => {
+    await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: false, code: "busy" });
+  });
+  await expect(api.saveWorkstream({ ...request, flow: { ...renamed, name: "Unreviewed name" } })).resolves.toMatchObject({
+    ok: false, code: "impact-changed",
+  });
+  await expect(readFile(file, "utf8")).resolves.toBe(original);
+  await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: true, view: { flow: { name: "Reviewed name" } } });
+});
+
+it("only a clean save resumes eligible flow-problems items on the repaired flow", async () => {
+  const projectId = "p";
+  const broken = { ...flow, links: [] };
+  const brokenBytes = JSON.stringify(broken);
+  const otherFile = join(dirname(file), "invalid.flow.json");
+  await writeFile(file, brokenBytes);
+  await writeFile(otherFile, "{");
+  const waiting = async (workstream: string) => {
+    const item = await items.create({ projectId, title: workstream, kind: "bug", source: "manual" }, at);
+    return items.setFlowState(item.id, {
+      workstream, block: "end", seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+      sendBackBypass: null, held: null, pendingHandoff: null, takenOver: null, clockFrom: null, lastResult: null, workspacePath: null,
+      awaiting: { kind: "escalation", code: "flow-problems", reason: "Invalid flow", at,
+        recovery: { kind: "entry", target: { workstream, block: "end" } } },
+    }, "escalated", at, { expectedRevision: 0, openVisit: { workstream, stage: "end" } });
+  };
+  const repaired = await waiting("support");
+  const unaffected = await waiting("invalid");
+  const context = await api.workstreamEditContext({ projectId });
+  if (!context.ok) throw new Error(JSON.stringify(context));
+  const request = { projectId, id: "support", baseDigest: context.flows.support!.digest };
+  await expect(api.saveWorkstream({ ...request, flow: broken })).resolves.toMatchObject({ ok: false, code: "problems" });
+  await expect(items.get(repaired.id)).resolves.toEqual(repaired);
+  await expect(readFile(file, "utf8")).resolves.toBe(brokenBytes);
+  const saved = await api.saveWorkstream({ ...request, flow });
+  if (!saved.ok) throw new Error(JSON.stringify(saved));
+  expect(saved.eventError).toBeNull();
+  await expect(items.get(repaired.id)).resolves.toMatchObject({ status: "shipped" });
+  await expect(items.get(unaffected.id)).resolves.toEqual(unaffected);
+  await expect(readFile(otherFile, "utf8")).resolves.toBe("{");
+  await expect(api.saveWorkstream({ ...request, baseDigest: saved.view.digest, flow })).resolves.toMatchObject({ ok: true, eventError: null });
+  const flush = () => items.replayFlowEvents((operationId, event, when) => events.appendOnce(operationId, event, when));
+  await flush();
+  await flush();
+  expect((await events.list({ itemId: repaired.id })).events.filter(event => event.action === "shipped")).toHaveLength(1);
 });
 
 it.each([
@@ -143,9 +211,18 @@ it.each([
   const request = { ...selector, id: "support", flow, baseDigest: preview.baseDigest };
   await expect(api.saveWorkstream(request)).resolves.toMatchObject({ ok: false, code: "impact-changed" });
   await expect(items.get(active.id)).resolves.toEqual(active);
-  await expect(api.saveWorkstream({ ...request, expect: preview.token })).resolves.toMatchObject({
-    ok: true, returned: [{ itemId: active.id }], eventError: null,
-  });
+  const arrived = await open("support");
+  const changed = await api.saveWorkstream({ ...request, expect: preview.token });
+  if (changed.ok || !("impact" in changed) || !changed.impact) throw new Error(JSON.stringify(changed));
+  expect(changed.code).toBe("impact-changed");
+  expect(changed.impact.items.map(row => row.itemId).sort()).toEqual([active.id, arrived.id].sort());
+  await expect(readFile(file, "utf8")).resolves.toBe(JSON.stringify(old));
+  await expect(items.get(active.id)).resolves.toEqual(active);
+  await expect(items.get(arrived.id)).resolves.toEqual(arrived);
+  const saved = await api.saveWorkstream({ ...request, expect: changed.impact.token });
+  if (!saved.ok) throw new Error(JSON.stringify(saved));
+  expect(saved.eventError).toBeNull();
+  expect(saved.returned.map(row => row.itemId).sort()).toEqual([active.id, arrived.id].sort());
   const flush = () => items.replayFlowEvents((operationId, event, when) => events.appendOnce(operationId, event, when));
   await flush();
   await flush();

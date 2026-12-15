@@ -1,0 +1,162 @@
+import { expect, test, type Page } from "@playwright/test";
+import { editDigest, editFixture } from "../../dev/board-workstream-edit-fixtures";
+import type { WorkstreamDraft, WorkstreamDraftRequest } from "../../src/shared/workstream-draft";
+import { openBoardPage } from "./board-harness";
+
+type DraftHarnessWindow = Window & {
+  orca: { plugin: { request(name: string, input: unknown): Promise<unknown> } };
+  __editRequests: { name: string; input: unknown }[];
+};
+
+const projectId = "web";
+
+function request(page: Page, name: string, input: unknown) {
+  return page.evaluate(({ name, input }) =>
+    (window as unknown as DraftHarnessWindow).orca.plugin.request(name, input), { name, input });
+}
+
+function draftRequest(page: Page, action: WorkstreamDraftRequest): Promise<WorkstreamDraft | null> {
+  return request(page, "api.workstreamDraft", action) as Promise<WorkstreamDraft | null>;
+}
+
+function readDraft(page: Page) {
+  return draftRequest(page, { action: "read", projectId });
+}
+
+function committedFlows(page: Page) {
+  return request(page, "api.flows", { projectId });
+}
+
+async function expectNoMutationRequests(page: Page) {
+  const mutations = await page.evaluate(() =>
+    (window as unknown as DraftHarnessWindow).__editRequests.filter(({ name }) =>
+      ["api.saveWorkstream", "api.deleteWorkstream", "api.workstreamReview"].includes(name)));
+  expect(mutations).toEqual([]);
+}
+
+test("Board draft fixture retains one exact draft per project across reload", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "overview", scenario: "edit-clean" });
+  const committed = await committedFlows(page);
+  const initialDraft: WorkstreamDraft = {
+    sessionId: "00000000-0000-4000-8000-000000000001", id: "development", baseDigest: "b".repeat(64), originalName: "Development",
+    flow: { ...editFixture("edit-clean"), name: "", links: [] },
+  };
+  const currentDraft = { ...initialDraft, flow: { ...initialDraft.flow, name: "  " } };
+  const otherDraft = { ...initialDraft, sessionId: "00000000-0000-4000-8000-000000000002", id: "other", baseDigest: null };
+  expect(await readDraft(page)).toBeNull();
+  expect(await draftRequest(page, { action: "store", projectId, draft: initialDraft })).toBeNull();
+  expect(await draftRequest(page, { action: "store", projectId, draft: currentDraft })).toBeNull();
+  await expect(draftRequest(page, { action: "store", projectId, draft: otherDraft })).rejects.toThrow("Another draft is backed up");
+  expect(await draftRequest(page, { action: "store", projectId: "api", draft: otherDraft })).toBeNull();
+  expect(await draftRequest(page, { action: "discard", projectId, sessionId: otherDraft.sessionId })).toBeNull();
+
+  await page.reload();
+  expect(await readDraft(page)).toEqual(currentDraft);
+  expect(await draftRequest(page, { action: "read", projectId: "api" })).toEqual(otherDraft);
+  expect(await draftRequest(page, { action: "discard", projectId, sessionId: currentDraft.sessionId })).toBeNull();
+
+  await page.reload();
+  expect(await readDraft(page)).toBeNull();
+  expect(await draftRequest(page, { action: "read", projectId: "api" })).toEqual(otherDraft);
+  for (const name of ["api.saveWorkstream", "api.deleteWorkstream"]) {
+    await expect(request(page, name, { projectId })).rejects.toThrow("requires sidebar review");
+  }
+  expect(await committedFlows(page)).toEqual(committed);
+  expect(errors).toEqual([]);
+});
+
+test("Board restores exact invalid edits after remount and leaves discarded edits gone", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", production: true });
+  const committed = await committedFlows(page);
+  const edit = page.getByRole("button", { name: "Edit local draft", exact: true });
+  const canvas = page.getByRole("group", { name: "Workstream draft canvas" });
+  const name = page.getByRole("textbox", { name: "Workstream name" });
+
+  await edit.click();
+  await page.getByRole("complementary", { name: "Blocks" }).getByRole("button", { name: /Team stage/ }).click();
+  await expect(canvas.getByLabel("New stage", { exact: true })).toBeVisible();
+  await name.fill("");
+  await expect.poll(() => readDraft(page)).toMatchObject({
+    id: "development", originalName: "Development", baseDigest: editDigest,
+    sessionId: expect.any(String),
+    flow: { name: "", blocks: expect.arrayContaining([expect.objectContaining({ title: "New stage", team: "" })]) },
+  });
+  const persisted = await readDraft(page);
+  expect(await committedFlows(page)).toEqual(committed);
+  await expectNoMutationRequests(page);
+
+  await page.reload();
+  await expect(name).toHaveValue("");
+  await expect(canvas.getByLabel("New stage", { exact: true })).toBeVisible();
+  expect(await readDraft(page)).toEqual(persisted);
+  expect(await committedFlows(page)).toEqual(committed);
+
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await page.getByRole("group", { name: "Discard your changes to Development?" })
+    .getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(edit).toBeVisible();
+  await expect.poll(() => readDraft(page)).toBeNull();
+  await expectNoMutationRequests(page);
+
+  await page.reload();
+  await expect(edit).toBeVisible();
+  await edit.click();
+  await expect(name).toHaveValue("Development");
+  await expect(canvas.getByLabel("New stage", { exact: true })).toHaveCount(0);
+  expect(await committedFlows(page)).toEqual(committed);
+  await expectNoMutationRequests(page);
+  expect(errors).toEqual([]);
+});
+
+test("Board backs up a new workstream after its name changes", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-new", production: true });
+  const committed = await committedFlows(page);
+  const name = page.getByRole("textbox", { name: "Workstream name" });
+  await page.getByRole("button", { name: "New workstream" }).click();
+  await expect.poll(() => readDraft(page)).toMatchObject({ baseDigest: null });
+  const first = await readDraft(page);
+
+  await name.fill("Customer Support");
+  await expect.poll(() => readDraft(page)).toMatchObject({
+    sessionId: first?.sessionId, baseDigest: null, flow: { name: "Customer Support" },
+  });
+  const updated = await readDraft(page);
+
+  await page.reload();
+  await expect(name).toHaveValue("Customer Support");
+  await expect(page.getByText("File: .conductor/workstreams/customer-support.flow.json")).toBeVisible();
+  expect(await readDraft(page)).toEqual(updated);
+  expect(await committedFlows(page)).toEqual(committed);
+  await expectNoMutationRequests(page);
+  expect(errors).toEqual([]);
+});
+
+test("Board keeps the original digest when resuming a draft against a changed saved flow", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-rename", production: true });
+  const committed = await committedFlows(page);
+  const draft: WorkstreamDraft = {
+    sessionId: "00000000-0000-4000-8000-000000000003", id: "development", baseDigest: "b".repeat(64),
+    originalName: "Development", flow: { ...editFixture("edit-rename"), name: "Recovered Development" },
+  };
+  await draftRequest(page, { action: "store", projectId, draft });
+
+  await page.reload();
+  const name = page.getByRole("textbox", { name: "Workstream name" });
+  await expect(name).toHaveValue(draft.flow.name);
+  await name.fill("Recovered and edited");
+  const updatedFlow = { ...draft.flow, name: "Recovered and edited" };
+  await expect.poll(() => readDraft(page)).toEqual({ ...draft, flow: updatedFlow });
+
+  await page.getByRole("button", { name: "Preview save impact" }).click();
+  const preview = page.getByRole("dialog", { name: "Preview save impact" });
+  await expect(preview.getByRole("alert")).toBeVisible();
+  await expect(preview.getByRole("button", { name: "Request save" })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as DraftHarnessWindow).__editRequests
+    .filter(({ name }) => name === "api.workstreamImpact"))).toEqual([{
+    name: "api.workstreamImpact",
+    input: { projectId, baseDigest: draft.baseDigest, op: { kind: "save", id: draft.id, flow: updatedFlow } },
+  }]);
+  expect(await committedFlows(page)).toEqual(committed);
+  await expectNoMutationRequests(page);
+  expect(errors).toEqual([]);
+});

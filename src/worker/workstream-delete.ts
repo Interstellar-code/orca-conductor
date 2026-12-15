@@ -71,7 +71,7 @@ export class WorkstreamDeletes {
     return 3 + journal.impact.items.filter(moves).length + journal.impact.items.filter(row => row.effect === "returns-to-inbox").length;
   }
 
-  private async publish(journal: Journal): Promise<void> {
+  private async publish(journal: Journal, admit?: () => void): Promise<void> {
     const parent = join(this.namespace, journalDir);
     if (!managedPath(this.stateRoot, this.namespace, [journalDir])) {
       await mkdir(join(this.namespace, journalDir), { mode: 0o700 });
@@ -87,6 +87,7 @@ export class WorkstreamDeletes {
       ];
       for (const marker of markers) await writeAtomic(join(pending, pathKey(marker)), "", undefined, true);
       await writeAtomic(join(stage, "journal.json"), JSON.stringify(journal), undefined, true);
+      admit?.();
       await rename(stage, join(parent, key(journal)));
       await syncDirectory(parent);
     } finally {
@@ -100,25 +101,27 @@ export class WorkstreamDeletes {
     await writeAtomic(join(this.namespace, journalDir, operation, "journal.json"), JSON.stringify(journalSchema.parse(journal)), undefined, true);
   }
 
-  async retry(lease: FlowLease, input: Scope & { operationId: string; expect: string }) {
+  async retry(lease: FlowLease, input: Scope & { operationId: string; expect: string }, admit?: () => void) {
     this.check(lease);
     const journal = await this.read(key(input));
     if (!journal) return null;
     if (journal.id !== input.id || journal.projectPath !== input.projectPath || journal.expect !== input.expect) {
       throw new Error("This delete operation belongs to a different workstream or confirmation.");
     }
+    admit?.();
     return this.apply(lease, journal);
   }
 
-  async start(lease: FlowLease, input: StartDelete) {
+  async start(lease: FlowLease, input: StartDelete, admit?: () => void) {
     this.check(lease);
-    const previous = await this.retry(lease, input);
+    const previous = await this.retry(lease, input, admit);
     if (previous) return previous;
     if (!parseFlow(input.original).ok) throw new Error("Cannot delete a damaged workstream file.");
     const journal = journalSchema.parse({ ...input, step: 0, complete: false });
     await assertWorkstreamWriteAdmitted(this.namespace, this.stateRoot, { ...journal, workstream: journal.id });
     for (const row of journal.impact.items) await assertWorkstreamWriteAdmitted(this.namespace, this.stateRoot, row);
-    await this.publish(journal);
+    admit?.();
+    await this.publish(journal, admit);
     return this.apply(lease, journal);
   }
 

@@ -11,6 +11,7 @@ import { GrantRequestContext, GrantRequestList, useGrantRequests } from "./grant
 import { HeaderBanner } from "./header-banner";
 import { useFactoryHeader } from "./header-state";
 import { InboxReviewPanel } from "./inbox-review";
+import { WorkstreamReviewPanel } from "./workstream-review";
 import { OpenFactory } from "./open-factory";
 import { PresetEditor } from "./preset-editor";
 import { inWorkspace } from "./runs";
@@ -204,6 +205,7 @@ export function StagedSidebar() {
             ) : null}
           </header>
           <InboxReviewPanel scope={scope} />
+          <WorkstreamReviewPanel scope={scope} />
           {preset && <div hidden={!editingPreset}>
             <PresetEditor preset={preset} onClose={() => { setPreset(null); refresh(); }} />
           </div>}

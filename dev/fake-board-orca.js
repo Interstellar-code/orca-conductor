@@ -70,6 +70,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const listeners = new Map();
   const requests = [];
+  const draftFrame = crypto.randomUUID();
   const overviewRequests = [];
   let overviewCalls = 0;
   let summaryCalls = 0;
@@ -230,6 +231,33 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.workstreamDraft": {
+            const key = `fake.workstreamDraft/${input.projectId}`;
+            const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
+            const draft = saved?.draft ?? null;
+            const persist = value => sessionStorage.setItem(key, JSON.stringify(value));
+            if (input.action === "read") {
+              if (saved && saved.frame !== draftFrame) persist({ ...saved, frame: draftFrame });
+              return draft;
+            }
+            if (saved && saved.frame !== draftFrame) throw new Error("This draft is open in another Board tab.");
+            switch (input.action) {
+              case "store": {
+                const next = input.draft;
+                if (saved?.discardedSession === next.sessionId) throw new Error("This draft was discarded.");
+                if (draft && (draft.sessionId !== next.sessionId || draft.id !== next.id ||
+                    draft.baseDigest !== next.baseDigest || draft.originalName !== next.originalName)) {
+                  throw new Error("Another draft is backed up for this project. Reopen Workstreams to recover it.");
+                }
+                persist({ frame: draftFrame, draft: next });
+                return null;
+              }
+              case "discard":
+                if (draft?.sessionId === input.sessionId) persist({ frame: draftFrame, draft: null, discardedSession: input.sessionId });
+                return null;
+            }
+            throw new Error(`Unknown workstream draft action: ${input.action}`);
+          }
           case "api.approvals": return fixture.approvals(input);
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");

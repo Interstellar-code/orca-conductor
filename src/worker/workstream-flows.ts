@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { DECISION_POINT_IDS, resolveCommand, workstreamIdSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { countFlowBlocks, FLOW_PRESETS } from "../shared/flow-presets";
 import { PROJECT_DIR, TEAMS_DIR } from "../shared/team";
@@ -182,7 +183,8 @@ export async function hasRoutingTarget(root: string, { workstream, block }: Rout
   }
 }
 
-export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, confirmed?: { baseDigest: string | null }): Promise<FlowWriteView> {
+type ConfirmedFlowWrite = { baseDigest: string | null; admit?: () => void };
+export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, confirmed?: ConfirmedFlowWrite): Promise<FlowWriteView> {
   return writeFlow(project, id, input, resolveTeam, confirmed?.baseDigest === null, confirmed);
 }
 
@@ -192,7 +194,7 @@ export async function installFlowPreset(project: FactoryProject, name: string, i
   return writeFlow(project, id ?? preset.id, preset.flow, resolveTeam, true);
 }
 
-async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean, confirmed?: { baseDigest: string | null }): Promise<FlowWriteView> {
+async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean, confirmed?: ConfirmedFlowWrite): Promise<FlowWriteView> {
   const { root } = project;
   const folder = join(root, PROJECT_DIR, WORKSTREAMS_DIR);
   if (!workstreamIdSchema.safeParse(id).success) return failure("invalid_id", folder, "Invalid workstream id.");
@@ -229,11 +231,13 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
       return failure("read_failed", path, "Could not read the project's workstreams or teams.");
     }
     try {
+      confirmed?.admit?.();
       await flowDirectory(root, true);
       if (createOnly && confirmed) {
         const staged = `${path}.${randomUUID()}.new`;
         await writeAtomic(staged, body, undefined, true);
         try {
+          confirmed.admit?.();
           await link(staged, path);
           await syncDirectory(folder);
         } catch (error) {
@@ -267,10 +271,13 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
         if (!confirmed) await writeAtomic(path, body);
         else {
           const stale = new Error("Workstream changed before replacement.");
+          if (!latest || latest.digest !== confirmed.baseDigest) return failure("write_failed", path, stale.message);
+          if (isDeepStrictEqual(latest.flow, flow)) return { ...project, ...flowView(latest, context) };
           try {
             await writeAtomic(path, body, async () => {
               const actual = await readFlow(path, id);
               if (!actual || "code" in actual || actual.digest !== confirmed.baseDigest) throw stale;
+              confirmed.admit?.();
             }, true);
           } catch (error) {
             if (error === stale) return failure("write_failed", path, stale.message);

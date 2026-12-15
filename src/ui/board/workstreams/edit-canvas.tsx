@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Controls, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals, type Connection, type Edge, type Node, type NodeProps, type OnEdgesChange, type OnNodesChange, type ReactFlowInstance } from "@xyflow/react";
 import type { Flow, FlowBlock, FlowLink } from "../../../shared/workstream-flow";
+import type { WorkstreamDraft, WorkstreamDraftRequest } from "../../../shared/workstream-draft";
 import { validateFlow } from "../../../shared/workstream-validate";
 import type { WorkstreamRunningItem } from "../../../shared/views";
 import { t } from "../../i18n";
-import { call } from "../../orca";
+import { call, orca } from "../../orca";
+import type { WorkstreamProposal } from "../../../shared/workstream-review";
+import { toJson } from "../../../shared/json";
+import { ImpactDetails, workstreamRefusal, type WorkstreamApplied, type WorkstreamResult } from "../../workstream-review";
 import { useLeaveGuard } from "../leave-guard";
 import type { BoardGo } from "../tabs";
 import { BlockFields, scopedCommands, type EditContext } from "./inspector-shell";
@@ -12,6 +16,17 @@ import { cloneDraft, duplicateBlock, freeId, newBlock, outgoingBranches, removeB
 import { buildFlowModel, type FlowNode } from "./model";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
+const draftError = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+
+export async function readWorkstreamDraft(projectId: string): Promise<WorkstreamDraft | null> {
+  const request: WorkstreamDraftRequest = { action: "read", projectId };
+  return orca().plugin.request<WorkstreamDraft | null>("api.workstreamDraft", request);
+}
+
+async function mutateDraft(request: Exclude<WorkstreamDraftRequest, { action: "read" }>): Promise<null> {
+  return orca().plugin.request<null>("api.workstreamDraft", toJson(request));
+}
+
 const kinds: readonly PaletteKind[] = ["team", "decision", "gate", "command", "end"];
 const paletteType = "application/wf";
 const branchText = { next: "leadsTo", yes: "yesLeadsTo", no: "noLeadsTo", approved: "approvedLeadsTo", changes: "changesLeadTo" } as const;
@@ -55,11 +70,17 @@ function blockTitle(flow: Flow | undefined, id: string): string {
 type ImpactRequest = Parameters<typeof call<"workstreamImpact">>[1];
 type ImpactResult = Awaited<ReturnType<typeof call<"workstreamImpact">>>;
 
-function ImpactPreview({ projectId, id, baseDigest, path, flow, kind, close }: {
-  projectId: string; id: string; baseDigest: string | null; path: string; flow: Flow; kind: "save" | "delete"; close(): void;
+function ImpactPreview({ projectId, id, baseDigest, path, flow, kind, reviewAvailable, close, applied }: {
+  projectId: string; id: string; baseDigest: string | null; path: string; flow: Flow; kind: "save" | "delete";
+  reviewAvailable: boolean;
+  close(): void; applied(result: WorkstreamApplied): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const waitingNote = useRef<HTMLParagraphElement>(null);
+  const refusal = useRef<HTMLParagraphElement>(null);
   const [result, setResult] = useState<ImpactResult | "failed" | null>(null);
+  const [state, setState] = useState<"preview" | "waiting" | "refused">("preview");
+  const [error, setError] = useState("");
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     let active = true;
@@ -71,12 +92,37 @@ function ImpactPreview({ projectId, id, baseDigest, path, flow, kind, close }: {
     return () => { active = false; };
   }, [projectId, id, baseDigest, flow, kind]);
 
+  useLayoutEffect(() => {
+    if (state === "waiting") waitingNote.current?.focus();
+    if (state === "refused") refusal.current?.focus();
+  }, [state]);
   const title = text(kind === "save" ? "previewSave" : "previewDelete");
-  const count = result && result !== "failed" && result.ok ? result.items.filter(row => row.effect === "returns-to-inbox").length : 0;
-  return <dialog ref={dialog} className="wf-modal-backdrop" aria-label={title} onClose={close}>
+  const waiting = state === "waiting";
+  async function propose() {
+    if (!reviewAvailable || !result || result === "failed" || !result.ok || state !== "preview") return;
+    const binding = { projectId, id, operationId: crypto.randomUUID(), expect: result.token };
+    const command: WorkstreamProposal | null = kind === "save" ? { ...binding, kind, baseDigest, flow }
+      : baseDigest === null ? null : { ...binding, kind, baseDigest };
+    if (!command) return;
+    setError("");
+    setState("waiting");
+    try {
+      const response = await orca().plugin.request<WorkstreamResult>("api.workstreamReview", toJson(command), { timeoutMs: 120_000 });
+      if (response.ok) { applied(response); return; }
+      if ("impact" in response && response.impact) setResult(response.impact);
+      setError(workstreamRefusal(response, path));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+    setState("refused");
+  }
+  return <dialog ref={dialog} className="wf-modal-backdrop" aria-label={title} onClose={close}
+    onCancel={event => { if (waiting) event.preventDefault(); }}>
     <div className="wf-modal">
       <h2>{title}</h2>
-      <p>{text("previewOnly")}</p>
+      {waiting ? <p ref={waitingNote} role="status" tabIndex={-1}>{text("reviewWaiting")}</p>
+        : <p>{text(reviewAvailable ? "previewOnly" : "reviewUnavailable")}</p>}
+      {error && <p ref={refusal} role="alert" tabIndex={-1}>{error}</p>}
       {result === null ? <p role="status">{text("previewLoading")}</p>
         : result === "failed" ? <p role="alert">{text("previewFailed")}</p>
         : !result.ok ? ("problems" in result && result.problems
@@ -85,30 +131,31 @@ function ImpactPreview({ projectId, id, baseDigest, path, flow, kind, close }: {
             : "message" in result ? result.message : "error" in result ? result.error.message : text("previewFailed")}</p>)
         : <>
           {kind === "delete" && <p>{text("deleteConfirm", { name: flow.name, file: path })}</p>}
-          {count > 0 && <p>{text(kind === "save" ? "saveImpact" : "previewDeleteCount", { name: flow.name, count })}</p>}
-          {!result.items.length && <p>{text("previewNoItems")}</p>}
-          {result.items.length > 0 && <ul>{result.items.map(row => <li key={row.itemId}>
-            {row.blockTitle ? text("wasIn", { label: row.label, title: row.title, block: row.blockTitle }) : `${row.label} ${row.title}`}
-            {" · "}{text(row.effect === "returns-to-inbox" ? row.takenOver ? "takenOverReturns" : "returnsToInbox"
-              : row.effect === "goes-to-resets" ? "goesToResets" : row.effect === "taken-over" ? "takenOver" : "editedBlock")}
-          </li>)}</ul>}
-          {count > 0 && <p>{text("previewKeepRuns")}</p>}
-          {result.rules.length > 0 && <p>{text("deleteRules", { rules: result.rules.map(rule => rule.ruleId).join(", ") })}</p>}
-          {result.crossLinks.map(row => <p key={`${row.workstream}/${row.linkId}`}>{text("deleteCrossLink", { workstream: row.workstreamName, block: row.blockTitle })}</p>)}
-          {kind === "delete" && <p>{text("deleteKeepCopy")}</p>}
+          <ImpactDetails impact={result} kind={kind} name={flow.name} />
         </>}
-      <button className="btn sm" type="button" onClick={() => dialog.current?.close()}>{t("board.workstreams.close")}</button>
+      <div className="row wrap">
+        {waiting
+          ? <button className="btn sm" type="button" onClick={() => {
+            void orca().plugin.request("api.openConductorPanel", {}).catch(() => setError(text("reviewOpenFailed")));
+          }}>{text("reviewOpen")}</button>
+          : <>
+            <button className="btn sm" type="button" onClick={() => dialog.current?.close()}>{t("board.workstreams.close")}</button>
+            {reviewAvailable && state === "preview" && result && result !== "failed" && result.ok &&
+              <button className="btn sm primary" type="button" onClick={() => void propose()}>{text(kind === "save" ? "requestSave" : "requestDelete")}</button>}
+          </>}
+      </div>
     </div>
   </dialog>;
 }
 
 export type DraftCanvasProps = {
-  id: string; projectId: string; baseDigest: string | null; path: string; source: Flow; flows: Record<string, Flow>;
-  occupied: ReadonlySet<string>; running?: readonly WorkstreamRunningItem[]; initialProblems?: boolean;
-  go: BoardGo; fork(draft: Draft): void; close(): void;
+  draft: WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean };
+  projectId: string; path: string; flows: Record<string, Flow>; occupied: ReadonlySet<string>; running?: readonly WorkstreamRunningItem[];
+  go: BoardGo; fork(draft: Draft): void; close(): void; applied(result: WorkstreamApplied, warning?: string): void;
 };
 
-export function DraftCanvas({ id: originalId, projectId, baseDigest, path: originalPath, source, flows, occupied, running, initialProblems = false, go, fork, close }: DraftCanvasProps) {
+export function DraftCanvas({ draft, projectId, path: originalPath, flows, occupied, running, go, fork, close, applied }: DraftCanvasProps) {
+  const { sessionId, id: originalId, baseDigest, flow: source, originalName, recovered, initialProblems = false } = draft;
   const [flow, setFlow] = useState(source);
   const [selection, select] = useState<{ block: string } | { edge: string } | null>(null);
   const [notice, setNotice] = useState("");
@@ -117,6 +164,11 @@ export function DraftCanvas({ id: originalId, projectId, baseDigest, path: origi
   const [context, setContext] = useState<EditContext | null>(null);
   const [contextError, setContextError] = useState(false);
   const [showProblems, setShowProblems] = useState(initialProblems);
+  const [backup, setBackup] = useState<"pending" | "saved" | { error: string } | null>(recovered ? "saved" : null);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState("");
+  const requestedBackup = useRef(false);
+  const clearRequest = useRef<Promise<void> | null>(null);
   useEffect(() => {
     let active = true;
     void call("workstreamEditContext", { projectId }).then(result => {
@@ -131,17 +183,49 @@ export function DraftCanvas({ id: originalId, projectId, baseDigest, path: origi
   const added = useRef(0);
   const usedIds = useRef(new Set(source.blocks.map(block => block.id)));
   const isNew = baseDigest === null;
-  const id = isNew && flow.name !== source.name ? freeId(slugFor(flow.name), occupied) : originalId;
+  const id = isNew && flow.name !== originalName ? freeId(slugFor(flow.name), occupied) : originalId;
   const path = isNew ? `.conductor/workstreams/${id}.flow.json` : originalPath;
-  const dirty = isNew || flow !== source;
+  const dirty = isNew || recovered === true || flow !== source;
+  useLayoutEffect(() => {
+    if (!dirty || (recovered && flow === source) || clearRequest.current) return;
+    let active = true;
+    requestedBackup.current = true;
+    setBackup("pending");
+    void mutateDraft({ action: "store", projectId, draft: { sessionId, id: originalId, baseDigest, originalName, flow } }).then(
+      () => { if (active) setBackup("saved"); },
+      reason => { if (active) setBackup({ error: draftError(reason) }); },
+    );
+    return () => { active = false; };
+  }, [dirty, recovered, flow, source, projectId, sessionId, originalId, baseDigest, originalName]);
+
+  function clearBackup() {
+    if (!clearRequest.current) {
+      setClearing(true);
+      setClearError("");
+      // The worker serializes draft requests per project, including stores still in flight.
+      const request = recovered || requestedBackup.current ? mutateDraft({ action: "discard", projectId, sessionId }) : Promise.resolve();
+      clearRequest.current = request.then(() => undefined).catch(reason => {
+        clearRequest.current = null;
+        setClearing(false);
+        throw reason;
+      });
+    }
+    return clearRequest.current;
+  }
+
+  async function discard(then: () => void): Promise<void | false> {
+    try { await clearBackup(); }
+    catch (reason) { setClearError(text("recoveryClearFailed", { message: draftError(reason) })); return false; }
+    then();
+  }
   const block = selection && "block" in selection ? flow.blocks.find(row => row.id === selection.block) : undefined;
   const items = !isNew && block ? running?.filter(row => row.blockId === block.id) ?? [] : [];
   const destinations = block ? [[id, flow] as const, ...Object.entries(flows).filter(([key]) => key !== id)].map(([key, target]) => ({
     id: key, name: target.name, blocks: target.blocks.filter(row => row.kind !== "start" && !(key === id && row.id === block.id)),
   })) : [];
-  const discardPrompt = text("discardConfirm", { name: source.name });
+  const discardPrompt = text("discardConfirm", { name: originalName });
   const full = flow.blocks.length >= 60;
-  useLeaveGuard(dirty, discardPrompt, close);
+  useLeaveGuard(dirty, discardPrompt, () => discard(close));
   const model = useMemo(() => buildFlowModel({ flow, id, flows }), [flow, id, flows]);
   const problems = useMemo(() => {
     const commands = context ? scopedCommands(context, id) : [];
@@ -290,20 +374,23 @@ export function DraftCanvas({ id: originalId, projectId, baseDigest, path: origi
     <header className="wf-header wf-edit-header">
       <span className="chip">{text("editing")}</span>
       <span className="wf-swatch" style={{ backgroundColor: flow.color }} />
-      <div><input className="input" aria-label={text("name")} maxLength={80} value={flow.name}
+      <div><input className="input" aria-label={text("name")} maxLength={80} value={flow.name} disabled={clearing}
         onChange={event => setFlow({ ...flow, name: event.target.value })} /><div className="wf-saved muted">{text("file", { file: path })}</div></div>
       <div className="wf-header-actions">
         <span role="status">{text(isNew ? "unsavedNew" : dirty ? "dirty" : "clean")}</span>
         <button type="button" className="btn sm" onClick={fit}>{text("fit")}</button>
         {problems.length > 0 && <button type="button" className="btn sm wf-edit-problem" aria-expanded={showProblems} onClick={() => setShowProblems(value => !value)}>{text("problemCount", { count: problems.length })}</button>}
-        <button type="button" className="btn sm" onClick={() => {
+        <button type="button" className="btn sm" disabled={clearing} onClick={() => {
           if (dirty && problems.length) setShowProblems(true);
           else setPreview(dirty ? "save" : "delete");
         }}>{text(dirty ? "previewSave" : "previewDelete")}</button>
-        {!isNew && <button type="button" className="btn sm" onClick={() => setConfirm("clone")}>{text("clone")}</button>}
-        <button type="button" className="btn sm" onClick={() => dirty ? setConfirm("discard") : close()}>{text(dirty ? "discard" : "done")}</button>
+        {!isNew && <button type="button" className="btn sm" disabled={clearing} onClick={() => setConfirm("clone")}>{text("clone")}</button>}
+        <button type="button" className="btn sm" disabled={clearing} onClick={() => dirty ? setConfirm("discard") : close()}>{text(dirty ? "discard" : "done")}</button>
       </div>
       <p className="muted wf-edit-draft-note">{text("draftOnly")}</p>
+      {backup === "pending" && <p className="wf-edit-draft-note" role="status">{text("recoveryPending")}</p>}
+      {backup && typeof backup === "object" && <p className="wf-edit-draft-note" role="alert">{text("recoveryWriteFailed", { message: backup.error })}</p>}
+      {clearError && <p className="wf-edit-draft-note" role="alert">{clearError}</p>}
       {contextError && <p className="wf-edit-draft-note" role="status">{text("contextUnavailable")}</p>}
       {showProblems && <section className="wf-edit-draft-note wf-problems" aria-label={text("problemCount", { count: problems.length })}>
         <p>{problems.length ? text("fixProblems", { name: flow.name }) : text("problemsClear")}</p>
@@ -313,16 +400,16 @@ export function DraftCanvas({ id: originalId, projectId, baseDigest, path: origi
         <button className="btn sm" type="button" onClick={() => setShowProblems(false)}>{text("hideProblems")}</button>
       </section>}
       {confirm === "clone" && <div className="wf-edit-draft-note" role="group" aria-label={text("clone")}>
-        <p>{text("cloneConfirm", { name: source.name })}</p>
-        <button className="btn sm" type="button" onClick={() => setConfirm(null)}>{text("keepEditing")}</button>{" "}
-        <button className="btn sm" type="button" onClick={() => fork(cloneDraft({ id, flow, baseDigest, dirty, isNew }, occupied))}>{text("clone")}</button>
+        <p>{text("cloneConfirm", { name: originalName })}</p>
+        <button className="btn sm" type="button" disabled={clearing} onClick={() => setConfirm(null)}>{text("keepEditing")}</button>{" "}
+        <button className="btn sm" type="button" disabled={clearing} onClick={() => void discard(() => fork(cloneDraft({ id, flow, baseDigest, dirty, isNew }, occupied)))}>{text("clone")}</button>
       </div>}
       {confirm === "discard" && <div className="wf-edit-draft-note" role="group" aria-label={discardPrompt}>
-        <p>{discardPrompt}</p><button className="btn sm" type="button" onClick={() => setConfirm(null)}>{text("keepEditing")}</button>{" "}
-        <button className="btn sm" type="button" onClick={close}>{text("discard")}</button>
+        <p>{discardPrompt}</p><button className="btn sm" type="button" disabled={clearing} onClick={() => setConfirm(null)}>{text("keepEditing")}</button>{" "}
+        <button className="btn sm" type="button" disabled={clearing} onClick={() => void discard(close)}>{text("discard")}</button>
       </div>}
     </header>
-    <div className="wf-main wf-edit-main">
+    <div className="wf-main wf-edit-main" inert={clearing}>
       <aside className="wf-rail" aria-label={text("blocks")}>
         <h3 className="wf-cap">{text("blocks")}</h3>
         {kinds.map(kind => <button className="wf-running wf-edit-palette" type="button" key={kind} disabled={full} draggable={!full}
@@ -397,6 +484,10 @@ export function DraftCanvas({ id: originalId, projectId, baseDigest, path: origi
         </>}
       </aside>}
     </div>
-    {preview && <ImpactPreview projectId={projectId} id={id} baseDigest={baseDigest} path={path} flow={flow} kind={preview} close={() => setPreview(null)} />}
+    {preview && <ImpactPreview projectId={projectId} id={id} baseDigest={baseDigest} path={path} flow={flow} kind={preview}
+      reviewAvailable={context !== null && "reviewAvailable" in context && context.reviewAvailable === true}
+      close={() => setPreview(null)} applied={result => {
+        void clearBackup().then(() => applied(result), reason => applied(result, text("recoveryClearFailed", { message: draftError(reason) })));
+      }} />}
   </>;
 }

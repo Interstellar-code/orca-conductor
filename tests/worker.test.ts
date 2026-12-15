@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -27,6 +28,9 @@ import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
+import type { Flow } from "../src/shared/workstream-flow";
+import type { WorkstreamReview } from "../src/shared/workstream-review";
+import { registerWorkstreamReview } from "../src/worker/workstream-review";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -2222,6 +2226,143 @@ it("builds the API without an intake dependency and rejects intake calls", async
   const dir = join(root, ".data");
   const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});
+
+describe("live workstream approval", () => {
+  const projectId = "proj-workstream";
+  const id = "triage";
+  const flow: Flow = {
+    version: 1, name: "Triage", color: "#123456",
+    blocks: [
+      { id: "in", kind: "start", title: "Intake", x: 0, y: 0, sub: "" },
+      { id: "done", kind: "end", title: "Done", x: 1, y: 0, sub: "" },
+    ],
+    links: [{ id: "finish", from: "in", to: "done", on: "next" }],
+  };
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  type Context = Parameters<Handler>[1];
+  const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+  const dashboard = { panel: { id: "sidebar-frame", surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } } as unknown as Context;
+  const commands = new Map<string, Handler>();
+  const post = vi.fn<OrcaWorker["panels"]["post"]>();
+  let file: string;
+  let settingsFile: string;
+  let host: OrcaWorker;
+
+  beforeEach(() => {
+    const fakeHome = realpathSync(root);
+    const projectPath = join(fakeHome, "checkout");
+    const folder = join(projectPath, ".conductor", "workstreams");
+    file = join(folder, `${id}.flow.json`);
+    settingsFile = join(dirname(folder), "factory.json");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(settingsFile, JSON.stringify({ version: 1 }));
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("USERPROFILE", fakeHome);
+    host = {
+      ...worker,
+      host: {
+        ...worker.host,
+        call: async <T,>(method: string) => (method === "project.list"
+          ? { projects: [{ id: projectId, name: "Review fixture", hostId: "local", path: projectPath }] }
+          : method === "workspace.readContext" ? { workspaceId: `${projectId}::checkout` }
+          : method === "workspace.list" ? { workspaces: [] } : {}) as T,
+      },
+      panels: {
+        post,
+        handle(name, handler) {
+          commands.set(name, handler);
+          return { dispose() { commands.delete(name); } };
+        },
+      },
+    };
+  });
+
+  afterEach(() => {
+    deactivateWorker();
+    commands.clear();
+    post.mockClear();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function propose(op: { kind: "save"; id: string; flow: Flow } | { kind: "delete"; id: string }) {
+    const impact = await commands.get("api.workstreamImpact")!({ projectId, op }, board);
+    expect(impact).toMatchObject({ ok: true, items: [] });
+    const { token: expectToken, baseDigest } = impact as { token: string; baseDigest: string | null };
+    const command = { projectId, ...op, baseDigest, expect: expectToken, operationId: randomUUID() };
+    const read = commands.get("api.workstreamReview")!;
+    post.mockClear();
+    const result = Promise.resolve(read(command, board));
+    void result.catch(() => {}); // Deactivation cancels an unanswered proposal on failure.
+    await vi.waitFor(async () => expect(await read({}, dashboard)).toBe(true));
+    const delivery = post.mock.calls.findLast(([name]) => name === "workstream-review");
+    expect(delivery?.[2]).toEqual({ panel: "sidebar-frame" });
+    const review = delivery?.[1] as WorkstreamReview;
+    return { result, review };
+  }
+
+  it("offers only impact previews and draft recovery on the default host", async () => {
+    await activateWorker(host, { scheduledIntake: false });
+    expect(commands.get("api.workstreamReview")).toBeUndefined();
+    expect(commands.get("api.answerWorkstream")).toBeUndefined();
+    expect(commands.get("api.workstreamDraft")).toBeTypeOf("function");
+    await expect(Promise.resolve(commands.get("api.workstreamEditContext")!({ projectId }, board)))
+      .resolves.toMatchObject({ ok: true, reviewAvailable: false });
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("leaves files intact until the dashboard approves each save or delete", async () => {
+    await activateWorker(host, { scheduledIntake: false, registerWorkstreamReview });
+    for (const name of ["saveWorkstream", "deleteWorkstream", "boardWorkstreamSave", "boardWorkstreamDelete"]) {
+      expect(commands.has(`api.${name}`), name).toBe(false);
+    }
+    const answer = commands.get("api.answerWorkstream")!;
+    const saved = await propose({ kind: "save", id, flow });
+    expect(existsSync(file)).toBe(false);
+    expect(saved.review).toMatchObject({ command: { kind: "save", flow }, file: `.conductor/workstreams/${id}.flow.json` });
+    const saveResult = await answer({ projectId, token: saved.review.token, approve: true }, dashboard);
+    expect(saveResult).toMatchObject({ ok: true, eventError: null });
+    await expect(saved.result).resolves.toEqual(saveResult);
+    const bytes = readFileSync(file, "utf8");
+    expect(JSON.parse(bytes)).toEqual(flow);
+
+    const deleted = await propose({ kind: "delete", id });
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    const deleteDecision = { projectId, token: deleted.review.token, approve: true };
+    await expect(answer(deleteDecision, board)).rejects.toThrow(/open the Conductor sidebar/i);
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    const deleteResult = await answer(deleteDecision, dashboard);
+    expect(deleteResult).toMatchObject({ ok: true, keptAt: expect.any(String), returned: [] });
+    await expect(deleted.result).resolves.toEqual(deleteResult);
+    expect(existsSync(file)).toBe(false);
+    const { keptAt } = deleteResult as { keptAt: string };
+    expect(readFileSync(keptAt, "utf8")).toBe(bytes);
+  });
+
+  it.each(["saved digest", "routing impact"] as const)("refuses confirmation when the %s changed after review", async (changed) => {
+    await activateWorker(host, { scheduledIntake: false, registerWorkstreamReview });
+    const original = JSON.stringify(flow);
+    writeFileSync(file, original);
+    const { result, review } = await propose({ kind: "delete", id });
+
+    let remaining = original;
+    if (changed === "saved digest") {
+      remaining = JSON.stringify({ ...flow, name: "Renamed elsewhere" });
+      writeFileSync(file, remaining);
+    } else {
+      writeFileSync(settingsFile, JSON.stringify({
+        version: 1, routing: { rules: [{ id: "new-triage-rule", when: { kinds: ["bug"] }, goesTo: { workstream: id, block: null } }] },
+      }));
+    }
+
+    const response = await commands.get("api.answerWorkstream")!({ projectId, token: review.token, approve: true }, dashboard);
+    expect(response).toMatchObject(changed === "saved digest"
+      ? { ok: false, code: "stale" }
+      : { ok: false, code: "impact-changed", impact: { rules: [{ ruleId: "new-triage-rule" }] } });
+    await expect(result).resolves.toEqual(response);
+    expect(readFileSync(file, "utf8")).toBe(remaining);
+  });
 });
 
 it.each([true, false])("discovers scheduled intake only when the verified route port is enabled (%s)", async (enabled) => {

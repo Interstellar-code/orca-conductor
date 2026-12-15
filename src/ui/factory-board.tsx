@@ -7,6 +7,7 @@ import { BoardShell } from "./board/shell";
 import { BoardStrip } from "./board/strip";
 import type { BoardScope } from "./board/tabs";
 import { useBoardData, type BoardReads } from "./board/use-board-data";
+import { readWorkstreamDraft } from "./board/workstreams/edit-canvas";
 import { t } from "./i18n";
 import { Button, Empty, Spinner, useNow } from "./kit";
 import { call, onPanelScope, orca, syncTheme } from "./orca";
@@ -21,6 +22,8 @@ function FactoryBoard({ projectId }: { projectId: string }) {
   const [projects, setProjects] = useState<BoardProjectView[]>();
   const [error, setError] = useState<string>();
   const [selection, setSelection] = useState<"project" | "all">();
+  const [initialRoute, setInitialRoute] = useState<BoardRoute>();
+  const [draftError, setDraftError] = useState<string>();
   const selectScope = (choice: "project" | "all") => {
     setError(undefined);
     void call("panelScope", { allProjects: choice === "all" }).then(
@@ -31,22 +34,27 @@ function FactoryBoard({ projectId }: { projectId: string }) {
   const project = projects?.find((entry) => entry.projectId === projectId);
   const scope = useMemo<BoardScope | null>(() => selection === "all" ? { allProjects: true } : selection && project ? { projectId } : null,
     [selection, project, projectId]);
-  const registry = useMemo(() => projects && boardRegistry(projects), [projects]);
+  const registry = useMemo(() => projects && boardRegistry(projects, projectId), [projects, projectId]);
   const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects ?? noProjects);
   const now = useNow();
   useEffect(() => {
     if (projects || error) return;
     let active = true;
-    Promise.all([call("boardProjects"), call("panelScope")]).then(
-      ([rows, all]) => {
+    Promise.all([call("boardProjects"), call("panelScope"),
+      readWorkstreamDraft(projectId).then(draft => ({ draft }), (reason: unknown) => ({ reason })),
+      call("boardRoute", { projectId }).catch(() => null),
+    ]).then(
+      ([rows, all, recovery, route]) => {
         if (!active) return;
+        setInitialRoute("draft" in recovery && recovery.draft ? { tab: "workstreams", projectId } : route ?? undefined);
+        if ("reason" in recovery) setDraftError(recovery.reason instanceof Error ? recovery.reason.message : String(recovery.reason));
         setProjects(rows);
         setSelection((current) => current ?? (all ? "all" : "project"));
       },
       (reason) => { if (active) setError(reason instanceof Error ? reason.message : String(reason)); },
     );
     return () => { active = false; };
-  }, [projects, error]);
+  }, [projects, error, projectId]);
   const hasShell = Boolean(scope && registry);
   useEffect(() => {
     if (!hasShell) return onPanelScope((all) => setSelection(all ? "all" : "project"));
@@ -72,7 +80,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
   if (!scope || !registry) return <div className="fb-shell">{error ? <div role="alert">{error} <Button onClick={() => setError(undefined)}>Retry</Button></div>
     : projects ? <Empty icon="alert">{t("board.projectGone")} <Button onClick={() => selectScope("all")}>{t("board.scope.allProjects")}</Button></Empty>
     : <div role="status"><Spinner /> {t("board.loading")}</div>}</div>;
-  return <BoardShell registry={registry} subscribeNavigation={subscribeNavigation} subscribeScope={subscribeScope} scope={scope} refreshKey={refreshKey}
+  return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation} subscribeScope={subscribeScope} scope={scope} refreshKey={refreshKey}
     renderHeader={({ go, changeScope }) => <>
       <BoardHeader projectName={project?.name} projectMissing={!project && selection === "project"}
         scope={selection ?? "project"} selectScope={(choice) => {
@@ -81,6 +89,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
         data={data} now={now} loading={loading} refresh={refresh}
         openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })} />
       {error && <p role="alert">{error}</p>}
+      {draftError && <p role="alert">{t("board.workstreams.edit.recoveryReadFailed", { message: draftError })}</p>}
     </>} overview={<BoardStrip data={data} allProjects={selection === "all"} now={now} />} />;
 }
 

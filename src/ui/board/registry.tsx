@@ -11,14 +11,14 @@ import type { BoardTabs } from "./tabs";
 import { TeamsTab } from "./teams";
 import { WorkstreamsTab } from "./workstreams";
 
-export function boardRegistry(projects: BoardProjectView[]): BoardTabs {
+export function boardRegistry(projects: BoardProjectView[], defaultProjectId?: string): BoardTabs {
   const readyTabs = BOARD_TABS.map(({ id }) => id);
   const hasTab = (tab: BoardTab) => readyTabs.includes(tab);
   return {
     overview: { Component: (props) => <OverviewTab {...props} projects={projects} hasTab={hasTab} read={(scope) => call("boardOverview", scope)} /> },
     inbox: { Component: BoardInboxTab },
     approvals: { Component: BoardApprovalsTab },
-    workstreams: { Component: (props) => <WorkstreamsTab {...props} projects={projects} hasTab={hasTab} /> },
+    workstreams: { Component: (props) => <WorkstreamsTab {...props} projects={projects} defaultProjectId={defaultProjectId} hasTab={hasTab} /> },
     teams: { Component: (props) => <TeamsTab {...props} projects={projects} hasWorkstreams read={(projectId) => call("boardTeams", { projectId })}
       openTeam={(projectId, file) => call("openBoardTeam", { projectId, file })} /> },
     runs: { Component: (props) => <RunsTab {...props} hasTab={hasTab} read={(scope) => call("boardRuns", scope)} /> },

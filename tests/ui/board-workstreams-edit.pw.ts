@@ -1,11 +1,23 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { editDigest, editFixture, type WorkstreamEditScenario } from "../../dev/board-workstream-edit-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar } from "./harness";
+import { workstreamProposal, type WorkstreamReview } from "../../src/shared/workstream-review";
+import type { WorkstreamResult } from "../../src/ui/workstream-review";
+
+type ReviewAnswer = { token: string; projectId: string; approve: boolean };
+type EditHarnessWindow = Window & {
+  __editRequests: { name: string; input: unknown }[];
+  __answerFixtureWorkstream(answer: ReviewAnswer): WorkstreamResult | null;
+  __wakeWorkstreamReview(): void;
+  orca: { plugin: { request(name: string, input: unknown): Promise<unknown> } };
+};
 
 function requests(page: Page) {
-  return page.evaluate(() => (window as Window & { __editRequests?: { name: string }[] }).__editRequests
-    ?.filter(request => request.name !== "api.workstreamEditContext"));
+  return page.evaluate(() => {
+    const harness = window as unknown as EditHarnessWindow;
+    return harness.__editRequests.filter(request => request.name !== "api.workstreamEditContext");
+  });
 }
 
 async function openDraft(page: Page, scenario: WorkstreamEditScenario = "edit-clean", width = 1100, production = false) {
@@ -18,7 +30,7 @@ async function openDraft(page: Page, scenario: WorkstreamEditScenario = "edit-cl
 for (const width of BOARD_WIDTHS) {
   test(`draft palette does not change the saved workstream at ${width}px`, async ({ page }, info) => {
     const { canvas, edit, errors } = await openDraft(page, "edit-clean", width);
-    await expect(page.getByText("Draft only. Changes here cannot be saved.")).toBeVisible();
+    await expect(page.getByText("Edits can be lost if you leave while the draft backup is in progress or has failed.")).toBeVisible();
     const palette = page.getByRole("complementary", { name: "Blocks" });
     await palette.getByRole("button", { name: /Team stage/ }).click();
     await expect(canvas.getByLabel("New stage", { exact: true })).toBeVisible();
@@ -139,11 +151,12 @@ for (const width of BOARD_WIDTHS) test(`the production Board previews deletion w
   await expect(dialog.getByText("Worktrees and runs are kept. Running teams are not stopped.")).toBeVisible();
   await expect(dialog.getByText("Routing rules bug-label still point here; change them in Settings › Intake.")).toBeVisible();
   await expect(dialog.getByText("A link in Support › Triage points here and will show a problem.")).toBeVisible();
-  await expect(dialog.getByRole("button")).toHaveCount(1);
+  await expect(dialog.getByRole("button")).toHaveCount(2);
   await expect(dialog).toMatchAriaSnapshot(`
     - dialog "Preview delete impact":
       - paragraph: Worktrees and runs are kept. Running teams are not stopped.
       - button "Close"
+      - button "Request delete"
   `);
   await expectNoSideScroll(page);
   await expectLook(page, dialog, `board-workstreams-edit-delete-confirm-${width}.png`);
@@ -155,18 +168,25 @@ for (const width of BOARD_WIDTHS) test(`the production Board previews deletion w
   expect(errors).toEqual([]);
 });
 
-for (const width of BOARD_WIDTHS) test(`save impact previews taken-over items against the exact draft and digest at ${width}px`, async ({ page }) => {
-  const { canvas, errors } = await openDraft(page, "edit-save-impact", width, true);
-  await page.getByRole("textbox", { name: "Workstream name" }).fill("Development preview");
-  await canvas.getByLabel("Tests pass?", { exact: true }).click();
+async function editForSaveImpact(page: Page, canvas: Locator, name: string) {
+  await page.getByRole("textbox", { name: "Workstream name" }).fill(name);
+  await canvas.getByLabel("Tests pass?", { exact: true }).press("Enter");
   await page.getByRole("combobox", { name: "Yes (yes) leads to" }).selectOption("rgate");
-  await canvas.getByLabel("Release gate", { exact: true }).click();
+  await canvas.getByLabel("Release gate", { exact: true }).press("Enter");
   await page.getByRole("combobox", { name: "Changes go back to" }).selectOption("build");
-  await canvas.getByLabel("QA", { exact: true }).click();
-  await page.getByRole("button", { name: "Remove block", exact: true }).click();
-  await page.getByRole("group", { name: "Remove block" }).getByRole("button", { name: "Remove block" }).click();
+  const qa = canvas.getByLabel("QA", { exact: true });
+  await qa.press("Enter");
+  const inspector = page.getByRole("complementary", { name: "QA", exact: true });
+  await inspector.getByRole("button", { name: "Remove block", exact: true }).click();
+  await inspector.getByRole("group", { name: "Remove block" }).getByRole("button", { name: "Remove block" }).click();
+  await expect(qa).toHaveCount(0);
   await canvas.getByLabel("Build", { exact: true }).press("Enter");
   await page.getByRole("textbox", { name: "Stage name" }).fill("Build review");
+}
+
+for (const width of BOARD_WIDTHS) test(`save impact previews taken-over items against the exact draft and digest at ${width}px`, async ({ page }) => {
+  const { canvas, errors } = await openDraft(page, "edit-save-impact", width, true);
+  await editForSaveImpact(page, canvas, "Development preview");
   await page.getByRole("button", { name: "Preview save impact" }).click();
   const dialog = page.getByRole("dialog", { name: "Preview save impact" });
   await expect(dialog.getByText("Saving Development preview moves 2 items to the Inbox")).toBeVisible();
@@ -177,6 +197,7 @@ for (const width of BOARD_WIDTHS) test(`save impact previews taken-over items ag
     - dialog "Preview save impact":
       - paragraph: Saving Development preview moves 2 items to the Inbox
       - button "Close"
+      - button "Request save"
   `);
   await expectNoSideScroll(page);
   await expectLook(page, dialog, `board-workstreams-edit-save-impact-${width}.png`);
@@ -184,6 +205,177 @@ for (const width of BOARD_WIDTHS) test(`save impact previews taken-over items ag
     { name: "api.workstreamImpact", input: { projectId: "web", baseDigest: "a".repeat(64),
       op: { kind: "save", id: "development", flow: expect.objectContaining({ name: "Development preview" }) } } },
   ]);
+  expect(errors).toEqual([]);
+});
+
+async function openWorkstreamSidebar(page: Page) {
+  const sidebar = await page.context().newPage();
+  let proposal: WorkstreamReview | null = null;
+  await sidebar.exposeFunction("__readWorkstreamReview", () => proposal);
+  await sidebar.exposeFunction("__answerWorkstreamReview", async (input: ReviewAnswer) => {
+    if (!proposal || input.token !== proposal.token || input.projectId !== proposal.command.projectId) throw new Error("Wrong review.");
+    proposal = null;
+    return page.evaluate(answer => {
+      const harness = window as unknown as EditHarnessWindow;
+      return harness.__answerFixtureWorkstream(answer);
+    }, input);
+  });
+  await page.exposeFunction("__requestWorkstreamReview", async (review: WorkstreamReview) => {
+    proposal = review;
+    await sidebar.evaluate(() => {
+      const harness = window as unknown as EditHarnessWindow;
+      harness.__wakeWorkstreamReview();
+    });
+  });
+  await openSidebar(sidebar, { scenario: "shell-stubs", params: { review: "workstream" }, width: 400 });
+  return { sidebar, card: sidebar.getByRole("region", { name: "Review workstream change" }) };
+}
+
+function fixtureRequest(page: Page, name: string, input: unknown) {
+  return page.evaluate(({ name, input }) => {
+    const harness = window as unknown as EditHarnessWindow;
+    return harness.orca.plugin.request(name, input);
+  }, { name, input });
+}
+
+test("unverified sidebar provenance leaves a read-only impact preview", async ({ page }) => {
+  await openDraft(page, "edit-review-unavailable", 1100, true);
+  await page.getByRole("button", { name: "Preview delete impact" }).click();
+  const dialog = page.getByRole("dialog", { name: "Preview delete impact" });
+  await expect(dialog.getByText("You can preview the impact here. Sidebar confirmation is unavailable in this build.")).toBeVisible();
+  await expect(dialog.getByText(/QA request 49/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Request delete" })).toHaveCount(0);
+  await expect(dialog).toMatchAriaSnapshot(`
+    - dialog "Preview delete impact":
+      - paragraph: You can preview the impact here. Sidebar confirmation is unavailable in this build.
+      - button "Close"
+  `);
+  await expectNoSideScroll(page);
+  await expectLook(page, dialog, "board-workstream-review-unavailable.png");
+  expect((await requests(page)).map(({ name }) => name)).toEqual(["api.workstreamImpact"]);
+});
+
+test("Board saves the reviewed draft only after sidebar confirmation", async ({ page }) => {
+  const { sidebar, card } = await openWorkstreamSidebar(page);
+  const { canvas, errors } = await openDraft(page, "edit-save-impact", 1100, true);
+  await editForSaveImpact(page, canvas, "Development reviewed");
+  await page.getByRole("button", { name: "Preview save impact" }).click();
+  const dialog = page.getByRole("dialog", { name: "Preview save impact" });
+  await dialog.getByRole("button", { name: "Request save" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(/Waiting for your confirmation in the Conductor sidebar/);
+  await expect(dialog.getByRole("status")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Open Conductor sidebar" })).toBeVisible();
+  const [preview, proposal] = await requests(page);
+  expect(proposal.name).toBe("api.workstreamReview");
+  const command = workstreamProposal.parse(proposal.input);
+  if (command.kind !== "save") throw new Error("Expected a save proposal.");
+  expect(preview).toEqual({ name: "api.workstreamImpact", input: { projectId: "web", baseDigest: editDigest,
+    op: { kind: "save", id: "development", flow: command.flow } } });
+  expect(command).toMatchObject({ id: "development", projectId: "web", baseDigest: editDigest });
+  await expect(fixtureRequest(page, "api.saveWorkstream", proposal.input)).rejects.toThrow("requires sidebar review");
+  const path = ".conductor/workstreams/development.flow.json";
+  await expect(card).toContainText(`/fixtures/web · ${path}`);
+  await sidebar.reload();
+  await expect(card).toContainText("Save Development reviewed");
+  await expect(card).toContainText("Saving Development reviewed moves 2 items to the Inbox");
+  await expect(card).toContainText("#46 QA request 46 · was in QA · returns to the Inbox");
+  await expect(card).toContainText("#49 QA request 49 · was in QA · taken over; returns to the Inbox");
+  await expect(card).toContainText("#53 Build feature · was in Build · its block changed; it stays where it is");
+  await expect(card).toMatchAriaSnapshot(`
+    - region "Review workstream change":
+      - paragraph: Saving Development reviewed moves 2 items to the Inbox
+      - button "Decline"
+      - button "Confirm save"
+  `);
+  await expectNoSideScroll(sidebar);
+  await expectLook(sidebar, card, "board-workstream-sidebar-save.png");
+  await expectLook(page, dialog, "board-workstream-waiting.png");
+  await card.getByText("View the exact workstream draft").click();
+  expect(JSON.parse((await card.locator("pre").textContent())!)).toEqual(command.flow);
+  await expect(fixtureRequest(page, "api.workstreamEditContext", { projectId: "web" })).resolves.toMatchObject({
+    flows: { development: { digest: editDigest, flow: { name: "Development" } } },
+  });
+  await card.getByRole("button", { name: "Confirm save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Workstreams" }).getByRole("button", { name: "Development reviewed" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /Saved .*2 items went back to the Inbox/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Board keeps a declined deletion, then removes it after a fresh sidebar confirmation", async ({ page }) => {
+  const { sidebar, card } = await openWorkstreamSidebar(page);
+  const { errors } = await openDraft(page, "edit-delete-confirm", 800, true);
+  const preview = page.getByRole("button", { name: "Preview delete impact" });
+  const dialog = page.getByRole("dialog", { name: "Preview delete impact" });
+  await preview.click();
+  await dialog.getByRole("button", { name: "Request delete" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(/Waiting for your confirmation/);
+  await expect(card).toContainText("Deleting Development moves 2 items to the Inbox");
+  await expect(card).toContainText("#49 QA request 49 · was in QA · taken over; returns to the Inbox");
+  await expect(card).toContainText("Worktrees and runs are kept. Running teams are not stopped.");
+  await expect(card).toContainText("Routing rules bug-label still point here; change them in Settings › Intake.");
+  await expect(card).toContainText("A link in Support › Triage points here and will show a problem.");
+  await expect(card).toMatchAriaSnapshot(`
+    - region "Review workstream change":
+      - paragraph: Deleting Development moves 2 items to the Inbox
+      - button "Decline"
+      - button "Confirm delete"
+  `);
+  await expectNoSideScroll(sidebar);
+  await expectLook(sidebar, card, "board-workstream-sidebar-delete.png");
+  await expect(fixtureRequest(page, "api.deleteWorkstream", { projectId: "web", id: "development" })).rejects.toThrow("requires sidebar review");
+  await card.getByRole("button", { name: "Decline" }).click();
+  await expect(dialog).toMatchAriaSnapshot(`
+    - dialog "Preview delete impact":
+      - alert: Workstream change declined in the sidebar.
+      - button "Close"
+  `);
+  await expectLook(page, dialog, "board-workstream-declined.png");
+  await expect(card).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Request delete" })).toHaveCount(0);
+  await expect(fixtureRequest(page, "api.workstreamEditContext", { projectId: "web" })).resolves.toMatchObject({
+    flows: { development: { digest: editDigest } },
+  });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await preview.click();
+  await dialog.getByRole("button", { name: "Request delete" }).click();
+  await card.getByRole("button", { name: "Confirm delete" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: /Deleted Development.*2 items went back to the Inbox/ })).toBeVisible();
+  const catalog = page.getByRole("navigation", { name: "Workstreams" });
+  await expect(catalog.getByRole("button", { name: "Development" })).toHaveCount(0);
+  await expect(catalog.getByRole("button", { name: "Support" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Board and sidebar report a changed impact without applying the draft", async ({ page }) => {
+  const { sidebar, card } = await openWorkstreamSidebar(page);
+  const { errors } = await openDraft(page, "edit-save-changed", 1100, true);
+  const name = page.getByRole("textbox", { name: "Workstream name" });
+  await name.fill("Not saved");
+  const preview = page.getByRole("button", { name: "Preview save impact" });
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: "Preview save impact" });
+  await dialog.getByRole("button", { name: "Request save" }).click();
+  await expect(card).toContainText("No items are affected.");
+  await card.getByRole("button", { name: "Confirm save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The affected items changed. Review the new list before confirming.");
+  const refusal = sidebar.getByText("Workstream change refused: The affected items changed. Review the new list before confirming.");
+  await expect(refusal).toBeVisible();
+  await expectLook(sidebar, refusal, "board-workstream-sidebar-refused.png");
+  await expect(card).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Request save" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(name).toHaveValue("Not saved");
+  await expect(fixtureRequest(page, "api.workstreamEditContext", { projectId: "web" })).resolves.toMatchObject({
+    flows: { development: { digest: editDigest, flow: { name: "Development" } } },
+  });
+  await preview.click();
+  await expect(dialog).toContainText("#46 QA request 46 · was in QA · returns to the Inbox");
   expect(errors).toEqual([]);
 });
 
@@ -429,9 +621,9 @@ for (const width of BOARD_WIDTHS) {
           await expect(dialog).toMatchAriaSnapshot(`- dialog "Preview save impact":\n  - alert: The saved workstream changed. Reopen the draft to check its impact.\n  - button "Close"`);
         } else {
           await expect(dialog.getByText("No items are affected.")).toBeVisible();
-          await expect(dialog).toMatchAriaSnapshot(`- dialog "Preview save impact":\n  - paragraph: No items are affected.\n  - button "Close"`);
+          await expect(dialog).toMatchAriaSnapshot(`- dialog "Preview save impact":\n  - paragraph: No items are affected.\n  - button "Close"\n  - button "Request save"`);
         }
-        await expect(dialog.getByRole("button")).toHaveCount(1);
+        await expect(dialog.getByRole("button")).toHaveCount(scenario === "edit-save-stale" ? 1 : 2);
       }
       await expectNoSideScroll(page);
       await expectLook(page, scenario === "edit-name-taken" ? page.locator(".wf-host") : dialog, `board-workstreams-${scenario}-${width}.png`);
