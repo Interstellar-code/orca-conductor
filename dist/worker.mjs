@@ -44044,7 +44044,6 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     if (target4.id === binding.leadId && liveLead && !sameStopLead(liveLead, binding)) {
       return { reason: "This handle now belongs to a different lead session." };
     }
-    if (!cleanup) return { reason: target4.failure ?? "Orca has not verified scoped interruption for this endpoint." };
     const state = await cleanup.probe(target4, binding);
     if (state === "gone" || typeof state === "object") return state;
     if (target4.kind === "terminal" && target4.launchId && state === "live") return cleanup.interrupt(target4, binding);
@@ -45108,8 +45107,15 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       readFlows: (project4) => listWorkstreamFlows(project4, async (name2) => !!await resolveNamedTeam(orca2, project4.root, name2, ""))
     });
     const clock = () => (/* @__PURE__ */ new Date()).toISOString();
-    const stop = createBoardOwner({ store: store2, items: workItems, clock, log, cleanup: stopCleanup, workspaces: () => adapter.listWorkspaces() });
-    await stop.recover();
+    const stop = stopCleanup && createBoardOwner({
+      store: store2,
+      items: workItems,
+      clock,
+      log,
+      cleanup: stopCleanup,
+      workspaces: () => adapter.listWorkspaces()
+    });
+    await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store: store2, clock });
     const commands = new CommandRunner(adapter);
@@ -45713,8 +45719,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     await openDashboard();
     return null;
   });
+  const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
+  const stopReady = orca2.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
   const stopHandler = orca2.panels.handle("api.stopRun", async (input3, context) => {
     if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
+    if (!stop) return { ok: false, code: "refused", error: stopUnavailable };
     try {
       const prepared = await stop.prepare(input3);
       if (context.signal?.aborted) return { ok: false, code: "refused", error: "The sidebar request expired." };
@@ -45731,6 +45740,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   });
   const eligible = orca2.panels.handle("api.canReviewStop", async (input3, context) => {
     requireBoard(context);
+    if (!stop) return false;
     try {
       await stop.prepare(input3);
       return true;
@@ -45743,6 +45753,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   let openingReview = false;
   const proposeStop = orca2.panels.handle("api.reviewStopInConductor", async (input3, context) => {
     requireBoard(context);
+    if (!stop) throw new Error(stopUnavailable);
     if (openingReview || stopReview && stopReview.expiresAt > Date.now()) {
       throw new Error("A run is already waiting to be reviewed in Conductor.");
     }
@@ -45948,7 +45959,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
         await store2.patchLead(lead.terminalId, { endedAt: (/* @__PURE__ */ new Date()).toISOString() });
       }
     }
-    await stop.recover();
+    await stop?.recover();
     await endOrphanedRuns();
     await archiveFactoryRuns(store2, workItems, (/* @__PURE__ */ new Date()).toISOString());
   });
@@ -45957,6 +45968,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     stop: () => {
       reviews.stop();
       stopHandler.dispose();
+      stopReady.dispose();
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();

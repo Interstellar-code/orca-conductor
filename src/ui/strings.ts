@@ -723,7 +723,8 @@ export const STRINGS = {
     "review": "Review Stop",
     "dismiss": "Dismiss review",
     "reviewTarget": "Run {{runId}} · {{project}}",
-    "notAvailable": "This run is no longer available for Stop."
+    "notAvailable": "This run is no longer available for Stop.",
+    "unavailable": "Stop is unavailable until Orca can verify agent cleanup."
    },
    "start": {
     "title": "Start a run",

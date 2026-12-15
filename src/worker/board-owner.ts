@@ -34,7 +34,7 @@ type StopDeps = {
   store: Store;
   items: Pick<WorkItems, "routeSnapshot" | "withFlowLock">;
   workspaces(): Promise<readonly WorkspaceRow[]>;
-  cleanup?: StopCleanupPort;
+  cleanup: StopCleanupPort;
   clock(): string;
   log?(message: string): void;
 };
@@ -175,8 +175,6 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     if (target.id === binding.leadId && liveLead && !sameStopLead(liveLead, binding)) {
       return { reason: "This handle now belongs to a different lead session." };
     }
-    // Do not infer native generation identity from a terminal handle or a capped inventory.
-    if (!cleanup) return { reason: target.failure ?? "Orca has not verified scoped interruption for this endpoint." };
     const state = await cleanup.probe(target, binding);
     if (state === "gone" || typeof state === "object") return state;
     if (target.kind === "terminal" && target.launchId && state === "live") return cleanup.interrupt(target, binding);

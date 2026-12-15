@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RunView } from "../../shared/views";
 import type { StopReview } from "../../worker/board-owner";
 import { t } from "../i18n";
@@ -8,12 +8,15 @@ import { useRunDetail } from "../run/data";
 import { ScopeLease } from "./use-polled";
 
 const CONFIRM_MS = 6_000;
-type RunStatus = Pick<RunView, "id" | "status" | "endReason" | "stopCleanup" | "updatedAt">;
+type RunStatus = Pick<RunView, "id" | "status" | "endReason" | "stopCleanup">;
+
+export const StopAvailability = createContext<boolean | null>(null);
 
 export function StopRunControl({ run, enabled, onSubmitted, refresh, actions }: {
   run: RunStatus; enabled: boolean; onSubmitted?(): void; refresh(): void; actions?: ReactNode;
 }) {
   const lease = useContext(ScopeLease);
+  const available = useContext(StopAvailability);
   const [armed, setArmed] = useState(false);
   const deadline = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -23,7 +26,9 @@ export function StopRunControl({ run, enabled, onSubmitted, refresh, actions }: 
   const [uncertain, setUncertain] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const current = readback?.stopCleanup && !run.stopCleanup ? readback : run.stopCleanup ? run : readback ?? run;
-  const canStop = enabled && current.status === "active" && !current.stopCleanup && !uncertain;
+  const unresolvedActive = current.status === "active" && !current.stopCleanup && !uncertain;
+  const canStop = available === true && enabled && unresolvedActive;
+  const unavailable = available === false && unresolvedActive;
 
   function disarm() {
     clearTimeout(timer.current);
@@ -87,7 +92,7 @@ export function StopRunControl({ run, enabled, onSubmitted, refresh, actions }: 
   const stopped = current.status === "closed" && current.endReason === "stopped";
   const summary = current.stopCleanup;
   return <>
-    {actions || canStop ? <div className="row wrap">{actions}
+    {actions || canStop || unavailable ? <div className="row wrap">{actions}
       {canStop ? <div className="row wrap" onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) disarm();
       }} onKeyDown={(event) => {
@@ -95,6 +100,8 @@ export function StopRunControl({ run, enabled, onSubmitted, refresh, actions }: 
       }}><Button variant="danger" size="sm" disabled={busy} onClick={() => void activate()}>
         {t(armed ? "runs.stop.confirm" : "runs.stop.button")}
       </Button>{armed ? <span className="tiny muted" role="status">{t("runs.stop.worktreeStays")}</span> : null}</div> : null}
+      {unavailable ? <><Button variant="danger" size="sm" disabled>{t("runs.stop.button")}</Button>
+        <span className="tiny muted">{t("runs.stop.unavailable")}</span></> : null}
     </div> : null}
     {busy ? <span className="small muted" role="status">{t("runs.stop.checking")}</span> : summary ? (
       stopped && !summary.failed.length ? <span className="small ok" role="status">{t("runs.stop.stopped")}</span>

@@ -12,7 +12,7 @@ import { useFactoryHeader } from "./header-state";
 import { InboxReviewPanel } from "./inbox-review";
 import { OpenFactory } from "./open-factory";
 import { inWorkspace } from "./runs";
-import { StopReviewCard } from "./stop-run";
+import { StopAvailability, StopReviewCard } from "./stop-run";
 import { DEFAULT_TAB, TAB_IDS, TABS, type GoToHint, type PanelScope, type TabBadge, type TabId } from "./tabs";
 import { reloadTeamFiles } from "./team-files";
 import { RefreshEpoch, ScopeLease } from "./use-polled";
@@ -102,9 +102,14 @@ export function StagedSidebar() {
   const [tab, setTab] = useState<TabId>(DEFAULT_TAB);
   const [selected, setSelected] = useState(false);
   const [stopReview, setStopReview] = useState<StopReview | null>(null);
+  const [stopReady, setStopReady] = useState<boolean | null>(null);
   useEffect(() => {
     const { plugin } = orca();
+    let mounted = true;
     const read = () => { void plugin.request("api.readStopReview", {}).catch(() => undefined); };
+    void plugin.request<boolean>("api.stopReady", {}).then((ready) => {
+      if (mounted) setStopReady(ready === true);
+    }, () => { if (mounted) setStopReady(false); });
     const selection = plugin.on("stop-review", (review: StopReview) => {
       setStopReview(review);
       setSelected(true);
@@ -112,7 +117,7 @@ export function StagedSidebar() {
     });
     const wake = plugin.on("stop-review-ready", read);
     read();
-    return () => { selection.dispose(); wake.dispose(); };
+    return () => { mounted = false; selection.dispose(); wake.dispose(); };
   }, []);
   if (!selected && scope.ready) {
     setSelected(true);
@@ -148,7 +153,7 @@ export function StagedSidebar() {
   const pending = !scope.ready && !error;
 
   return (
-    <ScopeLease.Provider value={lease}><RefreshEpoch.Provider value={epoch}>
+    <ScopeLease.Provider value={lease}><RefreshEpoch.Provider value={epoch}><StopAvailability.Provider value={stopReady}>
       <SidebarBadges scope={scope}>{(options) => (
         <div className="stack staged-sidebar">
           <header className="stick stack sidebar-header">
@@ -197,7 +202,7 @@ export function StagedSidebar() {
           </main>
         </div>
       )}</SidebarBadges>
-    </RefreshEpoch.Provider></ScopeLease.Provider>
+    </StopAvailability.Provider></RefreshEpoch.Provider></ScopeLease.Provider>
   );
 }
 

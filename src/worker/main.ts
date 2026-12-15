@@ -140,8 +140,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       readFlows: (project) => listWorkstreamFlows(project, async (name) => !!await resolveNamedTeam(orca, project.root, name, "")),
     });
     const clock = () => new Date().toISOString();
-    const stop = createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup, workspaces: () => adapter.listWorkspaces() });
-    await stop.recover();
+    const stop = stopCleanup && createBoardOwner({ store, items: workItems, clock, log, cleanup: stopCleanup,
+      workspaces: () => adapter.listWorkspaces() });
+    await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
     const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
@@ -443,7 +444,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
-  checkActive: () => void, commands: CommandRunner, stop: BoardOwner, intakePorts?: ActivateOptions["intakePorts"]) {
+  checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -650,9 +651,13 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     await openDashboard();
     return null;
   });
+  // Without a verified cleanup port a Stop could park an item with no way to finish cleanup or Return.
+  const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
+  const stopReady = orca.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
   // Frame-only; never enter the CLI owner-action schema or generic API router.
   const stopHandler = orca.panels.handle("api.stopRun", async (input, context): Promise<StopResult> => {
     if (!fromPanel(context)) return { ok: false, code: "refused", error: "Confirm Stop in the Conductor sidebar." };
+    if (!stop) return { ok: false, code: "refused", error: stopUnavailable };
     try {
       const prepared = await stop.prepare(input);
       if (context.signal?.aborted) return { ok: false, code: "refused", error: "The sidebar request expired." };
@@ -666,6 +671,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const eligible = orca.panels.handle("api.canReviewStop", async (input, context) => {
     requireBoard(context);
+    if (!stop) return false;
     try { await stop.prepare(input); return true; }
     catch (error) { if (error instanceof StopRefused) return false; throw error; }
   });
@@ -674,6 +680,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   let openingReview = false;
   const proposeStop = orca.panels.handle("api.reviewStopInConductor", async (input, context) => {
     requireBoard(context);
+    if (!stop) throw new Error(stopUnavailable);
     if (openingReview || (stopReview && stopReview.expiresAt > Date.now())) {
       throw new Error("A run is already waiting to be reviewed in Conductor.");
     }
@@ -883,7 +890,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         await store.patchLead(lead.terminalId, { endedAt: new Date().toISOString() });
       }
     }
-    await stop.recover();
+    await stop?.recover();
     await endOrphanedRuns();
     await archiveFactoryRuns(store, workItems, new Date().toISOString());
   });
@@ -893,6 +900,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     stop: () => {
       reviews.stop();
       stopHandler.dispose();
+      stopReady.dispose();
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();

@@ -915,6 +915,7 @@
           return !!review;
         }
         if (name === "api.answerInbox" && params.get("review") === "inbox") return window.__answerInboxReview(input);
+        if (name === "api.stopReady") return params.get("stop") !== "unavailable";
         if (name === "api.readStopReview") {
           if (stopReviewPending) {
             stopReviewPending = false;

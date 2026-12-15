@@ -216,6 +216,16 @@ test("Board review selects its run and worktree even when another project is foc
   expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "sidebar-other" } }]);
 });
 
+test("Stop is unavailable before the host can verify cleanup", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "unavailable" } });
+  const region = pinned(page);
+  await expect(region.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+  await expect(region.getByText("Stop is unavailable until Orca can verify agent cleanup.")).toBeVisible();
+  await expect(region.getByRole("button", { name: "End", exact: true })).toHaveCount(0);
+  expect(await actions(page)).toEqual([]);
+  await snapshot(page, "stop-unavailable", 400);
+});
+
 test("a lead without a run still ends its session, and an archived run never offers Stop", async ({ page }) => {
   await openSidebar(page, { scenario: "runs-brief" });
   await pinned(page).getByRole("button", { name: "End", exact: true }).click();
