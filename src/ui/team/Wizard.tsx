@@ -41,6 +41,7 @@ export interface WizardProps {
   /** False in the `.team.json` editor tab, which has no list to go back to. */
   back?: boolean;
   onReload?(): void;
+  onOverwrite?(): void;
   onDirtyChange?(dirty: boolean): void;
   onCancel(): void;
   onSave(team: TeamDraft, fileName: string): Promise<void>;
@@ -58,7 +59,7 @@ function StartDescription({ card }: { card: StartCard }) {
 
 export function Wizard({
   initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, outside,
-  back = true, onReload, onDirtyChange, onCancel, onSave,
+  back = true, onReload, onOverwrite, onDirtyChange, onCancel, onSave,
 }: WizardProps) {
   const [team, setTeam] = useState(initial);
   const [fileName, setFileName] = useState(initialFile);
@@ -224,13 +225,13 @@ export function Wizard({
       <span className="tz-bar-spacer" />
       <Button onClick={cancel}>Cancel</Button>
     </header>
-    {outside ? <div className="tz-leave" role="alert"><span>This file changed outside the editor. Your draft has not been saved.</span><span className="tz-bar-spacer" /><Button onClick={onReload}>Load the new file</Button></div> : null}
+    {outside ? <div className="tz-leave" role="alert"><span>This file changed outside the editor. Your draft has not been saved.</span><span className="tz-bar-spacer" /><Button onClick={onReload}>Load the new file</Button>{onOverwrite ? <Button onClick={onOverwrite}>Overwrite</Button> : null}</div> : null}
     {confirmLeave ? <div className="tz-leave" role="alert"><span>Discard your changes to {team.name || fileName || "this team"}?</span><span className="tz-bar-spacer" /><Button onClick={() => setConfirmLeave(false)}>Keep editing</Button><Button onClick={onCancel}>Discard</Button></div> : null}
     {swap ? <div className="tz-leave" role="alert"><span>Start from {swap.title}? It replaces what you set up so far.</span><span className="tz-bar-spacer" /><Button onClick={() => setSwap(null)}>Keep mine</Button><Button variant="primary" onClick={() => choose(swap)}>Replace</Button></div> : null}
     <ol className="tz-steps" aria-label="Team setup steps">
       {steps.map((id, at) => {
-        const reached = visited.includes(id);
-        const done = id !== step && reached;
+        const reached = !!saved || visited.includes(id);
+        const done = id !== step && visited.includes(id);
         return <li key={id}>
           <button type="button" className={`tz-step${id === step ? " on" : ""}${done ? " done" : ""}`}
             aria-current={id === step ? "step" : undefined}
@@ -340,7 +341,7 @@ export function Wizard({
         <p className="tz-sec-hint">{saved ? "Check your changes, then save." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
         {solo ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
         {problemsOf(team).issues.filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
-        <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} onEdit={(id) => {
+        <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} review onEdit={(id) => {
           focusStep.current = true;
           navigate(id);
         }} />

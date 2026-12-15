@@ -20,7 +20,7 @@ function suggestName(request: string, team: TeamDraft): string {
   return fromRequest || slug(team.name) || "team-session";
 }
 
-export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraft; check: Check; onClose(): void; onStarted(path: string): void }) {
+export function StartModal({ team, check, onClose, onStarted, boardProjectId }: { team: TeamDraft; check: Check; onClose(): void; onStarted(path: string, terminalId: string): void; boardProjectId?: string }) {
   const [request, setRequest] = useState("");
   const [mode, setMode] = useState<TeamMode>(team.mode);
   const [where, setWhere] = useState<Where>("here");
@@ -39,8 +39,9 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
       .then((next) => {
         setState(next);
         const projects = next.projects.filter((project) => project.kind === "git");
-        const match = projectOfFocus(projects, next.focused);
+        const match = boardProjectId ? projects.find((project) => project.id === boardProjectId) : projectOfFocus(projects, next.focused);
         setProjectPath((current) => current || match?.path || "");
+        if (boardProjectId && next.focused?.projectId !== boardProjectId) setWhere("worktree");
       })
       .catch((reason: Error) => setLoadError(reason?.message ?? String(reason)));
   };
@@ -55,8 +56,8 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
 
-  const focusedPath = state?.focused?.path ?? null;
-  const projects = state?.projects.filter((project) => project.kind === "git") ?? [];
+  const focusedPath = !boardProjectId || state?.focused?.projectId === boardProjectId ? state?.focused?.path ?? null : null;
+  const projects = state?.projects.filter((project) => project.kind === "git" && (!boardProjectId || project.id === boardProjectId)) ?? [];
   const worktreeName = name.trim() || suggestName(request, team);
   const placeReady = where === "here" ? !!focusedPath : !!projectPath;
   const ready = !!check.team && !!request.trim() && !!state && placeReady && !busy;
@@ -72,7 +73,7 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
         mode,
         ...(where === "here" ? { workspacePath: focusedPath! } : { projectPath, newWorkspace: { name: worktreeName, baseBranch: baseBranch.trim() || undefined } }),
       });
-      onStarted(result.path);
+      onStarted(result.path, result.terminalId);
     } catch (reason) {
       setError((reason as Error)?.message ?? String(reason));
       setBusy(false);
@@ -113,7 +114,7 @@ export function StartModal({ team, check, onClose, onStarted }: { team: TeamDraf
           <div className="te-slot">
             <span className="te-label">{t("editor.startModal.where")}</span>
             <div className="te-where">
-              {(["here", "worktree"] as const).map((value) => (
+              {(["here", "worktree"] as const).filter((value) => value !== "here" || !boardProjectId || state?.focused?.projectId === boardProjectId).map((value) => (
                 <button key={value} type="button" className={`te-where-opt${where === value ? " on" : ""}`} onClick={() => setWhere(value)} aria-pressed={where === value}>
                   <Icon name={value === "here" ? "terminal" : "branch"} size={15} />
                   <span className="grow">

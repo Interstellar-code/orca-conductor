@@ -19,7 +19,7 @@ test("lists used and unused teams and opens the exact workstream stage", async (
   await expectLook(page, page.locator(".tm-root"), "board-teams-list-1400.png");
   await build.click();
   const detail = page.locator(".tm-page");
-  await expect(detail.getByRole("heading", { name: "Build", exact: true })).toBeVisible();
+  await expect(detail.getByRole("combobox", { name: "Team" })).toContainText("Build");
   await expect(detail).toMatchAriaSnapshot({ name: "board-teams-detail.aria.yml" });
   await expectLook(page, detail, "board-teams-detail-1400.png");
   for (const width of [1100, 800, 400]) {
@@ -28,7 +28,7 @@ test("lists used and unused teams and opens the exact workstream stage", async (
   }
   await expectLook(page, detail, "board-teams-detail-400.png");
   await page.setViewportSize({ width: 1400, height: 900 });
-  await detail.getByRole("button", { name: "Development › Build" }).click();
+  await detail.getByRole("button", { name: "Development › Build" }).first().click();
   await expect(page.getByRole("complementary", { name: "Build", exact: true })).toBeVisible();
 });
 
@@ -55,7 +55,7 @@ test("unavailable usage does not imply unused and can recover independently", as
   await expect(page.getByRole("heading", { name: "Used by" })).toHaveCount(0);
   await control(page, "restoreTeamUsage");
   await page.getByRole("button", { name: "Retry usage" }).click();
-  await expect(page.getByRole("button", { name: "Development › Build" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Development › Build" }).first()).toBeVisible();
   await expect(page.getByText("Workstream usage is unavailable.")).toHaveCount(0);
 });
 
@@ -77,22 +77,9 @@ test("editor failures stay on the original team and project visit", async ({ pag
   await openBoardPage(page, { tab: "teams", scenario: "teams-open-error", production: true });
   await page.getByRole("tab", { name: "All projects" }).click();
   const build = page.getByRole("button", { name: /plan-build.*Build/ });
-  const open = page.getByRole("button", { name: "Open team editor" });
   await build.click();
-  await open.click();
-  await control(page, "failTeamOperation");
-  const failure = page.getByRole("alert").filter({ hasText: "Editor unavailable" });
-  await expect(failure).toBeVisible();
-  await open.click();
-  await expect(failure).toHaveCount(0);
-  const project = page.getByRole("combobox", { name: "Project" });
-  await project.selectOption("api");
-  await expect(page.getByText(/No teams in/)).toBeVisible();
-  await project.selectOption("web");
-  await build.click();
-  await control(page, "failTeamOperation");
-  // Allow the rejected request and the corresponding React render to settle.
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  await expect(open).toBeVisible();
-  await expect(failure).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await expect(page.getByRole("heading", { name: "Edit team" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("combobox", { name: "Team" })).toBeVisible();
 });

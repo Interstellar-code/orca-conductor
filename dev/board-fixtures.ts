@@ -16,7 +16,7 @@ export const scenarios = [
   "board", "older", "runs-board", "runs-stage-link", "runs-starting", "runs-chat", "runs-archived", "runs-error", "settings", "settings-defaults", "settings-unconfigured",
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
-  "teams-loading", "teams-usage-unavailable", "teams-open-error",
+  "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
   ...workstreamEditScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];

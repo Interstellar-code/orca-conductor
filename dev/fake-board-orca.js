@@ -385,6 +385,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return [row, boardRunsFixture[0]];
             }
             if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
+            if (scenario === "teams-start") return [{ ...boardRunsFixture[1], id: "lead:lead-session-1", leadId: "lead-session-1", kind: "starting", title: "Build", status: "needs", factory: null }, ...boardRunsFixture];
             return params.get("archive") === "paged"
               ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
               : boardRunsFixture;
@@ -412,6 +413,25 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.runDetail":
             if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             return boardRunDetail(input.runId);
+          case "api.state": {
+            const focusOn = params.get("focus") ?? workstreamProject.projectId;
+            const project = focusOn === workstreamProject.projectId ? workstreamProject : fixture.projects.find(({ projectId }) => projectId === focusOn) ?? workstreamProject;
+            return {
+              focused: { workspaceId: `ws-${project.projectId}`, name: `${project.name}-workspace`, branch: "main", path: `/checkouts/${project.projectId}`,
+                projectId: project.projectId, projectPath: `/checkouts/${project.projectId}`, projectName: project.name, projectKind: "git", agents: [] },
+              leads: [], planners: [], presets: [], settings: { directive: false, defaultTeam: "" }, pluginReady: { cli: true, problems: [] },
+              projects: fixture.projects.map(({ projectId, name }) => ({ id: projectId, name, path: `/checkouts/${projectId}`, kind: "git", hostId: "local", teams: [] })),
+            };
+          }
+          case "api.start": return { terminalId: "lead-session-1", workspaceId: "ws-1", path: input.workspacePath ?? `/checkouts/web/${input.newWorkspace?.name}` };
+          case "api.savePreset": return { ok: true };
+          case "api.deletePreset": return { ok: true };
+          case "api.boardTeamDelete": return { ok: true };
+          case "api.boardTeamSave": {
+            if (scenario === "teams-changed-outside" && input.baseDigest !== "a".repeat(64)) return { ok: false, error: "changed-outside", digest: "a".repeat(64) };
+            const team = JSON.parse(input.text);
+            return { ok: true, file: input.file, digest: "fixture", entry: { file: input.file, title: team.name, team, errors: [] } };
+          }
           case "api.boardTeams": {
             if (input.projectId !== "web") return emptyBoardTeams;
             if (scenario === "teams-loading") {

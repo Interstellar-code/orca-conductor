@@ -37735,6 +37735,35 @@ async function saveBoardTeamFile(context, input3) {
     await lock.release();
   }
 }
+async function deleteBoardTeamFile(context, input3, usageOf) {
+  const { file: file2 } = input3;
+  if (!validFile(file2)) return { ok: false, error: "outside-teams-dir" };
+  const lock = await acquireWorkLock(context.lockDir, context.lockOptions);
+  try {
+    const dir = await directory(context.project.root, false);
+    if (!dir) return { ok: false, error: "missing" };
+    const path = join19(dir.dir, baseName(file2));
+    const current = await readFileAt(path);
+    if (!current.ok) return current;
+    if (!input3.baseDigest || current.digest !== input3.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
+    const identity = await lstat6(path);
+    const usedBy = await usageOf(context.project, file2);
+    if (usedBy === null) return { ok: false, error: "usage-unavailable" };
+    if (usedBy.length) return { ok: false, error: "team-in-use", usedBy };
+    await dir.check();
+    const latest = await readFileAt(path);
+    if (!latest.ok) return latest;
+    const latestIdentity = await lstat6(path);
+    if (!latestIdentity.isFile() || latestIdentity.dev !== identity.dev || latestIdentity.ino !== identity.ino || latest.digest !== current.digest) {
+      return { ok: false, error: "changed-outside", digest: latest.digest };
+    }
+    await dir.check();
+    await unlink7(path);
+    return { ok: true };
+  } finally {
+    await lock.release();
+  }
+}
 
 // src/worker/project-protection-lock.ts
 import { createHash as createHash8 } from "node:crypto";
@@ -40159,6 +40188,22 @@ ${prompt}`, focus: false });
     if (!project4.ok) throw new Error(project4.error.message);
     return project4;
   };
+  async function boardTeams({ projectId: projectId2 }) {
+    const { root } = await requireProject({ projectId: projectId2 });
+    const [files, presets, catalog2] = await Promise.all([
+      teamFiles(root),
+      readPresets(orca2),
+      readWorkstreamCatalog(root).catch(() => null)
+    ]);
+    if (!catalog2 || catalog2.bad.length || files.some((file2) => file2.unreadable)) return { files, presets, usage: null };
+    const usage = {};
+    for (const { id: id9, flow } of catalog2.files) for (const block2 of flow.blocks) {
+      if (block2.kind !== "team" || !block2.team || block2.team.startsWith("preset:")) continue;
+      const entry = findTeamFile(files, block2.team);
+      if (entry) (usage[entry.file] ??= []).push({ workstreamId: id9, blockId: block2.id, label: `${flow.name} › ${block2.title}` });
+    }
+    return { files, presets, usage };
+  }
   const resolveProject = async (selector2) => (await requireProject(selector2)).projectId;
   async function history(projectId2, runId) {
     const result2 = [];
@@ -40423,21 +40468,36 @@ ${prompt}`, focus: false });
       },
       ownerNeededCodes: /* @__PURE__ */ new Set(["gate-timeout", "rework-limit"])
     }),
-    async boardTeams({ projectId: projectId2 }) {
-      const { root } = await requireProject({ projectId: projectId2 });
-      const [files, presets, catalog2] = await Promise.all([
-        teamFiles(root),
-        readPresets(orca2),
-        readWorkstreamCatalog(root).catch(() => null)
-      ]);
-      if (!catalog2 || catalog2.bad.length || files.some((file2) => file2.unreadable)) return { files, presets, usage: null };
-      const usage = {};
-      for (const { id: id9, flow } of catalog2.files) for (const block2 of flow.blocks) {
-        if (block2.kind !== "team" || !block2.team || block2.team.startsWith("preset:")) continue;
-        const entry = findTeamFile(files, block2.team);
-        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id9, blockId: block2.id, label: `${flow.name} › ${block2.title}` });
+    boardTeams,
+    async boardTeamDelete(input3) {
+      const { projectId: projectId2, ...remove } = external_exports.strictObject({
+        projectId: external_exports.string().min(1),
+        file: external_exports.string().min(1),
+        baseDigest: external_exports.string().regex(/^[a-f0-9]{64}$/).optional()
+      }).parse(input3);
+      const stateRoot = deps.stateRoot;
+      if (!stateRoot) throw new Error("Team file writes are not available.");
+      const project4 = await requireProject({ projectId: projectId2 });
+      const lockDir = join22(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const result2 = await workItems.withFlowLock(() => deleteBoardTeamFile(
+        { project: project4, lockDir, lockOptions: { stateRoot } },
+        remove,
+        async () => {
+          try {
+            const { usage } = await boardTeams({ projectId: projectId2 });
+            return usage?.[remove.file] ?? (usage ? [] : null);
+          } catch {
+            return null;
+          }
+        }
+      ));
+      if (result2.ok) {
+        try {
+          orca2.panels.post("changed", { runs: [] });
+        } catch {
+        }
       }
-      return { files, presets, usage };
+      return result2;
     },
     async boardTeamRead(input3) {
       const { projectId: projectId2, file: file2 } = external_exports.strictObject({ projectId: external_exports.string().min(1), file: external_exports.string().min(1) }).parse(input3);
@@ -46822,6 +46882,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardRunDetail",
     "boardRuns",
     "boardTakenOver",
+    "boardTeamDelete",
     "boardTeamRead",
     "boardTeamSave",
     "boardTeams",
@@ -46839,12 +46900,16 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "openReport",
     "openRunWorktree",
     "openTeamFile",
+    "deletePreset",
     "panelScope",
     "routeTargets",
     "routing",
     "runDetail",
     "runs",
+    "savePreset",
     "settingsOpenFile",
+    "start",
+    "state",
     "teamFiles",
     "workstreamEditContext",
     "workstreamImpact",
@@ -47055,7 +47120,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.panels.handle(`api.${name2}`, async (input3, context) => {
       const board = fromBoard(context?.panel);
       if (board && !boardMethods.has(name2)) throw new Error("This operation is not available in the Factory Board.");
-      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamRead" || name2 === "boardTeamSave" || name2 === "settingsOpenFile" || name2 === "workstreamImpact") && !board) {
+      if ((name2 === "archiveFollowUp" || name2 === "archiveReopen" || name2 === "boardTeamDelete" || name2 === "boardTeamRead" || name2 === "boardTeamSave" || name2 === "settingsOpenFile" || name2 === "workstreamImpact") && !board) {
         throw new Error("This operation is only available in the Factory Board.");
       }
       if (name2 === "intakeAutomations" && input3?.create === true) throw new Error("Automation creation is only available from the CLI.");

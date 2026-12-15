@@ -192,7 +192,7 @@ test("creating a team from a preset preserves its edited role dependency", async
   while (await next.count()) await next.click();
   await expect(readFile(join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
   await page.getByRole("button", { name: "Create team" }).click();
-  const created = page.getByRole("heading", { name: "Plan review team", exact: true });
+  const created = page.getByRole("combobox", { name: "Team" });
   await expect(created).toBeVisible();
   await expect(page.getByText("Team not found.")).toHaveCount(0);
   await page.waitForFunction(() => "failTeamRefresh" in window && typeof window.failTeamRefresh === "function");

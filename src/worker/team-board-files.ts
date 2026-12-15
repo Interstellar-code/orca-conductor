@@ -9,8 +9,7 @@ import type { FactoryProject } from "./factory-root";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 import { projectStartProblems, type TeamFile } from "./teams";
 
-// The caller resolves project through factoryRoot. Delete must not be exposed until every workstream
-// save and install holds this same project lock while changing team references and usageOf reads them.
+// The caller resolves the project through factoryRoot and serializes deletion with workstream writes.
 export type BoardTeamFileContext = { project: FactoryProject; lockDir: string; lockOptions?: WorkLockOptions };
 type Failure = { ok: false; error: "outside-teams-dir" | "missing" | "exists" | "changed-outside" | "invalid" | "team-in-use" | "usage-unavailable"; digest?: string; errors?: string[]; usedBy?: unknown[] };
 type ReadResult = { ok: true; text: string; digest: string } | Failure;

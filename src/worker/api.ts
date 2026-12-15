@@ -57,7 +57,7 @@ import { assertWorkstreamWriteAdmitted } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { createBoardApi } from "./board-api";
-import { readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
+import { deleteBoardTeamFile, readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
 import type { createRetention } from "./retention";
 import { createWorkstreamEditApi } from "./workstream-edit";
@@ -1339,6 +1339,21 @@ export function createApi(deps: ApiDeps) {
     if (!project.ok) throw new Error(project.error.message);
     return project;
   };
+  async function boardTeams({ projectId }: { projectId: string }) {
+    const { root } = await requireProject({ projectId });
+    const [files, presets, catalog] = await Promise.all([
+      teamFiles(root), readPresets(orca), readWorkstreamCatalog(root).catch(() => null),
+    ]);
+    // A broken flow may contain references we cannot see. Do not report the readable subset as complete.
+    if (!catalog || catalog.bad.length || files.some((file) => file.unreadable)) return { files, presets, usage: null };
+    const usage: Record<string, { workstreamId: string; blockId: string; label: string }[]> = {};
+    for (const { id, flow } of catalog.files) for (const block of flow.blocks) {
+      if (block.kind !== "team" || !block.team || block.team.startsWith("preset:")) continue;
+      const entry = findTeamFile(files, block.team);
+      if (entry) (usage[entry.file] ??= []).push({ workstreamId: id, blockId: block.id, label: `${flow.name} › ${block.title}` });
+    }
+    return { files, presets, usage };
+  }
   const resolveProject = async (selector: ProjectSelector) => (await requireProject(selector)).projectId;
   async function history(projectId?: string, runId?: string) {
     const result = [];
@@ -1553,20 +1568,28 @@ export function createApi(deps: ApiDeps) {
       },
       ownerNeededCodes: new Set(["gate-timeout", "rework-limit"]),
     }),
-    async boardTeams({ projectId }: { projectId: string }) {
-      const { root } = await requireProject({ projectId });
-      const [files, presets, catalog] = await Promise.all([
-        teamFiles(root), readPresets(orca), readWorkstreamCatalog(root).catch(() => null),
-      ]);
-      // A broken flow may contain references we cannot see. Do not report the readable subset as complete.
-      if (!catalog || catalog.bad.length || files.some((file) => file.unreadable)) return { files, presets, usage: null };
-      const usage: Record<string, { workstreamId: string; blockId: string; label: string }[]> = {};
-      for (const { id, flow } of catalog.files) for (const block of flow.blocks) {
-        if (block.kind !== "team" || !block.team || block.team.startsWith("preset:")) continue;
-        const entry = findTeamFile(files, block.team);
-        if (entry) (usage[entry.file] ??= []).push({ workstreamId: id, blockId: block.id, label: `${flow.name} › ${block.title}` });
+    boardTeams,
+    async boardTeamDelete(input: { projectId: string; file: string; baseDigest?: string }) {
+      const { projectId, ...remove } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1),
+        baseDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(input);
+      const stateRoot = deps.stateRoot;
+      if (!stateRoot) throw new Error("Team file writes are not available.");
+      const project = await requireProject({ projectId });
+      const lockDir = join(stateRoot, `team-files-${await projectKey(project.root)}`);
+      // Flow writers hold this lock while changing team references; keep it through the usage scan and unlink.
+      const result = await workItems.withFlowLock(() => deleteBoardTeamFile(
+        { project, lockDir, lockOptions: { stateRoot } }, remove,
+        async () => {
+          try {
+            const { usage } = await boardTeams({ projectId });
+            return usage?.[remove.file] ?? (usage ? [] : null);
+          } catch { return null; }
+        },
+      ));
+      if (result.ok) {
+        try { orca.panels.post("changed", { runs: [] }); } catch { /* No frame open. */ }
       }
-      return { files, presets, usage };
+      return result;
     },
     async boardTeamRead(input: { projectId: string; file: string }) {
       const { projectId, file } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1) }).parse(input);
