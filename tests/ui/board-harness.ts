@@ -43,7 +43,7 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
     const refresh = page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true });
     if (feature === "overview" && scenario === "loading") await expect(page.getByRole("status").filter({ hasText: "Loading the factory flow" })).toBeVisible();
     else if (feature === "overview" && scenario === "no-project") await expect(page.getByText(/No project is focused/)).toBeVisible();
-    else if (scenario === "loading") await expect(refresh).toHaveAttribute("aria-busy", "true");
+    else if (scenario === "loading" || scenario === "bulk-scope-unresolved") await expect(refresh).toHaveAttribute("aria-busy", "true");
     else if (scenario === "no-project") await expect(page.getByText(/Orca no longer knows this project/)).toBeVisible();
     else await expect(refresh).toBeEnabled();
     if (feature === "overview" && scenario === "tip-dismissed") await page.getByRole("button", { name: "Hide this tip" }).click();

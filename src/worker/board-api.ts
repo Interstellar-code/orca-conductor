@@ -28,6 +28,20 @@ async function boardFile(root: string, projectId: string): Promise<void> {
   await writeOnce(join(root, relative), JSON.stringify({ conductorBoard: "factory", projectId, note: "Opens the Conductor factory board." }, null, 2) + "\n");
 }
 
+export type BoardProjectRoot = BoardProjectView & { path: string; ambiguous: boolean };
+
+export async function boardProjectRoots(orca: OrcaAdapter["orca"]): Promise<BoardProjectRoot[]> {
+  const { projects } = await orca.host.call<{ projects: { id: string; name?: string; path?: string | null; hostId: string; hidden?: boolean }[] }>("project.list", {});
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { id } of projects) {
+    if (seen.has(id)) duplicates.add(id);
+    seen.add(id);
+  }
+  return projects.flatMap((project) => project.hostId === "local" && !project.hidden && project.path && isAbsolute(project.path)
+    ? [{ projectId: project.id, name: project.name || project.id, path: project.path, ambiguous: !project.id || duplicates.has(project.id) }] : []);
+}
+
 /** Navigation is a project-keyed, in-memory mailbox, not an authorization channel. */
 export function createBoardApi({ adapter, changed }: { adapter: OrcaAdapter; changed: (projectId: string) => void }) {
   const routes = new Map<string, BoardRoute>();
@@ -53,11 +67,8 @@ export function createBoardApi({ adapter, changed }: { adapter: OrcaAdapter; cha
         return { ok: false, error: { code: "host_failed", path: project.root, message: error instanceof Error ? error.message : String(error) } };
       }
     },
-    boardProjects: async (): Promise<BoardProjectView[]> => {
-      const { projects } = await adapter.orca.host.call<{ projects: { id: string; name?: string; path?: string | null; hostId: string; hidden?: boolean }[] }>("project.list", {});
-      return projects.flatMap((project) => project.hostId === "local" && !project.hidden && project.path && isAbsolute(project.path)
-        ? [{ projectId: project.id, name: project.name || project.id }] : []);
-    },
+    boardProjects: async (): Promise<BoardProjectView[]> =>
+      (await boardProjectRoots(adapter.orca)).map(({ projectId, name }) => ({ projectId, name })),
     boardRoute: async ({ projectId }: { projectId: string }): Promise<BoardRoute | null> => {
       const route = routes.get(projectId) ?? null;
       routes.delete(projectId);

@@ -24,10 +24,11 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
   ]);
   const intake = settings.status === "fulfilled" && settings.value?.ok ? settings.value.settings.intake : null;
   let statusError: string | null = null;
-  const paused = statuses.map((result) => {
-    if (result.status === "fulfilled" && result.value.ok) return result.value.paused;
+  const paused = statuses.map((result, index) => {
     if (result.status === "rejected") statusError ??= message(result.reason);
     else if (!result.value.ok) statusError ??= result.value.error.message;
+    else if (result.value.projectId === ids[index]) return result.value.paused;
+    else statusError ??= "Could not verify the current state of the requested project.";
     return null;
   });
   return {
@@ -41,15 +42,15 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
 
 export function useBoardData(reads: BoardReads, scope: BoardScope | null, projects: readonly BoardProjectView[]) {
   const [refreshKey, setRefreshKey] = useState(0);
-  const [loaded, setLoaded] = useState<{ scope: BoardScope; refreshKey: number; data: BoardData } | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: BoardScope; projects: readonly BoardProjectView[]; refreshKey: number; data: BoardData } | null>(null);
   useEffect(() => {
     if (!scope) return;
     let active = true;
     void readBoard(reads, scope, projects).then((data) => {
-      if (active) setLoaded({ scope, refreshKey, data });
+      if (active) setLoaded({ scope, projects, refreshKey, data });
     });
     return () => { active = false; };
   }, [reads, scope, projects, refreshKey]);
-  const current = loaded?.scope === scope ? loaded : null;
+  const current = loaded?.scope === scope && loaded.projects === projects ? loaded : null;
   return { data: current?.data ?? empty, loading: scope !== null && current?.refreshKey !== refreshKey, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
 }

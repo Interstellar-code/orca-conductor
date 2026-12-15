@@ -7,8 +7,8 @@ const scenes = {
   running: ["Running", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
   quiet: ["Waiting on you · 0", "Intake off", "never run", "0 open"],
   paused: ["Paused", "6 in flight"],
-  "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5", "1 of 3 projects paused.", "Resume all is unavailable here."],
-  "all-paused": ["Paused", "9 in flight", "Nothing new starts; running teams finish their stage.", "Resume all is unavailable here."],
+  "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5", "1 of 3 projects paused.", "Pause all projects"],
+  "all-paused": ["Paused", "9 in flight", "Nothing new starts; running teams finish their stage.", "Resume all projects"],
   "summary-error": ["Running", "Could not read the factory: The summary could not be read."],
   "automation-error": ["Intake sweep failed"],
   "status-unreadable": ["The factory state could not be read.", "6 in flight"],
@@ -77,6 +77,7 @@ for (const width of BOARD_WIDTHS) {
         await active(page, "Overview");
       }
       if (scenario === "all-projects" || scenario === "all-paused") {
+        await expect(action(page, scenario === "all-paused" ? "Resume all projects" : "Pause all projects")).toBeEnabled();
         await expect(strip(page).getByText("Intake", { exact: true })).toHaveCount(0);
         const reads = await requests(page);
         expect(reads.filter(({ name }) => name === "api.factoryStatus").map(({ input }) => input)).toEqual([

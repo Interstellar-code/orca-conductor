@@ -512,9 +512,10 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     await routing?.drain();
   }
 
-  async function resume(projectId: string, operationId: string, notify = true, source?: Parameters<FactoryState["beginResume"]>[3]) {
+  async function resume(projectId: string, operationId: string, notify = true,
+    source?: Parameters<FactoryState["beginResume"]>[3], guard?: Parameters<FactoryState["beginResume"]>[4]) {
     await (gateRecovery ? gateRecovery.recover() : mirror());
-    const begun = await state.beginResume(projectId, operationId, clock(), source);
+    const begun = await state.beginResume(projectId, operationId, clock(), source, guard);
     if (!begun.ok || begun.state?.resume?.operationId !== operationId) return begun;
     const done = await items.withFlowLock(async (save, lease) => {
       if (!lease) throw new Error("Resume needs the live namespace admission lock.");

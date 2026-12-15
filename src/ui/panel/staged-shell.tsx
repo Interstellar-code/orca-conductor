@@ -4,6 +4,7 @@ import type { StopReview } from "../../worker/board-owner";
 import { t } from "../i18n";
 import { Banner, Button, Icon, Spinner, TabBar } from "../kit";
 import { call, onPanelScope, orca } from "../orca";
+import { BulkFactoryReviewPanel } from "./bulk-factory-review";
 import { onSidebarChanged } from "./changed";
 import { GrantBadge } from "./grant-badge";
 import { GrantRequestContext, GrantRequestList, useGrantRequests } from "./grant-card";
@@ -185,6 +186,7 @@ export function StagedSidebar() {
             ) : null}
           </header>
           <InboxReviewPanel scope={scope} />
+          <BulkFactoryReviewPanel scope={scope} />
           <main className="stack sidebar-body">
             {error ? <Banner tone="error" action={<Button size="sm" onClick={refresh}>{t("app.retry")}</Button>}>{t("app.error", { error })}</Banner> : null}
             {pending ? <div className="empty row" role="status"><Spinner />{t("app.loading")}</div> : null}
