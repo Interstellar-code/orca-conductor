@@ -36,6 +36,7 @@ import { advance, resolveModel } from "./collab";
 import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
+import { recordStopIncarnation } from "./stop-cleanup";
 import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
 import { capabilityCatalog } from "./capability-catalog";
@@ -759,11 +760,13 @@ export function createApi(deps: ApiDeps) {
         if (!(error instanceof LaunchRefused) || wanted !== "chat") throw error;
         return adapter.createWorkspace({ projectPath: input.projectPath!, name: input.newWorkspace!.name, baseBranch: input.newWorkspace!.baseBranch, agent: team.lead.agent, model, effort: team.lead.effort, prompt: `[conductor:${launchId}]\n${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       });
-      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
-      await store.updateIndex((index) => {
+      const bound = store.updateIndex((index) => {
         const lead = index.leads[made.terminalId];
-        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!), launchId } as LeadSession;
+        index.leads[made.terminalId] = { ...(lead ?? { ...base, terminalId: made.terminalId, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), workspaceId: lead?.workspaceId ?? made.workspaceId, path: made.path, projectId: lead?.projectId ?? projectId, projectName: baseName(input.projectPath!), launchId, incarnationId: undefined } as LeadSession;
       });
+      recordStopIncarnation(adapter, store, made.terminalId, made.path, launchId, bound);
+      await bound;
+      await noteLaunchAdjustment(adapter, team.lead.agent, made.note);
       return { terminalId: made.terminalId, workspaceId: made.workspaceId, path: made.path };
     }
     const path = input.workspacePath ?? input.projectPath;
@@ -771,10 +774,12 @@ export function createApi(deps: ApiDeps) {
     await store.addLaunch({ id: launchId, kind: "lead", prompt, systemPrompt, lead: { ...base, workspaceId: null, path }, createdAt: new Date().toISOString() });
     const { terminalId } = await launchLead(adapter, { path, team, model, focus: true, prompt: marked, chatPrompt: chatMarked,
       ...(input.brief ? { terminalFallbackPrompt: terminalPrompt } : {}) });
-    await store.updateIndex((index) => {
+    const bound = store.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path), launchId } as LeadSession;
+      index.leads[terminalId] = { ...(lead ?? { ...base, terminalId, workspaceId: null, agentSessionId: null, createdAt: new Date().toISOString(), endedAt: null }), path, projectId: lead?.projectId ?? projectId, projectName: baseName(path), launchId, incarnationId: undefined } as LeadSession;
     });
+    recordStopIncarnation(adapter, store, terminalId, path, launchId, bound);
+    await bound;
     return { terminalId, workspaceId: store.lead(terminalId)?.workspaceId ?? null, path };
   }
 

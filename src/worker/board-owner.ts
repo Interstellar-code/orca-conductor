@@ -10,10 +10,11 @@ import { sameStopLead, type LeadSession, type Store } from "./store";
 import type { FlowSave, RouteSnapshot, WorkItems } from "./work-items";
 
 const input = z.strictObject({ runId: z.string().regex(REOPEN_RUN_ID) });
-type PreparedStop = { binding: StopBinding; revision?: number };
+type PreparedStop = { binding: StopBinding; revision?: number; verified?: StopEndpoint[] };
 export interface BoardOwner {
   prepare(input: unknown): Promise<PreparedStop>;
   execute(prepared: PreparedStop, owner: ApprovalOwnerOperation): Promise<StopResult>;
+  confirmCleanup(input: unknown): Promise<StopResult>;
   recover(): Promise<void>;
 }
 export type StopResult = (StopSummary & { ok: true }) | { ok: false; code: "refused" | "status-unknown"; error: string };
@@ -21,8 +22,9 @@ export type StopReview = { runId: string; title: string; project: string; worktr
 
 export class StopRefused extends Error {}
 
-/** No native implementation is installed until Orca's scoped identity and interruption receipts are proven. */
 export interface StopCleanupPort {
+  verifyTerminal?(target: Extract<StopEndpoint, { kind: "terminal" }>, binding: StopBinding): Promise<void>;
+  isTerminalLive?(target: Extract<StopEndpoint, { kind: "terminal" }>): Promise<boolean>;
   // Probe the exact generation, not merely a matching terminal id, an idle state, or absence from a capped list.
   probe(target: StopEndpoint, binding: StopBinding): Promise<"live" | "owned-dispatch" | "attached-dispatch" | "gone" | { reason: string }>;
   // Recheck identity at the effect boundary too: a successful probe is not a lease on the handle.
@@ -85,20 +87,20 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
       const dedicated = record?.acceptedLaunch && record.leadTerminalId === lead.terminalId && origin?.runId === run.id
         && origin.runCreatedAt === run.createdAt && origin.leadCreatedAt === lead.createdAt;
       add({ kind: isChatHandle(member.agentId) || record?.surface === "chat" ? "chat" : "terminal", id: member.agentId,
-        name: member.title, ...(dedicated && { createdAt: record.createdAt, launchId: origin.launchId }) });
+        name: member.title, ...(dedicated && { createdAt: record.createdAt, launchId: origin.launchId, incarnationId: record.incarnationId }) });
       if (record?.dispatchedFor === run.id && record.dispatchId && record.orcaRunId && (record.orcaTaskId || record.followUpOfDispatch)) {
         add({ kind: "dispatch", id: record.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: record.orcaRunId,
           taskId: record.orcaTaskId, followUpOf: record.followUpOfDispatch });
       }
     }
     add({ kind: isChatHandle(lead.terminalId) ? "chat" : "terminal", id: lead.terminalId, name: "Team lead",
-      createdAt: lead.createdAt, launchId: lead.launchId, sessionId: lead.agentSessionId });
+      createdAt: lead.createdAt, launchId: lead.launchId, sessionId: lead.agentSessionId, incarnationId: lead.incarnationId });
     for (const record of store.members()) {
       const origin = record.launchedFor;
       if (!record.acceptedLaunch || origin?.runId !== run.id || origin.runCreatedAt !== run.createdAt || origin.leadCreatedAt !== lead.createdAt
         || run.members.some((member) => member.agentId === record.terminalId)) continue;
       add({ kind: record.surface === "chat" || isChatHandle(record.terminalId) ? "chat" : "terminal", id: record.terminalId,
-        name: record.title, createdAt: record.createdAt, launchId: origin.launchId });
+        name: record.title, createdAt: record.createdAt, launchId: origin.launchId, incarnationId: record.incarnationId });
     }
     for (const [role, check] of Object.entries(run.startChecks ?? {})) {
       if (check.state === "running") add({ kind: "role-check", id: `${role}:${check.at}:${check.tries}`, name: `Role start check: ${role}`, token: check.token });
@@ -140,7 +142,37 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
       revision = snapshot!.revision;
     }
     await checkWorkspace(binding);
-    return { binding, revision };
+    const checked = await verifyTargets(run, binding);
+    return { binding, revision, verified: checked };
+  }
+
+  async function verifyTargets(run: Run, binding: StopBinding) {
+    if (!cleanup.verifyTerminal) return;
+    const lead = store.lead(binding.leadId);
+    if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
+    const listed = targets(run, lead);
+    for (const target of listed) {
+      if (target.kind === "launch") {
+        if (store.agentEffectOpen(target.id)) throw new StopRefused(`${target.name} is still in progress.`);
+        continue; // Stop reports it as unconfirmed; the owner then accounts for it.
+      }
+      if (target.kind === "role-check") throw new StopRefused(`${target.name} is still running.`);
+      if (target.kind !== "dispatch" && (target.kind !== "terminal" || !target.launchId)) {
+        throw new StopRefused(`${target.name} is not a dedicated terminal launched for this run.`);
+      }
+      if (target.kind === "terminal" && !target.incarnationId) {
+        throw new StopRefused(`${target.name}: No terminal identity was recorded at launch.`);
+      }
+    }
+    await Promise.all(listed.map(async (target) => {
+      if (target.kind === "launch") return;
+      try {
+        if (target.kind === "terminal") return await cleanup.verifyTerminal!(target, binding);
+        const state = await cleanup.probe(target, binding);
+        if (state !== "attached-dispatch" && state !== "gone") throw new Error(typeof state === "object" ? state.reason : "Dispatch ownership was not verified.");
+      } catch (error) { throw new StopRefused(`${target.name}: ${error instanceof Error ? error.message : String(error)}`); }
+    }));
+    return listed;
   }
 
   function update(runId: string, operationId: string, change: (stop: StopCheckpoint) => StopCheckpoint): Promise<Run> {
@@ -168,7 +200,7 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     return endRunByOwner(store, run.id, { reason: "stopped", operationId });
   }
 
-  async function attempt(target: StopTarget, stop: StopCheckpoint): Promise<StopReceipt | { reason: string }> {
+  async function attempt(target: StopTarget, stop: StopCheckpoint): Promise<Exclude<StopReceipt, "owner-confirmed"> | { reason: string }> {
     if (target.kind === "launch") return { reason: "Orca has not returned the exact launch or dispatch identity." };
     const { binding } = stop;
     const liveLead = store.lead(binding.leadId);
@@ -216,7 +248,12 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
           : { ...stop, targets: stop.targets.map((candidate) => candidate === entry ? next : candidate) };
       });
     }
+    return finish(run);
+  }
+
+  async function finish(run: Run): Promise<Run> {
     if (run.stop!.targets.some((target) => !target.receipt)) return run;
+    const { operationId, binding } = run.stop!;
     if (binding.item) await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(binding.item!.id);
       if (!snapshot || !exactPark(snapshot, run.stop!)) return; // It may already have been returned after an earlier acknowledgement.
@@ -249,7 +286,14 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
         throw new StopRefused("The run's binding changed. Review it again.");
       }
       await checkWorkspace(binding);
-      const claim = () => store.claimStop(binding, operationId, clock(), targets);
+      const checked = await verifyTargets(run, binding);
+      if (!isDeepStrictEqual(checked, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
+      const claim = () => store.claimStop(binding, operationId, clock(), (current, lead) => {
+        const latest = targets(current, lead);
+        if (!checked) return latest;
+        if (!isDeepStrictEqual(checked, latest)) throw new StopRefused("The run's agents changed. Review it again.");
+        return checked;
+      });
       const claimed = bound ? await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(bound.id);
         if (snapshot?.revision !== prepared.revision || !isDeepStrictEqual(bound, itemBinding(snapshot, run, binding))) {
@@ -270,11 +314,52 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     }
   }
 
+  async function confirmCleanup(raw: unknown): Promise<StopResult> {
+    const parsed = input.safeParse(raw);
+    const refused = (error: string): StopResult => ({ ok: false, code: "refused", error });
+    if (!parsed.success) return refused("Select one exact run id.");
+    const { runId } = parsed.data;
+    const stop = store.get(runId)?.stop;
+    if (!stop || !stopSummary(stop).canConfirmCleanup) return refused("There is no attempted cleanup to confirm.");
+    if (draining.has(runId)) return refused("Cleanup is still being checked. Try again in a moment.");
+    const pending = (async () => {
+      const remaining = stop.targets.filter((target) => !target.receipt);
+      for (const target of remaining) {
+        if (target.kind === "launch") {
+          if (store.agentEffectOpen(target.id)) throw new StopRefused(`${target.name} is still in progress.`);
+          continue;
+        }
+        const state = target.kind === "terminal" && cleanup.isTerminalLive ? await cleanup.isTerminalLive(target)
+          : await cleanup.probe(target, stop.binding);
+        if (state === true || state === "live" || state === "owned-dispatch") {
+          throw new StopRefused(`${target.name} is still live. Close it before confirming cleanup.`);
+        }
+      }
+      for (const target of remaining) {
+        if (target.kind === "dispatch") await cleanup.fenceAttached(target, stop.binding).catch(() => undefined);
+      }
+      const run = await store.mutate(runId, (current) => {
+        if (current.stop !== stop) throw new StopRefused("The cleanup targets changed. Review them again.");
+        return { ...current, pendingAgentEffects: undefined, stop: { ...stop,
+          targets: stop.targets.map((target) => target.receipt ? target : { ...target, receipt: "owner-confirmed", failure: undefined }),
+        } };
+      }, { stopOperationId: stop.operationId });
+      return finish(run);
+    })().finally(() => draining.delete(runId));
+    draining.set(runId, pending);
+    try { return { ok: true, ...stopSummary((await pending).stop!) }; }
+    catch (error) {
+      if (error instanceof StopRefused) return refused(error.message);
+      log?.(`Confirm Stop cleanup ${runId}: ${String(error)}`);
+      return { ok: false, code: "status-unknown", error: "Could not confirm cleanup. Check the run again." };
+    }
+  }
+
   async function recover(): Promise<void> {
     for (const run of store.allRuns()) {
       if (run.stop && run.stop.phase !== "complete") await resume(run).catch((error: unknown) => log?.(`Stop ${run.id} recovery: ${String(error)}`));
     }
   }
 
-  return { prepare, execute, recover };
+  return { prepare, execute, confirmCleanup, recover };
 }

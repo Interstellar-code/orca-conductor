@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { runtimeLabel } from "../../shared/team";
 import type { LeadView, PendingBriefView } from "../../shared/views";
@@ -8,7 +8,7 @@ import { call } from "../orca";
 import { agoText } from "../run/common";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "../run/run-end";
 import { PlanApproval } from "./grant-card";
-import { StopAvailability, StopRunControl } from "./stop-run";
+import { StopRunControl, useStopEligibility } from "./stop-run";
 
 function chipState(state: string): "working" | "needs" | "idle" {
   return state === "working" ? "working" : state === "blocked" || state === "attention" || state === "failed" ? "needs" : "idle";
@@ -63,7 +63,7 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
   const [busy, setBusy] = useState(false);
   const run = lead.run;
   const active = run?.status === "active";
-  const stopAvailable = useContext(StopAvailability) === true;
+  const { eligible: stopAvailable, reason: stopReason } = useStopEligibility(active && stopEnabled ? run.id : null);
   const state = chipState(lead.state);
   let done = 0;
   let doing = 0;
@@ -156,11 +156,13 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
       </div> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {run && (run.stopCleanup || stopRetained || (active && stopAvailable)) ? <StopRunControl key={run.id} run={run} enabled={stopEnabled && !busy && !lead.ended}
+        cleanupEnabled={stopEnabled && !busy}
         onSubmitted={onStop} refresh={refresh} actions={report} /> : <div className="row wrap">
         {report}
         {!lead.ended ? <>
           <Button variant="danger" size="sm" disabled={busy} onClick={() => void end()}>{t("runs.pinned.end")}</Button>
           <span className="tiny muted">{t("runs.pinned.endHint")}</span>
+          {active && stopReason ? <span className="tiny muted">{stopReason}</span> : null}
         </> : null}
       </div>}
     </div>

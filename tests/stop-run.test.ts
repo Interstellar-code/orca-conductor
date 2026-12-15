@@ -9,6 +9,9 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { createBoardOwner, type StopCleanupPort } from "../src/worker/board-owner";
 import { EventLog } from "../src/worker/event-log";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { createReturnToFactory } from "../src/worker/return-to-factory";
+import { localStopCleanup } from "../src/worker/stop-cleanup";
 import { createRoleStartCheck } from "../src/worker/role-start-check";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -45,7 +48,7 @@ async function reload() {
 function lead(overrides: Partial<LeadSession> = {}): LeadSession {
   return { terminalId: leadId, projectId, workspaceId, path, projectName: "Project B", source: { kind: "inline" },
     team: PRESET_TEAMS[0]!.team, mode: null, locked: "team", roles: [], brief: null, agentSessionId: "lead-session",
-    launchId: "lead-launch", createdAt: at, endedAt: null, ...overrides };
+    launchId: "lead-launch", incarnationId: `incarnation-${leadId}`, createdAt: at, endedAt: null, ...overrides };
 }
 
 function services() {
@@ -85,10 +88,194 @@ async function seed({ stage = false, bound = true, adopted = false } = {}) {
   run.tasks[0]!.state = "done";
   run = claimPaths(run, "member", ["draft.txt"], at).run;
   await store.setMember({ terminalId: "member", leadTerminalId: leadId, role: "build", agent: "codex", title: "Builder", createdAt: at,
-    acceptedLaunch: true, launchedFor: { runId, runCreatedAt: at, leadCreatedAt: at, launchId: "member-launch" } });
+    acceptedLaunch: true, incarnationId: "incarnation-member", launchedFor: { runId, runCreatedAt: at, leadCreatedAt: at, launchId: "member-launch" } });
   await store.create(run);
   return { run, itemId };
 }
+
+function nativeHost() {
+  const terminals = new Map([leadId, "member", "second", "unrelated"].map((id) => [id, {
+    incarnationId: `incarnation-${id}`, worktreePath: path, connected: true,
+  }]));
+  let dispatch = "running";
+  const closeFailures = new Set<string>();
+  const unconfirmedExit = new Set<string>();
+  const staleAfterClose = new Set<string>();
+  const runCli = vi.fn(async (args: string[]) => {
+    const [noun, verb] = args;
+    expect(args.slice(-2)).toEqual(["--environment", "local"]);
+    const id = args[3]!;
+    if (noun === "terminal") {
+      const row = terminals.get(id);
+      if (!row) throw Object.assign(new Error("Terminal handle not found."), { code: "terminal_handle_stale" });
+      if (verb === "show") return { terminal: { ...row } };
+      if (verb === "wait") return { wait: { status: row.connected || unconfirmedExit.has(id) ? "timeout" : "exited" } };
+      if (verb === "close") {
+        if (closeFailures.has(id)) return { close: { ptyKilled: false } };
+        row.connected = false;
+        if (staleAfterClose.has(id)) terminals.delete(id);
+        return { close: { ptyKilled: true } };
+      }
+    }
+    if (noun === "orchestration" && id === "ctx_second") {
+      if (verb === "worker-show") return { dispatchId: id, runId: "orca-run", taskId: "task-second", state: dispatch };
+      if (verb === "worker-abandon") { dispatch = "abandoned"; return {}; }
+    }
+    throw new Error(`Unexpected native command: ${args.join(" ")}`);
+  });
+  const cleanup = localStopCleanup({ runCli: async <T>(args: string[]) => await runCli(args) as T });
+  const { workspaces } = services();
+  const board = () => createBoardOwner({ store, items, workspaces, cleanup, clock: () => later });
+  return { terminals, closeFailures, unconfirmedExit, staleAfterClose, runCli, cleanup, board };
+}
+
+it("uses native terminal receipts and closes only the verified lead and two members", async () => {
+  const { itemId } = await seed({ stage: true });
+  await store.mutate(runId, (run) => upsertMember(run, { agentId: "second", title: "Reviewer", role: "review", task: "Review" }, at));
+  await store.setMember({ ...store.member("member")!, terminalId: "second", incarnationId: "incarnation-second", title: "Reviewer", dispatchId: "ctx_second",
+    dispatchedFor: runId, orcaTaskId: "task-second", orcaRunId: "orca-run" });
+  const host = nativeHost();
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("native"))).toMatchObject({ ok: true, closed: 3, failed: [] });
+  expect(host.runCli.mock.calls.filter(([args]) => args[1] === "close").map(([args]) => args[3])).toEqual(["member", "second", leadId]);
+  expect(host.runCli.mock.calls.some(([args]) => args.includes("unrelated") || args.includes("worker-stop"))).toBe(false);
+  expect((await items.get(itemId!))?.flow?.takenOver?.cleanup?.finished).toBe(true);
+  const close = host.runCli.mock.calls.findIndex(([args]) => args[1] === "close" && args[3] === "second");
+  expect(host.runCli.mock.calls.findIndex(([args]) => args[1] === "worker-abandon")).toBeGreaterThan(close);
+  expect(await host.cleanup.fenceAttached({ kind: "dispatch", id: "ctx_second", name: "Reviewer",
+    agentId: "second", orcaRunId: "orca-run", taskId: "task-second" }, store.get(runId)!.stop!.binding)).toBe("settled");
+  expect(host.runCli.mock.calls.filter(([args]) => args[1] === "worker-abandon")).toHaveLength(1);
+});
+
+it.each(["worktree", "missing", "unrecorded", "launch", "role-check"] as const)("refuses %s before it claims or parks a run", async (reason) => {
+  const { itemId } = await seed({ stage: true });
+  const host = nativeHost();
+  if (reason === "worktree") host.terminals.get("member")!.worktreePath = root;
+  else if (reason === "missing") host.terminals.delete("member");
+  else if (reason === "unrecorded") await store.patchLead(leadId, { incarnationId: undefined });
+  else if (reason === "launch") await store.admitAgentEffect(store.get(runId)!, { kind: "launch", id: "pending", name: "Pending launch" });
+  else await store.mutate(runId, (run) => ({ ...run, startChecks: { review: { state: "running", at, tries: 1, detail: "Checking", boardSeq: 0 } } }));
+  await expect(host.board().prepare(input)).rejects.toThrow({
+    worktree: "different worktree", missing: "Terminal handle not found", unrecorded: "No terminal identity was recorded at launch",
+    launch: "still in progress", "role-check": "still running",
+  }[reason]);
+  expect(store.get(runId)).toMatchObject({ status: "active" });
+  expect(store.get(runId)?.stop).toBeUndefined();
+  expect((await items.get(itemId!))?.flow?.takenOver).toBeFalsy();
+  expect(host.runCli.mock.calls.some(([args]) => args[1] === "close")).toBe(false);
+});
+
+it("rejects a replaced terminal after review before it claims the run", async () => {
+  const { itemId } = await seed({ stage: true });
+  const host = nativeHost();
+  const action = host.board();
+  const prepared = await action.prepare(input);
+  host.terminals.get("member")!.incarnationId = "replacement";
+  expect(await action.execute(prepared, owner("replaced"))).toMatchObject({ ok: false, code: "refused" });
+  expect(store.get(runId)?.stop).toBeUndefined();
+  expect((await items.get(itemId!))?.flow?.takenOver).toBeFalsy();
+  expect(host.runCli.mock.calls.some(([args]) => args[1] === "close")).toBe(false);
+});
+
+it("keeps cleanup pending on an unconfirmed close and recognizes manual exit after restart", async () => {
+  const { itemId } = await seed({ stage: true });
+  const host = nativeHost();
+  host.closeFailures.add("member");
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("native-partial"))).toMatchObject({
+    ok: true, failed: [{ name: "Builder", reason: "Orca did not confirm terminal exit." }],
+  });
+  expect((await items.get(itemId!))?.flow?.takenOver?.cleanup?.finished).toBe(false);
+  await reload();
+  const row = host.terminals.get("member")!;
+  host.terminals.set("member", { ...row, incarnationId: "replacement", connected: false });
+  await host.board().recover();
+  expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.failure).toMatch(/incarnation changed/);
+  host.terminals.set("member", { ...row, connected: false });
+  await host.board().recover();
+  expect(store.get(runId)?.stop?.phase).toBe("complete");
+  expect((await items.get(itemId!))?.flow?.takenOver?.cleanup?.finished).toBe(true);
+  expect(host.runCli.mock.calls.filter(([args]) => args[1] === "close" && args[3] === "member")).toHaveLength(1);
+});
+
+it("requires a nested exit receipt even when the close returned ptyKilled and show is disconnected", async () => {
+  await seed();
+  const host = nativeHost();
+  host.unconfirmedExit.add("member");
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("no-exit"))).toMatchObject({
+    ok: true, failed: [{ name: "Builder", reason: "Orca did not confirm terminal exit." }], canConfirmCleanup: true,
+  });
+  await action.recover();
+  expect(store.get(runId)?.stop?.phase).toBe("lead-ended");
+  host.unconfirmedExit.clear();
+  await action.recover();
+  expect(store.get(runId)?.stop?.phase).toBe("complete");
+});
+
+it("leaves a stale terminal unconfirmed until the owner attests, then allows Return", async () => {
+  const { itemId } = await seed({ stage: true });
+  const host = nativeHost();
+  host.staleAfterClose.add("member");
+  const action = host.board();
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: false, code: "refused" });
+  expect(await action.execute(await action.prepare(input), owner("stale"))).toMatchObject({
+    ok: true, failed: [{ name: "Builder", reason: "Terminal handle not found." }], canConfirmCleanup: true,
+  });
+  const log = new EventLog(namespace, { stateRoot: root });
+  const sendBack = createReturnToFactory({ items, writer: new FactoryWriter(items, log, () => later), clock: () => later,
+    project: async () => ({ root, settings: defaultFactorySettings(), flows: { development: { flow: FLOW_PRESETS.find(({ id }) => id === "development")!.flow } } }) });
+  const takeBack = async () => sendBack({ itemId: itemId!, projectId, seq: (await items.get(itemId!))!.flow!.seq });
+  expect(await takeBack()).toMatchObject({ ok: false, reason: "cleanup-pending" });
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
+  await reload();
+  expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.receipt).toBe("owner-confirmed");
+  expect(await takeBack()).toMatchObject({ ok: true });
+});
+
+it("refuses owner confirmation of a terminal that Orca still reports as live", async () => {
+  await seed();
+  const host = nativeHost();
+  host.closeFailures.add("member");
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("still-live"))).toMatchObject({ ok: true, canConfirmCleanup: true });
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: false, code: "refused", error: /Builder is still live/ });
+  expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.receipt).toBeUndefined();
+  expect(host.runCli.mock.calls.filter(([args]) => args[1] === "close" && args[3] === "member")).toHaveLength(1);
+});
+
+it.each(["returned", "restarted"] as const)("stops a run whose launch stayed unresolved after the host call %s, then lets the owner account for it", async (how) => {
+  await seed();
+  const host = nativeHost();
+  await store.admitAgentEffect(store.get(runId)!, { kind: "launch", id: "lost", name: "Lost builder launch" });
+  await expect(host.board().prepare(input)).rejects.toThrow("still in progress");
+  if (how === "returned") store.leaveAgentEffectUnresolved("lost");
+  else await reload();
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("lost-launch"))).toMatchObject({
+    ok: true, closed: 2, failed: [{ kind: "launch", name: "Lost builder launch" }], canConfirmCleanup: true,
+  });
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
+  expect(store.get(runId)).toMatchObject({ stop: { phase: "complete" } });
+  expect(store.get(runId)?.pendingAgentEffects).toBeUndefined();
+});
+
+it("refuses owner confirmation while Orca cannot say whether the terminal is live", async () => {
+  await seed();
+  const host = nativeHost();
+  host.closeFailures.add("member");
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("unreachable"))).toMatchObject({ ok: true, canConfirmCleanup: true });
+  const answer = host.runCli.getMockImplementation()!;
+  for (const reply of [async () => { throw Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); }, async () => ({}) as never]) {
+    host.runCli.mockImplementation(reply);
+    expect(await action.confirmCleanup(input)).toMatchObject({ ok: false });
+    expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.receipt).toBeUndefined();
+  }
+  host.runCli.mockImplementation(answer);
+  host.terminals.delete("member");
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
+});
 
 it("stops a working one-off, releases claims, preserves derived outcome and only closes its agents", async () => {
   const { run } = await seed();
@@ -179,7 +366,7 @@ it("retains named uncertain and unsupported targets while continuing other endpo
   const { board, probe, interrupt } = services();
   probe.mockImplementation(async ({ id }) => id === "member" ? { reason: "Orca inventory disconnected" } : "live");
   const action = board();
-  expect(await action.execute(await action.prepare(input), owner("incomplete"))).toEqual({ ok: true, worktreePath: path, closed: 0, failed: [
+  expect(await action.execute(await action.prepare(input), owner("incomplete"))).toEqual({ ok: true, worktreePath: path, closed: 0, canConfirmCleanup: true, failed: [
     { kind: "terminal", name: "Builder", reason: "Orca inventory disconnected" },
     { kind: "chat", name: "Chat reviewer", reason: "No verified scoped interruption is available for this chat." },
     { kind: "terminal", name: "Team lead", reason: "This is not a verified dedicated agent endpoint for this run." },

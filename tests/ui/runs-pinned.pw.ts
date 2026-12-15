@@ -100,6 +100,7 @@ for (const width of SIDEBAR_WIDTHS) {
     const region = pinned(page);
     const choice = region.getByRole("combobox", { name: "Lead session" });
     await expect(region.getByRole("tab", { name: "Delegation" })).toBeDisabled();
+    await expect(region.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await snapshot(page, "locked-picker", width);
     await choice.selectOption("sidebar-second");
     await expect(region).toContainText("Second team's run");
@@ -190,7 +191,7 @@ for (const [stop, message] of [
     if (stop === "lost") {
       await expect(region.getByText("Team lead: Terminal exit was not confirmed.")).toBeVisible();
       await expect(region.getByText("Reviewer: Scoped chat interruption is unavailable.")).toBeVisible();
-      await snapshot(page, "stop-incomplete", 400);
+      await expect(region.getByRole("button", { name: "I closed these agents" })).toBeVisible();
     }
     if (stop === "unknown") {
       await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
@@ -200,6 +201,32 @@ for (const [stop, message] of [
     }
     await expect(region.getByRole("button", { name: "End", exact: true })).toHaveCount(0);
     expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "outcome-active" } }]);
+  });
+}
+
+for (const width of SIDEBAR_WIDTHS) {
+  test(`${width}px owner confirms partial cleanup after closing the listed agents`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs-all", width, params: { stop: "lost" } });
+    const region = pinned(page);
+    const attest = region.getByRole("button", { name: "I closed these agents" });
+    await expect(attest).toHaveCount(0);
+    await region.getByRole("button", { name: "Stop", exact: true }).click();
+    await region.getByRole("button", { name: "Stop this run? Click again" }).click();
+    await expect(attest).toBeVisible();
+    await snapshot(page, "stop-incomplete", width);
+    await attest.click();
+    const confirm = region.getByRole("button", { name: "Confirm agents are closed? Click again" });
+    await expect(confirm).toBeVisible();
+    expect(await actions(page)).toEqual([{ name: "api.stopRun", input: { runId: "outcome-active" } }]);
+    await page.keyboard.press("Escape");
+    await expect(confirm).toHaveCount(0);
+    await attest.click();
+    await confirm.click();
+    await expect(region.getByText("Stopped. Its worktree stays.")).toBeVisible();
+    expect(await actions(page)).toEqual([
+      { name: "api.stopRun", input: { runId: "outcome-active" } },
+      { name: "api.confirmStopCleanup", input: { runId: "outcome-active" } },
+    ]);
   });
 }
 
@@ -235,6 +262,16 @@ for (const stop of ["unavailable", "ready-error"]) {
     expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
   });
 }
+
+test("a run without a launch identity keeps End and names the blocker", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "ineligible" } });
+  const region = pinned(page);
+  await expect(region.getByText("Team lead: No terminal identity was recorded at launch.")).toBeVisible();
+  await expect(region.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expectNoSideScroll(page);
+  await region.getByRole("button", { name: "End", exact: true }).click();
+  expect(await actions(page)).toEqual([{ name: "api.endSession", input: { terminalId: "sidebar-lead" } }]);
+});
 
 test("active run keeps End until Stop readiness is confirmed", async ({ page }) => {
   await openSidebar(page, { scenario: "runs-all", width: 400, params: { stop: "ready-held" } });

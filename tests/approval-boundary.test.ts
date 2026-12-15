@@ -704,7 +704,7 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
       mode: "team", title: "Exact run", now: startedAt }), leadCreatedAt: startedAt });
     const cliPath = join(root, "fake-orca");
     await writeFile(cliPath, "#!/bin/sh\n[ \"$*\" = 'plugin open interstellar-code.conductor --panel dashboard --json' ] || exit 1\nprintf '%s\\n' '{\"ok\":true,\"result\":{}}'\n", { mode: 0o700 });
-    await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false });
+    await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false, stopCleanup: null });
     await expect(active.get("api.stopRun")!(input, panelCaller)).resolves.toMatchObject({ ok: false, code: "refused", error: /verify agent cleanup/ });
     expect(active.get("api.stopReady")!({}, panelCaller)).toBe(false);
     await expect(active.get("api.canReviewStop")!(input, board)).resolves.toBe(false);
@@ -717,9 +717,12 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
     expect(active.get("api.stopReady")!({}, panelCaller)).toBe(true);
     expect(active.get("api.stopReady")!({}, board)).toBe(false);
     const stop = active.get("api.stopRun")!;
+    const confirmCleanup = active.get("api.confirmStopCleanup")!;
     expect(OWNER_ACTION_NAMES).not.toContain("stopRun");
+    expect(OWNER_ACTION_NAMES).not.toContain("confirmStopCleanup");
     for (const context of [undefined, foreignCaller, editorCaller, board]) {
       await expect(stop(input, context)).resolves.toMatchObject({ ok: false, code: "refused" });
+      await expect(confirmCleanup(input, context)).resolves.toMatchObject({ ok: false, code: "refused", error: /sidebar/ });
     }
     await expect(stop({ ...input, projectId: "repo" }, panelCaller)).resolves.toMatchObject({ ok: false, code: "refused" });
     await expect(active.get("api.pause")!({}, board)).rejects.toThrow("not available in the Factory Board");
@@ -732,23 +735,26 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
     expect(post.mock.calls.filter(([name]) => name === "stop-review")).toEqual([
       ["stop-review", { ...input, project: "Repo", title: "Exact run", worktreePath: workspace }, { panel: panelCaller.panel.id }],
     ]);
-    const challenge = await new Promise<{ isError: boolean }>((resolve, reject) => {
+    const challengeFor = (action: string) => new Promise<{ isError: boolean }>((resolve, reject) => {
       const socket = createConnection(socketPath(workerRoot, process.platform, home));
       socket.setEncoding("utf8");
       socket.once("error", reject);
       socket.once("connect", () => socket.write(`${JSON.stringify({
-        command: "owner-action-request", client: true, input: { action: "stopRun", input }, terminalId: null, cwd: workspace,
+        command: "owner-action-request", client: true, input: { action, input }, terminalId: null, cwd: workspace,
       })}\n`));
       let reply = "";
       socket.on("data", (chunk: string) => { reply += chunk; });
       socket.on("end", () => resolve(JSON.parse(reply)));
     });
-    expect(challenge.isError).toBe(true);
+    expect((await challengeFor("stopRun")).isError).toBe(true);
+    expect((await challengeFor("confirmStopCleanup")).isError).toBe(true);
     await expect(active.get("api.pendingGrants")!({}, panelCaller)).resolves.toEqual([]);
     expect(Object.values(LEAD_TOOLS)).not.toContain("stopRun");
     expect(Object.values(MEMBER_TOOLS)).not.toContain("stopRun");
     const command = await handleShim({ command: "stopRun", terminalId: "lead", input, workspaceId: null, userDataPath: null, cwd: workspace });
     expect(command.isError).toBe(true);
+    expect((await handleShim({ command: "confirmStopCleanup", terminalId: "lead", input, workspaceId: null, userDataPath: null, cwd: workspace })).isError).toBe(true);
+    await expect(confirmCleanup(input, panelCaller)).resolves.toMatchObject({ ok: false, code: "refused" });
     await expect(active.get("api.runDetail")!(input, panelCaller)).resolves.toMatchObject({ status: "active" });
     await expect(stop(input, panelCaller)).resolves.toMatchObject({ ok: true, closed: 1, failed: [] });
     await expect(active.get("api.runDetail")!(input, panelCaller)).resolves.toMatchObject({

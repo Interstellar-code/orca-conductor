@@ -16,6 +16,7 @@ import type { Flow, FlowBlock } from "../shared/workstream-flow";
 import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
 import type { LaunchLookup, LaunchReceipt, LaunchRequest } from "./engine";
 import { newLaunchId, type FactoryLaunch, type LeadSession, type Store, type TeamSource } from "./store";
+import { recordStopIncarnation } from "./stop-cleanup";
 import { resolveNamedTeam, teamFiles } from "./teams";
 
 export class StageRefused extends Error {
@@ -258,11 +259,13 @@ export class StageRunner {
     const accepted = { ...fields, acceptedLead: started.terminalId };
     const session: LeadSession = { ...lead, factory: { ...accepted, signature: sign(key, lead, accepted).toString("hex") } as StageBinding,
       terminalId: started.terminalId, agentSessionId: null, createdAt: clock(), endedAt: null, launchId };
-    await store.updateIndex((index) => {
+    const bound = store.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId } : session;
+      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId, incarnationId: undefined } : session;
     });
+    recordStopIncarnation(adapter, store, started.terminalId, path, launchId, bound);
+    await bound;
     if (factory.releaseRunId) {
       await this.registerRelease(store.lead(started.terminalId)!, factory);
       await adapter.send(started.terminalId, `Release run ${factory.releaseRunId} is ready. Verify and report only; close the run with your verdict.`);

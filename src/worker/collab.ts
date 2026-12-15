@@ -37,6 +37,7 @@ import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
 import { createRoleStartCheck } from "./role-start-check";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
+import { recordStopIncarnation } from "./stop-cleanup";
 import { readPresets } from "./teams";
 import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
@@ -388,8 +389,11 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     // As the lead when it is the one calling: the launch then shows in its chat as a handoff to this member.
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error) {
-    if (!(error instanceof LaunchRefused)) throw error; // The host may have accepted it; retain the admission.
-    if (wanted !== "chat" || !valid()) {
+    if (!(error instanceof LaunchRefused)) {
+      store.leaveAgentEffectUnresolved(launchId); // The host may have accepted it; retain the admission.
+      throw error;
+    }
+    if (error.reason === "not-started" || wanted !== "chat" || !valid()) {
       await store.settleAgentEffect(run.id, launchId);
       throw error;
     }
@@ -398,6 +402,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
       started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: forTerminal, surface: "terminal", as: leadId });
     } catch (fallbackError) {
       if (fallbackError instanceof LaunchRefused) await store.settleAgentEffect(run.id, launchId);
+      else store.leaveAgentEffectUnresolved(launchId);
       throw fallbackError;
     }
   }
@@ -409,7 +414,9 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     createdAt: prior?.launchedFor?.launchId === launchId ? prior.createdAt : now() };
   const endpoint: StopEndpoint = { kind: ran === "chat" || isChatHandle(terminalId) ? "chat" : "terminal",
     id: terminalId, name: title, createdAt: record.createdAt, launchId };
-  await store.bindMemberLaunch(record);
+  const bound = store.bindMemberLaunch(record);
+  recordStopIncarnation(orca(), store, terminalId, ctx.lead.path, launchId, bound);
+  await bound;
   await store.settleAgentEffect(run.id, launchId, endpoint);
   if (!valid()) throw new Error("The member launch belongs to a run that is no longer active.");
   void orca().rename(terminalId, title);
@@ -456,11 +463,11 @@ async function attachWorker(ctx: LeadContext, teamRun: Run, member: { agentId: s
     await store.settleAgentEffect(teamRun.id, effectId);
     return null;
   }
-  let cancelled = false;
   const dispatch = await orchestra.startWorker({ runId: orcaRun, leadId, handle: member.agentId, title: member.title, spec: specBrief(spec),
-    workspacePath: ctx.lead.path, beforeDispatch: () => !(cancelled = !valid()) });
-  if (!dispatch) {
-    if (cancelled) await store.settleAgentEffect(teamRun.id, effectId);
+    workspacePath: ctx.lead.path, beforeDispatch: valid });
+  if (!dispatch || dispatch === "unknown") {
+    if (!dispatch) await store.settleAgentEffect(teamRun.id, effectId);
+    else store.leaveAgentEffectUnresolved(effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint: StopEndpoint = { kind: "dispatch", id: dispatch.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch.taskId };
@@ -519,6 +526,7 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
   const allowed = () => valid() && !store.stopsLead(lead)
     && (!lead || (store.lead(lead.terminalId)?.createdAt === lead.createdAt
       && store.leadRun(lead.terminalId, false)?.id === run?.id));
+  let pendingFallback: { runId: string; effectId: string } | undefined;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
     if (!allowed()) return false;
     const effectId = run?.status === "active" ? randomUUID() : undefined;
@@ -527,25 +535,37 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
       if (effectId) await store.settleAgentEffect(run!.id, effectId);
       return false;
     }
-    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text);
+    let unknown = false;
+    const sent = await orchestra.send(member.dispatchId, member.leadTerminalId, "Conductor", text, () => { unknown = true; });
     if (sent) {
       const changed = sent.dispatchId !== member.dispatchId;
-      const endpoint: StopEndpoint | undefined = changed && member.orcaRunId
-        ? { kind: "dispatch", id: sent.dispatchId, name: member.title, agentId: id, orcaRunId: member.orcaRunId,
-          taskId: sent.taskId, followUpOf: member.dispatchId } : undefined;
+      const receipt = changed && !member.orcaRunId ? await orchestra.show(sent.dispatchId) : null;
+      const orcaRunId = member.orcaRunId ?? (receipt?.dispatchId === sent.dispatchId ? receipt.runId : undefined) ?? run?.orcaRunId ?? undefined;
+      const taskId = sent.taskId ?? (receipt?.dispatchId === sent.dispatchId ? receipt.taskId : undefined);
+      const endpoint: StopEndpoint | undefined = changed && orcaRunId
+        ? { kind: "dispatch", id: sent.dispatchId, name: member.title, agentId: id, orcaRunId,
+          taskId, followUpOf: member.dispatchId } : undefined;
       // Do not publish a follow-up that belongs to a run fenced while the host was answering.
       if (changed && allowed()) await store.updateIndex((index) => {
         if (allowed() && index.members[id] === member) index.members[id] = { ...member, dispatchId: sent.dispatchId,
-          orcaTaskId: sent.taskId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
+          orcaTaskId: taskId, orcaRunId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
       });
-      if (effectId && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
+      if (effectId && !unknown && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
+      else if (effectId) store.leaveAgentEffectUnresolved(effectId);
       if (allowed()) noteAgentWorking(id);
       return true;
+    }
+    if (effectId) {
+      if (unknown) {
+        pendingFallback = { runId: run!.id, effectId };
+        store.leaveAgentEffectUnresolved(effectId);
+      } else await store.settleAgentEffect(run!.id, effectId);
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
   if (!(await isIdleAgent(id, workspaceId)) || !allowed()) return false;
   const typed = await orca().send(id, text);
+  if (typed && pendingFallback) await store.settleAgentEffect(pendingFallback.runId, pendingFallback.effectId);
   // Typed into the agent by the plugin: its dispatch speaks of an earlier turn from now on.
   if (typed && allowed() && orchestra?.holds(member)) Orchestra.sent(member.dispatchId);
   // The generation check fences bookkeeping, not a delivery already acknowledged by Orca.

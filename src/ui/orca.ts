@@ -52,7 +52,10 @@ export function call<K extends keyof Handlers>(name: K, input?: Input<K>, timeou
   return window.orca.plugin.request<Output<K>>(`api.${String(name)}`, toJson(input ?? {}), { timeoutMs });
 }
 
-type PanelOwnerApi = OwnerApi & { stopRun(input: { runId: string }): Promise<StopResult> };
+type PanelOwnerApi = OwnerApi & {
+  stopRun(input: { runId: string }): Promise<StopResult>;
+  confirmStopCleanup(input: { runId: string }): Promise<StopResult>;
+};
 
 /** Calls panel-only owner actions. Typed refusals are results; transport failures reject. */
 export function callOwner<K extends keyof PanelOwnerApi>(name: K, input: Parameters<PanelOwnerApi[K]>[0]): ReturnType<PanelOwnerApi[K]> {
