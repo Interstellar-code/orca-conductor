@@ -38,7 +38,7 @@
 .tm-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tm-preset { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .tm-preset-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.tm-preset-text b { font-size: 13px; }
+.tm-preset-text > b { font-size: 13px; }
 .tm-preset-text small { font-size: 11px; color: var(--muted-fg); }
 @media (width < 720px) { .tm-presets { grid-template-columns: minmax(0, 1fr); } }
 
@@ -54,7 +54,8 @@
 .tm-valid-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .tm-body { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 880px; min-width: 0; }
 .tm-usedby { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
-.tm-usedby-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted-fg); }
+.tm-usedby-label { font-size: 12px; font-weight: 400; color: var(--muted-fg); }
+.tm-preset-origin { margin: 0; color: var(--muted-fg); font-size: 12px; }
 /* Lead and member rows inside a card are plain: the card is the only border. */
 .tm-page .tz-row { padding: 0; border: 0; background: none; }
 .tm-usedby-links { display: flex; flex-wrap: wrap; gap: 8px; }

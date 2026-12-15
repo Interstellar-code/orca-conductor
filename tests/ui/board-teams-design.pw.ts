@@ -9,6 +9,8 @@ async function walk(page: Page) {
 
 test("the list and a team page keep their look at every width", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", production: true });
+  const presetMeta = page.locator(".tm-preset-text small").first();
+  expect(await presetMeta.evaluate((node) => getComputedStyle(node.querySelector(".tm-mono")!).fontSize)).toBe(await presetMeta.evaluate((node) => getComputedStyle(node).fontSize));
   await expectLook(page, page.locator(".tm-root"), "teams-design-list-1400.png");
   for (const width of [1100, 800, 360]) {
     await page.setViewportSize({ width, height: 900 });
@@ -121,16 +123,21 @@ test("the two member lists say what to do when empty", async ({ page }) => {
   for (let step = 0; step < 3; step += 1) await page.getByRole("button", { name: "Next →" }).click();
 
   await expect(page.getByRole("heading", { name: "Fixed roles", exact: true })).toBeVisible();
-  await expect(page.locator(".tz-empty").filter({ hasText: "No roles yet. Add one, or go on: the lead then works alone." })).toBeVisible();
+  await expect(page.locator(".tz-empty").filter({ hasText: "No roles yet. Add one, or add a candidate in the next step." })).toBeVisible();
   await expect(page.locator(".tz-row")).toHaveCount(0);
   await page.getByRole("button", { name: "Next →" }).click();
   await expect(page.getByRole("heading", { name: "Candidates", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "+ Add candidate" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit claude" })).toHaveCount(0);
+  await expect(page.getByText("None yet. A team needs at least one role or one candidate.")).toBeVisible();
+  await expect(page.getByText("Add a role or a candidate first.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+  await page.getByRole("button", { name: "← Back" }).click();
+  await page.getByRole("button", { name: "+ Add role" }).click();
+  await page.getByRole("dialog", { name: "Edit role" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
   await expect(page.getByText("None. Skip this step if the fixed roles cover the work.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
-  await expect(page.locator(".tz-rows")).toHaveCount(0);
-  await expect(page.locator(".tz-empty").filter({ hasText: "None. Skip this step if the fixed roles cover the work." })).toBeVisible();
   await page.getByRole("button", { name: "Skip" }).click();
   await expect(page.getByRole("heading", { name: "Review", exact: true })).toBeVisible();
 });

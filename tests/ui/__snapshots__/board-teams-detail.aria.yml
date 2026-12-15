@@ -3,7 +3,7 @@
 - text: plan-build 1 stage ✓ Valid
 - button "Open team editor"
 - button "Copy as new team"
-- heading "Used by" [level=2]
+- text: Used by
 - button "Development › Build"
 - heading "Name" [level=3]
 - paragraph:

@@ -50,9 +50,9 @@ function TeamDetail({ entry, usage, source, onBack, onOpen, onCopy, onStage }: {
   const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team) : null;
   const validity = check && <span className={`tm-valid${check.errors ? " tm-valid-bad" : check.warnings ? " tm-valid-warn" : ""}`}>{check.errors ? `${check.errors} ${check.errors === 1 ? "problem" : "problems"}` : `${t("board.teams.valid")}${check.warnings ? ` · ${check.warnings} ${check.warnings === 1 ? "warning" : "warnings"}` : ""}`}</span>;
   const usedBy = usage !== null && <div className="tm-usedby">
-    <h2 className="tm-usedby-label">{t("board.teams.usedBy")}</h2>
+    <span className="tm-usedby-label">{t("board.teams.usedBy")}</span>
     {usage.length
-      ? <span className="tm-usedby-links">{usage.map((ref) => <button type="button" className="tm-link" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage?.(ref)}>{ref.label}</button>)}</span>
+      ? <span className="tm-usedby-links">{usage.map((ref) => onStage ? <button type="button" className="tm-link" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage(ref)}>{ref.label}</button> : <span key={`${ref.workstreamId}:${ref.blockId}`}>{ref.label}</span>)}</span>
       : <span className="tm-none">{t("board.teams.notUsed")}</span>}
   </div>;
   return <div className="tm-page">
@@ -71,12 +71,14 @@ function TeamDetail({ entry, usage, source, onBack, onOpen, onCopy, onStage }: {
     {!team ? <div className="tm-body">
       <section className="tm-section">
         <h3>{entry.unreadable ? "Could not read team file" : "Invalid team file"}</h3>
+        <code>{entry.file}</code>
         <ul className="tm-errors">{entry.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>
         {usedBy}
         {source !== null && <pre className="tm-pre tm-source" tabIndex={0} aria-label="Team file source">{source}</pre>}
       </section>
     </div> : <div className="tm-body">
       {usedBy}
+      {team.preset ? <p className="tm-preset-origin">{t("board.teams.presetOrigin", { name: team.preset.name })}</p> : null}
       {check?.issues.map((issue, index) => <p className={issue.level === "error" ? "tm-invalid" : "tm-warning"} key={index}>{issue.message}</p>)}
       <TeamBlocks team={toDraft(team as unknown as Record<string, unknown>).team} name={entry.title} file={entry.file} />
     </div>}

@@ -19,6 +19,7 @@ test("wizard saves an explicit edit without losing unknown fields", async ({ pag
   await openEditor(page);
   await page.getByRole("button", { name: "Edit team" }).click();
   await page.getByLabel("Team name").fill("Release crew");
+  await expect(page.getByRole("list", { name: "Team setup steps" }).getByRole("button", { name: /Name.*changed/ })).toBeVisible();
   expect(await lastTeam(page)).toBeNull();
   await page.getByRole("button", { name: /Next/ }).click();
   await page.getByRole("button", { name: /Next/ }).click();
@@ -70,11 +71,11 @@ test("a pending save disables edits and navigation", async ({ page }) => {
   await page.getByLabel("Team name").fill("Release crew");
   await page.getByRole("button", { name: /Next/ }).click();
   await page.getByLabel("Goal", { exact: true }).fill("Ship it.");
-  for (let i = 0; i < 6 && await page.getByRole("button", { name: /Next/ }).count(); i++) await page.getByRole("button", { name: /Next/ }).click();
-  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("list", { name: "Team setup steps" }).getByRole("button", { name: /Name.*changed/ })).toBeVisible();
+  await page.keyboard.press("Control+s");
+  await expect(page.getByLabel("Goal", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Next/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
-  await expect(page.getByRole("list", { name: "Team setup steps" }).getByRole("button", { name: "Name" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
   await page.evaluate(() => {
     if ("__finishSave" in window && typeof window.__finishSave === "function") window.__finishSave();
     else throw new Error("Missing held save");
@@ -155,6 +156,40 @@ test("role panel preserves capabilities and start dependencies in the saved docu
     version: 2,
     roles: expect.arrayContaining([expect.objectContaining({ name: "frontend", skills: { mode: "add", names: ["codegraph"] }, mcp: { mode: "add", names: ["codegraph"] }, start: { kind: "after", roles: ["backend"], result: "done" } })]),
   });
+});
+
+test("a removed role's stale dependency can be cleared", async ({ page }) => {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  const next = page.getByRole("button", { name: /Next/ });
+  for (let i = 0; i < 4; i++) await next.click();
+  await page.getByRole("button", { name: "Edit frontend" }).click();
+  const panel = page.getByRole("dialog", { name: "Edit role" });
+  await panel.getByRole("button", { name: "After another role" }).click();
+  await panel.getByRole("button", { name: "backend", exact: true }).click();
+  await panel.getByRole("button", { name: "reviewer", exact: true }).click();
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await next.click();
+  await next.click();
+  await page.getByRole("button", { name: /Edit Fixed roles/ }).click();
+  await page.getByRole("button", { name: "Edit backend" }).click();
+  await panel.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("frontend waits for backend, which is not a role in this team.")).toBeVisible();
+  await page.getByRole("button", { name: "Edit frontend" }).click();
+  const stale = panel.locator(".tz-chip").filter({ hasText: "backend: not a role" });
+  await expect(stale).toBeVisible();
+  await stale.getByRole("button", { name: "Remove dependency backend" }).click();
+  await expect(stale).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await next.click();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Review", exact: true })).toBeVisible();
+  await expect(page.getByText("frontend waits for backend, which is not a role in this team.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => lastTeam(page)).toMatchObject({ roles: expect.arrayContaining([
+    expect.objectContaining({ name: "frontend", start: { kind: "after", roles: ["reviewer"], result: "done" } }),
+  ]) });
 });
 
 test("read-only files cannot open the wizard", async ({ page }) => {

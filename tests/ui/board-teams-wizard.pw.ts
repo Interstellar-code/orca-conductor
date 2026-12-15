@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { saveBoardTeamFile } from "../../src/worker/team-board-files";
+import { parseTeam } from "../../src/shared/team";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
@@ -93,6 +94,51 @@ test("a blank team is written only on Create and a refusal preserves the draft",
   await expect(page.getByText("Review changes")).toBeVisible();
 });
 
+test("a solo team saves a valid dormant candidate without changing the draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    let bridge: typeof window.orca;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = (name: string, input: unknown) => {
+        if (name === "api.boardTeamSave") {
+          if (!input || typeof input !== "object" || !("text" in input) || typeof input.text !== "string") throw new Error("Missing team text");
+          const state = window as unknown as { __soloText: string };
+          state.__soloText = input.text;
+          return Promise.resolve({ ok: false, error: "exists" });
+        }
+        return request(name, input);
+      };
+    } });
+  });
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await page.getByLabel("Team name").fill("Solo");
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByLabel("Goal", { exact: true }).fill("Work alone.");
+  await page.getByRole("button", { name: "Next →" }).click();
+  const modes = page.getByRole("radiogroup", { name: "Collaboration mode" });
+  await modes.getByRole("radio", { name: /^None/ }).check();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(page.getByText(/The file also keeps one candidate, claude/)).toBeVisible();
+  await page.getByRole("button", { name: "Create team" }).click();
+  await expect(page.getByRole("alert")).toContainText(/exists/i);
+  const text = await page.evaluate(() => {
+    const state = window as unknown as { __soloText: string };
+    return state.__soloText;
+  });
+  const parsed = parseTeam(text);
+  expect(parsed.ok).toBe(true);
+  if (parsed.ok) expect(parsed.team.candidates).toMatchObject([{ name: "claude", agent: "claude" }]);
+  await page.getByRole("button", { name: "Collaboration", exact: true }).click();
+  await modes.getByRole("radio", { name: /^Auto/ }).check();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(page.getByText("None yet. A team needs at least one role or one candidate.")).toBeVisible();
+});
+
 test("creating a team from a preset preserves its edited role dependency", async ({ page }, testInfo) => {
   const root = testInfo.outputPath("project");
   await mkdir(root, { recursive: true });
@@ -155,7 +201,7 @@ test("creating a team from a preset preserves its edited role dependency", async
   await expect(error).toBeVisible();
   await expect(created).toBeVisible();
   await error.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("heading", { name: "Used by" })).toBeVisible();
+  await expect(page.getByText("Used by", { exact: true })).toBeVisible();
   await expect(page.getByText("Not used by any stage")).toBeVisible();
   await expect(error).toHaveCount(0);
   await expect.poll(async () => readFile(join(root, file), "utf8").then(JSON.parse, () => null)).toMatchObject({

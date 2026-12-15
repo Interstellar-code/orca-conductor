@@ -1753,6 +1753,7 @@ export const STRINGS = {
     "none": "None.",
     "notUsed": "Not used by any stage",
     "usedBy": "Used by",
+    "presetOrigin": "Made from the preset {{name}}",
     "valid": "✓ Valid",
     "wizard": {
      "lead": "The lead",
@@ -1760,8 +1761,12 @@ export const STRINGS = {
      "leadPanelHint": "Its settings open in the side panel. Apply keeps them, the same as for a role.",
      "rolesHint": "Members with a set job and set folders. The lead starts them when a request needs them. Tap a role to edit it.",
      "candsHint": "Optional. Members the lead may add when the work needs them, with notes on when.",
-     "noRoles": "No roles yet. Add one, or go on: the lead then works alone.",
+     "noRoles": "No roles yet. Add one, or add a candidate in the next step.",
      "noCands": "None. Skip this step if the fixed roles cover the work.",
+     "noMembers": "None yet. A team needs at least one role or one candidate.",
+     "memberRequired": "Add a role or a candidate first.",
+     "soloCandidate": "The file also keeps one candidate, {{name}}, because a team file needs a member. None never starts it.",
+     "notRole": "not a role",
      "addRole": "+ Add role",
      "addCand": "+ Add candidate"
     }

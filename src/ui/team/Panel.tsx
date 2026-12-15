@@ -96,7 +96,11 @@ function StartsWhen({ role, others, onChange }: { role: RoleDraft; others: reado
       <div className="tz-chips">{peers.map((peer) => {
         const on = start.roles.some((name) => name.toLowerCase() === peer.name.toLowerCase());
         return <Chip key={peer.name} on={on} pressed={on} onClick={() => onChange({ ...start, roles: on ? start.roles.filter((name) => name.toLowerCase() !== peer.name.toLowerCase()) : [...start.roles, peer.name] })}>{peer.name}</Chip>;
-      })}</div>
+      })}{start.roles.filter((name) => !peers.some((peer) => peer.name.toLowerCase() === name.toLowerCase())).map((name) =>
+        <span key={`gone-${name}`} className="tz-chip tz-chip-bad">{name}: {t("board.teams.wizard.notRole")}
+          <button type="button" aria-label={`Remove dependency ${name}`} onClick={() => onChange({ ...start, roles: start.roles.filter((entry) => entry.toLowerCase() !== name.toLowerCase()) })}>×</button>
+        </span>)}
+      </div>
       <Field label="Result"><Segmented<"done" | "passed"> value={start.result} onChange={(result) => onChange({ ...start, result })} options={[{ value: "done", label: "Done" }, { value: "passed", label: "Passed" }]} /></Field>
       <p className="tz-hint">Waits until {start.roles.join(" and ") || "the picked roles"} report {start.result} on the board. Plain board state: no model call.</p>
     </> : start.kind === "condition" ? <>
@@ -121,8 +125,11 @@ export function RolePanel(props: PanelProps) {
   const { panel, facts, others, dirty, onChange, onClose, onApply, onDuplicate, onRemove } = props;
   const draft = panel.draft;
   const name = panel.kind === "lead" ? "lead" : panel.draft.name.trim() || (panel.kind === "cand" ? candidateHandle(draft) : "(no name)");
-  const setRuntime = (runtime: RuntimeDraft) => onChange({ ...draft, ...cleanRuntime(runtime) } as PanelState["draft"]);
-  const note = panel.kind === "role" ? agentChangeNote(panel.draft, panel.draft.agent, facts) : null;
+  const [note, setNote] = useState<string | null>(null);
+  const setRuntime = (runtime: RuntimeDraft) => {
+    if (panel.kind === "role" && runtime.agent !== panel.draft.agent) setNote(agentChangeNote(panel.draft, runtime.agent, facts));
+    onChange({ ...draft, ...cleanRuntime(runtime) } as PanelState["draft"]);
+  };
   const field = panel.kind === "role" ? `roles.${panel.index}` : panel.kind === "cand" ? `candidates.${panel.index}` : "lead";
   const surface = surfaceOf(draft);
   return <>
@@ -142,7 +149,7 @@ export function RolePanel(props: PanelProps) {
       </> : null}
       <RuntimeEditor runtime={draft} field={field} hideSurface onChange={(runtime) => setRuntime(runtime)} />
       {note ? <p className="tz-hint tz-hint-warn" role="status">{note}</p> : null}
-      <OpensAs agent={draft.agent} value={surface} onChange={(next) => onChange({ ...draft, surface: next } as PanelState["draft"])} />
+      {CHAT_OFFERED.has(draft.agent.trim()) ? <OpensAs agent={draft.agent} value={surface} onChange={(next) => onChange({ ...draft, surface: next } as PanelState["draft"])} /> : null}
       {panel.kind === "role" ? <>
         <CapabilityRow kind="skills" role={panel.draft} facts={facts} onChange={onChange} />
         <CapabilityRow kind="mcp" role={panel.draft} facts={facts} onChange={onChange} />

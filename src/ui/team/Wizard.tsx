@@ -12,7 +12,7 @@ import { RuntimeEditor } from "./controls";
 import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type CandidateDraft, type RoleDraft, type TeamDraft } from "./draft";
 import { RolePanel, type PanelState } from "./Panel";
 import { TeamBlocks, modeLabel, runtimeMono } from "./TeamBlocks";
-import { blankDraft, changedSteps, fileStem, fileNameProblem, fromPreset, problemsOf, startCards, stepProblem, stepsFor, type WizardStep } from "./wizard-model";
+import { blankDraft, changedSteps, fileStem, fileNameProblem, fromPreset, problemsOf, startCards, stepProblem, stepsFor, teamForSave, type WizardStep } from "./wizard-model";
 
 const labels: Record<WizardStep, string> = { start: "Start", goal: "Goal", collab: "Collaboration", lead: "Lead", roles: "Fixed roles", cands: "Candidates", review: "Review" };
 
@@ -108,7 +108,7 @@ export function Wizard({
     if (saving.current || outside || panel || stepProblem("review", team, { fileName, taken, saved })) return;
     saving.current = true;
     setBusy(true); setError(null);
-    try { await onSave(team, fileName); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    try { await onSave(teamForSave(team), fileName); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { saving.current = false; setBusy(false); }
   };
   const cancel = () => { if (dirty || panelDirty) setConfirmLeave(true); else onCancel(); };
@@ -217,7 +217,7 @@ export function Wizard({
     <fieldset className="tz-wizard-fields" disabled={busy}>
     <header className="tz-bar">
       {back ? <><button type="button" className="tz-back" onClick={cancel}>← Teams</button><span className="tz-crumb" aria-hidden>›</span></> : null}
-      <b className="tz-bar-title">{title}</b>
+      <h2 className="tz-bar-title">{title}</h2>
       {file ? <code className="tz-file">{file}</code> : null}
       {saved ? dirty ? <span className="tz-pill-amber">unsaved changes</span> : <span className="tz-of">No changes</span> : <span className="tz-pill-amber">not created yet</span>}
       <span className="tz-bar-spacer" />
@@ -238,14 +238,14 @@ export function Wizard({
             <span className="tz-num">{done ? <Icon name="check" size={12} /> : at + 1}</span>
             <span className="tz-step-label">{id === "start" && saved ? "Name" : labels[id]}</span>
             {id === "cands" ? <small>optional</small> : null}
-            {changed.includes(id) ? <span className="tz-dot" title="Changed" aria-hidden /> : null}
+            {changed.includes(id) ? <><span className="tz-dot" title="Changed" aria-hidden /><span className="sr-only">changed</span></> : null}
           </button>
         </li>;
       })}
     </ol>
     <div className="tz-body">
       {step === "start" ? <section className="tz-sec">
-        <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1}>{saved ? "Name" : "Start"}</h2>
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>{saved ? "Name" : "Start"}</h3>
         <p className="tz-sec-hint">{saved ? "The team's display name and file name. Copy as new team makes another file." : "Name the team and pick where it starts from. You can change everything in the next steps."}</p>
         <div className="tz-two">
           <Field label="Team name"><input className="tz-input" value={team.name} placeholder="Docs review team" onChange={(event) => { const name = event.target.value; update({ ...team, name }, !saved && !fileEdited ? fileStem(name) : fileName); }} /></Field>
@@ -271,13 +271,13 @@ export function Wizard({
         </div>}
       </section> : null}
       {step === "goal" ? <section className="tz-sec">
-        <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Goal</h2>
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Goal</h3>
         <p className="tz-sec-hint">The brief the lead works from on every request: what the team is for, what is settled, and where it must stop.</p>
         <textarea id={goalId} className="tz-textarea tz-goal" aria-label="Goal" value={team.goal} placeholder="For example: Write or update the docs the request names, matched to the code as it is now. Never change code." onChange={(event) => update({ ...team, goal: event.target.value })} />
         <p className="tz-hint">{words} {words === 1 ? "word" : "words"}</p>
       </section> : null}
       {step === "collab" ? <section className="tz-sec">
-        <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Collaboration</h2>
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Collaboration</h3>
         <p className="tz-sec-hint">How the lead runs a request. A session can pick another mode when it starts.</p>
         <div className="tz-modes" role="radiogroup" aria-label="Collaboration mode">
           {TEAM_MODES.map((mode) => <label className="tz-mode" key={mode}>
@@ -289,8 +289,8 @@ export function Wizard({
         {team.mode === "none" ? <div className="tz-warn">None starts no members, so Fixed roles and Candidates are skipped in this mode.</div> : null}
       </section> : null}
       {step === "lead" ? <section className="tz-sec">
-        <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1}>The lead</h2>
-        <p className="tz-sec-hint">The lead is the agent you talk to. It works out the request, hands out the work and brings the results together.</p>
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>{t("board.teams.wizard.lead")}</h3>
+        <p className="tz-sec-hint">{t("board.teams.wizard.leadHint")}</p>
         <button type="button" className="tz-row tz-row-click" aria-label="Edit the lead" onClick={(event) => openPanel({ kind: "lead", draft: { ...team.lead } }, event.currentTarget)}>
           <AgentAvatar agent={team.lead.agent} model={team.lead.model} size={26} title={runtimeLabel(team.lead)} />
           <strong className="tz-row-name">lead</strong>
@@ -298,15 +298,15 @@ export function Wizard({
           <span className="tz-chip tz-chip-surface">{surfaceOf(team.lead) === "chat" ? "Chat" : "Terminal"}</span>
           <span className="tz-chev" aria-hidden>›</span>
         </button>
-        <p className="tz-hint">Its settings open in the side panel. Apply keeps them, the same as for a role.</p>
+        <p className="tz-hint">{t("board.teams.wizard.leadPanelHint")}</p>
       </section> : null}
       {step === "roles" ? <section className="tz-sec">
         <div className="tz-sec-h">
           <span>
-            <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1} aria-label="Fixed roles">Fixed roles <span className="tz-count" aria-hidden>{team.roles.length}</span></h2>
-            <p className="tz-sec-hint">Members with a set job and set folders. The lead starts them when a request needs them. Tap a role to edit it.</p>
+            <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1} aria-label="Fixed roles">Fixed roles <span className="tz-count" aria-hidden>{team.roles.length}</span></h3>
+            <p className="tz-sec-hint">{t("board.teams.wizard.rolesHint")}</p>
           </span>
-          <button type="button" className="btn" ref={addMember} onClick={() => add("role")}>+ Add role</button>
+          <button type="button" className="btn" ref={addMember} onClick={() => add("role")}>{t("board.teams.wizard.addRole")}</button>
         </div>
         {team.roles.length ? <div className="tz-rows">{team.roles.map((role, at) => <button type="button" className="tz-row tz-row-click" key={at} aria-label={`Edit ${role.name || `role ${at + 1}`}`} onClick={(event) => openRole("role", at, event.currentTarget)}>
           <AgentAvatar agent={role.agent} model={role.model} size={26} title={runtimeLabel(role)} />
@@ -316,15 +316,15 @@ export function Wizard({
           {role.mcp?.names.map((name) => <span className="tz-chip tz-chip-mcp" key={`m-${name}`}>{`⧉ ${name}`}</span>)}
           {role.folders.map((folder) => <span className="tz-chip tz-chip-folder mono" key={`f-${folder}`}>{folder}</span>)}
           <span className="tz-chev" aria-hidden>›</span>
-        </button>)}</div> : <div className="tz-empty">No roles yet. Add one, or go on: the lead then works alone.</div>}
+        </button>)}</div> : <div className="tz-empty">{t("board.teams.wizard.noRoles")}</div>}
       </section> : null}
       {step === "cands" ? <section className="tz-sec">
         <div className="tz-sec-h">
           <span>
-            <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1} aria-label="Candidates">Candidates <span className="tz-count" aria-hidden>{team.candidates.length}</span></h2>
-            <p className="tz-sec-hint">Optional. Members the lead may add when the work needs them, with notes on when.</p>
+            <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1} aria-label="Candidates">Candidates <span className="tz-count" aria-hidden>{team.candidates.length}</span></h3>
+            <p className="tz-sec-hint">{t("board.teams.wizard.candsHint")}</p>
           </span>
-          <button type="button" className="btn" ref={addMember} onClick={() => add("cand")}>+ Add candidate</button>
+          <button type="button" className="btn" ref={addMember} onClick={() => add("cand")}>{t("board.teams.wizard.addCand")}</button>
         </div>
         {team.candidates.length ? <div className="tz-rows">{team.candidates.map((candidate, at) => <button type="button" className="tz-row tz-row-click" key={at} aria-label={`Edit ${candidate.name || candidateHandle(candidate)}`} onClick={(event) => openRole("cand", at, event.currentTarget)}>
           <AgentAvatar agent={candidate.agent} model={candidate.model} size={26} title={runtimeLabel(candidate)} />
@@ -332,12 +332,13 @@ export function Wizard({
           <span className="tz-row-runtime mono"><b className="tz-mono">{runtimeMono(candidate)}</b>{candidate.effort ? ` · ${candidate.effort}` : ""}</span>
           {candidate.notes ? <span className="tz-row-note">{candidate.notes}</span> : null}
           <span className="tz-chev" aria-hidden>›</span>
-        </button>)}</div> : <div className="tz-empty">None. Skip this step if the fixed roles cover the work.</div>}
+        </button>)}</div> : <div className="tz-empty">{t(team.roles.length ? "board.teams.wizard.noCands" : "board.teams.wizard.noMembers")}</div>}
       </section> : null}
       {step === "review" ? <section className="tz-sec">
-        <h2 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Review</h2>
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Review</h3>
         <p className="tz-sec-hint">{saved ? "Check your changes, then save." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
-        {problemsOf(team).issues.map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
+        {teamForSave(team) !== team ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
+        {problemsOf(teamForSave(team)).issues.map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
         <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} onEdit={(id) => {
           focusStep.current = true;
           navigate(id);
@@ -363,7 +364,7 @@ export function Wizard({
       <span className="tz-bar-spacer" />
       <span className="tz-of">Step {index + 1} of {steps.length}</span>
       <Button disabled={index === 0 || !!panel} onClick={previous}>← Back</Button>
-      {step === "cands" && !team.candidates.length ? <Button disabled={!!panel} onClick={() => navigate("review")}>Skip</Button> : null}
+      {step === "cands" && !team.candidates.length ? <Button disabled={!!panel || !!problem} onClick={() => navigate("review")}>Skip</Button> : null}
       {step === "review"
         ? <Button variant="primary" disabled={busy || !!outside || !!problem || !!panel} onClick={() => void save()}>{busy ? "Saving…" : saved ? "Save changes" : "Create team"}</Button>
         : <Button variant="primary" disabled={!!problem || !!panel} onClick={next}>Next →</Button>}

@@ -1,6 +1,7 @@
 import { PRESET_TEAMS } from "../../shared/preset-teams";
-import { blankTeam, runtimeLabel, teamFromPreset, teamTitle, type Preset } from "../../shared/team";
-import type { CandidateDraft, RoleDraft, RuntimeDraft, TeamDraft } from "./draft";
+import { blankTeam, candidateHandle, runtimeLabel, teamFromPreset, teamTitle, type Preset } from "../../shared/team";
+import { newCandidate, type CandidateDraft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
+import { t } from "../i18n";
 import { checkDraft, type Check } from "./validate";
 
 const withMembers = (team: Pick<TeamDraft, "mode">) => team.mode !== "none";
@@ -64,6 +65,13 @@ export function problemsOf(team: TeamDraft): Check {
   return check;
 }
 
+/** Materialize the required dormant member only in the saved version of a solo team. */
+export function teamForSave(team: TeamDraft): TeamDraft {
+  if (team.mode !== "none" || team.roles.length || team.candidates.length) return team;
+  const candidate = { ...newCandidate(team), model: team.lead.model, effort: team.lead.effort };
+  return { ...team, candidates: [{ ...candidate, name: candidateHandle(candidate) }] };
+}
+
 interface WizardValidation {
   fileName: string;
   /** Existing file stems, without .team.json. */
@@ -83,8 +91,9 @@ export function stepProblem(step: WizardStep, team: TeamDraft, { fileName, taken
   if ((step === "goal" || step === "review") && !team.goal.trim() && (!saved || saved.goal.trim())) {
     return "Write the goal: the lead works from it.";
   }
-  // Review catches schema errors even in sections hidden by the current mode.
-  const issues = checkDraft(team).issues;
+  if (step === "cands" && !team.roles.length && !team.candidates.length) return t("board.teams.wizard.memberRequired");
+  // Validate the materialized solo file on Review without changing the draft.
+  const issues = checkDraft(step === "review" ? teamForSave(team) : team).issues;
   if (step === "roles" || step === "review") {
     let duplicate = false;
     for (const issue of issues) {
