@@ -41,7 +41,7 @@ export interface WizardProps {
   /** False in the `.team.json` editor tab, which has no list to go back to. */
   back?: boolean;
   onReload?(): void;
-  onOverwrite?(): void;
+  onOverwrite?(team: TeamDraft, fileName: string): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
   onCancel(): void;
   onSave(team: TeamDraft, fileName: string): Promise<void>;
@@ -68,6 +68,7 @@ export function Wizard({
   const [visited, setVisited] = useState<WizardStep[]>([initialStep]);
   const [panel, setPanel] = useState<PanelState | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
   const [confirmPanel, setConfirmPanel] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -106,11 +107,11 @@ export function Wizard({
     setFileEdited(false);
     setSwap(null);
   };
-  const save = async () => {
-    if (saving.current || outside || panel || stepProblem("review", team, { fileName, taken, saved })) return;
+  const save = async (overwrite = false) => {
+    if (saving.current || (outside && !overwrite) || panel || stepProblem("review", team, { fileName, taken, saved })) return;
     saving.current = true;
     setBusy(true); setError(null);
-    try { await onSave(teamForSave(team), fileName); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    try { await (overwrite && onOverwrite ? onOverwrite(teamForSave(team), fileName) : onSave(teamForSave(team), fileName)); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { saving.current = false; setBusy(false); }
   };
   const cancel = () => { if (dirty || panelDirty) setConfirmLeave(true); else onCancel(); };
@@ -225,7 +226,8 @@ export function Wizard({
       <span className="tz-bar-spacer" />
       <Button onClick={cancel}>Cancel</Button>
     </header>
-    {outside ? <div className="tz-leave" role="alert"><span>This file changed outside the editor. Your draft has not been saved.</span><span className="tz-bar-spacer" /><Button onClick={onReload}>Load the new file</Button>{onOverwrite ? <Button onClick={onOverwrite}>Overwrite</Button> : null}</div> : null}
+    {outside ? <div className="tz-leave" role="alert"><span>This file changed outside the editor. Your draft has not been saved.</span><span className="tz-bar-spacer" /><Button onClick={() => onOverwrite && (dirty || panelDirty) ? setConfirmReload(true) : onReload?.()}>Load the new file</Button>{onOverwrite ? <Button disabled={busy || !!panel || !!stepProblem("review", team, { fileName, taken, saved })} onClick={() => void save(true)}>Overwrite</Button> : null}</div> : null}
+    {confirmReload ? <div className="tz-leave" role="alert"><span>{t("board.teams.reloadConfirm")}</span><Button onClick={() => setConfirmReload(false)}>{t("board.teams.keepEditing")}</Button><Button onClick={onReload}>{t("board.teams.loadFile")}</Button></div> : null}
     {confirmLeave ? <div className="tz-leave" role="alert"><span>Discard your changes to {team.name || fileName || "this team"}?</span><span className="tz-bar-spacer" /><Button onClick={() => setConfirmLeave(false)}>Keep editing</Button><Button onClick={onCancel}>Discard</Button></div> : null}
     {swap ? <div className="tz-leave" role="alert"><span>Start from {swap.title}? It replaces what you set up so far.</span><span className="tz-bar-spacer" /><Button onClick={() => setSwap(null)}>Keep mine</Button><Button variant="primary" onClick={() => choose(swap)}>Replace</Button></div> : null}
     <ol className="tz-steps" aria-label="Team setup steps">

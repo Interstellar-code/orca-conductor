@@ -40136,15 +40136,22 @@ ${prompt}`, focus: false });
     },
     teamFiles: async ({ root }) => teamFiles(root),
     presets: async () => readPresets(orca2),
-    savePreset: async ({ preset: preset2 }) => {
+    savePreset: async ({ preset: preset2, createOnly = false }) => {
       const checked2 = checkTeam(preset2.team);
       if (!checked2.ok) return { ok: false, errors: checked2.errors };
       const errors = startProblems(checked2.team).map((problem) => problem.message);
       if (errors.length) return { ok: false, errors };
-      return mutatePresets(orca2, (list) => {
-        const match = preset2.id === void 0 ? matchPreset(list, teamTitle(checked2.team), "title") : void 0;
+      return mutatePresets(orca2, (list, _seeded, damagedIds) => {
+        const title2 = teamTitle(checked2.team);
+        if (createOnly && list.some((item2) => teamTitle(item2.team).toLowerCase() === title2.toLowerCase())) {
+          return { result: { ok: false, errors: [`name: another preset is also called "${title2}"`] } };
+        }
+        const match = preset2.id === void 0 ? matchPreset(list, title2, "title") : void 0;
         if (typeof match === "string") return { result: { ok: false, errors: [match] } };
         const id9 = preset2.id ?? match?.id ?? newPresetId();
+        if (createOnly && (list.some((item2) => item2.id === id9) || damagedIds.has(id9))) {
+          return { result: { ok: false, errors: ["preset: a preset already has this id"] } };
+        }
         const entry = { id: id9, team: checked2.team, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
         const presets = list.some((item2) => item2.id === id9) ? list.map((item2) => item2.id === id9 ? entry : item2) : [...list, entry];
         return { result: { ok: true, id: id9 }, presets };

@@ -16,6 +16,15 @@ const team: Team = {
 const create = { fileName: "delivery" };
 const refs = [{ label: "Development › Build" }, { label: "QA › Test" }, { label: "Release › Ship" }];
 
+it("preserves unknown preset provenance fields through editing and encoding", () => {
+  const preset = { id: "source", name: "Source", revision: 3, metadata: { origin: "shared" } };
+  const decoded = decodeTeam({ kind: "text", text: JSON.stringify({ ...team, preset }) });
+  expect(decoded.kind).toBe("team");
+  if (decoded.kind !== "team") throw new Error("team did not decode");
+  const encoded = encodeTeam({ kind: "team", team: { ...decoded.team, goal: "Changed" } });
+  expect(JSON.parse(encoded.text)).toMatchObject({ goal: "Changed", preset });
+});
+
 it("opens a v2 team file for editing without dropping its role start rule", () => {
   const start = { kind: "after", roles: ["build"], result: "done" } as const;
   const text = JSON.stringify({ ...team, version: 2, roles: [builder, { ...reviewer, start }] });

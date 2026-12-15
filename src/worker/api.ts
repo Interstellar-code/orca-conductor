@@ -1286,15 +1286,22 @@ export function createApi(deps: ApiDeps) {
     },
     teamFiles: async ({ root }: { root: string }) => teamFiles(root),
     presets: async () => readPresets(orca),
-    savePreset: async ({ preset }: { preset: { id?: string; team: Team } }) => {
+    savePreset: async ({ preset, createOnly = false }: { preset: { id?: string; team: Team }; createOnly?: boolean }) => {
       const checked = checkTeam(preset.team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
       const errors = startProblems(checked.team).map((problem) => problem.message);
       if (errors.length) return { ok: false as const, errors };
-      return mutatePresets<{ ok: true; id: string } | { ok: false; errors: string[] }>(orca, (list) => {
-        const match = preset.id === undefined ? matchPreset(list, teamTitle(checked.team), "title") : undefined;
+      return mutatePresets<{ ok: true; id: string } | { ok: false; errors: string[] }>(orca, (list, _seeded, damagedIds) => {
+        const title = teamTitle(checked.team);
+        if (createOnly && list.some((item) => teamTitle(item.team).toLowerCase() === title.toLowerCase())) {
+          return { result: { ok: false, errors: [`name: another preset is also called "${title}"`] } };
+        }
+        const match = preset.id === undefined ? matchPreset(list, title, "title") : undefined;
         if (typeof match === "string") return { result: { ok: false, errors: [match] } };
         const id = preset.id ?? match?.id ?? newPresetId();
+        if (createOnly && (list.some((item) => item.id === id) || damagedIds.has(id))) {
+          return { result: { ok: false, errors: ["preset: a preset already has this id"] } };
+        }
         const entry: Preset = { id, team: checked.team, updatedAt: new Date().toISOString() };
         const presets = list.some((item) => item.id === id) ? list.map((item) => (item.id === id ? entry : item)) : [...list, entry];
         return { result: { ok: true as const, id }, presets };

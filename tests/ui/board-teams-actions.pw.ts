@@ -5,6 +5,34 @@ import { openBoardPage } from "./board-harness";
 const buildFile = ".conductor/teams/plan-build.team.json";
 const spareFile = ".conductor/teams/qa-unused.team.json";
 
+test("a saved preset deletes with a confirmation and shows a failure", async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: unknown[] = [];
+    (window as unknown as { __presetCalls: unknown[] }).__presetCalls = calls;
+    let bridge: typeof window.orca;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = (name: string, input: unknown) => {
+        if (name === "api.deletePreset") {
+          calls.push(input);
+          return calls.length === 1 ? Promise.resolve({ ok: false }) : request(name, input);
+        }
+        return request(name, input);
+      };
+    } });
+  });
+  await openBoardPage(page, { tab: "teams", production: true, params: { preset: "saved" } });
+  await expect(page.getByRole("button", { name: "Delete", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm delete" }).click();
+  await expect(page.getByRole("alert")).toContainText("Could not delete the preset.");
+  await page.getByRole("button", { name: "Confirm delete" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("Saved preset", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __presetCalls: unknown[] }).__presetCalls)).toEqual([{ id: "saved-preset" }, { id: "saved-preset" }]);
+});
+
 test("preset, delete and start failures remain visible without reporting success", async ({ page }) => {
   await page.addInitScript(() => {
     let bridge: typeof window.orca;
@@ -20,17 +48,17 @@ test("preset, delete and start failures remain visible without reporting success
     } });
   });
   await openBoardPage(page, { tab: "teams", production: true });
-  await page.getByRole("button", { name: /qa-unused.*QA spare/ }).click();
+  await page.getByRole("button", { name: /plan-build.*Build/ }).click();
   await page.getByRole("button", { name: "Save as preset" }).click();
   await page.getByLabel("Preset name").fill("Unique preset");
   await page.getByRole("button", { name: "Save preset" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Preset refused" })).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("combobox", { name: "Team" }).selectOption(spareFile);
   await page.getByRole("button", { name: "Delete team" }).click();
   await page.getByRole("alert").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Delete is off: a stage uses this team." })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Team" })).toBeVisible();
-  await page.getByRole("button", { name: "Keep it" }).click();
   await page.getByRole("combobox", { name: "Team" }).selectOption(buildFile);
   await page.getByRole("button", { name: "Start a session" }).click();
   const dialog = page.getByRole("dialog");
@@ -71,7 +99,9 @@ test("Delete confirms, reports the deleted file, and stays off while a stage use
   await page.getByRole("button", { name: /qa-unused.*QA spare/ }).click();
   await page.getByRole("button", { name: "Delete team" }).click();
   await expect(page.getByRole("alert")).toContainText(`Delete ${spareFile}?`);
+  await expect(page.getByRole("button", { name: "Keep it" })).toBeFocused();
   await page.getByRole("button", { name: "Keep it" }).click();
+  await expect(page.getByRole("button", { name: "Delete team" })).toBeFocused();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __boardRequests: { name: string }[] }).__boardRequests.filter(({ name }) => name === "api.boardTeamDelete"))).toEqual([]);
 
@@ -79,6 +109,8 @@ test("Delete confirms, reports the deleted file, and stays off while a stage use
   await page.getByRole("alert").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Deleted the team file" })).toBeVisible();
   await expect(page.getByRole("button", { name: "+ New team" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: /qa-unused.*QA spare/ })).toHaveCount(0);
   const calls = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input: { file: string; baseDigest: string } }[] }).__boardRequests.filter(({ name }) => name === "api.boardTeamDelete"));
   expect(calls).toMatchObject([{ input: { file: spareFile, baseDigest: "fixture" } }]);
 });
@@ -93,11 +125,28 @@ test("an outside change keeps the draft and Overwrite saves it", async ({ page }
   const bar = page.getByRole("alert").filter({ hasText: "This file changed outside the editor" });
   await expect(bar).toBeVisible();
   await expect(bar.getByRole("button", { name: "Load the new file" })).toBeVisible();
-  await expect(page.getByLabel("Team name")).toHaveCount(0);
+  await page.getByRole("button", { name: /Name$/ }).click();
+  await page.getByLabel("Team name").fill("Later edit");
   await bar.getByRole("button", { name: "Overwrite" }).click();
   await expect(page.getByRole("status").filter({ hasText: "runs already going keep the old team" })).toBeVisible();
   const saves = await page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input: { file: string; baseDigest?: string } }[] }).__boardRequests.filter(({ name }) => name === "api.boardTeamSave"));
   expect(saves).toMatchObject([{ input: { file: buildFile } }, { input: { file: buildFile, baseDigest: "a".repeat(64) } }]);
+  await expect(page.getByText("Later edit", { exact: true })).toBeVisible();
+});
+
+test("loading a conflicting file asks before discarding and resets the draft", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", scenario: "teams-changed-outside", production: true });
+  await page.getByRole("button", { name: /plan-build.*Build/ }).click();
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Unsaved change");
+  await page.getByRole("button", { name: /Review$/ }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("alert").filter({ hasText: "This file changed outside" }).getByRole("button", { name: "Load the new file" }).click();
+  const confirm = page.getByRole("alert").filter({ hasText: "Discard your changes and load the new file?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Load the new file" }).click();
+  await expect(page.getByLabel("Team name")).toHaveValue("Build");
+  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
 });
 
 test("Start a session offers only a worktree of the board's project and links the session", async ({ page }) => {

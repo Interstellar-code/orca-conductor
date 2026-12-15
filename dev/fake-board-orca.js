@@ -186,6 +186,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
+  const deletedTeams = new Set();
+  const savedTeams = new Map();
+  const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : params.get("tab") ? { tab: params.get("tab") } : null;
@@ -425,12 +428,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           }
           case "api.start": return { terminalId: "lead-session-1", workspaceId: "ws-1", path: input.workspacePath ?? `/checkouts/web/${input.newWorkspace?.name}` };
           case "api.savePreset": return { ok: true };
-          case "api.deletePreset": return { ok: true };
-          case "api.boardTeamDelete": return { ok: true };
+          case "api.deletePreset": deletedPresets.add(input.id); return { ok: true };
+          case "api.boardTeamDelete": deletedTeams.add(input.file); return { ok: true };
           case "api.boardTeamSave": {
             if (scenario === "teams-changed-outside" && input.baseDigest !== "a".repeat(64)) return { ok: false, error: "changed-outside", digest: "a".repeat(64) };
             const team = JSON.parse(input.text);
-            return { ok: true, file: input.file, digest: "fixture", entry: { file: input.file, title: team.name, team, errors: [] } };
+            const entry = { file: input.file, title: team.name, team, errors: [] };
+            savedTeams.set(input.file, entry);
+            return { ok: true, file: input.file, digest: "fixture", entry };
           }
           case "api.boardTeams": {
             if (input.projectId !== "web") return emptyBoardTeams;
@@ -441,7 +446,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return promise;
             }
             if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
-            return teamUsageUnavailable ? { ...boardTeamsFixture, usage: null } : boardTeamsFixture;
+            return { ...boardTeamsFixture, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...boardTeamsFixture.presets, { ...boardTeamsFixture.presets[0], id: "saved-preset", team: { ...boardTeamsFixture.presets[0].team, name: "Saved preset" } }] : boardTeamsFixture.presets,
+              files: boardTeamsFixture.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => savedTeams.get(entry.file) ?? entry), usage: teamUsageUnavailable ? null : boardTeamsFixture.usage };
           }
           case "api.openBoardTeam": {
             if (scenario !== "teams-open-error") return { ok: true };

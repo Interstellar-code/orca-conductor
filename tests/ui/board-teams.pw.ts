@@ -73,6 +73,31 @@ test("invalid teams reveal the literal source without opening an editor", async 
   await expect(source).toHaveCount(0);
 });
 
+test("a late editor failure does not appear after another project is opened", async ({ page }) => {
+  await page.addInitScript(() => {
+    let bridge: typeof window.orca;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = (name: string, input: unknown) => name === "api.boardTeamRead"
+        ? new Promise((_resolve, reject) => { (window as unknown as { failLateRead(): void }).failLateRead = () => reject(new Error("Editor unavailable")); })
+        : request(name, input);
+    } });
+  });
+  await openBoardPage(page, { tab: "teams", scenario: "teams-open-error", production: true });
+  await page.getByRole("tab", { name: "All projects" }).click();
+  const build = page.getByRole("button", { name: /plan-build.*Build/ });
+  await build.click();
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByRole("combobox", { name: "Project" }).selectOption("api");
+  await expect(page.getByText(/No teams in/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Project" }).selectOption("web");
+  await page.evaluate(() => (window as unknown as { failLateRead(): void }).failLateRead());
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByRole("alert").filter({ hasText: "Editor unavailable" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+});
+
 test("editor failures stay on the original team and project visit", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", scenario: "teams-open-error", production: true });
   await page.getByRole("tab", { name: "All projects" }).click();

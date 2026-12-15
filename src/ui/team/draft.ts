@@ -94,7 +94,7 @@ export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
     if (!isObject(entry)) return (lost.push(`candidates.${index}`), []);
     return [{ ...entry, name: text(entry.name, lost, `candidates.${index}.name`), ...runtimeOf(entry, lost, `candidates.${index}`), notes: text(entry.notes, lost, `candidates.${index}.notes`) }];
   });
-  const preset = isObject(raw.preset) && typeof raw.preset.id === "string" && typeof raw.preset.name === "string" ? { id: raw.preset.id, name: raw.preset.name } : raw.preset === undefined ? undefined : (lost.push("preset"), undefined);
+  const preset = isObject(raw.preset) && typeof raw.preset.id === "string" && typeof raw.preset.name === "string" ? { ...raw.preset, id: raw.preset.id, name: raw.preset.name } : raw.preset === undefined ? undefined : (lost.push("preset"), undefined);
   const team: TeamDraft = { ...raw, version, name: text(raw.name, lost, "name"), goal: text(raw.goal, lost, "goal"), mode, lead, roles, candidates, preset };
   return { team, lost: [...new Set(lost)] };
 }

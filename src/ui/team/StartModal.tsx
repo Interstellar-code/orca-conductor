@@ -87,7 +87,7 @@ export function StartModal({ team, check, onClose, onStarted, boardProjectId }: 
           <span className="te-section-icon" style={{ ["--tone" as string]: "var(--primary)" }}><Icon name="play" size={15} /></span>
           <div className="grow">
             <h2 className="te-h2">{t("editor.startModal.title")}</h2>
-            <p className="te-sub">{t("editor.startModal.subtitle", { team: team.name.trim() || t("editor.untitled") })}</p>
+            <p className="te-sub">{t(boardProjectId ? "board.teams.startSubtitle" : "editor.startModal.subtitle", { team: team.name.trim() || t("editor.untitled") })}</p>
           </div>
           <button type="button" className="te-tool" aria-label={t("editor.close")} onClick={onClose} disabled={busy}><Icon name="x" size={14} /></button>
         </div>
