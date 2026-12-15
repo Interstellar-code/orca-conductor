@@ -175,7 +175,8 @@ function projectWorkstreams({ projectId, name: projectName }) {
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
   let allProjects = fixture.allProjects;
-  let boardRoute = params.get("tab") ? { tab: params.get("tab") } : null;
+  const initialRoute = params.get("route");
+  let boardRoute = initialRoute ? JSON.parse(initialRoute) : params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const setScope = (all) => { allProjects = all; emit("board-scope", all); };
   window.__releaseBoardRefresh = () => releaseRefresh?.();
@@ -326,6 +327,10 @@ function projectWorkstreams({ projectId, name: projectName }) {
             }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
             const detail = activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            if (detail?.factory && scenario === "runs-stage-link") return {
+              ...detail, factory: { ...detail.factory, workstreamId: "support", workstreamName: "Support", blockId: "qa", blockTitle: "QA" },
+              boardLocator: { ...detail.boardLocator, where: { workstream: "support", block: "qa" } },
+            };
             return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
           }
           case "api.focus": throw new Error("Terminal is gone.");

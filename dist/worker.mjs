@@ -25505,6 +25505,14 @@ var boards = {
     y: 0,
     is_interactive: true
   },
+  "FactoryWorkstreamsStates.dc.html": {
+    h: 1500,
+    page: "factory",
+    title: "Factory · Workstreams display slot",
+    w: 1400,
+    x: 2960,
+    y: 1e3
+  },
   "FactoryActivityStates.dc.html": {
     h: 900,
     page: "factory",

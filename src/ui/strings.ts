@@ -607,6 +607,7 @@ export const STRINGS = {
    "error": "Could not load the run: {{error}}",
    "refresh": "Refresh",
    "refreshed": "Updated {{ago}}",
+   "answerMember": "Answer {{member}} →",
    "active": "Active",
    "closed": "Closed",
    "archivedReadOnly": "This run is in the archive. It is read only: it cannot be reopened or changed.",

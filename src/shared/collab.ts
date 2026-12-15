@@ -1008,7 +1008,7 @@ export function pendingPlans(run: Run): BoardTask[] {
 }
 
 /** Whether a post is addressed to the member: by its role, its title (such as `api 2`), or to all. */
-export function addressedTo(post: BoardPost, member: Pick<RunMember, "role" | "title">, run?: Pick<Run, "tabs">): boolean {
+export function addressedTo(post: Pick<BoardPost, "to">, member: Pick<RunMember, "role" | "title">, run?: Pick<Run, "tabs">): boolean {
   return post.to.some((to) => sameRole(to, member.role) || (run !== undefined && servesRole(run, member.role, to)) || sameRole(to, member.title) || sameRole(to, TO_ALL));
 }
 
