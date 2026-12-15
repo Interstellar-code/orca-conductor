@@ -5,12 +5,14 @@
   - text: web · feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview"
     - tab "Inbox"
     - tab "Approvals"
     - tab "Runs" [selected]
-  - button "More"
   - alert:
     - strong: Setup problems
     - text: The Conductor CLI could not be installed.

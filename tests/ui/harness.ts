@@ -17,19 +17,15 @@ export async function openRun(page: Page, run: string, theme: "dark" | "light" =
   await expect(page.getByText("Loading the run")).toHaveCount(0);
 }
 
-/** The panel harness (dev/build-teams-harness.mjs): the real panel on the same fake Orca, Archive data by scenario. */
+/** The panel harness (dev/build-teams-harness.mjs): the real panel on the same fake Orca. */
 const panelFile = resolve("dev/panel-harness.html");
-
-/** Archive scenarios dev/fake-orca.js serves: 128 runs in pages of 50, none, a failing first or next page, a page that never
- * answers, a next page held until the key "g" is pressed, and three runs where one's workspace is gone. */
-export type ArchiveScenario = "paged" | "empty" | "initial-error" | "next-error" | "loading" | "hold-next" | "hold-error" | "workspace-missing" | "scope";
 
 export const SIDEBAR_NOW = new Date("2026-12-08T17:00:00Z");
 export const SIDEBAR_WIDTHS = [400, 480, 560] as const;
 
 export async function openSidebar(page: Page, {
   tab = "Runs", scenario = "runs-none", width = 480, theme = "dark", params = {}, waitUntilReady = true, clock = SIDEBAR_NOW,
-}: { tab?: "Overview" | "Inbox" | "Approvals" | "Runs" | "Teams" | "History"; scenario?: string; width?: number; theme?: "dark" | "light"; params?: Record<string, string>; waitUntilReady?: boolean; clock?: Date | null } = {}): Promise<void> {
+}: { tab?: "Overview" | "Inbox" | "Approvals" | "Runs"; scenario?: string; width?: number; theme?: "dark" | "light"; params?: Record<string, string>; waitUntilReady?: boolean; clock?: Date | null } = {}): Promise<void> {
   if (!existsSync(panelFile)) throw new Error("dev/panel-harness.html is missing: run npm run test:ui, which builds it first.");
   if (clock) await page.clock.setFixedTime(clock);
   await page.setViewportSize({ width, height: 1000 });
@@ -38,23 +34,13 @@ export async function openSidebar(page: Page, {
   await page.goto(url.href);
   if (!waitUntilReady) return;
   await expect(page.getByRole("heading", { name: "Conductor Software Factory" })).toBeVisible();
-  if (tab === "Teams" || tab === "History") {
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("menuitem", { name: tab }).click();
-  } else {
-    await page.getByRole("tab", { name: new RegExp(`^${tab}(?:\\s|$)`) }).click();
-  }
+  await page.getByRole("tab", { name: new RegExp(`^${tab}(?:\\s|$)`) }).click();
 }
 
 /** Opens an Overview fixture without selecting a tab, so bootstrap remains under test. */
 export async function openOverview(page: Page, scenario: string, width = 480, params: Record<string, string> = {}): Promise<void> {
   await openSidebar(page, { scenario: "runs-none", width, params: { overview: scenario, ...params }, waitUntilReady: false });
   await expect(page.getByRole("heading", { name: "Conductor Software Factory" })).toBeVisible();
-}
-
-/** Opens History through the staged sidebar's More menu. */
-export async function openArchive(page: Page, scenario: ArchiveScenario = "paged", width = 480): Promise<void> {
-  await openSidebar(page, { tab: "History", scenario: "shell-stubs", width, params: { archive: scenario } });
 }
 
 export async function setFocus(page: Page, focus: "main" | "feature" | "other" | "none"): Promise<void> {

@@ -5,12 +5,14 @@
   - text: web · main · factory running
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - tablist "Factory sidebar":
     - tab "Overview" [selected]
     - tab "Inbox 2"
     - tab "Approvals"
     - tab "Runs"
-  - button "More"
 - main:
   - tabpanel "Overview":
     - button "Start a run"
@@ -29,4 +31,5 @@
     - heading "Live by team" [level=2]
     - text: No teams are in use yet.
     - heading "Recent activity" [level=2]
+    - button "Open Activity"
     - text: No recent activity.

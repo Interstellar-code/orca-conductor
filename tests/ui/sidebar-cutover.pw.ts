@@ -38,7 +38,7 @@ test("same-worker Session to Approvals cutover preserves request identity", asyn
   await expect(grants(page)).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   await expect(badge(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Open factory", exact: true })).toBeInViewport({ ratio: 1 });
   await expectNoSideScroll(page);
   await badge(page).click();
   await expect(grants(page)).toHaveCount(1);
@@ -225,24 +225,7 @@ for (const state of ["pending", "refused"]) {
   });
 }
 
-test("a terminal request opens Approvals without discarding the preset draft", async ({ page }) => {
-  await openSidebar(page, { tab: "Teams", width: 400 });
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  const name = page.locator("input.te-name");
-  await name.fill("Unsaved preset name");
-  await page.evaluate(() => (window as unknown as FakeWorker).__requestApproval());
-  await badge(page).click();
-  await expect(name).toBeHidden();
-  await expect(grants(page)).toHaveCount(1);
-  await grants(page).getByRole("button", { name: "Deny" }).click();
-  await expect(badge(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Teams", exact: true }).click();
-  await expect(name).toBeVisible();
-  await expect(name).toHaveValue("Unsaved preset name");
-});
-
-test("scope preference survives reload on Runs and History", async ({ page }) => {
+test("scope preference survives reload across sidebar tabs", async ({ page }) => {
   await openSidebar(page, { scenario: "shell-stubs" });
   const scope = page.getByRole("checkbox", { name: "All projects" });
   await scope.check();
@@ -250,9 +233,7 @@ test("scope preference survives reload on Runs and History", async ({ page }) =>
   await page.reload();
   await page.getByRole("tab", { name: /^Runs/ }).click();
   await expect(scope).toBeChecked();
-  await page.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "History" }).click();
-  await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Overview/ }).click();
   await expect(scope).toBeChecked();
 });
 

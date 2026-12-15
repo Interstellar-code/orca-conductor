@@ -5,6 +5,9 @@
   - text: web · main · factory paused
   - checkbox "All projects"
   - text: All projects
+  - button "Open factory"
+  - button "Open Teams"
+  - button "Open Archive"
   - status:
     - text: /Factory paused\. Nothing new starts; running teams finish their stage\. Paused \d+ min ago · 2 held/
     - button "Resume"
@@ -14,7 +17,6 @@
     - tab "Inbox 2"
     - tab "Approvals 4"
     - tab "Runs"
-  - button "More"
 - main:
   - tabpanel "Overview":
     - button "Start a run"
@@ -60,4 +62,5 @@
     - heading "Shared" [level=3]
     - 'link /qa-live #\d+ Export to CSV · QA \+1 escalated/'
     - heading "Recent activity" [level=2]
+    - button "Open Activity"
     - text: "/#\\d+ Shipped the export fix 3 min #\\d+ Started Build \\d+ min #\\d+ Waiting for a UI check \\d+ min #\\d+ Routed to Support \\d+ min/"
