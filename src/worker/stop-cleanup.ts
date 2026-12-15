@@ -56,8 +56,13 @@ export function localStopCleanup(adapter: Pick<OrcaAdapter, "runCli">): StopClea
   return {
     async verifyTerminal(target, binding) { await show(target, binding); },
     async isTerminalLive(target) {
-      const { terminal } = await terminalShow(adapter, target.id).catch(() => ({ terminal: undefined }));
-      return terminal?.connected === true && (!target.incarnationId || !terminal.incarnationId || terminal.incarnationId === target.incarnationId);
+      // Only a handle Orca no longer knows may be attested; a timeout or an unreadable answer proves nothing.
+      const { terminal } = await terminalShow(adapter, target.id).catch((error: unknown) => {
+        if ((error as { code?: unknown } | null)?.code === "terminal_handle_stale") return { terminal: { connected: false, incarnationId: undefined } };
+        throw error;
+      });
+      if (typeof terminal?.connected !== "boolean") throw new Error("Orca did not identify this terminal.");
+      return terminal.connected && (!target.incarnationId || !terminal.incarnationId || terminal.incarnationId === target.incarnationId);
     },
     async probe(target, binding) {
       try {

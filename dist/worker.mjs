@@ -27567,11 +27567,21 @@ var Store = class {
     }
     return false;
   }
+  /** Host calls still running in this process. A record that outlives its call is unresolved, and the owner accounts for it. */
+  openAgentEffects = /* @__PURE__ */ new Set();
+  agentEffectOpen(id9) {
+    return this.openAgentEffects.has(id9);
+  }
+  /** The host call returned without an identity: keep the record, but stop treating it as a launch in progress. */
+  leaveAgentEffectUnresolved(id9) {
+    this.openAgentEffects.delete(id9);
+  }
   async admitAgentEffect(run, effect) {
     let admitted = false;
     await this.mutate(run.id, (current) => {
       if (current.status !== "active" || current.createdAt !== run.createdAt) return current;
       admitted = true;
+      this.openAgentEffects.add(effect.id);
       return { ...current, pendingAgentEffects: [...current.pendingAgentEffects ?? [], effect] };
     }, { trace: false });
     return admitted;
@@ -27592,6 +27602,7 @@ var Store = class {
     if (run.stop && run.stop.operationId !== operationId) {
       await this.mutate(runId, settle2, { trace: false, stopOperationId: run.stop.operationId });
     }
+    this.openAgentEffects.delete(id9);
   }
   /** Queued alongside ordinary Close, replacement and every other mutation of this run. */
   claimStop(binding, operationId, approvedAt, targets) {
@@ -31265,8 +31276,12 @@ function localStopCleanup(adapter) {
       await show(target4, binding);
     },
     async isTerminalLive(target4) {
-      const { terminal } = await terminalShow(adapter, target4.id).catch(() => ({ terminal: void 0 }));
-      return terminal?.connected === true && (!target4.incarnationId || !terminal.incarnationId || terminal.incarnationId === target4.incarnationId);
+      const { terminal } = await terminalShow(adapter, target4.id).catch((error62) => {
+        if (error62?.code === "terminal_handle_stale") return { terminal: { connected: false, incarnationId: void 0 } };
+        throw error62;
+      });
+      if (typeof terminal?.connected !== "boolean") throw new Error("Orca did not identify this terminal.");
+      return terminal.connected && (!target4.incarnationId || !terminal.incarnationId || terminal.incarnationId === target4.incarnationId);
     },
     async probe(target4, binding) {
       try {
@@ -32262,7 +32277,10 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
   try {
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error62) {
-    if (!(error62 instanceof LaunchRefused)) throw error62;
+    if (!(error62 instanceof LaunchRefused)) {
+      store.leaveAgentEffectUnresolved(launchId);
+      throw error62;
+    }
     if (error62.reason === "not-started" || wanted !== "chat" || !valid()) {
       await store.settleAgentEffect(run.id, launchId);
       throw error62;
@@ -32272,6 +32290,7 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
       started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: forTerminal, surface: "terminal", as: leadId });
     } catch (fallbackError) {
       if (fallbackError instanceof LaunchRefused) await store.settleAgentEffect(run.id, launchId);
+      else store.leaveAgentEffectUnresolved(launchId);
       throw fallbackError;
     }
   }
@@ -32340,6 +32359,7 @@ async function attachWorker(ctx, teamRun, member, spec) {
   });
   if (!dispatch2 || dispatch2 === "unknown") {
     if (!dispatch2) await store.settleAgentEffect(teamRun.id, effectId);
+    else store.leaveAgentEffectUnresolved(effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint = { kind: "dispatch", id: dispatch2.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch2.taskId };
@@ -32419,12 +32439,15 @@ async function sendMember(id9, text2, valid = () => true) {
         };
       });
       if (effectId && !unknown2 && (!changed || endpoint)) await store.settleAgentEffect(run.id, effectId, endpoint);
+      else if (effectId) store.leaveAgentEffectUnresolved(effectId);
       if (allowed()) noteAgentWorking(id9);
       return true;
     }
     if (effectId) {
-      if (unknown2) pendingFallback = { runId: run.id, effectId };
-      else await store.settleAgentEffect(run.id, effectId);
+      if (unknown2) {
+        pendingFallback = { runId: run.id, effectId };
+        store.leaveAgentEffectUnresolved(effectId);
+      } else await store.settleAgentEffect(run.id, effectId);
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
@@ -44446,7 +44469,10 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
     const listed = targets(run, lead);
     for (const target4 of listed) {
-      if (target4.kind === "launch") throw new StopRefused(`${target4.name}: Orca has not confirmed the launch.`);
+      if (target4.kind === "launch") {
+        if (store2.agentEffectOpen(target4.id)) throw new StopRefused(`${target4.name} is still in progress.`);
+        continue;
+      }
       if (target4.kind === "role-check") throw new StopRefused(`${target4.name} is still running.`);
       if (target4.kind !== "dispatch" && (target4.kind !== "terminal" || !target4.launchId)) {
         throw new StopRefused(`${target4.name} is not a dedicated terminal launched for this run.`);
@@ -44456,6 +44482,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
       }
     }
     await Promise.all(listed.map(async (target4) => {
+      if (target4.kind === "launch") return;
       try {
         if (target4.kind === "terminal") return await cleanup.verifyTerminal(target4, binding);
         const state = await cleanup.probe(target4, binding);
@@ -44613,7 +44640,10 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     const pending = (async () => {
       const remaining = stop.targets.filter((target4) => !target4.receipt);
       for (const target4 of remaining) {
-        if (target4.kind === "launch") continue;
+        if (target4.kind === "launch") {
+          if (store2.agentEffectOpen(target4.id)) throw new StopRefused(`${target4.name} is still in progress.`);
+          continue;
+        }
         const state = target4.kind === "terminal" && cleanup.isTerminalLive ? await cleanup.isTerminalLive(target4) : await cleanup.probe(target4, stop.binding);
         if (state === true || state === "live" || state === "owned-dispatch") {
           throw new StopRefused(`${target4.name} is still live. Close it before confirming cleanup.`);

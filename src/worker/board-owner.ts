@@ -152,7 +152,10 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     if (!sameStopLead(lead, binding)) throw new StopRefused("The lead session changed.");
     const listed = targets(run, lead);
     for (const target of listed) {
-      if (target.kind === "launch") throw new StopRefused(`${target.name}: Orca has not confirmed the launch.`);
+      if (target.kind === "launch") {
+        if (store.agentEffectOpen(target.id)) throw new StopRefused(`${target.name} is still in progress.`);
+        continue; // Stop reports it as unconfirmed; the owner then accounts for it.
+      }
       if (target.kind === "role-check") throw new StopRefused(`${target.name} is still running.`);
       if (target.kind !== "dispatch" && (target.kind !== "terminal" || !target.launchId)) {
         throw new StopRefused(`${target.name} is not a dedicated terminal launched for this run.`);
@@ -162,6 +165,7 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
       }
     }
     await Promise.all(listed.map(async (target) => {
+      if (target.kind === "launch") return;
       try {
         if (target.kind === "terminal") return await cleanup.verifyTerminal!(target, binding);
         const state = await cleanup.probe(target, binding);
@@ -321,7 +325,10 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     const pending = (async () => {
       const remaining = stop.targets.filter((target) => !target.receipt);
       for (const target of remaining) {
-        if (target.kind === "launch") continue;
+        if (target.kind === "launch") {
+          if (store.agentEffectOpen(target.id)) throw new StopRefused(`${target.name} is still in progress.`);
+          continue;
+        }
         const state = target.kind === "terminal" && cleanup.isTerminalLive ? await cleanup.isTerminalLive(target)
           : await cleanup.probe(target, stop.binding);
         if (state === true || state === "live" || state === "owned-dispatch") {

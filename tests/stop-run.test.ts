@@ -157,7 +157,7 @@ it.each(["worktree", "missing", "unrecorded", "launch", "role-check"] as const)(
   else await store.mutate(runId, (run) => ({ ...run, startChecks: { review: { state: "running", at, tries: 1, detail: "Checking", boardSeq: 0 } } }));
   await expect(host.board().prepare(input)).rejects.toThrow({
     worktree: "different worktree", missing: "Terminal handle not found", unrecorded: "No terminal identity was recorded at launch",
-    launch: "has not confirmed the launch", "role-check": "still running",
+    launch: "still in progress", "role-check": "still running",
   }[reason]);
   expect(store.get(runId)).toMatchObject({ status: "active" });
   expect(store.get(runId)?.stop).toBeUndefined();
@@ -242,6 +242,39 @@ it("refuses owner confirmation of a terminal that Orca still reports as live", a
   expect(await action.confirmCleanup(input)).toMatchObject({ ok: false, code: "refused", error: /Builder is still live/ });
   expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.receipt).toBeUndefined();
   expect(host.runCli.mock.calls.filter(([args]) => args[1] === "close" && args[3] === "member")).toHaveLength(1);
+});
+
+it.each(["returned", "restarted"] as const)("stops a run whose launch stayed unresolved after the host call %s, then lets the owner account for it", async (how) => {
+  await seed();
+  const host = nativeHost();
+  await store.admitAgentEffect(store.get(runId)!, { kind: "launch", id: "lost", name: "Lost builder launch" });
+  await expect(host.board().prepare(input)).rejects.toThrow("still in progress");
+  if (how === "returned") store.leaveAgentEffectUnresolved("lost");
+  else await reload();
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("lost-launch"))).toMatchObject({
+    ok: true, closed: 2, failed: [{ kind: "launch", name: "Lost builder launch" }], canConfirmCleanup: true,
+  });
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
+  expect(store.get(runId)).toMatchObject({ stop: { phase: "complete" } });
+  expect(store.get(runId)?.pendingAgentEffects).toBeUndefined();
+});
+
+it("refuses owner confirmation while Orca cannot say whether the terminal is live", async () => {
+  await seed();
+  const host = nativeHost();
+  host.closeFailures.add("member");
+  const action = host.board();
+  expect(await action.execute(await action.prepare(input), owner("unreachable"))).toMatchObject({ ok: true, canConfirmCleanup: true });
+  const answer = host.runCli.getMockImplementation()!;
+  for (const reply of [async () => { throw Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); }, async () => ({}) as never]) {
+    host.runCli.mockImplementation(reply);
+    expect(await action.confirmCleanup(input)).toMatchObject({ ok: false });
+    expect(store.get(runId)?.stop?.targets.find(({ id }) => id === "member")?.receipt).toBeUndefined();
+  }
+  host.runCli.mockImplementation(answer);
+  host.terminals.delete("member");
+  expect(await action.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
 });
 
 it("stops a working one-off, releases claims, preserves derived outcome and only closes its agents", async () => {

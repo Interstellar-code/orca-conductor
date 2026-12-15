@@ -312,11 +312,24 @@ export class Store {
     return false;
   }
 
+  /** Host calls still running in this process. A record that outlives its call is unresolved, and the owner accounts for it. */
+  private readonly openAgentEffects = new Set<string>();
+
+  agentEffectOpen(id: string): boolean {
+    return this.openAgentEffects.has(id);
+  }
+
+  /** The host call returned without an identity: keep the record, but stop treating it as a launch in progress. */
+  leaveAgentEffectUnresolved(id: string): void {
+    this.openAgentEffects.delete(id);
+  }
+
   async admitAgentEffect(run: Run, effect: StopEndpoint): Promise<boolean> {
     let admitted = false;
     await this.mutate(run.id, (current) => {
       if (current.status !== "active" || current.createdAt !== run.createdAt) return current;
       admitted = true;
+      this.openAgentEffects.add(effect.id);
       return { ...current, pendingAgentEffects: [...(current.pendingAgentEffects ?? []), effect] };
     }, { trace: false });
     return admitted;
@@ -338,6 +351,7 @@ export class Store {
     if (run.stop && run.stop.operationId !== operationId) {
       await this.mutate(runId, settle, { trace: false, stopOperationId: run.stop.operationId });
     }
+    this.openAgentEffects.delete(id);
   }
 
   /** Queued alongside ordinary Close, replacement and every other mutation of this run. */

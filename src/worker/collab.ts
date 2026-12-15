@@ -389,7 +389,10 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     // As the lead when it is the one calling: the launch then shows in its chat as a handoff to this member.
     started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: wanted === "chat" ? forChat : forTerminal, chatPrompt: forChat, surface: wanted, as: leadId });
   } catch (error) {
-    if (!(error instanceof LaunchRefused)) throw error; // The host may have accepted it; retain the admission.
+    if (!(error instanceof LaunchRefused)) {
+      store.leaveAgentEffectUnresolved(launchId); // The host may have accepted it; retain the admission.
+      throw error;
+    }
     if (error.reason === "not-started" || wanted !== "chat" || !valid()) {
       await store.settleAgentEffect(run.id, launchId);
       throw error;
@@ -399,6 +402,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
       started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: forTerminal, surface: "terminal", as: leadId });
     } catch (fallbackError) {
       if (fallbackError instanceof LaunchRefused) await store.settleAgentEffect(run.id, launchId);
+      else store.leaveAgentEffectUnresolved(launchId);
       throw fallbackError;
     }
   }
@@ -463,6 +467,7 @@ async function attachWorker(ctx: LeadContext, teamRun: Run, member: { agentId: s
     workspacePath: ctx.lead.path, beforeDispatch: valid });
   if (!dispatch || dispatch === "unknown") {
     if (!dispatch) await store.settleAgentEffect(teamRun.id, effectId);
+    else store.leaveAgentEffectUnresolved(effectId);
     return `${spec.name}: Orca's orchestration did not take this member; the plugin dispatches it itself.`;
   }
   const endpoint: StopEndpoint = { kind: "dispatch", id: dispatch.dispatchId, name: member.title, agentId: member.agentId, orcaRunId: orcaRun, taskId: dispatch.taskId };
@@ -546,12 +551,15 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
           orcaTaskId: taskId, orcaRunId, followUpOfDispatch: member.dispatchId, dispatchedFor: run?.id };
       });
       if (effectId && !unknown && (!changed || endpoint)) await store.settleAgentEffect(run!.id, effectId, endpoint);
+      else if (effectId) store.leaveAgentEffectUnresolved(effectId);
       if (allowed()) noteAgentWorking(id);
       return true;
     }
     if (effectId) {
-      if (unknown) pendingFallback = { runId: run!.id, effectId };
-      else await store.settleAgentEffect(run!.id, effectId);
+      if (unknown) {
+        pendingFallback = { runId: run!.id, effectId };
+        store.leaveAgentEffectUnresolved(effectId);
+      } else await store.settleAgentEffect(run!.id, effectId);
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
