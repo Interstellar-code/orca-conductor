@@ -10,7 +10,8 @@ import type { TeamsView } from "../src/ui/board/teams";
 import { boardCapacityScenarios } from "./board-capacity-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 import { skillMissingApproval } from "../tests/fixtures/approvals-view";
-import type { SkillsScan, SkillsView } from "../src/shared/skills";
+import { buildSkillsGivenTo, type SkillsScan, type SkillsView } from "../src/shared/skills";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "bulk-open-error", "bulk-scope-unresolved", "summary-error", "automation-error",
@@ -55,7 +56,13 @@ export function boardSkillsView(scenario: string): SkillsView {
     orchestration: [{ label: "plan-review · planner", route: planningRoute }],
     "accessibility-review": [{ label: "ui-polish · designer", route: designRoute }],
   };
-  if (scenario === "skills-long-given-to") givenTo.codegraph = Array.from({ length: 8 }, () => ({ label: "Build · builder", route: roleRoute }));
+  if (scenario === "skills-long-given-to") {
+    const build = boardTeamsFixture.files.find(({ file }) => file === roleRoute.team)!;
+    const team = build.team!;
+    givenTo.codegraph = buildSkillsGivenTo(projectId, [{ file: build.file, team: { ...team, roles: team.roles.map((role) => ({
+      ...role, mcp: { mode: "add", names: ["codegraph"] },
+    })) } }], FLOW_PRESETS).codegraph!;
+  }
   const problems: SkillsView["problems"] = scenario.startsWith("ws-block-skill-")
     ? [{ name: missing, kind: "skill", agents: isPartial ? ["claude"] : ["claude", "codex"], allMissing: !isPartial, label: "stage Build", route }]
     : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: designRoute }];
