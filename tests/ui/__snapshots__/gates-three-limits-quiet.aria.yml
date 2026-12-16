@@ -1,0 +1,26 @@
+- region "Gates and guardrails":
+  - heading "Gates and guardrails" [level=3]
+  - paragraph: What needs you, and when the factory stops and asks.
+  - term: Plan approval Plans wait for you at a plan gate.
+  - definition:
+    - switch "Plan approval" [checked]
+  - term: Merge and release The factory never merges or releases on its own.
+  - definition: Always on
+  - term: Default rework limit Rounds before a stage escalates, unless its stage or incoming link sets a limit.
+  - definition:
+    - button "Decrease Default rework limit": −
+    - text: 3 rounds
+    - button "Increase Default rework limit": +
+  - term: Escalate after Time an item may sit in one stage.
+  - definition:
+    - combobox "Escalate after":
+      - option "1 h"
+      - option "2 h"
+      - option "4 h" [selected]
+      - option "8 h"
+      - option "1 day"
+      - option "3 days"
+  - term: One item per worktree Each work item gets its own Orca worktree and branch.
+  - definition: Always on
+  - paragraph: "Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after 3 rounds, or 4 h in one stage."
+  - paragraph: Time inside quiet hours does not count toward 4 h.

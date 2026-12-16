@@ -25,6 +25,22 @@ const requests = (page: Page) => page.evaluate(() => {
 const workerCalls = async (page: Page, name: string) => (await requests(page)).filter((row) => row.name === `api.${name}`).map(({ input }) => input);
 const approvalAria = (name: string) => readFileSync(`tests/ui/__snapshots__/approvals/${name}.aria.yml`, "utf8");
 
+test("M5 escalation-stalled sidebar card", async ({ page }) => {
+  await open(page, "worker:escalation-stalled");
+  const card = panel(page).getByRole("article").filter({ hasText: "No progress for 45 min" });
+  await expect(card).toContainText("Escalation · Development › Test");
+  await expect(card).toContainText("No progress for 45 min; 2 nudges got no answer.");
+  await expect(card.getByRole("button", { name: "Take over", exact: true })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await expect(card).not.toContainText(/usage limit|reset|Jev|Daily digest/i);
+  await expect(card).toMatchAriaSnapshot({ name: "sidebar-escalation-stalled.aria.yml" });
+  await expectLook(page, card, ["approvals", "sidebar-escalation-stalled.png"]);
+  for (const width of SIDEBAR_WIDTHS) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expectNoSideScroll(page);
+  }
+});
+
 test.describe("F16.3 limits approvals", () => {
   for (const [scenario, fixture] of Object.entries(LIMIT_APPROVALS_FIXTURES)) {
     for (const width of [1400, 1100, 800]) {
@@ -62,7 +78,7 @@ test.describe("F16.3 limits approvals", () => {
     }
   }
 
-  for (const [scenario, action] of [["out-of-credits", "retry"], ["held-for-you", "retry"], ["held-for-you", "take-over"]] as const) {
+  for (const [scenario, action] of [["out-of-credits", "retry"], ["held-for-you", "retry"], ["held-for-you", "take-over"], ["escalation-stalled", "take-over"]] as const) {
     test(`${scenario} ${action} reaches the real worker`, async ({ page }) => {
       const root = await mkdtemp(join(tmpdir(), "limits-approval-ui-"));
       try {

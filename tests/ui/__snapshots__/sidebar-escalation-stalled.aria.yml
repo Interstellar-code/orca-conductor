@@ -1,0 +1,6 @@
+- article /#\d+ Keep report filters after a refresh/:
+  - strong: Escalation
+  - text: · Development › Test waiting 5 min
+  - strong: /#\d+ Keep report filters after a refresh/
+  - text: /No progress for \d+ min; 2 nudges got no answer\./
+  - button "Take over"

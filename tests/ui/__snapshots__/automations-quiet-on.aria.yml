@@ -1,0 +1,63 @@
+- region "Automations":
+  - heading "Automations" [level=3]
+  - paragraph:
+    - text: The sweep's precheck is
+    - code: orca-conductor factory pending
+    - text: .
+  - group "Quiet hours":
+    - strong: Quiet hours
+    - text: /\d+:\d+ to \d+:\d+/
+    - switch "Quiet hours" [checked]
+    - paragraph: "For every automation: nothing new starts. Work in flight goes on, and gates wait for you."
+    - text: Quiet hours from
+    - textbox "Quiet hours from":
+      - /placeholder: HH:MM
+      - text: /\d+:\d+/
+    - text: Quiet hours to
+    - textbox "Quiet hours to":
+      - /placeholder: HH:MM
+      - text: /\d+:\d+/
+  - table:
+    - rowgroup:
+      - row "Automation Configured trigger Runs as configured Last run Status":
+        - columnheader "Automation"
+        - columnheader "Configured trigger"
+        - columnheader "Runs as configured"
+        - columnheader "Last run"
+        - columnheader "Status"
+    - rowgroup:
+      - row "Intake sweep Claims new work and routes it. Every 5 min Conductor command 1 min ago Installed":
+        - rowheader "Intake sweep Claims new work and routes it."
+        - cell "Every 5 min"
+        - cell "Conductor command"
+        - cell "1 min ago"
+        - cell "Installed"
+      - row "GitHub label trigger Starts the sweep when an issue gets the label. Needs GitHub intake · Intake → No GitHub repository Conductor command Never No GitHub repository configured":
+        - rowheader "GitHub label trigger Starts the sweep when an issue gets the label. Needs GitHub intake · Intake →":
+          - text: ""
+          - button "Intake →"
+        - cell "No GitHub repository"
+        - cell "Conductor command"
+        - cell "Never"
+        - cell "No GitHub repository configured"
+      - row "Stage hand-off Moves an item on after a stage event. ci_passed, pr_merged Conductor 4 min ago Installed":
+        - rowheader "Stage hand-off Moves an item on after a stage event."
+        - cell "ci_passed, pr_merged"
+        - cell "Conductor"
+        - cell "4 min ago"
+        - cell "Installed"
+      - row /Stall watch Nudges a team with no progress; after 2 nudges it escalates to you\. After \d+ min with no progress Conductor · no agent Never Stall watch/:
+        - rowheader "Stall watch Nudges a team with no progress; after 2 nudges it escalates to you."
+        - cell /After \d+ min with no progress/:
+          - text: ""
+          - combobox "Stall watch after":
+            - option "5 min"
+            - option /\d+ min/
+            - option /\d+ min/ [selected]
+            - option /\d+ min/
+            - option /\d+ min/
+          - text: ""
+        - cell "Conductor · no agent"
+        - cell "Never"
+        - cell "Stall watch":
+          - switch "Stall watch" [checked]

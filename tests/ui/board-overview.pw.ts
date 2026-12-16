@@ -2,6 +2,27 @@ import { expect, test } from "@playwright/test";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+for (const scenario of ["quiet-hours", "stall-off"] as const) test(`M5 Overview ${scenario}`, async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "overview", feature: "overview", scenario });
+  const automation = page.locator(".overview-automation");
+  const description = scenario === "quiet-hours" ? "Sweeps intake, nudges teams" : "Sweeps intake";
+  await expect(automation).toContainText(description);
+  await expect(page.getByRole("list", { name: "Factory flow in numbers" }).getByRole("listitem").filter({ hasText: /^Orca automation/ }))
+    .toContainText(`${description}, ${scenario === "quiet-hours" ? "Quiet hours until 07:00" : "Ran 1 min ago"}`);
+  if (scenario === "quiet-hours") await expect(automation).toContainText("Quiet hours until 07:00 · nothing new starts");
+  else await expect(automation).not.toContainText(/nudges teams|Quiet hours/);
+  const board = page.getByRole("region", { name: "Overview", exact: true });
+  await expect(board).not.toContainText(/Jev|Daily digest/);
+  await expect(board).toMatchAriaSnapshot({ name: `overview-${scenario}.aria.yml` });
+  await expectLook(page, board, `overview-${scenario}.png`);
+  for (const width of BOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+    expect(await automation.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(0);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("Overview navigates to Approvals", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample" });
   await expect(page.getByRole("heading", { name: "Factory flow" })).toBeVisible();
