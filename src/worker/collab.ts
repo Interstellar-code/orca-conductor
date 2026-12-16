@@ -555,14 +555,14 @@ function specBrief(spec: MemberSpec): string {
  *
  * Without Orca's orchestration (an older Orca) every member takes the plugin's path.
  */
-async function sendMember(id: string, text: string, valid: () => boolean = () => true, resuming = false): Promise<boolean> {
+async function sendMember(id: string, text: string, valid: () => boolean = () => true, resume?: "terminal" | "idle-chat"): Promise<boolean> {
   const member = store.member(id);
   const lead = member ? store.lead(member.leadTerminalId) : undefined;
   const run = lead && store.leadRun(lead.terminalId, false);
   const allowed = () => {
     const current = run && store.get(run.id);
     const entry = current && memberOf(current, id);
-    if (entry?.limit && (entry.retired || (!resuming && memberLimitPending(entry)))) return false;
+    if (entry?.limit && (entry.retired || (!resume && memberLimitPending(entry)))) return false;
     return valid() && !store.stopsLead(lead)
       && (!lead || (store.lead(lead.terminalId)?.createdAt === lead.createdAt
         && store.leadRun(lead.terminalId, false)?.id === run?.id));
@@ -604,7 +604,7 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
     }
   }
   const workspaceId = lead?.workspaceId ?? null;
-  if (!(await isIdleAgent(id, workspaceId)) || !allowed()) return false;
+  if ((resume !== "idle-chat" && !await isIdleAgent(id, workspaceId)) || !allowed()) return false;
   const typed = await orca().send(id, text);
   if (typed && pendingFallback) await store.settleAgentEffect(pendingFallback.runId, pendingFallback.effectId);
   // Typed into the agent by the plugin: its dispatch speaks of an earlier turn from now on.
@@ -1221,10 +1221,11 @@ async function chatLimitState(run: Run, member: RunMember, workspaceId: string |
   const id = member.agentId;
   const missKey = `${run.id}/${id}`;
   const cached = orca().agents.get(id);
+  const idle = cached?.state === "done" || cached?.state === "waiting";
   const fresh = cached && Date.now() - cached.at < 15_000;
-  if (fresh) {
+  if (fresh || (idle && member.limit?.outcome !== "waiting")) {
     chatMisses.delete(missKey);
-    return cached.state === "done" || cached.state === "waiting" ? "idle" : null;
+    return idle ? "idle" : null;
   }
   const sessionId = member.limit?.sessionId;
   if (!onTick || !sessionId || !workspaceId) return null;
@@ -1281,10 +1282,27 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
         return !!current && canResumeMember(current, agentId);
       };
       let gone = !!member.closedAt;
-      if (shouldSend && !gone && !await sendMember(agentId, `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`, eligible, true) && eligible()) {
+      if (shouldSend && !gone) {
         const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
-        gone = isChatHandle(agentId) ? await chatLimitState(run, member, workspaceId, onTick) === "gone" : !await agentAlive(agentId, workspaceId);
-        if (!gone) return false;
+        const chat = isChatHandle(agentId);
+        // An idle proof is required before either delivery route; count at most one chat miss per tick.
+        const chatState = chat ? await chatLimitState(run, member, workspaceId, onTick) : null;
+        const sent = (!chat || chatState === "idle") && await sendMember(agentId,
+          `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`, eligible, chat ? "idle-chat" : "terminal");
+        if (!sent && eligible()) {
+          gone = chat ? chatState === "gone" : !await agentAlive(agentId, workspaceId);
+          if (!gone) {
+            if (!chat || limit.sessionId || limit.stopTold || Date.now() - Date.parse(wait.until) < 10 * 60_000) return false;
+            let posted = false;
+            await store.mutate(runId, (current) => {
+              if (current.stop || memberOf(current, agentId)?.limit !== limit || !canResumeMember(current, agentId)) return current;
+              posted = true;
+              return limitPost(updateMember(current, agentId, { limit: { ...limit, stopTold: true } }, at),
+                `${member.title} could not be resumed after the limit on ${wait.modelKey}. Its session id is missing, so the plugin cannot confirm it stopped. Its tasks remain claimed.`, at);
+            });
+            return posted;
+          }
+        }
       }
       chatMisses.delete(lock);
       let resumed = false;

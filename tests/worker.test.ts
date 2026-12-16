@@ -1154,6 +1154,100 @@ describe("member limit fallback", () => {
     expect(fake.launched).toHaveLength(2);
   });
 
+  it.each(["done", "waiting"] as const)("settles a fenced chat with known %s status even when it is old and has no session id", async (state) => {
+    const { runId, member } = await start({ chat: true });
+    fake.agents.set(member, { ...fake.agents.get(member)!, state, at: Date.now() - 60_000 });
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)?.swaps?.[0]).toMatchObject({ outcome: "swapped", fromAgentId: member });
+    expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("warns once after ten minutes when an expired chat wait has no session id, keeping its claims", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: true });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    fake.agents.delete(member);
+    const ageWait = (minutes: number) => store.mutate(runId, (run) => ({
+      ...run, limitWait: run.limitWait!.map((wait) => ({ ...wait, until: new Date(Date.now() - minutes * 60_000).toISOString() })),
+    }));
+    const warnings = () => store.get(runId)!.posts.filter((post) => post.text.includes("could not be resumed") && post.to.includes("lead"));
+    await ageWait(9);
+    await restart();
+    await reconcileMemberLimits();
+    expect(warnings()).toHaveLength(0);
+    await ageWait(11);
+    await reconcileMemberLimits();
+    await restart();
+    await reconcileMemberLimits();
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]?.text).toContain("Its session id is missing");
+    const run = store.get(runId)!;
+    expect(run.limitWait).toHaveLength(1);
+    expect(run.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(true);
+    expect(fake.launched).toHaveLength(1);
+  });
+
+  it.each([
+    { route: "direct", idle: "waiting" },
+    { route: "direct", idle: "done" },
+    { route: "dispatch", idle: "done" },
+  ] as const)("resumes a chat through $route after restart only when the saved session is $idle", async ({ route, idle }) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: true, projectId: "chat-project" });
+    const sessionId = "live-waiting-chat";
+    fake.noteStatus({ terminalId: member, state: "blocked", sessionId, workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({
+      ...run, limitWait: run.limitWait!.map((wait) => ({ ...wait, until: new Date(Date.now() - 1000).toISOString() })),
+    }));
+    const launched = fake.launched;
+    const native = route === "dispatch" ? new OrchestratingOrca() : undefined;
+    if (native) {
+      await store.setMember({ ...store.member(member)!, dispatchId: "ctx_wait", orcaRunId: "native-run" });
+      native.responses.set("orchestration send", { delivery: "follow_up", dispatchId: "ctx_resumed", followUpOf: "ctx_wait" });
+      fake = native;
+    } else {
+      fake.agents.delete(member);
+    }
+    const row = { terminalId: null, sessionId, title: null, stateStartedAt: 0, agent: "claude", at: Date.now(), workspaceId: "w" };
+    const listing = vi.spyOn(fake, "listAgents");
+    await restart();
+    if (native) expect(await detectOrchestration(native)).toBe(true);
+    const nudges = () => fake.sent.filter(({ terminalId, text }) => terminalId === member && text.includes("has reset"));
+    for (const rows of [[], [{ ...row, sessionId: "other", state: "done" }],
+      [{ ...row, state: "working" }], [{ ...row, state: "blocked" }]] satisfies Awaited<ReturnType<FakeOrca["listAgents"]>>[]) {
+      listing.mockResolvedValue(rows);
+      await reconcileMemberLimits();
+      expect(nudges()).toHaveLength(0);
+      if (native) expect(native.callsOf("orchestration send")).toHaveLength(0);
+      expect(store.get(runId)?.limitWait).toHaveLength(1);
+      expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(true);
+    }
+
+    listing.mockResolvedValue([{ ...row, state: idle }]);
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    if (native) {
+      expect(native.callsOf("orchestration send")).toEqual([
+        expect.arrayContaining(["dispatch:ctx_wait", expect.stringContaining("has reset")]),
+      ]);
+      expect(store.member(member)?.dispatchId).toBe("ctx_resumed");
+      expect(nudges()).toHaveLength(0);
+    } else {
+      expect(nudges()).toHaveLength(1);
+    }
+    expect(store.get(runId)?.limitWait).toHaveLength(0);
+    expect(store.get(runId)?.members[0]).toMatchObject({ state: "working", limit: undefined });
+    expect(events.filter((event) => event.action === "limit-resumed")).toEqual([
+      expect.objectContaining({ projectId: "chat-project", runId, data: { role: "writer", modelKey: "claude:haiku" } }),
+    ]);
+    expect(launched).toHaveLength(1);
+    if (native) expect(native.launched).toHaveLength(0);
+  });
+
   it("retains the fence and warns only once when a chat has no session id for ten minutes", async () => {
     const { runId, member } = await start({ chat: true });
     await onMemberLimit(runId, hit(runId, member));
