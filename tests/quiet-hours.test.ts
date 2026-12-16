@@ -60,6 +60,31 @@ describe("quiet hours", () => {
     expect(elapsedOutsideQuiet(resolveQuietHours(overnight), from, to)).toBe(outsideMinutes * 60_000);
   });
 
+  it("snaps a skipped local boundary to the spring-forward transition", () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Los_Angeles";
+      const from = new Date("2026-03-08T03:00:00-07:00");
+      const to = new Date("2026-03-08T03:15:00-07:00");
+      const before = new Date("2026-03-08T01:59:00-08:00");
+      const closing = { enabled: true, from: "03:00", to: "02:30" };
+      const opening = { enabled: true, from: "02:30", to: "04:00" };
+      expect(quietEnd(closing, before)).toEqual(from);
+      expect(quietEnd(closing, from)).toEqual(new Date("2026-03-09T02:30:00-07:00"));
+      expect(isQuiet(opening, before)).toBe(false);
+      expect(isQuiet(opening, from)).toBe(true);
+      let outsideMinutes = 0;
+      for (let time = +from; time < +to; time += 60_000) {
+        const local = new Date(time);
+        if (local.getHours() === 2 && local.getMinutes() >= 30) outsideMinutes++;
+      }
+      expect(elapsedOutsideQuiet(closing, from, to)).toBe(outsideMinutes * 60_000);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   it("preserves milliseconds for partial boundaries and disabled periods", () => {
     const q = resolveQuietHours(overnight);
     const from = new Date(2025, 0, 15, 21, 59, 30, 250);

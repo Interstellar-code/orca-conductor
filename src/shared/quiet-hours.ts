@@ -7,8 +7,18 @@ export function resolveQuietHours(settings?: QuietHours): QuietHours {
 }
 
 function atLocalTime(day: Date, time: string, offset = 0): Date {
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset,
-    Number(time.slice(0, 2)), Number(time.slice(3, 5)));
+  const hour = Number(time.slice(0, 2));
+  const minute = Number(time.slice(3, 5));
+  let local = new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset, hour, minute);
+  // Date carries skipped minutes into the next hour. Snap a boundary in the
+  // gap to the offset change itself (e.g. 02:30 → 03:00, not 03:30).
+  const shifted = (local.getHours() * 60 + local.getMinutes() - (hour * 60 + minute) + 1440) % 1440;
+  for (let left = shifted; left > 0; left--) {
+    const previous = new Date(+local - 60_000);
+    if (previous.getTimezoneOffset() !== local.getTimezoneOffset()) break;
+    local = previous;
+  }
+  return local;
 }
 
 function quietWindow(q: QuietHours, day: Date, offset = 0) {
