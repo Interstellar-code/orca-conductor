@@ -87,16 +87,17 @@ test("confirmed intake changes refresh the board strip", async ({ page, context 
 
 test("unanswered review expires without saving", async ({ page, context }) => {
   const { mock } = await import("node:test");
-  mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-12-08T17:00:00Z") });
   const sidebar = await context.newPage();
   const env = await setup(page, sidebar);
   try {
     await section(page, "Intake").click();
     const label = page.getByRole("textbox", { name: "Label", exact: true });
     await label.fill("ready");
+    mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-12-08T17:00:00Z") });
     await page.getByRole("button", { name: "Review changes" }).click();
     await expect(sidebar.getByRole("region", { name: "Review settings change" })).toBeVisible();
     mock.timers.tick(60_000);
+    mock.timers.reset();
     await expect(page.getByRole("status").filter({ hasText: "expired" })).toBeVisible();
     await expect(label).toHaveValue("ready");
     const saved = await env.host.settings();
