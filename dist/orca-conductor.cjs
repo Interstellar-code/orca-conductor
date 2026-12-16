@@ -32,7 +32,7 @@ var import_promises = require("node:readline/promises");
 var import_node_stream = require("node:stream");
 
 // package.json
-var version = "0.12.5";
+var version = "0.12.6";
 
 // src/shared/agents.ts
 var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
