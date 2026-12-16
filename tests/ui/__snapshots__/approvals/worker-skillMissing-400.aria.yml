@@ -1,0 +1,14 @@
+- tabpanel "Approvals 1":
+  - heading "1 waiting · oldest 30 min ago" [level=2]
+  - group "Filter approvals":
+    - button "All" [pressed]
+    - button "Plans"
+    - button "UI"
+    - button "Escalations"
+  - article "#48 Improve the settings page":
+    - strong: Escalation
+    - text: · Development › Build waiting 30 min
+    - strong: "#48 Improve the settings page"
+    - text: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry."
+    - button "Retry"
+    - button "Take over"
