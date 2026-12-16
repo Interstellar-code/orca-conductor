@@ -22,6 +22,7 @@ import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api, type ApiDeps } from "./api";
 import { createApprovalActions } from "./approval-actions";
 import { createReturnToFactory } from "./return-to-factory";
+import { createCapacityAdmission, type ResolveStageTeam } from "./capacity";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
 import { createApprovalOwnerActions } from "./approval-owner-actions";
 import { ApprovalJournal } from "./approvals-log";
@@ -227,13 +228,22 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (resolved) return leadRuntime(resolved);
     } });
     const stages = new StageRunner({ adapter, store, clock, modelBlockReason: retryModels.modelBlockReason });
+    const resolveStageTeam = stages.team.bind(stages);
+    const capacity = createCapacityAdmission({
+      items: workItems, store, readSettings: readFactorySettings, log,
+      async project(projectId) {
+        const selected = await factoryRoot(adapter, { projectId });
+        if (!selected.ok) throw new Error(selected.error.message);
+        return { root: selected.root, workstreams: [] };
+      },
+    });
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock, retryModels, runs: store });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
     };
     const engine = createEngine({
-      items: workItems, writer: factoryWriter, state: factoryState, routing, clock,
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam,
       ...projects,
       gateRecovery: {
         recover: async () => { await recoverFactoryAudit(); await gates.recover(); },
@@ -327,7 +337,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
-    const returnToFactory = createReturnToFactory({ items: workItems, writer: factoryWriter, clock, project: projects.project, log });
+    const returnToFactory = createReturnToFactory({
+      items: workItems, writer: factoryWriter, clock, project: projects.project, capacity, resolveTeam: resolveStageTeam, log,
+    });
     const factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory"> = {
       returnToFactory: { panelOnly: true, execute: async ({ itemId, seq }, { projectId }) => {
         const result = await returnToFactory({ itemId, seq, projectId });
@@ -371,7 +383,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, intakePorts);
+    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -522,7 +534,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
-  skillsScan: NonNullable<ApiDeps["skillsScan"]>, intakePorts?: ActivateOptions["intakePorts"]) {
+  skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -731,7 +743,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const stopLimitTick = engine.onTick("member-limits", reconcileMemberLimits);
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan,
-    approvalReads: approvalQueue.reads,
+    approvalReads: approvalQueue.reads, resolveStageTeam,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,

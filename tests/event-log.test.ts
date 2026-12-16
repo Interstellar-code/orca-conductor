@@ -35,7 +35,7 @@ it("keeps the typed action vocabulary identical to the accepted design", async (
   for (const [, kind, cells] of table.matchAll(/^\| `([\w-]+)` \| ((?:`[\w-]+`(?:, )?)+) \|/gm)) {
     (actions[kind] ??= []).push(...[...cells.matchAll(/`([\w-]+)`/g)].map(([, action]) => action));
   }
-  actions.conductor.push("limit-hit", "limit-cleared", "member-swapped", "stage-restarted", "limit-wait", "limit-resumed");
+  actions.conductor.push("limit-hit", "limit-cleared", "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait");
   expect(FACTORY_EVENT_ACTIONS).toEqual(actions);
 });
 

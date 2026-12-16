@@ -23,7 +23,7 @@ import { recordStopIncarnation } from "./stop-cleanup";
 import { resolveNamedTeam, teamFiles } from "./teams";
 
 export class StageRefused extends Error {
-  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" | "agent-off" | "invalid_settings" = "lead-never-started") {
+  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" | "agent-off" | "invalid_settings" | "flow-problems" = "lead-never-started") {
     super(message);
   }
 }
@@ -97,6 +97,7 @@ export async function launchLead(adapter: OrcaAdapter, input: { path: string; te
 }
 
 type TeamStage = Extract<FlowBlock, { kind: "team" }>;
+export type ResolvedStageTeam = { source: Exclude<TeamSource, { kind: "inline" }>; team: Team };
 const git = promisify(execFile);
 
 export class StageRunner {
@@ -105,12 +106,12 @@ export class StageRunner {
     readSettings?: typeof readFactorySettings;
     modelBlockReason?: (model: ModelRef, settings: FactorySettings) => string | undefined }) {}
 
-  private async team(root: string, ref: string): Promise<{ source: Exclude<TeamSource, { kind: "inline" }>; team: Team }> {
+  async team(root: string, ref: string): Promise<ResolvedStageTeam> {
     const { adapter } = this.deps;
     const file = ref.startsWith(".conductor/teams/") ? (await teamFiles(root)).find(({ file }) => file === ref) : undefined;
     const resolved = file ? file.team && { source: { kind: "file" as const, file: file.file }, team: file.team }
       : await resolveNamedTeam(adapter.orca, root, ref.replace(/^preset:/, ""), "");
-    if (!resolved || resolved.source.kind === "inline") throw new StageRefused(`The stage team ${JSON.stringify(ref)} could not be resolved.`);
+    if (!resolved || resolved.source.kind === "inline") throw new StageRefused(`The stage team ${JSON.stringify(ref)} could not be resolved.`, "flow-problems");
     return { source: resolved.source, team: resolved.team };
   }
 
@@ -174,7 +175,7 @@ export class StageRunner {
     }
   }
 
-  private async begin({ item, effect, project, admittedAt, model: override, cause, successorRunId }: LaunchRequest,
+  private async begin({ item, effect, project, admittedAt, model: override, cause, successorRunId, resolvedTeam }: LaunchRequest,
     progress: { launching: boolean }): Promise<LaunchReceipt> {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
     const { adapter, store, clock, readHead, resolveModel } = this.deps;
@@ -190,7 +191,7 @@ export class StageRunner {
     }
     const before = intent && store.lead(intent.predecessorLeadId);
     if (successorRunId && !before) throw new StageRefused("The predecessor's lead session is missing.");
-    const resolved = await this.team(project.root, block.team);
+    const resolved = resolvedTeam ?? await this.team(project.root, block.team);
     const namedTeam = override ? { ...resolved.team, lead: { ...resolved.team.lead, agent: override.agent,
       model: override.model ?? undefined, effort: override.effort ?? undefined } } : resolved.team;
     const config = await (this.deps.readSettings ?? readFactorySettings)(project.root);

@@ -4,14 +4,16 @@ import { evaluateStageExit } from "../shared/exit-checks";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
+import { checkWaiter, prepareWaiters, readCapacity, resolveDemand, slotReason, stageTeamRef, waitingCandidates,
+  type CapacityAdmission, type CapacityDenial, type ResolveStageTeam } from "./capacity";
 import { CommandRefused, type CommandRunner } from "./commands";
 import type { FactoryState } from "./factory-state";
-import type { FactoryWriter } from "./factory-writer";
+import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { StartHoldError, startAllowed } from "./gates-settings";
 import { readFactorySettings } from "./factory-settings";
 import { modelKey } from "./fallback";
 import { skipOpenPlanGate } from "./gates";
-import { StageRefused } from "./stage-runner";
+import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
 import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowSave, LeadLimited, WorkItems } from "./work-items";
 
@@ -50,6 +52,7 @@ export interface LaunchRequest {
   model?: ModelRef;
   cause?: RestartCause;
   successorRunId?: string;
+  resolvedTeam?: ResolvedStageTeam;
 }
 
 export type LaunchLookup = { status: "accepted"; receipt: LaunchReceipt } | { status: "not-accepted" | "indeterminate" };
@@ -61,6 +64,8 @@ export interface EngineDeps {
   project: (projectId: string) => Promise<EngineProject | null>;
   prepareReconcile?: (projectId: string) => Promise<((save: FlowSave) => Promise<EngineProject | null>) | null>;
   routing?: { drain(): Promise<void> };
+  capacity?: CapacityAdmission;
+  resolveTeam?: ResolveStageTeam;
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
   replacement?: {
@@ -175,7 +180,7 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
 }
 
 /** Namespace writes serialize item/visit transitions; host effects and audit mirrors never run under that lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, routing, start, lookup, replacement, observe, gateRecovery, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, routing, capacity, resolveTeam, start, lookup, replacement, observe, gateRecovery, clock }: EngineDeps) {
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -210,8 +215,24 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
   }
 
-  async function transition(id: string, selected: EngineProject, input: EngineObservation): Promise<WorkItem | undefined> {
-    return items.withFlowLock(async (save) => {
+  function slotWait(item: WorkItem, workstream: string, denial: CapacityDenial, at: string): [string, FactoryWriteEvent, string] {
+    const cause = denial.limit === "workstream" ? workstream : denial.agent ?? "";
+    return [`slot-wait:${item.id}:${denial.limit}:${cause}`, {
+      itemId: item.id, projectId: item.projectId, kind: "conductor", action: "slot-wait", actor: "conductor",
+      text: slotReason(denial), data: { workstream, limit: denial.limit, used: denial.used, max: denial.max, agent: denial.agent ?? null },
+    }, at];
+  }
+
+  async function transition(id: string, selected: EngineProject, input: EngineObservation, onItemsFull?: () => void): Promise<WorkItem | undefined> {
+    const before = capacity && (input.type === "enter" || input.type === "handoff-admitted") ? await items.routeSnapshot(id) : undefined;
+    const ownerProject = before?.item.projectId;
+    const destination = input.type === "enter" ? input.workstream
+      : input.type === "handoff-admitted" ? before?.item.flow?.pendingHandoff?.target.workstream : undefined;
+    const prepared = ownerProject && destination ? await prepareWaiters(selected,
+      waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected.flows)
+        .filter((entry) => entry.workstreamId === destination), resolveTeam) : undefined;
+    let waitEvent: [string, FactoryWriteEvent, string] | undefined;
+    const updated = await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(id);
       if (!snapshot?.item.projectId) return;
       const { item, revision } = snapshot;
@@ -227,6 +248,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         || input.type === "resume" || input.type === "skip-plan-gate";
       if (pause.paused && (admission || (input.type === "gate-resolved" && input.decision === "skipped"))) return item;
       const at = input.at ?? clock();
+      if ((input.type === "enter" || input.type === "handoff-admitted") && !await startAllowed(state, projectId, clock())) return item;
       if (input.type === "skip-plan-gate") {
         const fresh = selected.reload ? await selected.reload() : selected;
         const skipped = fresh && skipOpenPlanGate({ ...fresh, itemId: id, projectId, at }, item);
@@ -291,6 +313,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       }
       const related = admission ? await items.all() : undefined;
       const queued: { workstream: string; itemId: string; at: string }[] = [];
+      const denials = new Map<string, CapacityDenial>();
+      let waiters: Set<string> | undefined;
       if (admission) {
         const entries = await items.engineRouteEntries(projectId);
         if (input.type === "enter") {
@@ -300,6 +324,29 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         }
         for (const entry of entries) if (entryBlock(selected, entry)) {
           queued.push({ workstream: entry.target.workstream, itemId: entry.item.id, at: entry.item.visits[entry.identity.ordinal]!.at });
+        }
+        if (capacity && (input.type === "enter" || input.type === "handoff-admitted")) {
+          if (!prepared || !related || ownerProject !== projectId || (input.type === "handoff-admitted"
+            && (before?.revision !== revision || flow?.visit !== input.visit || flow.pendingHandoff?.linkId !== input.linkId))) return item;
+          const candidates = waitingCandidates(related, projectId, entries, selected.flows);
+          waiters = new Set(candidates.map(({ itemId }) => itemId));
+          const current = candidates.find(({ itemId }) => itemId === id);
+          if (!current) return item;
+          const result = await checkWaiter(capacity, projectId, selected, related, current, prepared);
+          if (!result) return item;
+          if (!result.ok) {
+            denials.set(id, result);
+            waitEvent = slotWait(item, current.workstreamId, result, clock());
+            if (input.type === "enter" && (result.limit === "items" || result.limit === "settings")) onItemsFull?.();
+          } else {
+            for (const candidate of candidates) {
+              if (compareAdmissions(candidate, current) >= 0) break;
+              if (candidate.workstreamId !== current.workstreamId) continue;
+              const earlier = await checkWaiter(capacity, projectId, selected, related, candidate, prepared);
+              if (!earlier) return item; // A contender changed since its team was resolved.
+              if (!earlier.ok) denials.set(candidate.itemId, earlier);
+            }
+          }
         }
       }
       if ((input.type === "stage-closed" || input.type === "command-result") && !item.flow?.pendingEffect?.started) return item;
@@ -313,7 +360,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         && next.workstream === held.target.workstream && next.block === held.target.block && next.linkId === held.linkId
         ? next.endHere === true : undefined;
       const context: FlowSet = { ...selected, itemId: id, projectId, at, paused: pause.paused, releaseEndHere: heldRelease,
-        previousSeq: revision, workspacePath: item.workspacePath, items: related, queued };
+        previousSeq: revision, workspacePath: item.workspacePath, items: related, queued, denials, waiters,
+        caps: related && readCapacity(selected.settings, Object.keys(selected.flows), []).caps };
       const previous = input.type === "stage-closed" && "previous" in input ? input.previous : undefined;
       const observed = input.type === "stage-closed" && previous && flow?.awaiting?.runId === previous
         ? { ...flow, awaiting: { ...flow.awaiting, runId: input.runId } } : flow;
@@ -370,6 +418,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
     });
+    if (waitEvent) await writer.recordOnce(...waitEvent);
+    return updated;
   }
 
   async function fencePredecessor(runId: string | null | undefined) {
@@ -499,6 +549,15 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     inFlight.add(id);
     try {
       let deferred: LeadLimited | undefined;
+      let waitEvent: [string, FactoryWriteEvent, string] | undefined;
+      const before = capacity && !recoverOnly ? await items.routeSnapshot(id) : undefined;
+      const pending = before?.item.flow?.pendingEffect;
+      const intended = before?.item.flow?.replacement;
+      const prepare = before && pending?.type === "start-stage" && (!pending.started || intended?.state === "pending")
+        && (before.launch?.effectId !== pending.id || before.launch.visit !== pending.visit || before.launch.successorRunId !== intended?.successorRunId);
+      const ref = prepare ? stageTeamRef(selected, pending) : undefined;
+      const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : undefined))?.agent;
+      const demand = prepare ? await resolveDemand(selected.root, ref, resolveTeam, agent) : undefined;
       const reservation = await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(id);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
@@ -531,11 +590,29 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           return { item, effect, project: interpreted, admittedAt: launch.at, recovering, canStart, invalidSettings, intent, ...options };
         }
         if (invalidSettings) return refuseLaunch(save, item, revision, at, "flow-problems", "invalid_settings: The factory settings could not be read.", intent);
-        if (!current || !canStart || (intent && !await replacementReady(save, item, revision, intent, at))) return;
-        await save(id, flow, item.status, at, { expectedRevision: revision, launch: { effectId: effect.id, visit: effect.visit, at, successorRunId } });
-        return { item, effect, project: current, admittedAt: at, recovering, canStart, invalidSettings, intent, ...options };
+        if (!current || !canStart) return;
+        if (capacity && effect.type === "start-stage") {
+          if (!prepare || pending.id !== effect.id || pending.visit !== effect.visit || current.root !== selected.root
+            || ref !== stageTeamRef(current, effect) || agent !== (intent?.to ?? effect.model)?.agent || intended?.id !== intent?.id) return;
+          if (!intent) {
+            const result = await capacity(item.projectId!, effect.workstream, { stage: true, itemId: item.id,
+              agents: demand?.agents, project: { root: current.root, workstreams: Object.keys(current.flows) } });
+            if (!result.ok) {
+              waitEvent = slotWait(item, effect.workstream, result, at);
+              return;
+            }
+            if (demand?.error) return refuseLaunch(save, item, revision, at, "flow-problems", demand.error.message);
+          }
+        }
+        if (intent && !await replacementReady(save, item, revision, intent, at)) return;
+        const launched = effect.type === "start-stage" && !intent ? { ...flow, clockFrom: at } : flow;
+        await save(id, launched, item.status, at, { expectedRevision: revision,
+          launch: { effectId: effect.id, visit: effect.visit, at, successorRunId, kickoffAgents: demand?.agents } });
+        return { item: { ...item, flow: launched }, effect, project: current, admittedAt: at, recovering, canStart, invalidSettings,
+          intent, resolvedTeam: demand?.resolvedTeam, ...options };
       });
       if (!reservation) {
+        if (waitEvent) await writer.recordOnce(...waitEvent);
         if (deferred) await leadLimited(id, deferred);
         else await mirror();
         return;
@@ -818,12 +895,16 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         contenders.push({ id: entry.item.id, at, input: { type: "enter", receiptId: entry.operationId, workstream: entry.target.workstream, block, at } });
       }
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
-      for (const { id, input } of contenders) await attempt(async () => {
-        await mirror();
-        await transition(id, selected, input);
-        await mirror();
-        await applyLaunch(id, selected);
-      });
+      let itemsFull = false;
+      for (const { id, input } of contenders) {
+        if (itemsFull && input.type === "enter") continue;
+        await attempt(async () => {
+          await mirror();
+          await transition(id, selected, input, () => { itemsFull = true; });
+          await mirror();
+          await applyLaunch(id, selected);
+        });
+      }
     }
     await mirror();
   }
