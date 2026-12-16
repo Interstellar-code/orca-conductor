@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { SURFACES } from "../../../../shared/agents";
-import { settingsPathEntry } from "../../../../shared/board-settings";
+import { SETTINGS_TITLES, settingsPathEntry } from "../../../../shared/board-settings";
 import { capabilityPlan, ENFORCEMENT } from "../../../../shared/capabilities";
 import { skillNameKey, type SkillReadErrorKind, type SkillsView } from "../../../../shared/skills";
 import { t } from "../../../i18n";
@@ -76,7 +76,9 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
   const scanning = rescanPending || !!scan?.scanning;
   const age = scan?.scannedAt ? agoText(scan.scannedAt, Date.now()) : null;
   const failures = scan ? readFailures(scan, age) : [];
-  const mcpOff = !!scan && Object.values(scan.agents).some(report => report?.mcp === "off");
+  const agents = scan ? Object.values(scan.agents) : [];
+  const partial = scan?.cli === "ok" && agents.some(report => report?.skills === "ok" || report?.mcp === "ok");
+  const mcpOff = agents.some(report => report?.mcp === "off");
   const saved = settings.skills.stageCheck;
   const label = stageCheck.label(path);
 
@@ -88,10 +90,8 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
     try {
       await call("skillsRescan", { projectId });
       retry();
-    } catch (reason) {
-      setRescanError(reason instanceof Error && reason.message === "Orca skills scan timed out."
-        ? t("skills.couldNotRead", { inventory: t("skills.skillsInventory"), reason: t("skills.timeout") })
-        : t("skills.rescanRejected"));
+    } catch {
+      setRescanError(t("skills.rescanRejected"));
     } finally {
       pending.current = false;
       setRescanPending(false);
@@ -99,11 +99,11 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
   }
 
   const hasCachedRows = !!value?.entries.length;
-  return <section aria-label={t("skills.title")}>
+  return <section aria-label={SETTINGS_TITLES.skills}>
     <header className="row wrap between">
       <div className="bs-section-head grow" style={tile}>
         <span aria-hidden="true"><Icon name="sparkles" /></span>
-        <div><h3>{t("skills.title")}</h3><p>
+        <div><h3>{SETTINGS_TITLES.skills}</h3><p>
           {t("skills.description")} <code>{t("skills.command")}</code>. {t("skills.assignRole")}{" "}
           <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "teams", projectId }, { from: "settings" })}>{t("skills.teamsLink")}</button>{", "}
           {t("skills.assignStage")}{" "}
@@ -117,7 +117,7 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
       </div>
     </header>
     {error !== null && <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("skills.retry")}</Button>}>{t("skills.workerUnavailable")}</Banner>}
-    {(rescanError || failures.length > 0) && <Banner tone="error" action={<Button size="sm" disabled={scanning} onClick={() => void rescan()}>{t("skills.retry")}</Button>}>
+    {(rescanError || failures.length > 0) && <Banner tone={!rescanError && partial ? "warn" : "error"} action={<Button size="sm" disabled={scanning} onClick={() => void rescan()}>{t("skills.retry")}</Button>}>
       {rescanError ? `${rescanError}${age && hasCachedRows ? ` ${t("skills.cached", { age })}` : ""}` : failures.join(" ")}
     </Banner>}
     {scan && !scan.scannedAt && !scanning && !failures.length && !rescanError && <p className="bs-note">{t("skills.notChecked")}</p>}

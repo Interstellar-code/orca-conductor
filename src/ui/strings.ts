@@ -3,21 +3,13 @@ export function countBadgeText(count: number): string | null {
   return count > 99 ? "99+" : count > 0 ? String(count) : null;
 }
 
-export const SKILLS_SETTINGS = {
-  title: "Skills",
-  stageCheck: {
-    label: "When a stage's skill is missing",
-    hint: "Stop only when no agent in the team can use it and the scan is trusted.",
-    warnHint: "The stage starts and Activity records the warning.",
-    escalate: "Stop the item (recommended)",
-    warn: "Start anyway and warn",
-  },
-} as const;
-
 export const STRINGS = {
  "en": {
   "skills": {
-   ...SKILLS_SETTINGS,
+   "stageCheck": {
+    "hint": "Stop only when no agent in the team can use it and the scan is trusted.",
+    "warnHint": "The stage starts and Activity records the warning."
+   },
    "description": "What each agent can use, as Orca finds it on this Mac with",
    "command": "orca skills installed",
    "assignRole": "Give one to a role with its Skills switch in",
@@ -58,7 +50,7 @@ export const STRINGS = {
    "mcpInventory": "MCP servers",
    "cached": "Showing the scan from {{age}}.",
    "unreadableAgents": "Could not check {{inventory}} for {{agents}}.",
-   "unsupported": "Orca does not report skills for {{agent}}.",
+   "unsupported": "Orca does not report {{inventory}} for {{agent}}.",
    "missing_one": "{{count}} skill is given to a role or stage but not installed on this Mac: {{names}}. A role starts without it and Activity says so; a stage where no agent of its team has it stops the item (Settings below). Install it, then Rescan.",
    "missing_other": "{{count}} skills are given to roles or stages but not installed on this Mac: {{names}}. A role starts without them and Activity says so; a stage where no agent of its team has one stops the item (Settings below). Install them, then Rescan.",
    "unavailable": "Not available to every agent asked to use them: {{names}}.",

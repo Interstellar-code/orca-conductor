@@ -1,6 +1,5 @@
 import type { z } from "zod";
 import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
-import { SKILLS_SETTINGS as skills } from "../ui/strings";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -12,7 +11,7 @@ export interface SettingsPathEntry {
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: skills.title, gates: "Gates and guardrails", decisions: "Decisions" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", gates: "Gates and guardrails", decisions: "Decisions" };
 const days = (value: unknown) => value === null ? "Forever" : `${value} days`;
 const duration = (value: unknown) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
@@ -27,7 +26,7 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["intake", "manual", "enabled"], "intake", "Manual requests", text],
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
-    [["skills", "stageCheck"], "skills", skills.stageCheck.label, (value: unknown) => value === "warn" ? skills.stageCheck.warn : skills.stageCheck.escalate],
+    [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value: unknown) => value === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
