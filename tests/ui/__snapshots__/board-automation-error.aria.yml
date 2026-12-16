@@ -1,13 +1,13 @@
 - main:
   - heading "Software factory" [level=1]
-  - text: web Running 6 in flight
-  - tablist:
-    - tab "This project" [selected]
-    - tab "All projects"
   - status: Updated 2 min ago
   - button "Intake sweep failed"
   - button "Waiting on you · 3"
   - button "Refresh"
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"
@@ -22,7 +22,8 @@
     - term: Intake
     - definition: GitHub label · Manual
     - term: Automations
-    - definition: 2 automations · last check 1 min ago
+    - definition:
+      - button "2 automations · last check 1 min ago"
     - term: In flight
     - definition: 6 items
     - term: Shipped this week

@@ -24,7 +24,7 @@ function LeaveDialog({ message, choose }: { message: string; choose(choice: Leav
 
 type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean; changeScope(change: () => void, projectId?: string): void };
 
-export function BoardShell({ registry, initialRoute, subscribeNavigation, subscribeScope, scope, refreshKey = 0, renderHeader, overview }: {
+export function BoardShell({ registry, initialRoute, subscribeNavigation, subscribeScope, scope, refreshKey = 0, renderHeader, renderOverview }: {
   registry: BoardTabs;
   initialRoute?: BoardRoute;
   subscribeNavigation?: (go: (route: BoardRoute) => void) => () => void;
@@ -32,7 +32,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   scope: BoardScope;
   refreshKey?: number;
   renderHeader(navigation: ShellNavigation): ReactNode;
-  overview?: ReactNode;
+  renderOverview?(navigation: ShellNavigation): ReactNode;
 }) {
   const tabs = readyTabs(registry);
   const [navigation, setNavigation] = useState<BoardState>(() => ({
@@ -103,10 +103,11 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   useEffect(() => subscribeScope?.((change, projectId) => inbound.current.changeScope(change, projectId)), [subscribeScope]);
   const active = tabs.find(({ id }) => id === route.tab);
   const Component = registry[route.tab]?.Component;
+  const controls: ShellNavigation = { go, hasTab: (id) => Boolean(registry[id]), changeScope };
   return <main className="fb-shell">
-    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]), changeScope })}
+    {renderHeader(controls)}
     {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
-    {active && route.tab === "overview" && overview}
+    {active && route.tab === "overview" && renderOverview?.(controls)}
     {active && Component ? <section key={active.id} aria-label={active.label}>
       <LeaveGuardContext.Provider value={register}>
         <Component scope={scope} route={route} go={go} refreshKey={refreshKey} viewState={views[route.tab]}

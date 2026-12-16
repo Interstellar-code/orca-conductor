@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { Banner, Button, Chip, Empty, FilterPills, Spinner, useNow } from "../kit";
 import { call, callOwner } from "../orca";
 import { agoText } from "../run/common";
+import { lastShown, lastText } from "./approval-last";
 import { ApprovalActions, ApprovalResultNotice, TakeOverNotice, type ActionOutcome } from "./approval-actions";
 import { ApprovalCard, type ApprovalPolicy } from "./approval-card";
 import { readApprovals, useApprovals } from "./approvals-data";
@@ -16,9 +17,10 @@ export { useApprovalsBadge } from "./approvals-data";
 const filters = ["all", "plans", "ui", "escalations"] as const;
 const direct: ApprovalPolicy = () => ({ kind: "dispatch" });
 
-export function UndoBanner({ last, onUndo, busy }: { last: ApprovalLast; onUndo(): void; busy: boolean }) {
+export function UndoBanner({ last, onUndo, busy, now }: { last: ApprovalLast; onUndo(): void; busy: boolean; now: number }) {
+  if (!lastShown(last, now)) return null;
   return <Banner tone="info" action={last.undoable && <Button onClick={onUndo} disabled={busy} size="sm">{t("approvals.undo.action")}</Button>}>
-    <div>{last.message}</div>
+    <div>{lastText(last, now)}</div>
     {last.undoable && last.undoUntil === "next-block-start" && <div className="tiny muted">{t("approvals.undo.hint")}</div>}
   </Banner>;
 }
@@ -178,7 +180,7 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
   return <section className="stack">
     {last && (last.worktreePath
       ? !alreadyShown && <TakeOverNotice key={last.actionId} message={last.message} path={last.worktreePath} workspaceId={last.workspaceId} />
-      : <UndoBanner last={last} onUndo={() => void undo(last)} busy={undoing} />)}
+      : <UndoBanner last={last} onUndo={() => void undo(last)} busy={undoing} now={now} />)}
     {result && <ApprovalResultNotice result={result} />}
     <h2 className="h2" title={t("approvals.countDefinition")}>{header}</h2>
     <div role="group" aria-label={t("approvals.filters.label")}>

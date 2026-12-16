@@ -13,6 +13,7 @@ import { Wizard } from "../../team/Wizard";
 import { StartModal } from "../../team/StartModal";
 import type { WizardStep } from "../../team/wizard-model";
 import { blankDraft, fromPreset, problemsOf, usedLine, usedText } from "../../team/wizard-model";
+import { projectForAll } from "../board-model";
 import { useLeaveGuard } from "../leave-guard";
 import { usePolled } from "../../panel/use-polled";
 import type { BoardTabProps } from "../tabs";
@@ -28,6 +29,7 @@ export interface TeamsView {
 
 export interface TeamsTabProps extends BoardTabProps {
   projects: readonly BoardProjectView[];
+  defaultProjectId?: string;
   read(projectId: string, signal: AbortSignal): Promise<TeamsView>;
   openTeam(projectId: string, file: string): Promise<{ ok: boolean; error?: string }>;
   hasWorkstreams: boolean;
@@ -99,11 +101,11 @@ function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onSta
   </div>;
 }
 
-export function TeamsTab({ scope, route, go, refreshKey, projects, read, openTeam, hasWorkstreams }: TeamsTabProps) {
+export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjectId, read, openTeam, hasWorkstreams }: TeamsTabProps) {
   const targetProject = route.tab === "teams" ? route.projectId : undefined;
   const projectId = "projectId" in scope
     ? targetProject && targetProject !== scope.projectId ? null : scope.projectId
-    : targetProject ? projects.find((project) => project.projectId === targetProject)?.projectId ?? null : projects[0]?.projectId ?? null;
+    : targetProject ? projects.find((project) => project.projectId === targetProject)?.projectId ?? null : projectForAll(projects, defaultProjectId);
   const previousRefresh = useRef(refreshKey);
   const [openError, setOpenError] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);

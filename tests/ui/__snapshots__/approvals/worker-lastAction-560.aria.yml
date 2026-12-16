@@ -1,6 +1,6 @@
 - tabpanel "Approvals":
   - status:
-    - text: Plan approved You can undo this until the next block starts.
+    - text: Plan approved · 10s ago You can undo this until the next block starts.
     - button "Undo"
   - heading "Nothing waiting on you" [level=2]
   - group "Filter approvals":

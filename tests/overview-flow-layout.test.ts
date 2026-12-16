@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutFlow } from "../src/ui/board/overview/flow-layout";
+import { DIRECT_RUNS, groupKey, layoutFlow } from "../src/ui/board/overview/flow-layout";
 import { mixOn } from "../src/ui/board/overview/flow-tokens";
 import { countText } from "../src/ui/board/overview/flow-nodes";
 import type { BoardOverviewView } from "../src/shared/board-views";
@@ -67,6 +67,41 @@ describe("layoutFlow", () => {
     expect(layoutFlow({ ...factory, errors }, { teamNoticeHeight: 70, directErrorHeight: 350 })).toEqual({ ...layoutFlow(factory), height: 474, direct: {
       y: 102, cards: [], moreY: null, errorY: 124,
     } });
+  });
+
+  const mixed = {
+    groups: [
+      { id: "shared", teams: [{ name: "build" }] },
+      { id: "shared", shared: true, teams: [{ name: "qa" }] },
+    ],
+    edges: [...sample.edges,
+      { id: "start", from: "conductor", to: "team:build", kind: "start" },
+      { id: "back", from: "team:qa", to: "conductor", kind: "done" },
+    ],
+    directRuns: [{ id: "solo" }],
+  };
+
+  it.each([[0, "build", "start"], [1, "qa", "back"]] as const)("packs only %s's team and routes its arrow", (index, name, edge) => {
+    const filter = groupKey(mixed.groups[index]);
+    const layout = layoutFlow(mixed, { filter });
+    expect(layout.groups).toEqual([{ id: filter, y: 0 }]);
+    expect(layout.teams).toMatchObject([{ name, y: 22 }]);
+    expect(layout.direct).toBeNull();
+    expect(Object.keys(layout.paths)).toEqual([edge, "intake-github", "to-you", "tick"]);
+    expect(layout.nodes).toEqual(layoutFlow(mixed).nodes);
+  });
+
+  it("puts Direct runs at the top without factory team paths or a notice gap", () => {
+    const layout = layoutFlow(mixed, { filter: DIRECT_RUNS });
+    expect(layout).toMatchObject({ groups: [], teams: [], direct: { y: 0, cards: [{ id: "solo", y: 22 }] } });
+    expect(layout.paths).toEqual(layoutFlow(sample).paths);
+    expect(layoutFlow({ ...mixed, directRuns: [], errors: { directRuns: "read failed" } }, { filter: DIRECT_RUNS }).direct)
+      .toEqual({ y: 0, cards: [], moreY: null, errorY: 22 });
+  });
+
+  it("restores the full layout when a selected group disappears", () => {
+    expect(layoutFlow(mixed, { filter: groupKey({ id: "gone" }) })).toEqual(layoutFlow(mixed));
+    expect(layoutFlow(sample, { filter: DIRECT_RUNS })).toEqual(layoutFlow(sample));
   });
 
   it("distinguishes a workstream named shared from the shared team group", () => {

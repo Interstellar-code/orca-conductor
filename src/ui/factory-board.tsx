@@ -107,7 +107,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
       {bulk.notice}
       {error && <p role="alert">{error}</p>}
       {draftError && <p role="alert">{t("board.workstreams.edit.recoveryReadFailed", { message: draftError })}</p>}
-    </>} overview={<BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} />} />;
+    </>} renderOverview={({ go, hasTab }) => <BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} go={hasTab("settings") ? go : undefined} />} />;
 }
 
 const noProjects: BoardProjectView[] = [];

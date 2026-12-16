@@ -11,14 +11,15 @@
 
 .fb-header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
 .fb-header-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: calc(var(--radius) - 1px); color: var(--primary); background: color-mix(in srgb, var(--primary) 18%, transparent); }
-.fb-heading { flex: 1 1 280px; --gap: 6px; }
-.fb-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.fb-heading { flex: 1 1 280px; --gap: 5px; }
+.fb-title { margin: 0; margin-inline-end: auto; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
 .fb-chips { --gap: 6px; }
+.fb-chips .seg { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
 .fb-project { min-width: 0; max-width: 100%; }
 .fb-project .badge { height: auto; min-height: 20px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .fb-status .badge { border: 1px solid currentColor; background: transparent; }
 .fb-status-dot { height: 8px; width: 8px; border-radius: 50%; background: currentColor; }
-.fb-actions { --gap: 10px; max-width: 100%; }
+.fb-actions { --gap: 10px; justify-content: flex-end; }
 .fb-note { font-size: 11px; color: var(--muted-fg); overflow-wrap: anywhere; }
 .fb-project-missing { margin: 0; color: var(--muted-fg); }
 .fb-error { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; max-width: 100%; min-height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--bad) 50%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--bad) 12%, transparent); color: color-mix(in srgb, var(--bad) 72%, var(--fg)); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
@@ -36,4 +37,6 @@
 .fb-strip-value, .fb-strip-alert, .fb-strip-quiet { margin: 0; font-weight: 600; }
 .fb-strip-alert { color: var(--bad); }
 .fb-strip-quiet { color: var(--muted-fg); }
+.fb-strip-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: var(--muted-fg); text-underline-offset: 3px; cursor: pointer; }
+.fb-strip-link:hover { color: var(--primary); text-decoration-color: currentColor; }
 .fb-overview-stale { opacity: .6; }

@@ -98,9 +98,18 @@
 .wf-modal-backdrop::backdrop { background: transparent; }
 .wf-modal { width: min(620px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; padding: 24px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
 .wf-edit-draft-note { flex: 1 1 100%; margin: 0; }
-.wf-edit-palette { display: grid; gap: 4px; cursor: grab; }
+.wf-edit-palette { align-items: center; gap: 9px; margin-bottom: 6px; padding: 8px 9px; cursor: grab; }
 .wf-edit-palette:disabled { opacity: .6; cursor: not-allowed; }
+.wf-edit-palette > span { display: grid; gap: 2px; min-width: 0; }
 .wf-edit-palette small { color: var(--muted-fg); }
+.wf-pal-mark { flex: none; width: 10px; height: 26px; border-radius: 3px; background: var(--wf-pal-tone); }
+.wf-pal-team { --wf-pal-tone: var(--wf-info); }
+.wf-pal-decision { --wf-pal-tone: var(--primary); }
+.wf-pal-gate { --wf-pal-tone: var(--c-plans); }
+.wf-pal-command { --wf-pal-tone: var(--wf-command); box-sizing: border-box; border: 1px solid var(--wf-pal-tone); background: color-mix(in srgb, var(--wf-pal-tone) 20%, transparent); }
+.wf-pal-end { --wf-pal-tone: var(--ok); }
+.wf-pal-decision, .wf-pal-gate { width: 14px; height: 14px; margin: 0 -2px 0 -1px; border-radius: 2px; transform: rotate(45deg); }
+.wf-pal-help { display: block; margin-top: 4px; font-size: 11px; line-height: 1.45; }
 .wf-canvas-caption { margin: 0; padding: 8px 12px; }
 .wf-edit-header { border-width: 1px 0 0; border-radius: 0; }
 .wf-edit-panel { flex: 1 1 100%; border-color: var(--border); }

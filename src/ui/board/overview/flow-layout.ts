@@ -5,6 +5,12 @@ interface FlowInput { groups: FlowGroup[]; edges: FlowEdge[]; directRuns?: { id:
 interface FlowPath { d: string; label: { x: number; y: number }; midpoint: { x: number; y: number } }
 
 export const groupKey = (group: Pick<FlowGroup, "id" | "shared">) => JSON.stringify([!!group.shared, group.id]);
+export const DIRECT_RUNS = "direct";
+export const hasDirectRuns = (view: FlowInput) => !!view.directRuns?.length || view.errors?.directRuns != null;
+
+export function hasGroup(view: FlowInput, key: string) {
+  return key === DIRECT_RUNS ? hasDirectRuns(view) : view.groups.some((group) => groupKey(group) === key);
+}
 
 function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   const mx = (x1 + x2) / 2;
@@ -12,13 +18,17 @@ function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: my - 6 }, midpoint: { x: mx, y: my } };
 }
 
-export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34 } = {}) {
+export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34, filter }: {
+  directErrorHeight?: number; teamNoticeHeight?: number; filter?: string;
+} = {}) {
+  const selected = filter && hasGroup(view, filter) ? filter : undefined;
   const groups: { id: string; y: number }[] = [];
   const teams: (Rect & { name: string; groupId: string })[] = [];
   let nextY = 0;
   for (const group of view.groups) {
     if (!group.teams.length) continue;
     const id = groupKey(group);
+    if (selected && selected !== id) continue;
     groups.push({ id, y: nextY });
     for (const [index, team] of group.teams.entries()) {
       teams.push({ name: team.name, groupId: id, x: 906, y: nextY + 22 + 62 * index, width: 394, height: 54 });
@@ -66,10 +76,10 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
   const factory = { width: 1300, height, nodes, groups, teams, paths };
   const runs = view.directRuns;
   const hasError = view.errors?.directRuns != null;
-  if (!runs?.length && !hasError) return { ...factory, direct: null };
+  if ((selected && selected !== DIRECT_RUNS) || !hasDirectRuns(view)) return { ...factory, direct: null };
 
   // Keep appended runs out of the geometry that centers factory nodes and routes edges.
-  const y = Math.max(nextY, 22 + teamNoticeHeight + 10);
+  const y = selected === DIRECT_RUNS ? 0 : Math.max(nextY, 22 + teamNoticeHeight + 10);
   const cards = runs?.slice(0, 4).map((run, index) => ({ id: run.id, x: 906, y: y + 22 + 62 * index, width: 394, height: 54 })) ?? [];
   let bottom = y + 22 + 62 * cards.length;
   const moreY = runs && runs.length > cards.length ? bottom : null;

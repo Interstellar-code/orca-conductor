@@ -145,7 +145,7 @@ function FixtureBoard({ projectId }: { projectId: string }) {
       {bulk.notice}
       {scopeError && <p role="alert">{scopeError}</p>}
     </>}
-    overview={<BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} />}
+    renderOverview={({ go, hasTab }) => <BoardStrip data={bulk.data} allProjects={selection === "all"} now={now} go={hasTab("settings") ? go : undefined} />}
   />;
 }
 

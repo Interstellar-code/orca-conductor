@@ -30,7 +30,26 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
   return <header className="fb-header">
     <span className="fb-header-icon"><Icon name="boxes" size={22} /></span>
     <div className="fb-heading stack">
-      <h1 className="fb-title">{t("board.title")}</h1>
+      <div className="fb-actions row wrap">
+        <h1 className="fb-title">{t("board.title")}</h1>
+        {(loading || view.note) && <span className="fb-note" role="status">
+          {loading ? t("board.header.updating") : view.note}
+        </span>}
+        {data.summaryError !== null ? <div className="fb-error" role="alert">
+          {t("board.error.summary", { error: data.summaryError })} <Button size="sm" disabled={bulkBusy} onClick={refresh}>{t("board.error.retry")}</Button>
+        </div> : automation && (openAutomation
+          ? <button className="fb-error" type="button" onClick={openAutomation}>{automation} <Icon name="arrow-right" size={12} /></button>
+          : <span className="fb-error">{automation}</span>)}
+        {data.statusError && <span className="fb-note" role="status">{data.statusError}</span>}
+        {data.settingsError && <span className="fb-note" role="status">{data.settingsError}</span>}
+        {waiting && (openApprovals
+          ? <span className={view.waiting ? "fb-waiting fb-waiting-active" : "fb-waiting"}><Button onClick={openApprovals}>{waiting}</Button></span>
+          : <span className={view.waiting ? "fb-waiting-label fb-waiting-active" : "fb-waiting-label"}>{waiting}</span>)}
+        {bulkAction}
+        {!projectMissing && <button className="btn fb-refresh" type="button" onClick={refresh} disabled={loading || bulkBusy} aria-busy={loading}>
+          {loading ? <Spinner /> : <Icon name="refresh" />}{t("board.header.refresh")}
+        </button>}
+      </div>
       <div className="fb-chips row wrap">
         {(scope === "all" || projectName) && <span className="fb-project"><Badge tone="var(--c-tasks)">{scope === "all" ? t("board.scope.allProjects") : projectName}</Badge></span>}
         {view.status && <span className="fb-status"><Badge tone={data.statuses.some(Boolean) ? "var(--muted-fg)" : "var(--primary)"}><span className="fb-status-dot" aria-hidden="true" />{view.status}</Badge></span>}
@@ -43,25 +62,6 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
         {t("board.banner.note")}
         {scope !== "all" && <> {t("board.pause.resumeUnavailable")}</>}
       </p>}
-    </div>
-    <div className="fb-actions row wrap">
-      {(loading || view.note) && <span className="fb-note" role="status">
-        {loading ? t("board.header.updating") : view.note}
-      </span>}
-      {data.summaryError !== null ? <div className="fb-error" role="alert">
-        {t("board.error.summary", { error: data.summaryError })} <Button size="sm" disabled={bulkBusy} onClick={refresh}>{t("board.error.retry")}</Button>
-      </div> : automation && (openAutomation
-        ? <button className="fb-error" type="button" onClick={openAutomation}>{automation} <Icon name="arrow-right" size={12} /></button>
-        : <span className="fb-error">{automation}</span>)}
-      {data.statusError && <span className="fb-note" role="status">{data.statusError}</span>}
-      {data.settingsError && <span className="fb-note" role="status">{data.settingsError}</span>}
-      {waiting && (openApprovals
-        ? <span className={view.waiting ? "fb-waiting fb-waiting-active" : "fb-waiting"}><Button onClick={openApprovals}>{waiting}</Button></span>
-        : <span className={view.waiting ? "fb-waiting-label fb-waiting-active" : "fb-waiting-label"}>{waiting}</span>)}
-      {bulkAction}
-      {!projectMissing && <button className="btn fb-refresh" type="button" onClick={refresh} disabled={loading || bulkBusy} aria-busy={loading}>
-        {loading ? <Spinner /> : <Icon name="refresh" />}{t("board.header.refresh")}
-      </button>}
     </div>
   </header>;
 }

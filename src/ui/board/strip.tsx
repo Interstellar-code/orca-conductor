@@ -1,11 +1,14 @@
 import { t } from "../i18n";
 import { stripOf, type BoardData } from "./board-model";
+import type { BoardGo } from "./tabs";
 
-export function BoardStrip({ data, allProjects, now }: { data: BoardData; allProjects: boolean; now: number }) {
+export function BoardStrip({ data, allProjects, now, go }: { data: BoardData; allProjects: boolean; now: number; go?: BoardGo }) {
   const view = stripOf(data, allProjects, now);
   const cells = [
     [t("board.strip.intake"), view.intake],
-    [t("board.strip.automations"), view.automations],
+    [t("board.strip.automations"), view.automations && !allProjects && go
+      ? <button type="button" className="fb-strip-link" onClick={() => go({ tab: "settings", section: "automations" }, { from: "overview" })}>{view.automations}</button>
+      : view.automations],
     [t("board.strip.inFlight"), view.inFlight],
     [t("board.strip.shipped"), view.shipped],
     [t("board.strip.escalations"), view.escalations, view.hasEscalations ? "fb-strip-alert" : "fb-strip-quiet"],

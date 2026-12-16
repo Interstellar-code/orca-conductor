@@ -5,7 +5,7 @@ import { expectLook, expectNoSideScroll } from "./harness";
 
 const scenes = {
   running: ["Running", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
-  quiet: ["Waiting on you · 0", "Intake off", "never run", "0 open"],
+  quiet: ["Waiting on you · 0", "Intake off", "Automations off", "0 open"],
   paused: ["Paused", "6 in flight"],
   "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5", "1 of 3 projects paused.", "Pause all projects"],
   "all-paused": ["Paused", "9 in flight", "Nothing new starts; running teams finish their stage.", "Resume all projects"],
@@ -37,6 +37,23 @@ const requests = (page: Page) => page.evaluate(() => (window as unknown as {
   __boardRequests: { name: string; input: Record<string, unknown> }[];
 }).__boardRequests);
 
+for (const view of ["overview", "teams"] as const) {
+  test(`${view} keeps the open project in All projects until the user picks another`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: view, production: true, params: { apiFirst: "yes" } });
+    await page.getByRole("tab", { name: "All projects" }).click();
+    const project = page.getByRole("combobox", { name: /project/i });
+    await expect(project).toHaveValue("web");
+    await expect(project.getByRole("option").first()).toHaveText("api");
+    if (view === "overview") await expect(page.getByText("Showing web.")).toBeVisible();
+    else await expect(page.getByRole("button", { name: /plan-build.*Build/ })).toBeVisible();
+    await project.selectOption("docs");
+    await expect(project).toHaveValue("docs");
+    if (view === "overview") await expect(page.getByText("docs-maintenance", { exact: true })).toBeVisible();
+    else await expect(page.getByText(/No teams in/)).toBeVisible();
+    await checkSurface(page, errors);
+  });
+}
+
 test("the production board shares scope with the sidebar and handles a scoped reopen", async ({ page }) => {
   const errors = await openBoardPage(page, { scenario: "all-projects", tab: "runs", production: true });
   await active(page, "Runs");
@@ -55,11 +72,52 @@ test("the production board shares scope with the sidebar and handles a scoped re
   expect(errors).toEqual([]);
 });
 
+for (const width of [1400, 800, 360]) {
+  test(`project switch stays under the header actions at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { width, scenario: "running", tab: "overview" });
+    const header = page.locator(".fb-header");
+    const scope = header.getByRole("tablist");
+    for (const [name, count] of [["All projects", 9], ["This project", 6]] as const) {
+      const choice = scope.getByRole("tab", { name });
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-selected", "true");
+      const badge = header.getByText(`${count} in flight`);
+      await expect(badge).toBeVisible();
+      const box = (await scope.boundingBox())!;
+      const refresh = (await header.getByRole("button", { name: "Refresh" }).boundingBox())!;
+      expect(box.x + box.width).toBeCloseTo(refresh.x + refresh.width, 0);
+      expect(box.y).toBeGreaterThanOrEqual(refresh.y + refresh.height);
+      const chips = (await badge.boundingBox())!;
+      if (width === 360) expect(box.y).toBeGreaterThanOrEqual(chips.y + chips.height);
+      else expect(box.y + box.height / 2).toBeCloseTo(chips.y + chips.height / 2, 0);
+      await expectNoSideScroll(page);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 async function checkSurface(page: Page, errors: string[]) {
   await expectNoSideScroll(page);
   await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory|Pause factory|Resume factory)\b/i);
   expect(errors, "console and uncaught page errors").toEqual([]);
 }
+
+test("the Overview automation value opens project Settings and returns to Overview", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "overview", production: true, scenario: "settings" });
+  const link = strip(page).getByRole("button", { name: "2 automations · last check 1 min ago" });
+  await expect(link).toBeVisible();
+  expect((await requests(page)).some(({ name }) => name === "api.intakeAutomations")).toBe(false);
+  await link.click();
+  await active(page, "Settings");
+  await expect(page.getByRole("region", { name: "Automations", exact: true })).toBeVisible();
+  await action(page, "Back to Overview").click();
+  await active(page, "Overview");
+  await expect(link).toBeVisible();
+  await page.getByRole("tab", { name: "All projects" }).click();
+  await expect(strip(page)).toContainText("2 automations");
+  await expect(link).toHaveCount(0);
+  await checkSurface(page, errors);
+});
 
 for (const width of BOARD_WIDTHS) {
   for (const scenario of Object.keys(scenes) as (keyof typeof scenes)[]) {

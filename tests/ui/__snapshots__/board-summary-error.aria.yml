@@ -1,13 +1,13 @@
 - main:
   - heading "Software factory" [level=1]
-  - text: web Running
-  - tablist:
-    - tab "This project" [selected]
-    - tab "All projects"
   - alert:
     - text: "Could not read the factory: The summary could not be read."
     - button "Retry"
   - button "Refresh"
+  - text: web Running
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"
