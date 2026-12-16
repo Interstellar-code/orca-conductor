@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isChatHandle, surfaceOf } from "../shared/agents";
 import { digestBrief } from "../shared/approvals";
-import { briefText, createRun, DEFAULT_TEAM_ROUNDS, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
+import { briefText, createRun, DEFAULT_TEAM_ROUNDS, type FactoryRunLink, type ModelRef, type PendingBrief, type Run } from "../shared/collab";
+import type { FactorySettings } from "../shared/factory-settings";
 import { checksPass } from "../shared/exit-checks";
 import { baseName, validateStateFile } from "../shared/paths";
 import * as P from "../shared/prompt";
@@ -101,7 +102,8 @@ const git = promisify(execFile);
 export class StageRunner {
   constructor(private readonly deps: { adapter: OrcaAdapter; store: Store; clock: () => string;
     readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string>;
-    readSettings?: typeof readFactorySettings }) {}
+    readSettings?: typeof readFactorySettings;
+    modelBlockReason?: (model: ModelRef, settings: FactorySettings) => string | undefined }) {}
 
   private async team(root: string, ref: string): Promise<{ source: Exclude<TeamSource, { kind: "inline" }>; team: Team }> {
     const { adapter } = this.deps;
@@ -193,8 +195,11 @@ export class StageRunner {
       model: override.model ?? undefined, effort: override.effort ?? undefined } } : resolved.team;
     const config = await (this.deps.readSettings ?? readFactorySettings)(project.root);
     if (!config.ok) throw new StageRefused(`invalid_settings: ${config.error.message}`, "invalid_settings");
-    const off = checkAgents(config.source === "defaults" ? project.settings : config.settings, namedTeam);
+    const settings = config.source === "defaults" ? project.settings : config.settings;
+    const off = checkAgents(settings, namedTeam);
     if (off.length) throw new StageRefused(`Agent${off.length === 1 ? "" : "s"} ${off.join(", ")} turned off for team ${teamTitle(resolved.team)}.`, "agent-off");
+    const unavailable = override && this.deps.modelBlockReason?.(override, settings);
+    if (unavailable) throw new StageRefused(unavailable);
     const restart: Run["restart"] = cause ? { cause, fromRunId: intent?.predecessorRunId ?? null,
       from: before ? leadRuntime(before) : leadRuntime({ team: resolved.team }), to: leadRuntime({ team: namedTeam }) } : undefined;
     const incoming = flow.links.filter(({ to, on }) => to === block.id && on === "approved");

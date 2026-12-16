@@ -303,8 +303,8 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
     }
   }
 
-  function blocked(model: ModelRef, project: EngineProject): string | undefined {
-    const policy = project.settings.agents[model.agent];
+  function modelBlockReason(model: ModelRef, settings: EngineProject["settings"]): string | undefined {
+    const policy = settings.agents[model.agent];
     if (policy?.on === false) return `${modelKey(model)} cannot start: its agent is turned off.`;
     if (policy?.models?.length && !policy.models.includes(model.model ?? "default")) return `${modelKey(model)} is not allowed in this project.`;
     if (isLimited(model.agent, model.model ?? undefined)) return `${modelKey(model)} is limited now.`;
@@ -316,7 +316,7 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
 
   async function recommend(item: WorkItem, project: EngineProject, lead: LeadSession | undefined) {
     const runtime = await from(item, project, lead);
-    const own = runtime && !blocked(runtime, project) ? runtime : null;
+    const own = runtime && !modelBlockReason(runtime, project.settings) ? runtime : null;
     const none = { next: null, why: "No model in the chain is free." };
     if (!runtime) return none;
     const picked = resolveFallback({ from: runtime, settings: project.settings, isLimited });
@@ -334,7 +334,7 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
       throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Choose a model key in agent:model format.");
     }
     const model = parseModelKey(key);
-    const reason = blocked(model, project);
+    const reason = modelBlockReason(model, project.settings);
     if (reason) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", reason);
     const runtime = await from(item, project, lead);
     if (runtime && modelKey(runtime) === key) return runtime;
@@ -346,7 +346,7 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
       ? runtime.effort : project.settings.agents[model.agent]?.defaultEffort ?? null };
   }
 
-  return { limitedLead, recommend, select };
+  return { limitedLead, recommend, select, modelBlockReason };
 }
 
 export function createGateService({ items, state, writer, approvals, project, clock, retryModels, runs }: GateServiceDeps) {

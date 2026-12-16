@@ -172,7 +172,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       workspaces: () => adapter.listWorkspaces() }) : undefined;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
-    const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
@@ -226,6 +225,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       const resolved = await resolveNamedTeam(orca, project.root, block.team.replace(/^preset:/, ""), "");
       if (resolved) return leadRuntime(resolved);
     } });
+    const stages = new StageRunner({ adapter, store, clock, modelBlockReason: retryModels.modelBlockReason });
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock, retryModels, runs: store });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();

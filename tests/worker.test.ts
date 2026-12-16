@@ -751,8 +751,9 @@ describe("factory lead limit handling", () => {
     const isLimited = (agent: string, model?: string) => limits.get(`${agent}:${model ?? "default"}`) ?? null;
     let listener: (hit: limitsModule.LimitHit) => Promise<void>;
     const emit = (hit: limitsModule.LimitHit) => listener(hit);
+    const modelPorts = () => createRetryModels({ runs: store, isLimited, stageLead: async () => ({ agent, model, effort: null }) });
     function connect() {
-      const runner = new StageRunner({ adapter: fake, store, clock, readHead: async () => "a".repeat(40) });
+      const runner = new StageRunner({ adapter: fake, store, clock, readHead: async () => "a".repeat(40), modelBlockReason: modelPorts().modelBlockReason });
       const engine = createEngine({ items, writer, state, clock, project: async () => project,
         start: async (request) => {
           const receipt = await runner.start(request);
@@ -785,7 +786,7 @@ describe("factory lead limit handling", () => {
       matcherId: null, quote: null, since: clock(), resetsAt, expiresAt: resetsAt ?? clock(), firstForKey: true,
     });
     function ownerPorts(activeEngine = engine) {
-      const retryModels = createRetryModels({ runs: store, isLimited, stageLead: async () => ({ agent, model, effort: null }) });
+      const retryModels = modelPorts();
       const gates = createGateService({ items, state, writer, project: async () => project, approvals, clock, retryModels, runs: store });
       const queue = createApprovalQueue({ items, store, events: log, project: async () => project, retryModels, clock, targets: async () => [] });
       const context = { scope: { projectId, allProjects: false, reason: null }, projects: [{ id: projectId, name: "Test", path }],
@@ -1049,6 +1050,60 @@ describe("factory lead limit handling", () => {
     expect((await items.get(id))?.flow?.tries).toEqual(tries);
     expect(store.lead(original)?.endedAt).toBeTruthy();
     expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+  });
+
+  it.each(["disallowed", "limited", "already accepted"] as const)("checks a paused Retry for current eligibility only before a fresh launch (%s)", async (change) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    settings.agents.claude = { on: true, models: ["sonnet", "haiku"], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    const accepted = change === "already accepted";
+    const { items, id, log, emit, hit, engine, ownerPorts, original, run, state, connect, limits } = await factory(settings, true, {
+      afterStart: async () => {
+        if (accepted && fake.launched.length > 1) throw new Error("Worker interrupted after host acceptance");
+      },
+    });
+    fake.idle(original);
+    await emit(hit());
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision },
+      { name: "retry", model: "claude:sonnet" });
+    await state.setPaused(projectId, true, clock());
+    expect(await ownerActions.perform(command, owner("recheck-retry"))).toMatchObject({ ok: true });
+    const pending = (await items.get(id))!.flow!.retry!.replacement!;
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    if (accepted) {
+      await engine.resume(projectId, (await state.prepareResumeId(projectId, "first-resume"))!);
+      await expect(engine.tick()).rejects.toThrow("Worker interrupted after host acceptance");
+      expect(fake.launched).toHaveLength(2);
+      expect((await items.routeSnapshot(id))?.launch).toMatchObject({ successorRunId: pending.successorRunId });
+      expect((await items.routeSnapshot(id))?.launch?.receipt).toBeUndefined();
+      expect(store.get(run!.id)?.status).toBe("active");
+    }
+    if (change === "disallowed") settings.agents.claude.models = ["haiku"];
+    else limits.set("claude:sonnet", { since: clock(), resetsAt: null });
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    if (!accepted) await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
+    await restarted.tick();
+    await restarted.tick();
+    const events = (await log.list({ itemId: id })).events.filter(({ action }) => action === "stage-restarted");
+    if (accepted) {
+      expect(fake.launched).toHaveLength(2);
+      expect(store.get(run!.id)).toMatchObject({ status: "closed", supersededBy: pending.successorRunId });
+      expect((await items.routeSnapshot(id))?.launch?.receipt?.kind).toBe("stage");
+      expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+      expect(events).toHaveLength(1);
+    } else {
+      expect(fake.launched).toHaveLength(1);
+      expect(store.get(run!.id)).toMatchObject({ status: "active", restarting: true });
+      expect(await items.get(id)).toMatchObject({ status: "escalated", flow: { replacement: { state: "failed" },
+        awaiting: { code: "out-of-credits", reason: change === "disallowed" ? "claude:sonnet is not allowed in this project." : "claude:sonnet is limited now." } } });
+      expect(events).toHaveLength(0);
+    }
   });
 
   it("fences an OMP lead limited before kickoff while it is blocked", async () => {
