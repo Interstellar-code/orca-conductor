@@ -54,6 +54,11 @@ export const STRINGS = {
    "missing_one": "{{count}} skill is given to a role or stage but not installed on this Mac: {{names}}. A role starts without it and Activity says so; a stage where no agent of its team has it stops the item (Settings below). Install it, then Rescan.",
    "missing_other": "{{count}} skills are given to roles or stages but not installed on this Mac: {{names}}. A role starts without them and Activity says so; a stage where no agent of its team has one stops the item (Settings below). Install them, then Rescan.",
    "unavailable": "Not available to every agent asked to use them: {{names}}.",
+   "roleSkillMissing_one": "⚠ {{names}} is not installed on this Mac. A member started with this role runs without it.",
+   "roleSkillMissing_other": "⚠ {{names}} are not installed on this Mac. A member started with this role runs without them.",
+   "roleMcpMissing_one": "⚠ {{names}} is turned off for {{agent}} in Orca. A member started with this role runs without it.",
+   "roleMcpMissing_other": "⚠ {{names}} are turned off for {{agent}} in Orca. A member started with this role runs without them.",
+   "leadOwn": "The lead uses whatever {{agent}} has installed on this Mac. Stage skills reach it through its brief.",
    "helpTitle": "How a member gets its skills:",
    "helpAdvice": "The names are included in its brief. Each agent uses the skills and tools available to it; Conductor does not install or enforce them.",
    "helpEnforced": "Conductor does not install skills or tools. “Use only these” is enforced where the agent and launch surface support it; otherwise the names are included in the member’s brief."

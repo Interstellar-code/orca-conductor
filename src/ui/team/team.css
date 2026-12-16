@@ -178,6 +178,7 @@
 .te-chip.empty { border-color: var(--bad); }
 .te-capability { display: grid; gap: 8px; min-width: 0; }
 .te-capability p { margin: 0; color: var(--muted-fg); font-size: 12px; overflow-wrap: anywhere; }
+.te-capability .tz-hint-warn { color: var(--warn); }
 .te-capability [role="radiogroup"] { display: flex; flex-wrap: wrap; gap: 6px; }
 .te-capability .te-chip.empty { color: var(--bad); }
 .te-capability .te-chip { height: auto; overflow-wrap: anywhere; }

@@ -4,11 +4,13 @@
 import { useState } from "react";
 import { CHAT_OFFERED, surfaceOf, type Surface } from "../../shared/agents";
 import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../shared/capabilities";
+import type { SkillsScan } from "../../shared/skills";
 import { candidateHandle, type Start } from "../../shared/team";
 import { t } from "../i18n";
 import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../kit";
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
 import { cleanRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
+import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
   | { kind: "lead"; draft: RuntimeDraft }
@@ -18,6 +20,7 @@ export type PanelState =
 export interface PanelProps {
   panel: PanelState;
   facts: CapabilityFacts;
+  scan: SkillsScan | null;
   /** The team's other roles, for "Starts when". */
   others: readonly RoleDraft[];
   /** The draft differs from the member as it is in the team. */
@@ -33,8 +36,8 @@ export interface PanelProps {
 const KIND_LABEL = { lead: "Lead", role: "Fixed role", cand: "Candidate" } as const;
 
 /** Skills or MCP servers: one switch row and its help, then the mode pills and name chips when assigned. */
-function CapabilityRow({ kind, role, facts, onChange }: {
-  kind: "skills" | "mcp"; role: RoleDraft; facts: CapabilityFacts; onChange(role: RoleDraft): void;
+function CapabilityRow({ kind, role, facts, warnings, onChange }: {
+  kind: "skills" | "mcp"; role: RoleDraft; facts: CapabilityFacts; warnings?: string; onChange(role: RoleDraft): void;
 }) {
   const [saved, setSaved] = useState(() => role[kind] ?? { mode: "add" as const, names: [] });
   const [text, setText] = useState("");
@@ -79,6 +82,7 @@ function CapabilityRow({ kind, role, facts, onChange }: {
       </div>
       <p className="tz-hint">{plan.mode === "add" ? "The member keeps everything it has and is told to use these." : plan.level === "enforced" ? "Only these are held at launch." : `Told to use only these, but ${role.agent} has no launch setting to hold the others back: not enforced.`}{kind === "mcp" ? " The team file keeps server names only; commands, URLs and sign-ins stay in Orca." : ""}</p>
     </> : <p className="tz-hint">Off: {role.agent} loads its own {kind === "skills" ? "skills" : "MCP servers"}. This switch adds nothing and holds nothing back.{options ? ` ${options.length} found by Orca.` : options === null ? ` Orca could not list ${kind === "skills" ? "skills" : "MCP servers"}; names are not checked.` : ""}</p>}
+    {warnings ? <p className="tz-hint tz-hint-warn">{warnings}</p> : null}
   </div>;
 }
 
@@ -122,8 +126,9 @@ function OpensAs({ agent, value, onChange }: { agent: string; value: Surface; on
 }
 
 export function RolePanel(props: PanelProps) {
-  const { panel, facts, others, dirty, onChange, onClose, onApply, onDuplicate, onRemove } = props;
+  const { panel, facts, scan, others, dirty, onChange, onClose, onApply, onDuplicate, onRemove } = props;
   const draft = panel.draft;
+  const warnings = panel.kind === "role" ? roleWarningLines(scan, panel.draft) : null;
   const name = panel.kind === "lead" ? "lead" : panel.draft.name.trim() || (panel.kind === "cand" ? candidateHandle(draft) : "(no name)");
   const [note, setNote] = useState<string | null>(null);
   const setRuntime = (runtime: RuntimeDraft) => {
@@ -150,9 +155,10 @@ export function RolePanel(props: PanelProps) {
       <RuntimeEditor runtime={draft} field={field} hideSurface onChange={(runtime) => setRuntime(runtime)} />
       {note ? <p className="tz-hint tz-hint-warn" role="status">{note}</p> : null}
       {CHAT_OFFERED.has(draft.agent.trim()) ? <OpensAs agent={draft.agent} value={surface} onChange={(next) => onChange({ ...draft, surface: next } as PanelState["draft"])} /> : null}
+      {panel.kind === "lead" ? <p className="tz-hint">{t("skills.leadOwn", { agent: skillAgentName(draft.agent) })}</p> : null}
       {panel.kind === "role" ? <>
-        <CapabilityRow kind="skills" role={panel.draft} facts={facts} onChange={onChange} />
-        <CapabilityRow kind="mcp" role={panel.draft} facts={facts} onChange={onChange} />
+        <CapabilityRow kind="skills" role={panel.draft} facts={facts} warnings={warnings?.skills} onChange={onChange} />
+        <CapabilityRow kind="mcp" role={panel.draft} facts={facts} warnings={warnings?.mcp} onChange={onChange} />
         <div className="tz-field">
           <span className="tz-label">Folders</span>
           <FolderChips folders={panel.draft.folders} onChange={(folders) => onChange({ ...panel.draft, folders })} />

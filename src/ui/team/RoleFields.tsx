@@ -7,7 +7,7 @@ import type { RoleDraft } from "./draft";
 type Kind = "skills" | "mcp";
 type Setting = NonNullable<RoleDraft[Kind]>;
 
-export function CapabilityField({ kind, role, facts, field, onChange }: { kind: Kind; role: RoleDraft; facts: CapabilityFacts; field: string; onChange(setting: Setting | undefined): void }) {
+export function CapabilityField({ kind, role, facts, field, warnings, onChange }: { kind: Kind; role: RoleDraft; facts: CapabilityFacts; field: string; warnings?: string; onChange(setting: Setting | undefined): void }) {
   const [saved, setSaved] = useState<Setting>({ mode: "add", names: [] });
   const [name, setName] = useState("");
   const setting = role[kind];
@@ -38,13 +38,14 @@ export function CapabilityField({ kind, role, facts, field, onChange }: { kind: 
         {options === null ? <p>Orca could not list {title.toLowerCase()}; names are not checked.</p> : null}
         <p>{plan.mode === "add" ? "The member keeps everything it has and is told to use these." : plan.level === "enforced" ? "Only these are held at launch." : `Told to use only these, but ${role.agent} has no launch setting to hold the others back: not enforced.`} {kind === "mcp" ? "The team file keeps server names only; commands, URLs and sign-ins stay in Orca." : ""}</p>
       </>}
+      {warnings ? <p className="tz-hint tz-hint-warn">{warnings}</p> : null}
       <FieldIssues field={`${field}.names`} />
     </div>
   </Slot>;
 }
 
-export function RoleCapabilities({ role, facts, field, onChange }: { role: RoleDraft; facts: CapabilityFacts; field: string; onChange(role: RoleDraft, group: string): void }) {
-  return <>{(["skills", "mcp"] as const).map((kind) => <CapabilityField key={kind} kind={kind} role={role} facts={facts} field={`${field}.${kind}`} onChange={(value) => onChange({ ...role, [kind]: value }, `${field}.${kind}`)} />)}</>;
+export function RoleCapabilities({ role, facts, field, warnings, onChange }: { role: RoleDraft; facts: CapabilityFacts; field: string; warnings: Partial<Record<Kind, string>>; onChange(role: RoleDraft, group: string): void }) {
+  return <>{(["skills", "mcp"] as const).map((kind) => <CapabilityField key={kind} kind={kind} role={role} facts={facts} field={`${field}.${kind}`} warnings={warnings[kind]} onChange={(value) => onChange({ ...role, [kind]: value }, `${field}.${kind}`)} />)}</>;
 }
 
 export { agentChangeNote };
