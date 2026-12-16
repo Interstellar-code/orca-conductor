@@ -1,14 +1,14 @@
 # M5 S2: Limits spike findings
 
-- Source reading date: 2026-12-16. Live probe date: not tested; owner runs it on the Mac.
-- Orca version: not tested. CLI versions: see P1–P5; owner records installed versions with captures. No agent CLI was started for this spike.
+- Source reading date: 2026-12-16. V1–V4 live probes: 2026-12-16; W and T probes still open.
+- Live probes: 2026-12-16 on the Mac, synthetic text and unknown model ids only. Versions: 1.4.310; 2.1.347 (Claude Code); codex-cli 0.177.4; omp/19.7.0.
 - Scope: source observations are not live Orca results. Owner records trimmed output, dates and verdicts below, without account names, email addresses, tokens or other secrets.
 
 ## Copy for F16.1, F16.2, F16.3, F18, F19
 
 | Feature | Path and evidence | Verdict |
 | --- | --- | --- |
-| F16.1 | P1–P6; terminal V1 and chat V2 visibility, status V3 and delay V4 await owner tests; choose event reads, start-failure fallback and timer only after those findings. | not tested |
+| F16.1 | V1–V4: terminals through the CLI screen read (OMP is blank through `terminal.read`), chats through the last assistant entry; Claude and Codex need outcome `failure`, OMP text only; start failure is an early failed `done`, not a missing `working`. | works with limits |
 | F16.2 | W1–W5, P1–P2, P6: retire plus staff if W2 and W3 work; otherwise hand-over or umbrella fallback. Claude session/weekly limits are shared across models, and Codex allowance may be shared: a same-account model switch need not restore access. | not tested |
 | F16.3 | P6: built-in and owner phrase list, unknown reset and no-known-phrase states. | not tested |
 | F18 | T1–T4: click/delivery, length, rate and sound determine toast wording and batching. | not tested |
@@ -89,37 +89,37 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 
 - **Question:** Are limits returned in the 400-line window, including scrolled-off and full-screen redraw cases, per agent?
 - **Command or action:** Owner prints a harmless synthetic marker in a scratch terminal and confirms `api.readScreen` returns it in the first 400-line read; then adds more than 400 lines, confirms the second read no longer returns it, and records the raw `truncated` field. This tests only the read window, not real-limit visibility. Check full-screen redraw separately; capture a real limit opportunistically.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
-- **Decision:** If the screen (V1) or a chat's last assistant entry (V2) shows the limit, F16.1 matches there after each status event; if not, it relies on V3 and says so (chats: "detected by start failure").
+- **Observed:** Synthetic text, no real limit. Plain shell: the host `terminal.read` returned the marker; after 600 more lines it returned the last 400 with `truncated: true` and the marker was gone. Claude Code (terminal) and Codex: their full-screen text, including a start error, came back complete. OMP: `terminal.read` returned one stray line for a failed start and for each of three idle OMP members, so a limit message would not be seen. `orca terminal read --screen --json` returned OMP's whole screen, including its error (`result.terminal.tail`). The typed host call takes only `terminalId` and `maxLines`, so it has no screen option.
+- **Date:** 2026-12-16.
+- **Verdict:** works with limits — `terminal.read` is unusable for OMP; the CLI screen read works.
+- **Decision:** F16.1 reads terminal members through the CLI screen read (`orca terminal read --screen --terminal <id> --json`), not `adapter.readTerminal`. It holds the current screen only, with no scrollback.
 
 ## V2. Chat conversation
 
 - **Question:** Is the limit an assistant message retained by `orcaConversation`, or another entry dropped by it but returned by `orca agent read`?
 - **Command or action:** Owner uses `api.readChat` and compares entry kinds with `src/worker/transcripts.ts`; use a harmless assistant message first.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
-- **Decision:** If the screen (V1) or a chat's last assistant entry (V2) shows the limit, F16.1 matches there after each status event; if not, it relies on V3 and says so (chats: "detected by start failure").
+- **Observed:** Claude chat (Haiku) told to reply with a candidate phrase: `orca agent read` returned it as a `message` entry with role `assistant`, and the chat's `done` carried outcome `success`. Which entry a real limit uses was not seen.
+- **Date:** 2026-12-16.
+- **Verdict:** works with limits — synthetic reply only.
+- **Decision:** F16.1 matches a chat's last assistant entry after a status event, never when the outcome is `success`. A real limit in a chat still needs a natural capture.
 
 ## V3. Status and early failure
 
 - **Question:** What status and outcome sequence identifies a limit or two immediate failures on one model, and what is the early-failure window in seconds?
 - **Command or action:** Owner records `api.statusLog` timestamps and raw status/outcome over both scenarios.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
-- **Decision:** A distinct state or outcome is read first, text only names model and reset; with none, "twice on the same model" is the only signal, its window fixed from V3's seconds. A delay in V4 means F16.1 polls working members silent for a set time on the engine tick.
+- **Observed:** An unknown model id was used as a harmless start failure. Claude Code terminal: `working`, then `done` with `mainAgent.outcome: failure` 1.3 s later. Codex terminal: `working`, then `done` with `failure` 3.4 s later. OMP: `working`, then `done` 0.1 s later with no outcome, error only on screen. All three stayed open at their prompt. A normal Claude terminal turn ended `done` with no outcome; a normal Claude chat turn ended with `success`. A normal turn whose reply contained a limit phrase looks the same on screen as a limit.
+- **Date:** 2026-12-16.
+- **Verdict:** works with limits — start failures only; what a real limit reports is not tested.
+- **Decision:** Claude and Codex terminals: `failure` is read first, text then names the model and reset. OMP has no outcome, so its screen text is the only signal. A start failure reports `working` first, so "never reported working" cannot define it: use `done` with `failure` (or, for OMP, a known error on screen) soon after launch.
 
 ## V4. Status delay
 
 - **Question:** How long between visible limit and status change, and are status-event reads enough?
 - **Command or action:** Owner compares `api.readScreen` capture time with `api.statusLog` event timestamps.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
-- **Decision:** A distinct state or outcome is read first, text only names model and reset; with none, "twice on the same model" is the only signal, its window fixed from V3's seconds. A delay in V4 means F16.1 polls working members silent for a set time on the engine tick.
+- **Observed:** For the start failures the status event arrived within 4 s of `working`, and the error was on screen when read later. The delay for a real limit, and whether an agent that retries stays `working`, was not seen.
+- **Date:** 2026-12-16.
+- **Verdict:** works with limits — start failures only.
+- **Decision:** Status events are the default trigger. Keep polling of silent working members as a follow-up until a natural capture shows it is needed.
 
 ## W1. Swap code path
 
