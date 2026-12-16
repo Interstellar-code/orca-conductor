@@ -796,9 +796,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function recover() {
-    await recoverQuiet();
-    // Restore the run-side fence before the worker accepts agent commands.
+    // Restore the run-side fence before the worker accepts agent commands, even if quiet recovery fails.
     if (replacement) for (const item of await items.all()) await recoverOwnerFence(item);
+    await recoverQuiet();
     await recoverOperations();
   }
 
@@ -859,7 +859,17 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return false;
       }
     }
-    if (!await attempt(recoverQuiet) || !await attempt(recoverOperations)) return;
+    async function restoreOwnerFences(candidates: readonly WorkItem[]) {
+      for (const item of candidates) {
+        const fence = recoverOwnerFence(item);
+        if (fence) await attempt(() => fence);
+      }
+    }
+    if (!await attempt(recoverQuiet)) {
+      if (replacement) await restoreOwnerFences(await items.all());
+      return;
+    }
+    if (!await attempt(recoverOperations)) return;
     let all = await items.all();
     const projects = new Map<string, EngineProject | null>();
     for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
@@ -874,10 +884,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       all = await items.all();
     }
     // Finish parking a predecessor if the item write committed before the run fence did.
-    for (const item of all) {
-      const fence = recoverOwnerFence(item);
-      if (fence) await attempt(() => fence);
-    }
+    if (replacement) await restoreOwnerFences(all);
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {
       const selected = projectId ? projects.get(projectId) : null;
