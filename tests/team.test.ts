@@ -11,13 +11,14 @@ describe("an old team file with a language", () => {
 });
 
 // Canonical serializer output from 784bc533, before role start was added.
-// plan-draft's hash was updated when its text dropped the retired EGM skills; the serializer is unchanged.
+// Two hashes were updated for new text, with the serializer unchanged: plan-draft's when it dropped the retired EGM
+// skills, ship's when releases moved to the install branch.
 const legacyHashes: Record<string, string> = {
   "m2-bootstrap.team.json": "7c8c68e03e935591ec3bb6ffeed1a8ea9226d747cb504b2ef1ec01cfc497d510",
   "plan-build-omp.team.json": "a01f3f3547fb33e2b378d6bfb95f518674c1f41b642c71987949fcb91d8b0141",
   "plan-build.team.json": "d2feadac359edc5e725fc3a9ce023b378cacdcfb858c04f551c659d852754eea",
   "plan-draft.team.json": "7beeb251808291c767fb5e6bb26ebcaae15a5b2b1586a9b23707891275e9c040",
-  "ship.team.json": "b4b8b95a39804346ecf2938df743aa5816e7c5489d2dfe753f420bf6dc3d97a3",
+  "ship.team.json": "a5d102cb442f727b5494072682feee431820f70eda0bb5cc399e4deb7363d132",
   "ui-build.team.json": "9d9c0dd35489bbe6505d1a331fd35f119e838c45dddf28cafcaff62af09873bc",
 };
 
