@@ -44,9 +44,23 @@ function draw(status) {
 function reset(next = version) {
   version = next; shown = "feature"; tab = null;
   $("board").src = "about:blank";
-  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", theme: query.get("theme") ?? "dark" })}`;
+  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", review: "settings", theme: query.get("theme") ?? "dark" })}`;
   draw(`You are in ${names[shown]}.`);
 }
+async function settingsRequest(method, input, surface) {
+  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface }) });
+  const { result, error } = await response.json();
+  if (error) throw new Error(error);
+  return result;
+}
+setInterval(async () => {
+  const response = await fetch(`/${version}/settings-events`);
+  const frame = $("sidebar").contentWindow;
+  for (const { event, value } of await response.json()) {
+    if (event === "settings-review" && frame) value.expiresAt += frame.Date.now() - Date.now();
+    frame?.__settingsEvent?.(event, value);
+  }
+}, 250);
 async function openBoard(input) {
   const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(input) })).json();
   shown = next;

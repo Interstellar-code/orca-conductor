@@ -30,9 +30,13 @@ async function prepare(root, name) {
   run("dev/build-board-harness.mjs", join(out, "board.html"), "production");
   await build({ entryPoints: [join(root, "src/worker/board-api.ts")], outfile: join(out, "board-api.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
   const { createBoardApi } = await import(pathToFileURL(join(out, "board-api.mjs")).href);
+  await build({ entryPoints: [join(repo, "dev/settings-review-host.ts")], outfile: join(out, "settings-review-host.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
+  const { settingsReviewHost } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
+  const events = [];
+  const settings = settingsReviewHost(join(out, "project"), (event, value, panel) => events.push({ event, value, panel }));
   const page = (path) => readFileSync(path, "utf8");
   return {
-    createBoardApi,
+    createBoardApi, settings, events,
     project: join(out, "project"),
     files: {
       panel: page(join(root, "dev/panel-harness.html")),
@@ -84,6 +88,17 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/") return send(200, "text/html", host);
     const [, name, file] = url.pathname.split("/");
     const version = Object.hasOwn(versions, name) ? versions[name] : undefined;
+    if (version && file === "settings-events") return send(200, "application/json", JSON.stringify(version.events.splice(0)));
+    if (version && file === "settings-request" && request.method === "POST") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const { method, input, surface } = JSON.parse(body);
+      try {
+        const result = method === "api.factorySettings" ? await version.settings.settings()
+          : method === "api.openConductorPanel" ? null : await version.settings.request(method, input, surface);
+        return send(200, "application/json", JSON.stringify({ result }));
+      } catch (error) { return send(200, "application/json", JSON.stringify({ error: String(error.message ?? error) })); }
+    }
     if (version && file === "open-board" && request.method === "POST") {
       let body = "";
       for await (const chunk of request) body += chunk;
@@ -91,7 +106,8 @@ const server = createServer(async (request, response) => {
     }
     if (!version || !Object.hasOwn(version.files, file)) return send(404, "text/plain", "Not found");
     const text = version.files[file];
-    return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}`));
+    const bridge = `<script>window.__settingsWorker=(name,input)=>parent.settingsRequest(name,input,${JSON.stringify(file === "board" ? "board" : "sidebar")})<\/script>`;
+    return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}${bridge}`));
   } catch (error) {
     send(500, "text/plain", String(error));
   }

@@ -230,6 +230,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       },
       async request(name, input) {
         requests.push({ name, input });
+        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
         if (edit?.has(name)) return edit.request(name, input);
         if (name === "api.panelScope") {
           if (scenario === "bulk-scope-unresolved") return new Promise(() => {});
